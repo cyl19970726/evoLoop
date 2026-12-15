@@ -435,23 +435,18 @@ test("a figure grows from zero once: the growth class is dropped after it has pl
   assert.match(html(h(Meter, { percent: 43, label: "静态渲染" })), /figure-grow-x[^"]*" style="width:43%"/);
 });
 
-test("the drawings' two faces are kept in the repository, recorded with their source and checksums: Barlow for Latin text, the narrow one for dates and counts", () => {
+test("interface text is the system face; the drawings' two faces are kept in the repository, recorded with their source and checksums, the narrow one for dates and counts", () => {
   const tokens = source("tokens.css");
   const system = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
-  assert.ok(tokens.includes(`--font-sans: "Barlow", ${system};`), "Barlow first, then the system face for Chinese and for everything Barlow does not cover");
+  assert.ok(tokens.includes(`--font-sans: ${system};`), "interface text is the system face (owner 12-15): SF for Latin, PingFang for Chinese");
   assert.ok(tokens.includes(`--font-numeric: "Barlow Semi Condensed", ${system};`), "the numeric face first, then the same system faces");
   assert.match(source("base.css"), /html \{\s*font-family: var\(--font-sans\);[^}]*font-synthesis: none;/, "the page's text is set in --font-sans, and no weight or slant is faked from a file that is not there");
   const faces = [...tokens.matchAll(/@font-face \{([^}]*)\}/g)].map(match => match[1]!);
-  // Every weight the interface sets (--weight-regular, --weight-medium, --weight-strong) has its own upright Barlow file. A slant is never synthesised, so
-  // emphasis in reading text has its own italic files, plain and strong. The numeric face is only set upright, in 500 and 600.
+  // The Barlow files stay declared (unused since 12-15, so never fetched). The numeric face is only set upright, in 500 and 600.
   const expected = [["Barlow", "normal", "400", "barlow-latin"], ["Barlow", "normal", "500", "barlow-latin"], ["Barlow", "normal", "600", "barlow-latin"],
     ["Barlow", "italic", "400", "barlow-latin"], ["Barlow", "italic", "600", "barlow-latin"],
     ["Barlow Semi Condensed", "normal", "500", "barlow-semi-condensed-latin"], ["Barlow Semi Condensed", "normal", "600", "barlow-semi-condensed-latin"]] as const;
   assert.equal(faces.length, expected.length);
-  for (const weight of ["regular", "medium", "strong"]) {
-    const value = tokens.match(new RegExp(`--weight-${weight}: (\\d+);`))?.[1];
-    assert.ok(expected.some(([family, style, drawn]) => family === "Barlow" && style === "normal" && drawn === value), `--weight-${weight} (${value}) has an upright Barlow file`);
-  }
   const record = readFileSync(join(import.meta.dirname, "../../../apps/workbench/THIRD_PARTY.md"), "utf8");
   for (const [index, [family, style, weight, name]] of expected.entries()) {
     const face = faces[index]!;

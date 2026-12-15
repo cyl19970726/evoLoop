@@ -17,7 +17,7 @@ import { fixedContent, projectQueryOptions, useProjectQuery } from "../../shared
 import { href } from "../../shared/routes";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { splitMarkdown } from "../../shared/ui/markdownContent";
-import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageRow, pageSection } from "../../shared/ui/pageBlocks";
+import { pageCount, pageHeading, pageLink, pagePanel, pageRow, pageSection } from "../../shared/ui/pageBlocks";
 import { journeyMilestones, useStageProjection } from "../stages";
 import {
   milestoneSections, readDocumentGroups, withCitedReports, sectionTone, shortTime, taskDocumentSummary, taskDocuments,
@@ -228,7 +228,7 @@ function TaskCard({ ctx, row }: { ctx: Ctx; row: TaskRow }) {
     <ul className="m-0 flex list-none flex-col p-0">{docs.map(({ entry, label }) => <DocumentLine key={entry.doc.documentId} ctx={ctx} entry={entry} label={label}
       result={entry.ref.relations.includes("observation") ? resultOf(detail.data?.observations, entry.doc.documentId) : null}
       revision={read.get(entry.doc.documentId)!} />)}</ul>
-    {detail.error && <p className={cn(pageMuted, "m-0")}>验收结果暂未读到：{errorText(detail.error)}</p>}
+    {detail.error && <p className="m-0 text-small text-text-secondary">验收结果暂未读到：{errorText(detail.error)}</p>}
     <FullIdentifiers summary="排查信息" rows={[{ label: "任务", value: row.taskId },
       ...docs.flatMap(({ entry, label }) => [{ label: `${label} · 文档`, value: entry.doc.documentId }, { label: `${label} · 修订`, value: entry.ref.reportRevisionId ?? entry.doc.currentRevisionId },
         { label: `${label} · 作者`, value: read.get(entry.doc.documentId)?.data?.author ?? null }])]} />
@@ -273,7 +273,7 @@ function OpenSection({ ctx, section, onFold }: { ctx: Ctx; section: MilestoneSec
   return <div className="flex flex-col gap-3" data-milestone-section={section.stageId ?? "none"}>
     <SectionHeading ctx={ctx} section={section} onFold={onFold} />
     {section.open.length > 0 ? <TaskRows ctx={ctx} rows={section.open} label={`${section.name}：没关的任务`} />
-      : <p className={cn(pageMuted, "m-0")}>这个里程碑下有文档的任务都已关闭。</p>}
+      : <p className="m-0 text-small text-text-secondary">这个里程碑下有文档的任务都已关闭。</p>}
     {section.closed.length > 0 && <>
       <Button variant="link" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)} className="self-start text-label text-muted-foreground hover:text-foreground" data-closed-toggle="">
         <ChevronRight aria-hidden="true" className={cn("size-3.5 transition-transform motion-reduce:transition-none", showClosed && "rotate-90")} />
@@ -330,8 +330,7 @@ function TaskSection({ ctx, sections, attached }: { ctx: Ctx; sections: Mileston
   flush();
   return <section aria-labelledby="documents-by-task" className={pageSection} data-documents-block="by-task">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-      <h2 id="documents-by-task" className={pageHeading}>按任务看<span className={pageCount}> · {attached} 份</span></h2>
-      <span className={pageMuted}>按里程碑分段，没关的任务在前；点一项任务看它的正文、图和每次验收报告</span>
+      <h2 id="documents-by-task" title="按里程碑分段，没关的任务在前；点一项任务看它的正文、图和每次验收报告" className={pageHeading}>按任务看<span className={pageCount}> · {attached} 份</span></h2>
     </div>
     {sections.length ? blocks : <p className="m-0 text-small text-text-secondary">还没有挂在任务下的文档。</p>}
   </section>;
@@ -377,7 +376,7 @@ export function DocumentGroups({ projectId, actorId, overview }: { projectId: st
   const ctx: Ctx = { projectId, actorId, openTask, choose, now, documents };
   return <>
     <DailySection projectId={projectId} daily={read.data.daily} />
-    {(work.error || projection.error) && <p role="status" className={cn(pageMuted, "m-0")}>
+    {(work.error || projection.error) && <p role="status" className="m-0 text-small text-text-secondary">
       {work.error ? `任务状态暂未读到（${errorText(work.error)}），下面的标签和里程碑按文档目录里的记录写。` : `里程碑暂未读到（${errorText(projection.error)}）。`}</p>}
     <TaskSection key={sections.length} ctx={ctx} sections={sections} attached={read.data.attached} />
     <LooseSection ctx={ctx} docs={read.data.unassigned} />

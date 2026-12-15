@@ -2,9 +2,9 @@
 // session-messages/sender.ts), so the page and the Session never say different things (Task bedd0ef3). A class this build does not know is shown as received.
 const labels: Record<string, string> = {
   user: "使用者本人",
-  leader: "Leader",
-  requirements: "需求 Session",
-  session: "其他受管 Session",
+  leader: "统筹",
+  requirements: "需求",
+  session: "其他智能体",
   system: "系统通知（不是人）",
   hub: "经 Hub 的身份（未记录类别，不是使用者）",
   service: "Hub 服务身份（不是使用者）",

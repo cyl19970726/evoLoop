@@ -31,14 +31,14 @@ function DocumentRailList({ projectId, scope, selectedId, detail }: RailProps) {
   const empty = emptyListText({ filtered: list.filtered });
   return <section data-ui="" aria-label="文档列表" className="flex flex-col gap-2.5 pb-2">
     <DocumentFilters state={state} update={update} />
-    {list.error && <p role="alert" className="mx-1 rounded-md bg-danger-soft px-3 py-2 text-caption text-text-secondary">
+    {list.error && <p role="alert" className="mx-1 rounded-md bg-danger-soft px-3 py-2 text-small text-text-secondary">
       列表本次没有读回：{list.error}。{list.stale ? "下面是上次读回的列表，当前待核对。" : ""}
       <Button variant="link" className="ml-1 underline" onClick={() => void list.reread()}>重试</Button></p>}
-    {list.pageError && <p role="alert" className="mx-1 rounded-md bg-danger-soft px-3 py-2 text-caption text-text-secondary">
+    {list.pageError && <p role="alert" className="mx-1 rounded-md bg-danger-soft px-3 py-2 text-small text-text-secondary">
       后面一页没有读回：{list.pageError}。已载入的仍可查看。
       {list.more && <Button variant="link" className="ml-1 underline" onClick={list.loadMore}>重试这一页</Button>}</p>}
     {list.loading && !list.error && <p role="status" className="mx-1 text-caption text-muted-foreground">正在读取文档…</p>}
-    {!list.loading && !shown && !list.error && <div className="mx-1 rounded-md bg-muted px-3 py-2.5 text-caption text-text-secondary">
+    {!list.loading && !shown && !list.error && <div className="mx-1 rounded-md bg-muted px-3 py-2.5 text-small text-text-secondary">
       <p className="font-medium text-foreground">{empty.title}</p><p className="mt-0.5">{empty.reason}</p></div>}
     {shown > 0 && <ul ref={listRef} className="flex flex-col gap-0.5">
       {list.visible.map(row => {

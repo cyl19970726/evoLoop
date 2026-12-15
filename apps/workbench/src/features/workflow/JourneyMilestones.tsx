@@ -44,6 +44,7 @@ const dueText = (dueOn: string | null | undefined) => dueOn ? `${dueOn.slice(5)}
 
 export interface ChosenMilestone {
   stage: Stage | undefined; row: JourneyMilestone | undefined; name: string;
+  openReview: boolean;
   tasks: LeaderWorkTask[] | null; workState: ReadState; workError: unknown; workComplete: boolean; workProblem: string | undefined;
 }
 
@@ -54,6 +55,8 @@ export function MilestonesSection({ context, projection, rows, projectRows, scop
 }) {
   const projectId = context.projectId;
   const chosenId = chosen?.stage?.id ?? chosen?.row?.stage.id;
+  const openReview = chosen?.openReview ?? false;
+  const section = React.useRef<HTMLElement>(null);
   const rest = (rows ?? []).filter(row => row.stage.id !== chosenId);
   const stageHref = (id: string) => `${href(projectId, "journey")}?stage=${id}`;
   // Landing on `?stage=` (a link from 今天, a task's milestone, a row below): the chosen card is brought into view, and kept there while the reads
@@ -63,8 +66,22 @@ export function MilestonesSection({ context, projection, rows, projectRows, scop
     const [path, query = ""] = currentPath().split("?");
     if (path !== href(projectId, "journey") || new URLSearchParams(query).get("stage") !== chosenId) return;
     let done = false;
+    let focused = false;
     const stop = () => { done = true; };
-    const bring = () => { if (!done) document.querySelector(`[data-stage-detail="${CSS.escape(chosenId)}"]`)?.scrollIntoView?.({ block: "nearest" }); };
+    const bring = () => {
+      if (done) return;
+      const card = section.current?.querySelector(`[data-stage-detail="${CSS.escape(chosenId)}"]`);
+      if (!openReview) {
+        card?.scrollIntoView?.({ block: "nearest" });
+        return;
+      }
+      const review = card?.querySelector<HTMLElement>("[data-stage-review]");
+      if (review && !focused) {
+        review.focus({ preventScroll: true });
+        focused = true;
+      }
+      review?.scrollIntoView?.({ block: "start" });
+    };
     bring();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(bring);
     observer?.observe(document.body);
@@ -74,8 +91,8 @@ export function MilestonesSection({ context, projection, rows, projectRows, scop
       stop(); observer?.disconnect(); window.clearTimeout(timer);
       for (const kind of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(kind, stop);
     };
-  }, [chosenId, projectId]);
-  return <section aria-labelledby="journey-milestones" className="flex flex-col gap-3" data-stages="">
+  }, [chosenId, openReview, projectId]);
+  return <section ref={section} aria-labelledby="journey-milestones" className="flex flex-col gap-3" data-stages="">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
       <h2 id="journey-milestones" className="m-0 text-body font-semibold text-foreground">里程碑{rows ? <span className="text-muted-foreground"> · {rows.length}</span> : null}</h2>
       {rows && rows.length > 1 && <span className={muted}>按 在做 → 等你回看 → 已达成 排；点一行看它名下的任务和检查方法</span>}
@@ -140,13 +157,14 @@ function MilestoneCard({ context, chosen, paused, recordsFresh, proposeHref, onR
         {stage?.state === "active" && <> <a href={proposeHref} className={cn(link, "font-medium text-primary")}>新建所属任务</a></>}</p>}
       {shownTasks && shownTasks.length > 0 && <StageTaskList projectId={projectId} me={context.principal.actorId} tasks={shownTasks} />}
     </section>
-    {stage && <StageReviewArea key={stage.id} context={context} stage={stage} tasks={shownTasks} workComplete={workComplete} paused={paused} recordsFresh={recordsFresh} />}
+    {stage && <StageReviewArea key={`${stage.id}:${chosen.openReview}`} context={context} stage={stage} name={name} openReview={chosen.openReview}
+      tasks={shownTasks} workComplete={workComplete} paused={paused} recordsFresh={recordsFresh} />}
   </article>;
 }
 
 /** The milestone's text, its next step, acceptance or review, the review records and its revisions: one fold at the foot of the card. */
-function StageReviewArea({ context, stage, tasks, workComplete, paused, recordsFresh }: {
-  context: MutationContext; stage: Stage; tasks: LeaderWorkTask[] | null; workComplete: boolean; paused: string | null; recordsFresh: boolean;
+function StageReviewArea({ context, stage, name, tasks, workComplete, paused, recordsFresh, openReview }: {
+  context: MutationContext; stage: Stage; name: string; tasks: LeaderWorkTask[] | null; workComplete: boolean; paused: string | null; recordsFresh: boolean; openReview: boolean;
 }) {
   const projectId = context.projectId;
   const statusOf = useStageStatusOf(projectId);
@@ -162,17 +180,19 @@ function StageReviewArea({ context, stage, tasks, workComplete, paused, recordsF
   const action = stage.state === "proposed" ? "接受这个里程碑" : stage.state === "active" ? "记录里程碑回看" : "追加回看纠正";
   const summary = `${action} · 回看记录${reviewsRead.data ? ` ${reviews.length} 条` : ""} · 改动记录`;
   const status = statusOf(stage);
-  return <Disclosure summary={summary} defaultOpen={stage.state !== "active"}>
+  return <Disclosure summary={summary} defaultOpen={openReview || stage.state !== "active"}>
     <div className="flex flex-col gap-3" data-stage={stage.id}>
       <p className="m-0 flex flex-wrap items-center gap-2 text-small text-text-secondary"><span className="text-muted-foreground">状态</span><StatusTag tone={status.tone} label={status.label} /><span>第 {stage.version} 版</span></p>
       <p className="m-0 whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]"><span className="text-muted-foreground">交付　</span>{stage.deliverable}</p>
       <p className="m-0 text-small text-text-secondary"><span className="text-muted-foreground">学习问题　</span>{stage.learningQuestion}</p>
       <p className="m-0 text-small text-foreground" data-stage-next=""><span className="font-semibold">下一步：</span>{stageNextStep(stage, tasks, workComplete)}</p>
-      <section aria-label="接受与回看" className="flex flex-col gap-1.5">
+      <section aria-label="接受与回看" data-stage-review="" tabIndex={openReview ? -1 : undefined} className="flex scroll-mt-4 flex-col gap-1.5">
         {stage.state === "proposed" && <><p className={cn(muted, "m-0")}>接受后里程碑进入推进，才能建立所属任务。</p>
           <Disclosure summary="接受这个里程碑"><StageAcceptForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
         {stage.state === "active" && <><p className={cn(muted, "m-0")}>里程碑的交付和使用结果出来后，记录采用了什么、推翻了什么、还差什么，以及下一选择。</p>
-          <Disclosure summary="记录里程碑回看"><StageReviewForm key={stage.id} context={context} stage={stage} paused={paused} /></Disclosure></>}
+          <Disclosure summary={openReview ? `记录里程碑回看 · ${name}` : "记录里程碑回看"} defaultOpen={openReview}>
+            <StageReviewForm key={stage.id} context={context} stage={stage} paused={paused} />
+          </Disclosure></>}
         {stage.state === "reviewed" && <>
           <p className={cn(muted, "m-0")}>里程碑已回看。新证据改变判断时，追加一条纠正；旧判断保留在下面的记录里。</p>
           {reviewsState === "loading" && <p role="status" className={cn(muted, "m-0")}>正在读取最新回看；读回前不能提交纠正。</p>}

@@ -4,12 +4,11 @@
 import * as React from "react";
 import { useIsFetching } from "@tanstack/react-query";
 import { AgentAvatar, Button, DayBars, ErrorState, Icon, IconButton, IdentityAvatar, LoadingState, Meter, Notice, StackedBar, StatusDot, cn, type AgentPresence, type Ground, type Tone } from "@evoloop/ui";
-import type { DecisionItem } from "@evoloop/contracts/decision-requests";
+import type { DecisionItem, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { MutationContext } from "../../shared/ActionForm";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { api, errorText } from "../../shared/api";
-import { dayKeyOf } from "../../shared/dayTime";
 import { useDuties, type Duties } from "../../shared/duties";
 import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import { queryKeys, useProjectQuery } from "../../shared/query";
@@ -20,14 +19,18 @@ import { withReturn } from "../../shared/returnLink";
 import { personalHandoffSection, taskSectionHref } from "../../shared/taskNavigation";
 import { sessionClient } from "../../shared/sessionClient";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
+import { taskBlockage } from "../../shared/workPresentation";
 import { buildArrangement, identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead, type IdentityLook } from "../sessions";
 import { inboxKeys, readDecisions } from "../workflow";
 import { TeamGroupBlock, TeamGroupFlags, groupDutyLine, useTeamGroups, type GroupReading, type TeamGroups } from "../groups";
 import {
-  amountText, clockText, movedText, usedUntil, dayStartsAt, dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, openAllUpTo, peopleLine, personStateTone,
-  personStateWord, shortQuestion, spanText, spendWeek, suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, yiFigure,
+  amountText, clockText, movedText, usedUntil,  dutiesNamed, dutyChanges, flagRowLimit, flagSummary, flags, groupPeople, openAllUpTo, peopleLine, personStateTone,
+  personStateWord, shortQuestion, spanText,  suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, 
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
+import { TeamSpendSection } from "./TeamSpend";
+import { readerName } from "../../shared/readerNames";
+import { teamSpend, usualPhrase } from "../../shared/spendPresentation";
 import { changeDutyLimit, useDutyHistories, useLaterLooks, useMyHandoffs, useReviewNotes, type MyHandoff, type ReviewNote } from "./teamReads";
 
 const maxTaskPages = 20;
@@ -89,12 +92,24 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const idle = people.filter(person => person.state === "idle").length;
   const stopped = people.filter(person => person.state === "stopped").length;
   const holding = people.filter(person => person.tasks.length).length;
-  const spend = usage.data ? spendWeek(usage.data, duties.roles, todayKeyOf(usage.data.observedAt, usage.data.timeZone)) : null;
+  const roleTitles = new Map((duties.roles ?? []).map(role => [role.id, readerName(role.proposal.title)]));
+  // One definition with the agent page (shared/spendPresentation): read, re-reading included, plus written; a day from 08:00 Beijing.
+  const spend = usage.data ? teamSpend(usage.data, id => roleTitles.get(id) ?? groups.find(group => group.id === id)?.name ?? null,
+    id => people.find(person => person.key === `owned:${id}`)?.name ?? null) : null;
+  const usualText = spend ? usualPhrase(spend.ratio) : null;
+  const limitText = !usage.data ? "" : !usage.data.budget.configured ? "没设每日上限" : usage.data.budget.ratio !== null ? `占上限 ${Math.round(usage.data.budget.ratio * 100)}%` : "每日上限没有读到";
   const dutyCount = groups.filter(group => group.role).length;
   const notes = reviews.data?.notes ?? null;
   const leader = people.find(person => isLeaderSession(person.session)) ?? null;
+  const sessionAttention = decisions.data?.sessionAttention;
+  const attentionRead = Array.isArray(sessionAttention);
+  const attentionNote = decisions.isError && attentionRead ? "会话提醒这次重读没成功，下面沿用上次读到的提醒。"
+    : decisions.isError || (decisions.data && !attentionRead) ? "会话提醒这次没有读到。" : null;
   const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, laterAt, usageRead: !!usage.data,
-    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)), readerId: principal.actorId, groups: teamGroups };
+    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)),
+    readerId: principal.actorId, groups: teamGroups,
+    sessionAttention: new Map(attentionRead ? sessionAttention.map(item => [`owned:${item.sessionId}`, item]) : []),
+    sessionStateText: session => status.rowStatusOf(session).text };
   const groupFlags = teamGroups.flagged.length;
   // A group whose customer waited past its limit waits on its owner: when that is the reader, it is one of the things that wait on them.
   const groupsAsking = teamGroups.flagged.filter(reading => reading.word === "you" && reading.group.ownerActorId === principal.actorId).map(reading => reading.group.label);
@@ -108,11 +123,10 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     // What waits is named in the sentence itself, as the drawing does: the first clause of each question, two at most.
     decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : groupAsk ? "" : "团队现在没有事等你定。" : "",
     groupAsk,
-    spend?.today != null ? `今天用了 ${amountText(spend.today)}。` : "",
+    spend?.today != null ? `今天用了 ${amountText(spend.today)}${usualText ? `，${usualText}` : ""}。` : "",
   ].join("");
 
-  return <Frame busy={busy} reread={reread} meta={<span className="text-label text-primary">{people.length} 个智能体 · {dutyCount} 项职责</span>}
-    read={`读于${clockText(new Date(sessions.dataUpdatedAt || now).toISOString(), now)}`}>
+  return <Frame busy={busy} reread={reread} meta={<span className="text-label text-primary">{people.length} 个智能体 · {dutyCount} 项职责</span>}>
     <p className="m-0 max-w-[900px] text-body text-foreground compact:text-heading" data-team-sentence="">{sentence}</p>
     {sessions.data.page.nextCursor && <Notice tone="waiting">智能体较多，下面只包含已读到的前 {agents.length} 个。</Notice>}
     <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 desktop:grid-cols-4" data-team-tiles="">
@@ -123,17 +137,22 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
       <Tile label="出了状况" figure={tasks.data ? String(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
         sub={!tasks.data ? "任务还没读到" : flagRows.length || groupFlags ? [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : ""].filter(Boolean).join(" · ") : "没有出状况的"} />
-      <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1]! : ""} to="#team-spend"
-        sub={spend ? `近 7 天 ${amountText(spend.week)} · ${spend.limit}` : usage.isError ? "用量这次没有读到" : "正在读用量"}
-        figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.units)} /> : null} />
+      <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1] ?? "" : ""} to="#team-spend-block"
+        sub={spend ? [usualText ?? `近 7 天 ${amountText(spend.week)}`, limitText].filter(Boolean).join(" · ") : usage.isError ? "用量这次没有读到" : "正在读用量"}
+        figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.total)} /> : null} />
     </div>
     <MyHandoffs projectId={projectId} readerId={principal.actorId} rows={handoffs.data} failed={handoffs.isError} />
-    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data} tasksError={tasks.isError ? errorText(tasks.error) : null} />
+    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data}
+      tasksError={tasks.isError ? errorText(tasks.error) : null} attentionNote={attentionNote} />
     <PeopleSection ctx={ctx} groups={groups} people={people} tasksRead={!!tasks.data} />
     <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={notes}
       reviewer={groups.find(group => /复盘/u.test(group.name))?.people[0] ?? null} leader={leader}
       nameOfSession={id => { const person = people.find(item => item.key === `owned:${id}`); return person?.name ?? null; }} now={now} />
-    <SpendSection spend={spend} failed={usage.isError && !usage.data} timeZone={usage.data?.timeZone ?? null} now={now} groups={groups} duties={duties} />
+    <TeamSpendSection spend={spend} usage={usage.data ?? null} failed={usage.isError && !usage.data} looks={{
+      colorOf: id => { const own = dutyIdentity(groups.find(group => group.id === id)); return own ? `var(--identity-${own.color})` : "var(--figure-rest)"; },
+      avatarOf: (id, size = 22) => { const group = groups.find(item => item.id === id); if (group) return <DutyAvatar group={group} duties={duties} size={size} />;
+        const look = duties.lookOf(id); return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={size} />; },
+    }} />
   </Frame>;
 }
 
@@ -169,17 +188,16 @@ function MyHandoffs({ projectId, readerId, rows, failed }: {
   </section>;
 }
 
-function todayKeyOf(observedAt: string, timeZone: string): string {
-  try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(observedAt)); }
-  catch { return dayKeyOf(new Date(observedAt)); }
-}
 
 interface RowContext { projectId: string; duties: Duties; now: number; askedTasks: ReadonlySet<string>; tasksRead: boolean;
   /** The next look agreed for a task on a later day, by task id (only the tasks the exceptions name are asked). */
   laterAt: ReadonlyMap<string, string>; usageRead: boolean; leaderKey: string | null; leaderNote: ReviewNote | null;
   /** The open tasks nobody holds. */
   unheldIds: ReadonlySet<string>;
-  readerId: string; groups: TeamGroups }
+  readerId: string; groups: TeamGroups;
+  sessionAttention: ReadonlyMap<string, SessionStallAttention>;
+  sessionStateText(session: Person["session"]): string;
+}
 
 /** One agent as itself: its own colour and mark (the team drawing gives every agent its own), with the state dot. */
 function PersonAvatar({ person, size = 28, ground = "card", dot = true, className }: { person: Person; size?: number; ground?: Ground; dot?: boolean; className?: string }) {
@@ -195,14 +213,13 @@ function DutyAvatar({ group, duties, size = 28, ground = "card", className }: { 
   return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground={ground} size={size} className={className} />;
 }
 
-function Frame({ children, busy, reread, meta, read }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode; read?: string }) {
+function Frame({ children, busy, reread, meta }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode }) {
   return <div data-ui="" data-team-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10">
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 tabIndex={-1} className="m-0 text-title font-semibold text-foreground outline-none compact:text-display">团队</h1>
         {meta}
         <span className="flex-1" />
-        {read && <span className={pageMuted}>{read}</span>}
         <IconButton label="重新读取" onClick={reread} disabled={busy} data-rereading={busy ? "" : undefined} icon={<Icon name="refresh" size={18} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} />} />
       </div>
     </header>
@@ -244,7 +261,9 @@ function flagHref(projectId: string, to: FlagTarget): string {
 const exceptionGrid = "grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 py-3.5 compact:grid-cols-[132px_200px_minmax(0,1fr)_auto]";
 const exceptionRow = `${exceptionGrid} border-t first:border-t-0`;
 
-function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null }) {
+function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, attentionNote }: {
+  ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null; attentionNote: string | null;
+}) {
   const shownAsked = asked.slice(0, flagRowLimit);
   const shown = rows.slice(0, flagRowLimit);
   const hidden = rows.slice(shown.length);
@@ -254,9 +273,10 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
   const groupAsked = groupFlags.filter(reading => reading.word === "you").length;
   const total = asked.length + rows.length + groupFlags.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
-    <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} side="等你的排最前；每行：怎么了 · 谁 · 接下来是谁的事" />
+    <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} />
+    {attentionNote && <p className="m-0 text-small text-text-secondary" role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
-    {tasksError && tasksRead && <p className="m-0 text-caption text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
+    {tasksError && tasksRead && <p className="m-0 text-small text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
     {(shownAsked.length > 0 || groupAsked > 0) && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
       <TeamGroupFlags projectId={ctx.projectId} readerId={ctx.readerId} flagged={groupFlags} now={ctx.now} row={exceptionRow} tone="asked" />
       {shownAsked.map(item => { const named = dutiesNamed(item, groups); const suggestion = suggestionOf(item);
@@ -266,7 +286,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
           <span className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere]"><span className="text-foreground">{item.title}</span>{suggestion && <> {suggestion}</>}</span>
           <a className={cn(pageLink, "whitespace-nowrap font-medium")} href={item.kind === "decision_request" ? decisionRequestHref(ctx.projectId, item.id) : href(ctx.projectId, "overview")}>去决定</a>
         </div>; })}
-      {asked.length > shownAsked.length && <p className={cn(pageMuted, "m-0 pb-3")}>还有 {asked.length - shownAsked.length} 件在今天页。</p>}
+      {asked.length > shownAsked.length && <p className="m-0 pb-3 text-label"><a className={pageLink} href={href(ctx.projectId, "overview")}>还有 {asked.length - shownAsked.length} 件，在今天页</a></p>}
     </div>}
     {(shown.length > 0 || groupFlags.length > groupAsked) && <div className={pagePanel} data-team-flags="">
       <TeamGroupFlags projectId={ctx.projectId} readerId={ctx.readerId} flagged={groupFlags} now={ctx.now} row={exceptionRow} tone="other" />
@@ -286,8 +306,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError }: { c
         </div>; })}
     </div>}
     {hidden.length > 0 && <a href="#team-people" className={cn(pageLink, "text-label")}>还有 {hidden.length} 条（{flagSummary(hidden)}）</a>}
-    {tasksRead && !total && <p className={cn(pageMuted, "m-0")}>没有停住的、闲了一天多的、搁着的或没人接的事。每个人在做什么，看下面按职责排的名单。</p>}
-    {tasksRead && total > 0 && <p className={cn(pageMuted, "m-0")}>没出状况的不在这里，在下面按职责排。</p>}
+    {tasksRead && !total && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
   </section>;
 }
 
@@ -313,8 +332,7 @@ function PeopleSection({ ctx, groups, people, tasksRead }: { ctx: RowContext; gr
   const top = Math.max(1, ...groups.map(group => group.usedToday ?? 0));
   const layers: ["business" | "system", string][] = [["business", "业务职责"], ["system", "系统职责"]];
   return <section aria-labelledby="team-people" id="team-people-block" className={pageSection}>
-    <Heading id="team-people" text="职责和人" count={`${groups.filter(group => group.role).length} 项职责，${people.length} 个智能体`}
-      side={many ? "职责默认收起，只有出了状况的展开，展开后先排出状况的人" : "一个职责一行，点开是人；8 个人以内全部展开"} />
+    <Heading id="team-people" text="职责和人" count={`${groups.filter(group => group.role).length} 项职责，${people.length} 个智能体`} />
     {many && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="只看">
       <span className={pageMuted}>只看</span>
       {filters.map(([id, label]) => <Button key={id} size="compact" variant={filter === id ? "secondary" : "ghost"} aria-pressed={filter === id} onClick={() => setFilter(id)}>
@@ -393,7 +411,20 @@ function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: Le
           <span className={stateTextFor(taskWordTone[word])}>{taskWordText[word]}</span></span>}
       <a href={href(ctx.projectId, "task", task.taskId)} className={pageLink}>{task.title}</a>
     </span>
+    {!as && task.phase === "blocked" && <TaskBlockage projectId={ctx.projectId} task={task} />}
     {tail && <span className="block text-caption text-muted-foreground">{tail}</span>}
+  </span>;
+}
+
+function TaskBlockage({ projectId, task }: { projectId: string; task: LeaderWorkTask }) {
+  const { impact, prerequisites, remaining, queue } = taskBlockage(task);
+  return <span className="block text-small text-text-secondary [overflow-wrap:anywhere]">
+    {impact && <span className="block">{impact}</span>}
+    {prerequisites.length > 0 && <span className="block">等待前置任务{prerequisites.map(item =>
+      <React.Fragment key={item.taskId}>「<a href={href(projectId, "task", item.taskId)} className={pageLink}>{item.title}</a>」</React.Fragment>
+    )}{remaining}通过验收</span>}
+    {queue && <span className="block">{queue}</span>}
+    {!impact && !prerequisites.length && !queue && "任务受阻原因待核对"}
   </span>;
 }
 const dotTone = (tone: Tone): "running" | "waiting" | "blocked" | "idle" => tone === "running" || tone === "waiting" || tone === "blocked" ? tone : "idle";
@@ -405,15 +436,22 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
   const idleLong = person.idleMs !== null && person.idleMs > 24 * 3_600_000;
   // 统筹 with nothing in hand: when it last wrote its response, with the way to it (the drawing: 手上没有任务。…今天 09:14 写完。读今天的对账).
   const note = person.key === ctx.leaderKey ? ctx.leaderNote : null;
-  const word = idleLong ? `闲了 ${spanText(person.idleMs!)}` : personStateWord[person.state];
+  const word = idleLong ? `闲了 ${spanText(person.idleMs!)}`
+    : person.state === "stopped" ? "会话停住了" : personStateWord[person.state];
+  const sessionReason = person.state === "stopped" ? ctx.sessionStateText(person.session) : null;
+  const attention = ctx.sessionAttention.get(person.key);
   return <div className={personRow} data-team-person={person.name} data-state={person.state}>
-    <a href={sessionHref(ctx.projectId, person.key)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline hover:underline">
-      <PersonAvatar person={person} />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium">{person.name}</span>
-        <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
-      </span>
-    </a>
+    <div className="min-w-0">
+      <a href={sessionHref(ctx.projectId, person.key)} className="flex min-w-0 items-center gap-2.5 text-foreground no-underline hover:underline">
+        <PersonAvatar person={person} />
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium">{person.name}</span>
+          <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
+        </span>
+      </a>
+      {sessionReason && <p className="m-0 mt-1 text-small text-text-secondary [overflow-wrap:anywhere]">{sessionReason}</p>}
+      {attention && <p className="m-0 mt-1 text-small text-text-secondary [overflow-wrap:anywhere]">会话提醒 · {attention.reason?.trim() || "原因暂未读到"}</p>}
+    </div>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
         : <span className="text-small text-text-secondary">{ctx.tasksRead ? "手上没有任务。" : "任务没读到，说不准手上有什么。"}
@@ -429,7 +467,7 @@ function UnheldRow({ ctx, tasks }: { ctx: RowContext; tasks: LeaderWorkTask[] })
   return <div className={personRow} data-team-unheld="">
     <span className="flex items-center gap-2.5 text-muted-foreground"><span aria-hidden="true" className="size-7 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />还没人接</span>
     <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} unheld />)}
-      {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项，在任务列表里</a>}</div>
+      {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项</a>}</div>
     <span />
     <span className="pt-0.5 text-caption text-muted-foreground">等统筹指定人</span>
   </div>;
@@ -467,8 +505,8 @@ function ChangesSection({ projectId, histories, failed, reviews, reviewer, leade
           {!more && hidden > 0 && <Button variant="link" size="inline" onClick={() => setMore(true)}>
             {week.length > 6 && older > 0 ? `展开其余 ${Math.min(hidden, changeRowsOpen - shown.length)} 处（这周 ${week.length - 6} 处，更早 ${older} 处）`
               : week.length > 6 ? `展开这周其余 ${week.length - 6} 处` : `展开更早的 ${Math.min(older, changeRowsOpen - shown.length)} 处`}</Button>}
-          {more && hidden > 0 && <span>{`还有更早的 ${hidden} 处，在各职责的历次修订里（每行的“看职责”）。`}</span>}
-          {!histories.complete && <span>{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
+          {more && hidden > 0 && <span title="更早的在各职责的历次修订里（每行的“看职责”）">{`还有更早的 ${hidden} 处`}</span>}
+          {!histories.complete && <span className="text-small text-text-secondary">{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
       </div>
       <div className={cn(pagePanel, "flex flex-col gap-4 py-4")} data-team-review="">
         <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} wrote="复盘写了一份" link="读这份复盘" who={reviewer} quote />
@@ -494,43 +532,3 @@ function Note({ projectId, title, note, empty, now, wrote, link, who, quote = fa
   </div>;
 }
 
-function SpendSection({ spend, failed, timeZone, now, groups, duties }: { spend: ReturnType<typeof spendWeek> | null; failed: boolean; timeZone: string | null; now: number; groups: DutyGroup[]; duties: Duties }) {
-  const starts = timeZone ? dayStartsAt(timeZone, now) : null;
-  const top = Math.max(1, ...(spend?.days.map(entry => entry.units ?? 0) ?? [1]));
-  return <section aria-labelledby="team-spend" id="team-spend-block" className={pageSection}>
-    <Heading id="team-spend" text="花了多少" count={spend ? `近 7 天 ${amountText(spend.week)}` : undefined} />
-    {failed ? <p className="m-0 text-small text-text-secondary">用量这次没有读到，所以这里不写数。</p> : !spend ? <p className={cn(pageMuted, "m-0")}>正在读用量…</p> : <>
-      <div className="grid min-w-0 grid-cols-1 gap-3 desktop:grid-cols-[3fr_2fr]">
-        <div className={cn(pagePanel, "flex flex-col gap-3 py-4")}>
-          <span className="text-label text-text-secondary">每天用了多少（亿）</span>
-          <div className="flex min-w-0 items-end gap-1.5" role="img" aria-label={`近 7 天每天的用量：${spend.days.map(entry => `${entry.label} ${entry.units === null ? "没有记录" : amountText(entry.units)}`).join("、")}`}>
-            {spend.days.map((entry, index) => <span key={entry.key} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
-              <span className="whitespace-nowrap text-caption text-text-secondary tabular-nums">{entry.units === null ? "—" : yiFigure(entry.units)}</span>
-              <span className="flex h-24 w-full items-end">
-                {entry.units === null ? <span className="w-full border-t border-dashed border-figure-rest" />
-                  : <span className={cn("w-full rounded-t-sm", index === 6 ? "bg-running" : "bg-figure-rest")} style={{ height: `${Math.max(3, entry.units / top * 100)}%` }} />}
-              </span>
-              <span className="text-caption text-muted-foreground tabular-nums">{entry.label}</span>
-            </span>)}
-          </div>
-        </div>
-        <div className={cn(pagePanel, "flex flex-col gap-3 py-4")}>
-          <span className="text-label text-text-secondary">花在哪项职责上</span>
-          {spend.byDuty.length ? spend.byDuty.slice(0, 8).map(row => { const look = duties.lookOf(row.id); const group = groups.find(item => item.id === row.id); const own = dutyIdentity(group);
-            const said = `${row.name}：近 7 天 ${amountText(row.units)}，占 ${Math.round(row.share * 100)}%`;
-            return <div key={row.id ?? row.name} className="flex min-w-0 items-center gap-2.5" data-team-spend-duty={row.name}>
-              {group ? <DutyAvatar group={group} duties={duties} size={22} /> : <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={22} />}
-              <span className="w-20 shrink-0 truncate text-small">{group?.name ?? row.name}</span>
-              {own ? <span role="img" aria-label={said} className="flex h-2 min-w-0 flex-1 rounded-full bg-border" data-team-spend-bar={own.color}>
-                <span className="rounded-full" style={{ width: `${Math.max(1, row.share * 100)}%`, backgroundColor: `var(--identity-${own.color})` }} /></span>
-                : <Meter percent={row.share * 100} tone={look.tone === "ink" || !look.tone ? "violet" : look.tone} label={said} className="min-w-0 flex-1" />}
-              <span className="w-28 shrink-0 text-right text-label text-text-secondary tabular-nums">{amountText(row.units)} · {Math.round(row.share * 100)}%</span>
-            </div>; }) : <p className="m-0 text-small text-text-secondary">这 7 天还没有按职责记下的用量。</p>}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-label text-muted-foreground">
-        <span className="min-w-0 flex-1">用量按模型读进去的文字量算；{spend.cost === null ? "费用没有上报" : `近 7 天费用 $${spend.cost.toFixed(2)}`}。{spend.limit}。{starts ? `每天 ${starts} 起算一天。` : ""}</span>
-      </div>
-    </>}
-  </section>;
-}

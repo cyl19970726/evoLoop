@@ -12,8 +12,6 @@ export type ReportTaskFacts = {
   timing: TaskTimingView | null | undefined;
   /** Who registered the first revision; read only when no schedule produced the Task (null then). Undefined: not read, or the read failed. */
   author?: string | null | undefined;
-  /** When the Task was first registered (its first revision's time); undefined when that revision was not read. */
-  registeredAt?: string | null | undefined;
 };
 
 /** Who registered the first revision: undefined when the revisions could not be read, null when the record names nobody. */
@@ -28,12 +26,10 @@ export function firstRevisionAuthor(detail: { task: { id: string }; revision: { 
 export async function readReportTaskFacts(projectId: string, items: readonly LeaderWorkTask[], timing: ReadonlyMap<string, TaskTimingView | null>, signal: AbortSignal) {
   const client = api();
   const facts = new Map<string, ReportTaskFacts>();
-  // Who first registered the Task and when: the current revision when it is the first, else the revision list.
-  const registration = async (detail: TaskDetail) => {
-    if (detail.revision.version === 1) return { author: detail.revision.actorId || null, registeredAt: detail.revision.createdAt };
-    const revisions = await client.taskRevisions(projectId, detail.task.id).catch(() => undefined);
-    const first = revisions?.find(row => row.revision.version === 1 && row.revision.taskId === detail.task.id)?.revision;
-    return { author: firstRevisionAuthor(detail, revisions), registeredAt: revisions ? first?.createdAt ?? null : undefined };
+  // Who first registered the Task: the current revision when it is the first, else the revision list.
+  const registrationAuthor = async (detail: TaskDetail) => {
+    const revisions = detail.revision.version === 1 ? undefined : await client.taskRevisions(projectId, detail.task.id).catch(() => undefined);
+    return firstRevisionAuthor(detail, revisions);
   };
   for (let offset = 0; offset < items.length; offset += 6) {
     signal.throwIfAborted();
@@ -46,7 +42,7 @@ export async function readReportTaskFacts(projectId: string, items: readonly Lea
       ]);
       const detail = task?.task.projectId === projectId && leaderProjectionMatchesTask(item, task.task) ? task : undefined;
       const origin = schedule && (!schedule.scheduleId || !Number.isFinite(Date.parse(schedule.plannedAtUtc))) ? undefined : schedule;
-      facts.set(id, { detail, origin, timing: time, ...(detail && !origin && !time?.executeAtUtc ? await registration(detail) : { author: null }) });
+      facts.set(id, { detail, origin, timing: time, author: detail && !origin && !time?.executeAtUtc ? await registrationAuthor(detail) : null });
     }));
   }
   signal.throwIfAborted();

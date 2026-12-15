@@ -22,7 +22,7 @@ import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { readAgent } from "../../shared/agentRead";
 import { queueAdoptCommand, queueAmendCommand, queueHoldCommand, queueReorderCommand, queueUnholdCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
-import { ActionRow, Fine, ReadNote, reasonField } from "./TaskForms";
+import { ActionRow, Fine, Say, ReadNote, reasonField } from "./TaskForms";
 import { actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
@@ -67,10 +67,8 @@ export function ResidentQueuePanel({ context, task, sessionId, runs, sessions, t
   return <section data-ui="" data-queue-panel="" aria-label="执行队列" className="flex min-w-0 flex-col gap-3">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {titled && <h3 className="text-small font-semibold text-foreground">执行队列</h3>}
-      <span className="text-caption text-muted-foreground">{list.isFetching ? "正在核对队列…" : list.dataUpdatedAt ? `读于 ${date(new Date(list.dataUpdatedAt).toISOString())}` : "尚未读回"}</span>
       <Button size="compact" variant="ghost" className="ml-auto" disabled={list.isFetching} onClick={() => { void list.refetch(); setRound(value => value + 1); }}>重新读取队列</Button>
     </div>
-    <Fine>项目自己的智能体按这里的顺序承接任务。排在前面不等于可以启动：每次还要核对任务修订、依赖、授权和占用。</Fine>
     <ReadNote read={list} what="执行队列" />
     {list.data && !list.error && !visible.length && <p className="text-label text-text-secondary">{sessionId ? "这个智能体还不在已登记的执行队列里。" : task ? "这项任务还不在已登记的执行队列里。" : "还没有登记执行队列。"}</p>}
     {visible.map(queue => <QueueCard key={`${projectId}:${queue.id}`} context={context} queue={queue} task={task} sessionId={sessionId} runs={runs} sessions={sessions} round={round} />)}
@@ -166,8 +164,7 @@ function QueueCard({ context, queue, task, sessionId, runs, sessions, round }: {
       </div>
       <ReadNote read={detail} what="队列详情" />
       {attemptRead.error && <ReadNote read={attemptRead} what="尝试记录" />}
-      {ordered.length > maxNamedEntries && <Fine>这一轮先核对当前占用和各智能体的下一顺位，最多读 {maxNamedEntries} 项名称；其余条目打开任务核对。</Fine>}
-      {failedNames && <Fine>部分名称未读回，已保留对象编号供核对。</Fine>}
+      {failedNames && <Say>部分名称未读回，已保留对象编号供核对。</Say>}
       {readable && canReview && <div className="flex flex-col">
         {shown.adoptedVersion !== shown.version && <ActionRow title="采纳当前顺序" description="采纳后调度才按这个顺序派发。">
           <CommandForm context={context} submitLabel="采纳当前顺序" baseline={{ queueVersion: shown.version }} fields={[]}
@@ -227,9 +224,6 @@ function AgentQueue({ context, queue, agentId, entries, session, runs, attempts,
         <ActorIdentifiers actors={[["验收者", entry.consumerId]]} />
         {dependencies.length > 0 && <Fine>要先放行：{dependencies.map(item => taskTitle(item.taskId)).join("、")}</Fine>}
         {entry.holdCode && <p className="text-caption text-warning [overflow-wrap:anywhere]">{holdLabel[entry.holdCode]}{entry.holdReason ? `：${entry.holdReason}` : ""}</p>}
-        {entry.state === "claimed" && <Fine>这一项占用着这个智能体；后面的项即使有序号也不表示已经启动。</Fine>}
-        {entry.state === "claimed" && run && ["completed", "failed", "interrupted"].includes(run.state) && <Fine>本轮运行已结束，仍占用这个智能体；等待交付／验收或明确接续，不代表后面的项已经运行。</Fine>}
-        {entry.state === "queued" && before && queue.adoptedVersion !== null && <Fine>还要核对任务修订、依赖、授权、智能体和占用；这里只表示顺位。</Fine>}
         <Fine>{last ? <>累计尝试 {tried.length} 次 · <a className="text-primary hover:underline" href={entryHref}>最近一次运行</a> · {run ? `运行状态：${runStateName[run.state] ?? "未识别"}` : "运行状态没有在这里读到"}</>
           : `累计尝试 ${attemptsRead ? 0 : "待读回"} 次；没有读到运行。`}</Fine>
         {canWrite && entry.state === "queued" && <ActionRow title="暂停这一项" description="暂停后调度不再派发这一项，直到解除。">

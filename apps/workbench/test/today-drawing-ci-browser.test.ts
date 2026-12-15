@@ -54,11 +54,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
   const taskWait = clone(6, { title: "建议已落实，等分工回看 stage_overdue", stage: review,
     reader: { kind: "followed", nextTask: { id: next.taskId, title: next.title, state: "open" }, nextCheckAt: later } });
   const timeWait = clone(7, { title: "阶段数字到时复核", stage: active });
-  const closed = clone(8, { title: "发布准备工作结束", stage: achieved, taskState: "done", timing: undefined, dates: { completedAt: now.toISOString() } });
+  const closed = clone(8, { title: "Leader 每日排程对账", stage: achieved, taskState: "done", timing: undefined, dates: { completedAt: now.toISOString() } });
   const returnedAt = "2026-12-06T03:00:00Z";
   const returnedId = key(80);
   const returnedInterval = { stage: "rework", startedAt: returnedAt, source: { kind: "observation", id: returnedId }, waitingFor: { kind: "role", id: null } };
-  const returned = clone(31, { title: "补交正式样本", phase: "rework", reader: null, responsible: { kind: "consumer", id: "dev-impl" },
+  const returned = clone(31, { title: "#699 发布后核验：长时间卡住告警、解除与去重", phase: "rework", reader: null, responsible: { kind: "consumer", id: "dev-impl" },
     timing: { current: returnedInterval, rounds: [{ intervals: [returnedInterval] }], createdAt: "2026-12-06T00:00:00Z" } });
   const scheduled = clone(34, { title: "每天核对发布", taskState: "todo", phase: "ready", delivery: null, reader: null });
   const role = { kind: "role", id: roles.dev.id, label: roles.dev.title };
@@ -99,7 +99,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     { item: toClose, action: "等统筹关闭任务" },
     { item: unrecorded, action: "下一责任未登记" },
   ];
-  const published = clone(39, { title: "真实版本上线", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
+  const published = clone(39, { title: "每日复盘：让 User 实际用一遍当天的成果", taskState: "done", dates: { completedAt: "2026-12-04T03:00:00Z" },
     timing: { publication: { at: returnedAt, source: "explicit" }, rounds: [] } });
   const completedWork = [
     clone(12, { title: "早班评估", stage: needsReview, taskState: "done" }),
@@ -199,7 +199,11 @@ test("daily report shows current decisions, milestones and real waiting parties 
         proposal: null, deliveries: [], observations: [],
       } });
       return route.fulfill({ json: { ...base, task: { ...base.task, id, version: item.version, currentRevisionId: item.currentRevisionId },
-        proposal: { evidence: "由需求会话在本周回看后登记。第二句不显示。" },
+        proposal: { evidence: item === toRelease
+          ? "运营值守的现场核对及使用者原话，Leader 原消息 8f000000-0000-4000-8000-000000000078。第二句不显示。"
+          : item === returned ? "流程检查发现 PR merge 不进去。第二句不显示。"
+          : item === next ? "Codex 会话 000000ac 第 34792 行的说法。第二句不显示。"
+          : "由需求会话在本周回看后登记。第二句不显示。" },
         observations: item === returned ? [{ id: returnedId, result: "failed", reason: "原报告缺少实测计数。" }] : [],
       } });
     });
@@ -233,14 +237,20 @@ test("daily report shows current decisions, milestones and real waiting parties 
       ["summary", "figures", "decisions", "advance", "last-day", "milestones"]);
     const figures = report.locator("[data-today-block=figures]");
     assert.equal(await figures.locator("[data-today-figure]").count(), 4);
-    assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*1\s*件/);
+    assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*4\s*件/);
     assert.match(await figures.locator("[data-today-figure=milestones]").innerText(), /个里程碑：\d+ 已达成 · \d+ 等你回看 · \d+ 在做/);
     assert.ok(await report.locator("[data-daily-group] [data-daily-task]").count() > 0, "today's tasks are grouped by whose hands they are in");
     assert.equal(await report.locator("[data-today-block=milestones] [data-daily-progress]").count(), await report.locator("[data-daily-milestone]").count());
     const summary = report.locator("[data-today-block=summary]");
     await report.getByText(/今天要推进 13 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 13 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
+    assert.match(await summary.innerText(), /今天有 4 件事要你决定，今天要推进 13 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
     if (shots) await page.screenshot({ path: `${shots}/today-${width}-first.png` });
+    // 待你回看: the three milestones waiting for the look-back are their own group in 要你决定, each opening the look-back.
+    const reviewRows = report.locator("[data-today-reviews] [data-today-review]");
+    assert.equal(await reviewRows.count(), 3);
+    assert.equal(await report.locator(`[data-today-review="${needsReview.stageId}"]`).getByRole("link", { name: /记录.*回看/ }).getAttribute("href"),
+      `/p/${projectId}/journey?stage=${needsReview.stageId}&action=review`);
+    assert.match(await report.locator(`[data-today-review="${needsReview.stageId}"]`).innerText(), /算达成了吗？/);
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
     // The goal page's words for the same milestone (stages' journeyMilestones): 等你回看.
     assert.match(await reviewCard.innerText(), /等你回看/);
@@ -264,11 +274,24 @@ test("daily report shows current decisions, milestones and real waiting parties 
     for (const item of [toClose, toRelease]) {
       assert.equal(await closing.getByRole("link", { name: item.title, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
     }
-    assert.match(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /会话发现[\s\S]*11-09 11:00 登记[\s\S]*重新交付[\s\S]*原报告缺少实测计数/);
-    // A session's own working note (its 依据) is not the row's origin line: the row says who registered it and when; the note stays on the task page.
-    assert.doesNotMatch(await advance.locator(`[data-daily-task="${returned.taskId}"]`).innerText(), /本周回看后登记|第二句不显示/);
-    assert.match(await advance.locator(`[data-daily-task="${scheduled.taskId}"]`).innerText(), /每日发布日程/);
-    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"]`).innerText(), /会话发现[\s\S]*登记/);
+    const returnedRow = advance.locator(`[data-daily-task="${returned.taskId}"]`);
+    const returnedTitle = "发布后核验：长时间卡住告警、解除与去重";
+    assert.equal(await returnedRow.getByRole("link", { name: returnedTitle, exact: true }).getAttribute("href"), `/p/${projectId}/tasks/${returned.taskId}`);
+    const returnedSource = returnedRow.locator("[data-daily-origin]");
+    await returnedSource.locator("[data-origin-kind=session]").waitFor();
+    assert.match(await returnedSource.innerText(), /流程检查发现合并请求无法合入。/);
+    assert.doesNotMatch(await returnedSource.innerText(), /第二句不显示/);
+    assert.match(await advance.locator(`[data-daily-task="${next.taskId}"] [data-daily-origin]`).innerText(), /会话记录的说法。/);
+    const releaseSource = closing.locator(`[data-daily-task="${toRelease.taskId}"] [data-daily-origin]`);
+    await releaseSource.locator("[data-origin-kind=session]").waitFor();
+    const sourceText = await releaseSource.innerText();
+    assert.match(sourceText, /运营值守的现场核对及使用者原话，统筹原消息。/);
+    assert.doesNotMatch(sourceText, /Leader|8f000000|第二句不显示/);
+    assert.match(await returnedRow.innerText(), /重新交付[\s\S]*原报告缺少实测计数/);
+    const scheduledSource = advance.locator(`[data-daily-task="${scheduled.taskId}"] [data-daily-origin]`);
+    assert.match(await scheduledSource.innerText(), /每日发布日程/);
+    assert.doesNotMatch(await scheduledSource.innerText(), /本周回看后登记/);
+    assert.match(await advance.locator(`[data-daily-task="${parked.taskId}"] [data-daily-origin]`).innerText(), /登记时没有写来源/);
     for (const { item, action, group, screenshot } of responsibilityCases) {
       const row = advance.locator(`[data-daily-task="${item.taskId}"]`);
       const todaySentence = row.locator("[data-task-responsibility]");
@@ -310,8 +333,23 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await deferred.locator("summary").press("Enter");
     const last = report.locator("[data-today-block=last-day]");
     assert.equal(await last.locator("[data-history]").count(), 4);
-    assert.match(await last.locator("[data-history=completed]").innerText(), /真实版本上线[\s\S]*发布[\s\S]*发布准备工作结束[\s\S]*关闭|发布准备工作结束[\s\S]*关闭[\s\S]*真实版本上线[\s\S]*发布/);
+    const completions = last.locator("[data-history=completed]");
+    assert.match(await completions.locator("dt").innerText(), /任务完成/);
+    assert.doesNotMatch(await completions.locator("dt").innerText(), /上线/);
+    for (const [item, title, label, at] of [
+      [closed, "统筹每日排程对账", "已关闭", closed.dates.completedAt],
+      [published, "每日复盘：让独立体验实际用一遍当天的成果", "已上线", returnedAt],
+    ] as const) {
+      const link = page.getByRole("link", { name: title, exact: true });
+      const historyRow = completions.getByRole("listitem").filter({ has: link });
+      assert.equal(await historyRow.getByRole("link").getAttribute("href"), `/p/${projectId}/tasks/${item.taskId}`);
+      assert.equal(await historyRow.locator("time").getAttribute("datetime"), at);
+      assert.equal(await historyRow.getByText(label, { exact: true }).count(), 1);
+      assert.equal(await historyRow.getByText(label === "已上线" ? "已关闭" : "已上线", { exact: true }).count(), 0);
+    }
     assert.match(await last.locator("[data-history=returned]").innerText(), /1 次[\s\S]*：原报告缺少实测计数/);
+    assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: returnedTitle, exact: true }).getAttribute("href"),
+      `/p/${projectId}/tasks/${returned.taskId}?tab=delivery&observation=${returnedId}`);
     assert.match(await last.locator("[data-history=stalled]").innerText(), /等候分派达两天[\s\S]*功能开发安排人接手/);
     assert.match(await last.locator("[data-history=proposed]").innerText(), /新登记/);
     assert.match(await last.locator("[data-proposed-count]").innerText(), /新登记 \d+ 项任务：.*(?:你提的|定时到点|会话发现) \d+ 项/);
@@ -324,6 +362,10 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.ok((await decision.boundingBox())!.y < height - 64, "the decision starts on the first screen");
     assert.ok((await report.getByRole("heading", { name: /今天要推进的任务/ }).boundingBox())!.y < height - 64);
     if (shots) {
+      await returnedRow.screenshot({ path: `${shots}/today-reader-title-and-source-${width}.png` });
+      await advance.locator(`[data-daily-task="${next.taskId}"]`).screenshot({ path: `${shots}/today-reader-record-${width}.png` });
+      await completions.screenshot({ path: `${shots}/today-reader-events-${width}.png` });
+      await releaseSource.screenshot({ path: `${shots}/today-source-${width}.png` });
       await page.screenshot({ path: `${shots}/today-${width}-full.png`, fullPage: true });
       await awaitingAck.evaluate(node => node.scrollIntoView({ block: "center" }));
       await page.screenshot({ path: `${shots}/today-assignment-${width}.png` });
@@ -337,8 +379,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     for (const instant of ["2026-12-06T23:59:00+08:00", "2026-12-07T00:01:00+08:00"]) {
       await page.clock.setFixedTime(new Date(instant));
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await last.locator("[data-history=completed]").getByRole("link", { name: "发布准备工作结束" }).waitFor();
-      assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: "补交正式样本" }).count(), 1);
+      await last.locator("[data-history=completed]").getByRole("link", { name: "统筹每日排程对账", exact: true }).waitFor();
+      assert.equal(await last.locator("[data-history=returned]").getByRole("link", { name: returnedTitle, exact: true }).count(), 1);
     }
     await page.clock.setFixedTime(now);
     await page.goto(`${fixture.base}/p/${projectId}/work`);
@@ -358,14 +400,13 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const requestsPage = await open(width, height, "requests");
     const requestsReport = requestsPage.locator("[data-today-report]");
     requestCommands.length = 0;
-    await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
+    await requestsReport.getByText(/今天有 6 件事要你决定/).waitFor();
     const brief = requestsReport.locator(`[data-daily-decision="${request.id}"]`);
-    const expand = brief.getByRole("button", { name: new RegExp(request.readerBrief.question.replace("？", "")) });
-    await expand.waitFor();
-    assert.doesNotMatch(await brief.innerText(), /HTTP 409|准备工作已经完成/);
+    // The card as it stands (对话与确认, TodayStates): who asks, the question, the facts and the options, nothing to open first.
+    await brief.getByRole("heading", { name: request.readerBrief.question }).waitFor();
+    assert.doesNotMatch(await brief.innerText(), /HTTP 409/);
+    assert.match(await brief.innerText(), /准备工作已经完成。[\s\S]*本轮仍可安排一次复核。/);
     assert.ok((await brief.boundingBox())!.y < height - 64);
-    await expand.press("Enter");
-    assert.deepEqual(await brief.locator("ul").first().locator("li").allTextContents(), request.readerBrief.facts.slice(0, 2));
     await brief.getByText("看完整说明").click();
     await brief.getByText(/完整请求：HTTP 409/).waitFor();
     // Who asked, in the reader's name for the duty (shared/readerNames.ts, DEC-068): the stored 项目负责人 reads 统筹.
@@ -377,44 +418,50 @@ test("daily report shows current decisions, milestones and real waiting parties 
       ["PR #42", "https://github.com/example/sample/pull/42"],
     ] as const) assert.equal(await brief.locator("[data-decision-evidence]").getByRole("link", { name: label, exact: true }).getAttribute("href"), target);
     assert.equal(await brief.getByRole("combobox").count(), 0);
-    await brief.getByRole("button", { name: "继续核对 建议" }).waitFor();
+    // The suggested option is the main button; at 390 it is a 48px full-width row.
+    const advised = brief.getByRole("button", { name: "继续核对", exact: true });
+    assert.equal(await advised.getAttribute("data-variant") ?? await advised.evaluate((el: HTMLElement) => el.className.includes("bg-warning") ? "primary" : "other"), "primary");
+    if (width === 390) {
+      const [box, card] = [await advised.boundingBox(), await brief.boundingBox()];
+      assert.ok(box && card && box.height >= 47.5 && box.width >= card.width - 40, `390: the advised option is a full-width 48px row ${JSON.stringify(box)}`);
+    }
     assert.equal(await requestsPage.evaluate(() => document.documentElement.scrollWidth), width);
-    await brief.getByRole("button", { name: "按建议", exact: true }).click();
-    await brief.getByText("已答复：继续核对").waitFor();
-    await requestsReport.getByText(/今天有 2 件事要你决定/).waitFor();
-    assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]]);
+    // A click opens 5 seconds to undo, and nothing is sent until they pass.
+    await advised.click();
+    await brief.locator("[data-decision-undo]").getByText("你答了：继续核对").waitFor();
+    await brief.getByRole("button", { name: "撤销" }).click();
+    await advised.waitFor();
+    assert.equal(requestCommands.length, 0, "undone inside the window: nothing was sent");
+    await advised.click();
+    await brief.getByText("已答复：继续核对").waitFor({ timeout: 15000 });
+    await requestsReport.getByText(/今天有 5 件事要你决定/).waitFor();
+    assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]], "a blank reason still sends");
 
     const missing = requestsReport.locator(`[data-daily-decision="${legacyRequest.id}"]`);
     assert.equal(await missing.getByRole("heading").textContent(), "决定问题待发起人补充");
-    assert.equal(await missing.getByRole("button", { name: "按建议" }).count(), 0);
-    await missing.getByRole("button", { name: "决定问题待发起人补充" }).click();
-    const submit = missing.getByRole("button", { name: "答复", exact: true });
-    await submit.click();
-    await missing.getByText("先选一个").waitFor();
-    assert.equal(requestCommands.length, 1);
+    assert.equal(await missing.locator("[data-decision-option].bg-warning").count(), 0, "no advice, no main option");
+    await missing.getByRole("button", { name: "加一句话" }).click();
+    await missing.getByLabel("理由（选填）").fill("本轮先收尾");
     const choice = missing.getByRole("button", { name: "本轮结束", exact: true });
     await choice.click();
-    await missing.getByLabel("理由（选填）").fill("本轮先收尾");
-    await submit.click();
-    await missing.getByRole("alert").waitFor();
+    // The first answer meets a newer version: the request is read again (the read fails here first), and the reason is kept.
     const reread = missing.getByRole("button", { name: "重试读取请求" });
-    await reread.waitFor();
+    await reread.waitFor({ timeout: 15000 });
     assert.equal(await missing.getByLabel("理由（选填）").inputValue(), "本轮先收尾");
-    assert.equal(await choice.getAttribute("aria-pressed"), "true");
     allowDecisionReread = true;
     await reread.click();
     await missing.getByRole("button", { name: "查看新版并继续答复" }).click();
-    await submit.click();
-    await missing.getByText("已答复：本轮结束").waitFor();
+    await choice.click();
+    await missing.getByText("已答复：本轮结束").waitFor({ timeout: 15000 });
     assert.deepEqual(requestCommands.slice(1).map(({ answer, reason, expectedVersion }) => [answer, reason, expectedVersion]), [
       ["本轮结束", "本轮先收尾", 2], ["本轮结束", "本轮先收尾", 3],
     ]);
     const free = requestsReport.locator(`[data-daily-decision="${freeRequest.id}"]`);
-    await free.getByRole("button", { name: freeRequest.readerBrief.question }).click();
     await free.getByRole("textbox", { name: "你的决定" }).fill("先查覆盖率");
     await free.getByRole("button", { name: "答复", exact: true }).click();
-    await free.getByText("已答复：先查覆盖率").waitFor();
-    await requestsReport.getByText(/今天 0 件待决定/).waitFor();
+    await free.getByText("已答复：先查覆盖率").waitFor({ timeout: 15000 });
+    // Every request answered: the three milestones waiting for the look-back are what is left to decide.
+    await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
     assert.deepEqual(await requestsReport.locator("[data-daily-decision]").evaluateAll(rows => rows.map(row => row.getAttribute("data-daily-decision"))),
       [request.id, legacyRequest.id, freeRequest.id]);
     await requestsPage.context().close();
@@ -423,7 +470,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
       const equivalent = await open(width, height, "calm", "overview", method, null);
       const equivalentCard = equivalent.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
       const missingCard = equivalent.locator(`[data-daily-milestone="${noReviewer.stageId}"]`);
-      await equivalent.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
+      await equivalent.locator("[data-today-reviews] [data-today-review]").nth(2).waitFor();
+      assert.match(await equivalent.locator(`[data-today-review="${needsReview.stageId}"]`).innerText(), index < 2 ? /说好由需求会话先发起回看/ : /由release-ready 小组先发起回看/);
       const next = equivalentCard.locator("[data-daily-review-next]");
       assert.equal(await next.innerText(), index < 2 ? "，等需求会话发起" : "，等release-ready 小组发起");
       assert.match(await missingCard.innerText(), /等你回看[\s\S]*任务都做完了，等回看结论/);
@@ -442,7 +490,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   }
 
   const calm = await open(1440, 900, "calm", "documents");
-  await calm.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
+  await calm.locator("[data-today-reviews] [data-today-review]").nth(2).waitFor();
   const seen: string[] = [];
   calm.on("request", request => seen.push(request.url()));
   const work = calm.waitForResponse(response => response.url().includes("includeClosed=true"));
@@ -456,7 +504,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
 
   const failed = await open(390, 844, "failure");
   const decisionsBlock = failed.locator("[data-today-block=decisions]");
-  await decisionsBlock.getByText("今天要你决定的事暂未核对完整。").waitFor();
+  // The decision requests did not read; the milestones did, so 待你回看 stays and the rest is said to be unchecked.
+  await decisionsBlock.getByText("除了待你回看，其他要你决定的事暂未核对完整。").waitFor();
+  assert.equal(await decisionsBlock.locator("[data-today-review]").count(), 3);
   assert.equal(await decisionsBlock.getByText("今天没有要你决定的事。").count(), 0);
   await failed.context().close();
   assert.deepEqual(errors, []);

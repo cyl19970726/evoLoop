@@ -362,8 +362,10 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     // made before the change, such as the rail link that was clicked to get here, does not count: the landmark still takes it.
     if (changedKey.current !== key) { changedKey.current = key; changedAt.current = performance.now(); }
     handle = requestAnimationFrame(() => {
-      restore();
       const now = document.activeElement;
+      // A section link may have already landed in the new page before the workspace frame runs.
+      if (now?.closest("[data-page-key]")?.getAttribute("data-page-key") === key) return;
+      restore();
       if (focusedAt.current > changedAt.current && now && now !== document.body && now.isConnected) return;
       // The landmark stays focusable while page titles may still be loading.
       document.getElementById("workspace-main")?.focus({ preventScroll: true });

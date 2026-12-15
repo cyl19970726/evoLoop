@@ -8,7 +8,7 @@ const base: RunDispatch = { source: "leader", actorId: "leader-codex-agent", via
 const me = "zuhriddin";
 
 test("the five sources each get their own label", () => {
-  assert.equal(dispatchLabel(base, me), "Leader 派发");
+  assert.equal(dispatchLabel(base, me), "统筹派发");
   assert.equal(dispatchLabel({ ...base, actorId: "requirements-claude-agent", viaController: false }, me), "项目成员（未登记名字） 代派");
   assert.equal(dispatchLabel({ ...base, source: "schedule", actorId: "scheduler-actor", viaController: false, scheduleId: "s1", scheduleTitle: "每日评估" }, me), "日程触发 · 每日评估");
   assert.equal(dispatchLabel({ ...base, source: "rework", reworkObservationId: "o1", reworkDeliveryId: "d1" }, me), "验收退回后返工");
@@ -16,7 +16,7 @@ test("the five sources each get their own label", () => {
 });
 
 test("a proxy is never written as the Leader, and a source nobody read is not guessed", () => {
-  assert.notEqual(dispatchLabel({ ...base, actorId: "requirements-claude-agent", viaController: false }, me), "Leader 派发");
+  assert.notEqual(dispatchLabel({ ...base, actorId: "requirements-claude-agent", viaController: false }, me), "统筹派发");
   assert.equal(dispatchLabel(null, me), "来源待核对");
   assert.equal(dispatchLabel(undefined, me), "来源待核对");
   assert.equal(dispatchLabel({ ...base, source: "schedule", scheduleTitle: " " }, me), "日程触发 · 日程名待核对");

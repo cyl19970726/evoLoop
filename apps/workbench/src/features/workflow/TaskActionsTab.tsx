@@ -27,7 +27,7 @@ import {
   observationRecordCommand, olderBasisSources, planCommand, reviewCommand, taskCancelCommand, taskCloseCommand, taskReopenCommand,
   taskStartCommand, taskUpdateCommand, withoutOperationType,
 } from "./taskCommands";
-import { ActionRow, Fine, TabSection, reasonField } from "./TaskForms";
+import { ActionRow, Fine, Say, TabSection, reasonField } from "./TaskForms";
 import { TaskScheduleSection } from "./TaskScheduleSection";
 import { taskTypeLabel } from "./taskWorkspacePresentation";
 import type { ReadState } from "./taskFactsPresentation";
@@ -129,7 +129,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     element: <CommandForm context={context} submitLabel="保存任务内容" permission="task" baseline={{ ...taskSeen, links: detail.links.map(link => link.documentId).join(",") }}
       notes={roles.error ? <Notice tone="error" action={<Button size="compact" onClick={() => void roles.refetch()}>重新读取职责</Button>}>
         职责目录暂不可完整读取：{errorText(roles.error)}。仍可保留现负责者修改内容；更换负责职责要先读全职责目录。</Notice>
-        : roles.isPending ? <Fine>正在读取职责目录；读完前只能保留现负责者。</Fine> : null}
+        : roles.isPending ? <Say>正在读取职责目录；读完前只能保留现负责者。</Say> : null}
       fields={[
         { name: "title", label: "任务名称", initial: task.title, maxLength: 240 },
         { name: "kind", label: "类型", kind: "select", optional: true, initial: task.kind ?? "", options: kindOptions },
@@ -170,7 +170,6 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
       : documentsFailed ? <Notice tone="waiting" action={onRereadDocuments && <Button size="compact" onClick={onRereadDocuments}>重新读取</Button>}>
         依据文档的现状暂不可读，无法判断哪份已有新版；读回后再开始。</Notice>
       : <CommandForm context={context} submitLabel="开始任务" permission="task" decision baseline={{ taskVersion: task.version, older: older.map(item => `${item.documentId}@${item.observedAdoptedRevisionId}`).join(",") }}
-        notes={<Fine>主正文的固定修订会自动加入依据。已有且仍适用的保留决定会沿用；新的逐项理由和依据一起封存，上游再改版仍要复核。</Fine>}
         fields={[reasonField(),
           ...older.map(source => ({ name: `retain_${source.documentId}`, label: `要保留《${source.title}》的旧版，写明理由`, kind: "textarea" as const, optional: true, maxLength: 4000,
             hint: "这份文档已发布新版。先在“依据与影响”读两版；留空不等于同意使用旧版。" }))]}
@@ -239,7 +238,6 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
   const hiddenCount = hidden.length + (!canArrange && leaderState === "ready" && leader ? 3 : 0);
   const visible = (actions: Action[]) => actions.filter(action => may(action.needs));
   return <div className="flex flex-col gap-8" data-task-actions="">
-    <Fine>提交时按打开表单时看到的版本核对；结果未知时保留原操作 ID，先核对，不重复发送。</Fine>
     {waitingPrecondition && <Notice tone="waiting" title={precondition!.text} data-precondition="waiting">满足并标记之后，才能登记使用观察、核对验收或关闭任务；现在不提供这些入口。</Notice>}
     {groups.slice(0, 2).map(group => visible(group.actions).length > 0 && <TabSection key={group.title} title={group.title}>
       <div className="flex flex-col">{visible(group.actions).map(action => <ActionRow key={action.key} title={action.title} description={action.description} defaultOpen={action.key === open}>{action.element}</ActionRow>)}</div>
@@ -256,7 +254,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
     {visible(ending).length > 0 && <TabSection title="取消与重开">
       <div className="flex flex-col">{visible(ending).map(action => <ActionRow key={action.key} title={action.title} description={action.description} defaultOpen={action.key === open}>{action.element}</ActionRow>)}</div>
     </TabSection>}
-    {hiddenCount > 0 && <Fine>另有 {hiddenCount} 项操作需要任务写入或任务决定权限，当前身份不能执行。</Fine>}
+    {hiddenCount > 0 && <Say>另有 {hiddenCount} 项操作需要任务写入或任务决定权限，当前身份不能执行。</Say>}
     {!visible(content).length && !visible(progress).length && !visible(ending).length && !canArrange && !may("write") && <p className="text-label text-text-secondary">当前身份在这个状态下没有可做的操作。</p>}
   </div>;
 }
@@ -317,7 +315,6 @@ function LeaderActions({ context, detail, leader, open }: { context: MutationCon
       <CommandForm context={context} submitLabel="保存决定" permission="task" decision baseline={{ taskVersion: seen.taskVersion, revisionId: seen.revisionId, workChangeSequence: seen.workChangeSequence }}
         options={{ validate: value => { leaderWorkReviewCommandSchema.parse(withoutOperationType(value)); },
           send: command => api().leaderReview(projectId, task.id, command as unknown as LeaderWorkReviewCommand) }}
-        notes={<Fine>决定只对这一版任务和当前工作位置有效；相关事实变化后，旧决定退出对账摘要。</Fine>}
         fields={[
           { name: "decision", label: "决定", kind: "select", initial: leader.review?.decision ?? "acknowledged",
             options: [{ value: "acknowledged", label: "已核对当前工作" }, { value: "deferred", label: "暂缓，等待明确条件" }] },

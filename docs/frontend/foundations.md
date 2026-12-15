@@ -46,7 +46,7 @@
 | `brand-hover` / `brand-pressed` | 主按钮悬停 / 按下的实色（不用透明度叠加） | `#9c4a22` / `#8a3f1b` | `#ea9a70` / `#f0a984` |
 | `brand-soft` / `on-brand-soft` | **次要按钮**的陶土浅底 / 其上的字 | `#f6e6dc` / `#8f431d` | `#3a2518` / `#f0a77f` |
 | `brand-soft-hover` / `brand-soft-pressed` | 次要按钮悬停 / 按下的实色 | `#f0d9ca` / `#e9ccb9` | `#46301f` / `#523a27` |
-| `user-bubble` | 人发的消息气泡（深色底、浅色字） | `#1c1714` | `#393633` |
+| `user-bubble` | 人发的消息气泡（浅色模式浅灰底深字，深色模式深灰底浅字；12-15 起深色模式不再用浅色气泡，太刺眼） | `#ececea` | `#232a37` |
 
 - **按钮不用灰色（DEC-051）**：主按钮用陶土实底（`brand` 底、`on-brand` 字），每屏最多一个；次要按钮用陶土浅底（`brand-soft` 底、`on-brand-soft` 字）；悬停与按下换成上表的实色，不用 `opacity` 叠加（浅色主按钮叠 90% 不透明度后白字只有约 4.1:1），默认、悬停、按下三态都 ≥ 4.5:1，禁用态照旧半透明。透明按钮、危险按钮、链接和焦点框不变。灰色（`surface-field`）只留给页面底、各层面板和输入框。
 - **侧栏的选中（DEC-058；2026-12-08 起按画布“外壳”板）**：侧栏（宽屏的栏和手机的抽屉）里通向当前页的行（`aria-current`）是深一档的底 `selected-on-shell`、字加粗，没有描边，也没有反白的实心块；这条写在 `packages/ui/src/theme.css` 里，按侧栏限定，各页的行不用改。手机标签栏所在的标签不铺底，顶端一条 28×3px 发光的 `running` 蓝条，字变亮、加粗。中间页面里的列表仍用下面的中性底。
@@ -76,22 +76,21 @@
 | token | 大小 | 用途 |
 | --- | --- | --- |
 | `font-tab` | 11px | 手机标签栏里空间的名字（`text-tab`） |
-| `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
+| `font-caption` | 12px | 只放数据：时间、计数、单位、徽标、短标签；不放说明句（见[不写小号说明句](principles.md#不写小号说明句)） |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
 | `font-small` | 14px | 界面文字、列表、右栏事实；也是页面继承的字号（`base.css` 的 `body`），没写字号的文字都是 14px |
 | `font-figure` | 15px | 图例里、进度条旁的数字 |
 | `font-date` | 18px | 窄栏里的日期：右栏“快到期的里程碑”、手机上里程碑每行的日期（`text-date`） |
-| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.8）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
+| `font-body` | 16px | 正文阅读（行高 `leading-reading` 1.65）：Markdown 正文、文档、智能体的回复和输入框自己写 `text-body` |
 | `font-heading` | 20px | 页头标题、区块标题 |
 | `font-figure-large` | 26px | 卡片上的大读数，如统筹安排“今天的用量”（`text-figure-large`） |
 | `font-title` | 28px | 对象标题（任务、文档、交付），每页一个 |
 | `font-display` | 30px | “今天”页的标题和日期（画稿 TodayE），宽屏上只此一处 |
 
 - 界面基准字号是 14px（画稿的基准：侧栏行 14px，说明 12px，区块标题 15px，对话与阅读 16px）。它设在 `body` 上，不改 `html` 的根字号，所以按 rem 写的间距和尺寸不变。
-- 字体（`font-sans`）：拉丁字母、数字和一般标点（弯引号、破折号、省略号、间隔号）用画稿的 Barlow，400、500、600 三个字重，正好是下面的三档；中文落到系统中文无衬线（`"Barlow", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`）。Barlow 的空格比系统字体窄，所以中文和数字、英文之间的空隙比以前紧，和画稿一样；页面里用“ · ”分隔的地方（画稿没有这种写法）两边也跟着变紧。代码、命令、技能名用等宽字体。
-- 字体文件到达之前文字先用系统字体显示，到达后换成 Barlow，拉丁字母的宽度会变一次。字体文件的名字带内容哈希，浏览器取过一次就自己留着（见[本地运行](../development/local-run.md)的“浏览器留着带哈希的文件”），所以只有浏览器里还没有这个文件时才会换这一次：第一次打开，或者发布换了字体文件之后。
+- 字体（`font-sans`）：系统字体，拉丁字母、数字和标点用 SF（Windows 上是 Segoe UI），中文用苹方（Windows 上是微软雅黑）：`-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif`。使用者 2026-12-15 看过并排对比后选定：画稿的 Barlow 数字和字母比苹方细、窄，中文里的引号和间隔号也挤。系统字体不用下载，打开就是最终样子。代码、命令、技能名用等宽字体。
 - 字重三档：常规 400、中等 500（列表标题、按钮）、强调 600（页面与区块标题）。
-- 行高三档：正文阅读 1.8，界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
+- 行高三档：正文阅读 1.65（12-15 从 1.8 收紧：智能体页的对话太松），界面 1.55，标题 1.3。正文行宽不超过 `reading-width`（680px）。
 - 页面只用 token 类：字号 `text-caption` 到 `text-title`；行高 `leading-(--leading-reading)`、`leading-(--leading-body)`、`leading-(--leading-tight)`。不写 `text-[11px]`、`leading-[1.6]` 这类方括号值，也不用任意属性（`[font-size:…]`）、字号上的行高修饰（`text-small/6`）、内联样式，或 Tailwind 自带、token 之外的档（`text-sm`、`leading-relaxed`、`leading-5`、`leading-tight` 等）。`packages/ui` 的样式表（`tokens.css` 之外）同样只写 `var(--…)`。
 - 数字用等宽数字（`tabular-nums`）。中文与数字、英文之间留一个空格。
 - 图形里的日期和计数（圆环中间的读数、图例的数字、时间线上的日期）用 `font-numeric`（类名 `font-numeric`）：设计图上的窄体数字字体 Barlow Semi Condensed，500 和 600 两个字重，只含数字和拉丁字母，同一行里的中文仍落到系统字体。别处的文字不用这个字体。

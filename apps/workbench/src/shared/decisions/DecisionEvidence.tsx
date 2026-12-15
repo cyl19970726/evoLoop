@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { plainNames } from "../../shared/actorNames";
-import { refHits, refTarget, useRefAnswers } from "../../shared/refLinks";
-import { href } from "../../shared/routes";
-import { legacyWorkbenchRoute } from "../../shared/ui/legacyWorkbenchLink";
-import { markdownFor } from "../../shared/ui/markdownContent";
+import { plainNames } from "../actorNames";
+import { refHits, refTarget, useRefAnswers } from "../refLinks";
+import { href } from "../routes";
+import { legacyWorkbenchRoute } from "../ui/legacyWorkbenchLink";
+import { markdownFor } from "../ui/markdownContent";
 
 function writtenLinks(source: string, projectId: string) {
   const markdown = markdownFor(projectId, true);
@@ -37,9 +37,10 @@ export function DecisionEvidence({ projectId, taskId, source }: { projectId: str
     if (!links.has(task)) links.set(task, "关联任务");
   }
   if (!links.size) return null;
-  return <div data-decision-evidence="" className="min-w-0">
-    <p className="m-0 text-label text-muted-foreground">依据</p>
-    <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-label max-compact:flex-col">
+  // One line beside 看完整说明 (对话与确认): the label, then the links.
+  return <div data-decision-evidence="" className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+    <span className="text-label text-muted-foreground">依据</span>
+    <ul className="m-0 flex min-w-0 list-none flex-wrap gap-x-3 gap-y-1 p-0 text-label">
       {[...links].map(([to, name]) => <li key={to} className="min-w-0"><a className="rounded-sm text-primary hover:underline focus-visible:shadow-[var(--focus-ring)]" href={to}>{plainNames(name)}</a></li>)}
     </ul>
   </div>;
