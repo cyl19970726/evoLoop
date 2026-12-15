@@ -99,17 +99,18 @@ test("an assignment already delivered or finished is kept apart, and a phase say
 
 test("接下来 never says 没有 while the line is unread, and says why when it is empty", () => {
   const base = { kind: "owned" as const, currentTaskId: null, queue: [], assignments: [], partial: false, titleOf: () => null };
-  assert.equal(nextWork({ ...base, line: { status: "ready", entries: [] } }).empty, "没有排队的任务。");
-  assert.match(nextWork({ ...base, line: { status: "ready", entries: [] }, partial: true }).empty!, /已读范围内没有排队的任务/);
+  assert.equal(nextWork({ ...base, line: { status: "ready", entries: [] } }).empty, "手上没有排着的活。");
+  // A conversation read cut short (older history) says nothing about the work in hand: the empty line stays plain.
+  assert.equal(nextWork({ ...base, line: { status: "ready", entries: [] }, partial: true }).empty, "手上没有排着的活。");
   const loading = nextWork({ ...base, line: { status: "loading" } });
-  assert.match(loading.empty!, /读完前不能说没有排队的任务/); assert.match(loading.note!, /正在读取/);
+  assert.match(loading.empty!, /正在读它排着的活/); assert.match(loading.note!, /正在读/);
   const failed = nextWork({ ...base, line: { status: "failed", message: "连接中断" } });
-  assert.equal(failed.empty, "接下来做哪项暂时无法判断。"); assert.match(failed.note!, /智能体队伍暂不可读取：连接中断/);
+  assert.equal(failed.empty, "接下来做哪件暂时说不准。"); assert.match(failed.note!, /它排着的活没读到（连接中断）/);
   // What was read still shows beside a failed line read.
   const partly = nextWork({ ...base, line: { status: "failed", message: "超时" }, assignments: [assignment("a1", "todo")] });
-  assert.deepEqual([partly.items.length, partly.empty], [1, null]); assert.match(partly.note!, /不能完全确认/);
-  assert.equal(nextWork({ ...base, line: { status: "none", reason: "服务还不提供智能体队伍" } }).empty, "没有排队的任务。");
-  assert.match(nextWork({ ...base, kind: "external", line: { status: "none", reason: "外部" } }).empty!, /外部接入的智能体没有队伍/);
+  assert.deepEqual([partly.items.length, partly.empty], [1, null]); assert.match(partly.note!, /先后顺序说不准/);
+  assert.equal(nextWork({ ...base, line: { status: "none", reason: "服务还不提供智能体队伍" } }).empty, "手上没有排着的活。");
+  assert.match(nextWork({ ...base, kind: "external", line: { status: "none", reason: "外部" } }).empty!, /外部接入的智能体不排队/);
 });
 
 test("a line entry in words, and the assignment labels the rows reuse", () => {

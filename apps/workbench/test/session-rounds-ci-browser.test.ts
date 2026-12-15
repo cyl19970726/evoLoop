@@ -161,7 +161,7 @@ test("the timeline reads as rounds: last reply on open, times, task-named source
     }
     // 4: the Run's source line names the dispatcher and the task and links to it.
     const source = timeline.locator("[data-round-source]").first();
-    assert.match(await source.innerText(), /Leader 派发 · 任务「/);
+    assert.match(await source.innerText(), /统筹派发 · 任务「/);
     assert.ok((await source.getByRole("link").first().getAttribute("href"))?.includes("70000000-0000-4000-8000-000000000011"), "the source links to the specific task");
     assert.deepEqual(errors, [], `${width}: no page error`);
     await context.close();
@@ -195,13 +195,13 @@ test("the timeline reads as rounds: last reply on open, times, task-named source
   assert.deepEqual(empty.errors, []);
   await empty.context.close();
 
-  // 4: during a person's message the header, the bubble and the right rail say the same thing.
+  // 4: during a person's message the header, the bubble and the 现在 card say the same thing.
   processedHuman = false;
   const running = await open(1440, 900, { running: true });
   const phrase = "正在回复你的消息";
   const header = await running.page.locator(".session-status-badge:visible").first().innerText();
   assert.match(header, new RegExp(phrase), `the header says ${phrase}`);
   assert.match(await running.timeline.innerText(), new RegExp(phrase), "the bubble says the same");
-  assert.match(await running.page.locator("aside").last().innerText(), new RegExp(phrase), "the right rail says the same");
+  assert.match(await running.page.locator("section[aria-label=现在在做]").filter({ visible: true }).first().innerText(), new RegExp(phrase), "the 现在 card says the same");
   await running.context.close();
 });

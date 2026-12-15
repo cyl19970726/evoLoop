@@ -160,8 +160,8 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     const request = page.locator(`[data-daily-decision="${decisions[0]!.id}"]`);
     assert.equal(await waiting.getByText(decisions[0]!.title, { exact: true }).count(), 0);
-    await request.getByRole("button", { name: "决定问题待发起人补充" }).click();
-    await request.locator("[data-decision-answer]").getByText("你的决定").first().waitFor();
+    // The card is answerable as it stands (对话与确认): no row to open first.
+    await request.getByRole("group", { name: "你的决定" }).or(request.getByRole("textbox", { name: "你的决定" })).first().waitFor();
     assert.equal(await request.getByRole("link", { name: "关联任务" }).getAttribute("href"), `/p/${projectId}/tasks/${decisions[0]!.taskId}`);
     // A proposal opens its place; its detail is folded until asked for.
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/roles\?role=d0000003/);

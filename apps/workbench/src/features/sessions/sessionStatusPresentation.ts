@@ -1,6 +1,7 @@
 import type { ObservedSession, ObservedTask, SessionResult } from "@evoloop/contracts/session-observation";
 import type { StatusTone } from "@evoloop/ui";
 import type { NativeProgressView } from "./NativeSessionPanel";
+import { shownTaskTitle } from "../../shared/taskTitle";
 
 type StatusSource = Pick<ObservedSession, "kind" | "runtimeState" | "busy"> & {
   dispatch?: ObservedSession["dispatch"];
@@ -29,7 +30,8 @@ export function runStateLabel(state: string): string {
  * did not judge: the label is the old one.
  */
 export function unusableLabel(session: StatusSource): string | null {
-  if (session.kind !== "owned" || session.dispatch?.usable !== false) return null;
+  // A closed or closing Session cannot take work by design: its lifecycle (已关闭, 关闭中) says so, not the dispatch check's English reason.
+  if (session.kind !== "owned" || session.dispatch?.usable !== false || session.runtimeState === "closed" || session.runtimeState === "closing") return null;
   const first = session.dispatch.reasons[0]?.reason ?? "原因待核对";
   return `不可用 · ${first.length > 40 ? `${first.slice(0, 39)}…` : first}`;
 }
@@ -93,7 +95,7 @@ export interface HeaderFacts {
   replyingTo?: "me" | string | null;
   /** The title of the Task being worked on, when read. */
   taskTitle?: string | null;
-  /** How the Run in progress was dispatched, already in words ("Leader 派发"); null when not read. */
+  /** How the Run in progress was dispatched, already in words ("统筹派发"); null when not read. */
   dispatch?: string | null;
   /** How long the agent has been idle, already in words ("3 小时"); null when no time is known. */
   idleFor?: string | null;
@@ -151,7 +153,7 @@ export function headerChipKind(kind: AgentStatusKind, sentence: string): AgentSt
 export function agentHeaderStatus(session: StatusSource & Pick<ObservedSession, "currentTask"> & { awaitingReader?: boolean }, progress: NativeProgressView | null,
   currentRead: boolean, runtimeAvailable: boolean | null, facts: HeaderFacts = {}): string {
   const { kind } = agentStatus(session, { holdReason: facts.holdReason, runtimeAvailable });
-  const title = facts.taskTitle ?? session.currentTask?.title ?? null;
+  const title = shownTaskTitle(facts.taskTitle ?? session.currentTask?.title ?? null);
   const doing = () => title ? `正在做任务「${title}」（${facts.dispatch ?? "来源待核对"}）` : "正在执行任务";
   switch (kind) {
     case "held": return `已暂停（${facts.holdReason}）`;
@@ -238,7 +240,7 @@ export function agentRowStatus(session: ObservedSession, facts: AgentStatusFacts
   const status = agentStatus(session, facts);
   const text = ({
     held: `已暂停（${facts.holdReason}）`, waiting: "等你处理", unusable: unusableLabel(session) ?? "", unread: "状态未读到",
-    lifecycle: agentStatusLabel(session), unverified: "状态待核对", working: `正在做 ${session.currentTask?.title}`, replying: "在回复消息", idle: "空闲",
+    lifecycle: agentStatusLabel(session), unverified: "状态待核对", working: `正在做 ${shownTaskTitle(session.currentTask?.title) ?? ""}`, replying: "在回复消息", idle: "空闲",
   } satisfies Record<AgentStatusKind, string>)[status.kind];
   return { tone: status.tone, text, waitingOnMe: status.waitingOnMe };
 }

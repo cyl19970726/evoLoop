@@ -356,7 +356,8 @@ export interface TodoItem {
 }
 
 /** The agent's checklist, pinned above the composer. Folds into one line once everything is done. */
-export function TodoList({ items, note, className }: { items: TodoItem[]; note?: React.ReactNode | undefined; className?: string | undefined }) {
+/** `fold`: on a short window the page folds an unfinished checklist to one line (how far, and what runs now) that opens in place. */
+export function TodoList({ items, note, className, fold }: { items: TodoItem[]; note?: React.ReactNode | undefined; className?: string | undefined; fold?: boolean | undefined }) {
   const done = items.filter(item => item.status === "done").length;
   const list = (
     <ol className="m-0 flex list-none flex-col gap-2 p-0">
@@ -386,7 +387,9 @@ export function TodoList({ items, note, className }: { items: TodoItem[]; note?:
       {note && <p className="m-0 mb-2 text-caption text-muted-foreground">{note}</p>}
       {done === items.length && items.length > 0
         ? <CollapsibleRow summary={`待办 ${done} / ${items.length} 已完成`}>{list}</CollapsibleRow>
-        : list}
+        : fold && items.length > 1
+          ? <CollapsibleRow summary={`待办 ${done} / ${items.length}${items.find(item => item.status === "active") ? ` · 正在：${items.find(item => item.status === "active")!.text}` : ""}`}>{list}</CollapsibleRow>
+          : list}
     </section>
   );
 }
@@ -451,8 +454,8 @@ export function QueuedMessages({ items, note = "排在这一轮之后", visibleC
 }
 
 export interface TurnSummaryProps {
-  /** What this turn produced, for example 改了 3 个文件. */
-  produced: string;
+  /** What this turn produced, for example 改了 3 个文件. Left out where the round's steps line already says it. */
+  produced?: string | undefined;
   delivered?: React.ReactNode;
   /** Who moves next, for example 下一步等你验收. */
   next?: string | undefined;
@@ -464,8 +467,8 @@ export function TurnSummary({ produced, delivered, next, className }: TurnSummar
   return (
     <p className={cn("m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2.5 text-label text-text-secondary", className)}>
       <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-      <span>本轮：{produced}</span>
-      {delivered && <span>· {delivered}</span>}
+      {produced && <span>本轮：{produced}</span>}
+      {delivered && <span>{produced ? "· " : ""}{delivered}</span>}
       {next && <span className="font-medium text-foreground">· {next}</span>}
     </p>
   );

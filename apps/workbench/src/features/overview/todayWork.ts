@@ -1,6 +1,7 @@
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { isOpenWork, type DailyWork } from "./dailyReport";
+import { isOpenWork, reviewInitiation, type DailyWork } from "./dailyReport";
+import { todayActor } from "../../shared/readerText";
 import { completedInLastDay, inLastDay, laterWait, plannedStart, returnedObservations, type LaterWait } from "../../shared/taskGroups";
 import { journeyMilestones, type JourneyMilestone } from "../stages";
 
@@ -68,6 +69,53 @@ export function todayMilestones(projection: StageProjection, rows: readonly Dail
   });
 }
 
+/** A milestone waiting for the reader's look-back, as 要你决定 lists it in its own group 待你回看 (the owner's 12-15 decision). */
+export interface ReviewCard { id: string; name: string; status: string; why: string; goal: string | null; /** The current goal's own. */ current: boolean; to: string }
+
+/**
+ * Every milestone the reader can look back on now: the goal page's 等你回看 group, still active (an accepted milestone whose Tasks are all
+ * closed, or one past its due day), across all goals. The current goal's first, then the most overdue. Each opens the goal page's look-back.
+ */
+export function reviewCards(milestones: readonly TodayMilestone[], journeyHref: string, currentGoalId: string | undefined,
+  goalName: (goalId: string) => string | null): ReviewCard[] {
+  return milestones.filter(row => row.group === "review" && row.stage.state === "active")
+    .sort((a, b) => Number(b.stage.goalId === currentGoalId) - Number(a.stage.goalId === currentGoalId) || b.late - a.late)
+    .map(row => ({
+      // The group's own title already says 待你回看; a status that only repeats it is left out.
+      id: row.stage.id, name: row.name || "里程碑名称未登记", status: /^等(?:你)?回看$/u.test(row.shortStatus) ? "" : row.shortStatus,
+      why: [row.late > 0 ? `过了到期日 ${row.late} 天，还没有回看结论。` : row.allClosed ? "名下的任务都做完了，等你看算不算达成。" : "等你看算不算达成。",
+        // The same reading as the milestone list below: who the check method says starts the look-back, or the follow-up still open.
+        row.successors.length ? `接手的后续任务还没做完：${row.successors.map(task => task.title || "任务标题没读到").join("、")}。`
+          : !row.stage.latestReview && row.stage.tasks.total > 0 && row.stage.tasks.total === row.stage.tasks.closed && todayActor(reviewInitiation(row.stage.checkMethod)?.actor)
+            ? `说好由${todayActor(reviewInitiation(row.stage.checkMethod)?.actor)}先发起回看。` : ""].join(""),
+      goal: row.stage.goalId && row.stage.goalId !== currentGoalId ? goalName(row.stage.goalId) : null,
+      current: !!currentGoalId && row.stage.goalId === currentGoalId,
+      to: `${journeyHref}?stage=${row.stage.id}&action=review`,
+    }));
+}
+
+/**
+ * What the opening sentence adds about look-backs outside the current goal, so its count agrees with the 待你回看 list: "；另有 4 个属于目标「X」"
+ * (one goal named) or "；另有 4 个属于别的目标" (several, or a name not read). Empty when every look-back is the current goal's.
+ */
+export function otherGoalReviews(reviews: readonly Pick<ReviewCard, "goal" | "current">[]): string {
+  const rest = reviews.filter(review => !review.current), others = rest.length;
+  if (others <= 0) return "";
+  const names = [...new Set(rest.map(review => review.goal))];
+  return names.length === 1 && names[0] ? `；另有 ${others} 个属于目标「${names[0]}」` : `；另有 ${others} 个属于别的目标`;
+}
+
+/** Consecutive look-backs under one other goal, shown under one 属于目标「X」 line instead of repeating it on every row. */
+export function reviewGroups<T extends Pick<ReviewCard, "goal" | "current">>(reviews: readonly T[]): Array<{ goal: string | null; rows: T[] }> {
+  const groups: Array<{ goal: string | null; rows: T[] }> = [];
+  for (const review of reviews) {
+    const last = groups.at(-1);
+    const goal = review.current ? null : review.goal ?? "名称没读到的目标";
+    if (last && last.goal === goal) last.rows.push(review); else groups.push({ goal, rows: [review] });
+  }
+  return groups;
+}
+
 /** The same current-goal rows feed the opening figures and milestone list. */
 export function milestonesForGoal<T extends { stage: { goalId?: string | null } }>(milestones: readonly T[], goalId: string | undefined) {
   return goalId ? milestones.filter(({ stage }) => stage.goalId === goalId) : [];
@@ -102,34 +150,4 @@ export function lastDayFacts(items: readonly LeaderWorkTask[], open: readonly Da
 }
 export type LastDayFacts = ReturnType<typeof lastDayFacts>;
 
-/** A decision's facts with the proposer's own advice taken out ("…；建议：算达成"), so the page can set the advice apart from the facts. */
-export function splitAdvice(facts: readonly string[], detail = ""): { facts: string[]; advice: string | null } {
-  const kept: string[] = [];
-  let advice: string | null = null;
-  for (const fact of facts) {
-    const match: RegExpExecArray | null = advice === null ? /(?:^|[；;。，,]\s*)建议[:：]\s*(\S.*)$/u.exec(fact) : null;
-    if (!match) { kept.push(fact); continue; }
-    advice = (match[1] ?? "").replace(/[。；;\s]+$/u, "");
-    const before = fact.slice(0, match.index).trim();
-    if (before) kept.push(before);
-  }
-  if (advice === null) {
-    advice = /(?:^|[\r\n；;。]\s*)建议[:：]\s*([^\r\n；;。]+)/u.exec(detail)?.[1]?.trim() || null;
-  }
-  return { facts: kept, advice };
-}
-
-export function suggestedAnswer(advice: string | null, options: readonly string[]): string | null {
-  if (!advice || !options.length) return advice;
-  const choices = [...new Set(options)];
-  const normalize = (value: string) => value.replace(/[‐‑–—−]/gu, "-").replace(/[。；;\s]+$/u, "").trim();
-  const text = normalize(advice);
-  const exact = choices.filter(option => normalize(option) === text);
-  if (exact.length) return exact.length === 1 ? exact[0]! : null;
-  // An option may be followed by context, but a partial or ambiguous option must never be submitted.
-  const annotated = choices.filter(option => {
-    const prefix = normalize(option);
-    return text.startsWith(prefix) && /^[，,。；;（(]/u.test(text.slice(prefix.length).trimStart());
-  });
-  return annotated.length === 1 ? annotated[0]! : null;
-}
+export { splitAdvice, suggestedAnswer } from "../../shared/decisions/advice";

@@ -85,6 +85,17 @@ test("团队: the sentence, four figures, 出了状况的, people by duty and th
     assert.doesNotMatch(text, /token|Evocation|回执|投影|协调器|候选/i, `${width}: no internal words`);
     assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/, `${width}: no raw identifiers`);
     assert.match(await main.locator("#team-spend").or(main.getByRole("heading", { name: /^花了多少/ })).first().innerText(), /花了多少/);
+    // 花了多少 (spend drawing of 2026-12-15): the cut-off and the 08:00 day, one sentence, today's parts, the cap, the duty × day table that opens.
+    const spend = main.locator("[data-team-spend]");
+    assert.match(await spend.locator("[data-spend-cutoff]").innerText(), /^截至今天 \d{2}:\d{2} · 一天从 08:00 算$/);
+    assert.match(await spend.locator("[data-spend-sentence]").innerText(), /^今天到 \d{2}:\d{2} 用了 \d+ 万/);
+    assert.match(await spend.locator("[data-spend-parts]").innerText(), /重读前面读过的[\s\S]*新读入[\s\S]*写出/);
+    assert.equal(await spend.locator("[data-spend-days] [data-now]").count(), 1, `${width}: today is lit`);
+    assert.ok(await spend.locator("[data-spend-cap]").count() === 1, `${width}: the daily cap has its own card`);
+    const duty = spend.locator("[data-spend-duty]").first();
+    await duty.locator("xpath=ancestor-or-self::*[self::button][1]").or(duty.getByRole("button").first()).first().click();
+    await spend.locator("[data-spend-agent]").first().waitFor();
+    assert.match(await spend.locator("[data-spend-definitions]").innerText(), /北京时间 08:00 到第二天 08:00/);
 
     // 5. No sideways scroll on a phone.
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${width}: no horizontal overflow`);

@@ -130,3 +130,37 @@ test("quick answers send the original option; unclear suggestions leave the choi
   assert.equal(suggestedAnswer(null, ["同意"]), null);
   assert.equal(suggestedAnswer("A–B", ["A-B", "A—B"]), null);
 });
+
+test("待你回看: every active milestone waiting for the look-back, the current goal's first, each opening the goal page's look-back", async () => {
+  const { reviewCards } = await import("../src/features/overview/todayWork.ts");
+  type Row = Parameters<typeof reviewCards>[0][number];
+  const row = (id: string, goalId: string, extra: Partial<Row> & { stage?: Partial<Row["stage"]> } = {}): Row => ({
+    name: `里程碑 ${id}`, group: "review", shortStatus: "等你回看", late: 0, allClosed: true, successors: [], awaitingReview: true, ...extra,
+    stage: { id, goalId, state: "active", latestReview: null, checkMethod: null, tasks: { total: 2, closed: 2 }, ...extra.stage },
+  } as unknown as Row);
+  const cards = reviewCards([
+    row("a", "other", { late: 5, shortStatus: "过期 5 天，等你回看" }),
+    row("b", "current"),
+    row("c", "current", { group: "working" }),
+    row("d", "current", { stage: { state: "proposed" } as never }),
+    row("e", "current", { stage: { checkMethod: "谁查：需求会话核对证据。本次回看由需求会话发起。" } as never }),
+    row("f", "current", { successors: [{ id: "t", title: "补齐样本" }] }),
+  ], "/p/x/journey", "current", id => id === "other" ? "旧目标" : null);
+  assert.deepEqual(cards.map(card => card.id), ["b", "e", "f", "a"], "working and proposed milestones are not waiting; the current goal first");
+  assert.equal(cards[0]!.to, "/p/x/journey?stage=b&action=review");
+  assert.equal(cards[0]!.status, "", "a status that only repeats the group's title is left out");
+  assert.equal(cards[0]!.why, "名下的任务都做完了，等你看算不算达成。");
+  assert.equal(cards[1]!.why, "名下的任务都做完了，等你看算不算达成。说好由需求会话先发起回看。");
+  assert.equal(cards[2]!.why, "名下的任务都做完了，等你看算不算达成。接手的后续任务还没做完：补齐样本。");
+  assert.deepEqual([cards[3]!.status, cards[3]!.goal, cards[3]!.why], ["过期 5 天，等你回看", "旧目标", "过了到期日 5 天，还没有回看结论。"]);
+});
+
+test("the opening sentence names the look-backs of other goals, so its count agrees with 待你回看; rows under one other goal share one line", async () => {
+  const { otherGoalReviews, reviewGroups } = await import("../src/features/overview/todayWork.ts");
+  const own = { goal: null, current: true }, old = { goal: "第一批任务做完", current: false };
+  assert.equal(otherGoalReviews([own]), "");
+  assert.equal(otherGoalReviews([own, old, old, old, old]), "；另有 4 个属于目标「第一批任务做完」");
+  assert.equal(otherGoalReviews([own, old, { goal: "别的", current: false }]), "；另有 2 个属于别的目标");
+  assert.equal(otherGoalReviews([own, { goal: null, current: false }]), "；另有 1 个属于别的目标", "a goal whose name was not read is not called the current one");
+  assert.deepEqual(reviewGroups([own, old, old]).map(group => [group.goal, group.rows.length]), [[null, 1], ["第一批任务做完", 2]]);
+});

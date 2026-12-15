@@ -48,14 +48,14 @@ export async function opinionFixture() {
     await applied({ type: "task.start", taskId, expectedVersion: 1, basis: [], reason: "固定样本材料" });
     return taskId;
   }
-  async function deliver(taskId: string, title = "分工调整 · 固定报告") {
+  async function deliver(taskId: string, title = "分工调整 · 固定报告", technicalResult: "passed" | "failed" = "passed") {
     const documentId = randomUUID();
     const body = "# " + title + "\n\n每次代码改动一起维护相关文档。现在先保持各职责的安排。";
     const report = await applied({ type: "document.create", documentId, title, body });
     await applied({ type: "document.adopt", documentId, expectedVersion: 1, revisionId: report.revisionId, reason: "公开合成报告" });
     await applied({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).task.version,
       artifactRef: "document:" + documentId + "@" + report.revisionId, artifactRevision: report.revisionId,
-      contentHash: createHash("sha256").update(body).digest("hex"), technicalResult: "passed",
+      contentHash: createHash("sha256").update(body).digest("hex"), technicalResult,
       technicalEvidence: "样本报告可读", reason: "提供固定成果" });
     return (await task(taskId)).deliveries!.at(-1)!;
   }

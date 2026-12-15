@@ -74,7 +74,7 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
   const pending = [timelineMessage(queuedId, "顺便看一下 390 宽。", { state: "pending" })];
   const live = () => ({ cursor: "1", resetRequired: false, entries: [], turns: [runningTurn], freshness: "live", limitations: [], activeTurnId: "turn-2" });
   const message = (messageId: string, state: string) => ({ message: { projectId, id: messageId, operationId: messageId, target: { kind: "owned", sessionId },
-    senderActorId: "reader", content: "x", context: null, replyToMessageId: null, state, version: 3, blockedReason: null, readReceipt: null, createdAt: stamp, updatedAt: stamp },
+    senderActorId: "reader", content: messageId === queuedId ? "顺便看一下 390 宽。" : "x", context: null, replyToMessageId: null, state, version: 3, blockedReason: null, readReceipt: null, createdAt: stamp, updatedAt: stamp },
     processing: state === "processing" ? { projectId, id: processingId, messageId, sessionId, operationId: messageId, state: "running", nativeTurnId: "turn-2",
       response: null, failure: null, version: 4, startedAt: stamp, updatedAt: stamp } : null, metadata });
   const server = createServer(async (req, res) => {
@@ -165,13 +165,20 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     assert.equal(await page.getByRole("link", { name: "返回任务：新版智能体页", exact: true }).getAttribute("href"), taskPath);
     // The running turn: its checklist and what runs now; my queued message above the composer, withdrawable.
     const todo = page.getByRole("region", { name: "待办清单" });
-    await todo.getByText("重写输入框").waitFor();
+    // On a window under 960px tall the checklist is one line (how far, and what runs now) that opens in place.
+    const todoLine = todo.getByRole("button", { name: "待办 1 / 3 · 正在：重写输入框" });
+    await todoLine.waitFor();
+    await todoLine.click();
+    await todo.getByText("跑浏览器测试").waitFor();
     assert.match(await todo.innerText(), /读取设计文档[\s\S]*重写输入框[\s\S]*跑浏览器测试/);
+    await todoLine.click();
+    await page.waitForTimeout(400);   // folded again before the layout is measured
     await page.locator(".workspace-turn-state").getByText("正在执行命令").waitFor();
     await page.getByRole("region", { name: "排队消息" }).getByText("顺便看一下 390 宽。").waitFor();
     await page.getByRole("button", { name: "停止这一轮" }).waitFor();
-    await page.getByText("Enter 排到这一轮之后 · ⌘/Ctrl+Enter 插入当前这一轮").waitFor();
-    await page.locator("[data-destination]").getByText("排在这一轮之后，不打断").waitFor();
+    // No small lines around the box (owner 12-15): the placeholder says where the message goes.
+    assert.equal(await box.getAttribute("placeholder"), "发消息，排在这一轮之后…");
+    for (const quiet of ["[data-send-hint]", "[data-composer-hints]", "[data-destination]", "[data-composer-meta]"]) assert.equal(await page.locator(quiet).count(), 0, quiet);
     // Layout: the whole composer is on screen (above the bottom tabs on a phone) and nothing scrolls sideways.
     const layout = await page.evaluate(() => {
       const composer = document.querySelector<HTMLElement>(".session-composer-host")!.getBoundingClientRect();
@@ -180,8 +187,8 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
       const timeline = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
       const history = timeline.clientHeight;
       const header = document.querySelector<HTMLElement>(".session-detail-header")!;
-      const pill = header.querySelector<HTMLElement>(".session-detail-heading")!.getBoundingClientRect();
-      const actions = header.querySelector<HTMLElement>(".session-workspace-actions")!.getBoundingClientRect();
+      const pill = header.querySelector<HTMLElement>("h1")!.getBoundingClientRect();
+      const actions = header.querySelector<HTMLElement>("[data-agent-menu]")!.getBoundingClientRect();
       return { composerTop: composer.top, composerBottom: composer.bottom, tabsTop, history, historyContent: timeline.scrollHeight, scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
         overlap: pill.right > actions.left + 1 && pill.bottom > actions.top && pill.top < actions.bottom };
     });
@@ -194,31 +201,25 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     assert.equal(layout.overlap, false, `${viewport.width}: the header actions do not cover the agent's name and state`);
     if (shots && viewport.width === 390) console.log("phone composer layout", JSON.stringify(layout));
     if (shots) await page.screenshot({ path: join(shots, `composer-${viewport.width}.png`) });
-    // The right column: inline from 1100px, a drawer that opens only when asked below that.
-    if (viewport.width < 1100) {
-      assert.equal(await page.locator(".session-panel").isVisible(), false, `${viewport.width}: the right column does not open by itself`);
-      { const details = page.getByRole("button", { name: "会话详情" }); if (await details.getAttribute("aria-expanded") !== "true") await details.click(); const info = page.locator(".session-information").first(); if (await info.getAttribute("open") === null) await info.locator(":scope > summary").click(); }
-    }
-    const panel = page.locator(".session-panel");
-    await panel.getByRole("tab", { name: "动态" }).waitFor();
-    await panel.getByText("新版智能体页").first().waitFor();
-    assert.doesNotMatch(await panel.innerText(), internalWords, `${viewport.width}: no internal words in the right column`);
+    // The four cards of the 2026-12-15 drawing: a right column from 1100px; below that they are tabs beside 对话, which keeps its draft and place.
+    if (viewport.width < 1100) await page.getByRole("tab", { name: /^手上/ }).click();
+    const panel = viewport.width < 1100 ? page.locator("[role=tabpanel][data-state=active]").filter({ visible: true }).first() : page.locator(".agent-rail").filter({ visible: true }).first();
+    await panel.locator("section[aria-label=手上的活]").getByText("新版智能体页").first().waitFor();
+    assert.doesNotMatch(await panel.innerText(), internalWords, `${viewport.width}: no internal words in the cards`);
     if (shots) { await page.waitForTimeout(600); await page.screenshot({ path: join(shots, `panel-${viewport.width}.png`) }); }
-    await panel.getByRole("tab", { name: "资料库" }).click();
-    await panel.getByRole("heading", { name: "成果与使用" }).waitFor();
-    assert.equal(new URLSearchParams(page.url().split("?")[1]).get("return"), taskPath, "switching the right column keeps the way back");
-    await panel.getByRole("tab", { name: "动态" }).click();
-    if (viewport.width < 1100) await page.getByRole("button", { name: "关闭右栏" }).click();
+    assert.equal(new URLSearchParams(page.url().split("?")[1]).get("return"), taskPath, "the cards keep the way back");
+    if (viewport.width < 1100) await page.getByRole("tab", { name: "对话" }).click();
     assert.doesNotMatch(await page.locator(".unified-session-timeline").innerText(), internalWords, `${viewport.width}: no internal words in the flow`);
 
     // While a turn runs and the runtime takes additions, Enter queues behind the turn (never interrupts); inserting is the explicit second way.
     itemRecorded = false;   // each width starts with a supplement whose Item is not recorded yet
     const before = { direct: directInputs.length, posts: posted("session.message.post").length };
     await box.fill("把颜色改成 token");
-    await page.getByRole("button", { name: "插入当前这一轮" }).waitFor();
-    // The two ways are the page's shared text buttons (38px, 14px at 600; the drawing draws only the round send key of an idle agent).
-    assert.deepEqual(await page.locator("[role=group][aria-label=发送方式] button").evaluateAll((buttons: HTMLElement[]) => buttons.map(button => {
-      const style = getComputedStyle(button); return `${Math.round(button.getBoundingClientRect().height)} ${style.fontSize} ${style.fontWeight}`; })), ["38 14px 600", "38 14px 600"]);
+    // One send key and the 排队 / 插话 switch (对话与确认, ChatAsk): 排队 is chosen, ⌘/Ctrl+Enter is the other way.
+    const ways = page.getByRole("radiogroup", { name: "发送方式" });
+    await ways.getByRole("radio", { name: "插话" }).waitFor();
+    assert.equal(await ways.getByRole("radio", { name: "排队" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.locator("[data-send-primary]").filter({ visible: true }).first().getAttribute("aria-label"), "发送（排队）");
     await box.press("Control+Enter");
     await page.waitForFunction(count => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "" , before.direct);
     assert.equal(directInputs.length, before.direct + 1, "the explicit second way adds to the running turn");
@@ -272,6 +273,30 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     assert.deepEqual([mine?.target, copy?.target], [{ kind: "owned", sessionId }, { kind: "owned", sessionId: otherId }]);
     assert.equal(copy?.content, "请 @架构 看一下右栏的数据");
 
+    // 插入这一轮 beside a queued message (owner, 2026-12-15): it is withdrawn and the same text goes into this round as an addition, through the
+    // composer's own 即时输入 (with its receipt). With text in the box it waits, and says why once under the list.
+    const queueArea = page.getByRole("region", { name: "排队消息" });
+    const insertOne = queueArea.getByRole("button", { name: "把第 1 条消息插进这一轮" });
+    // The queue card's states, each saved with EVOLOOP_AGENT_SCREENSHOT_DIR for the acceptance check (no seat had a queue in the real data).
+    const queueShot = (name: string) => shots ? page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-${name}-${viewport.width}.png`) }) : Promise.resolve();
+    await queueShot("1-ready");
+    await box.fill("有字时先不插");
+    await page.waitForFunction(() => document.querySelector("[data-queued-insert]")?.getAttribute("title") === "先把输入框里的字发出或清空，再插这一条。");
+    assert.equal(await insertOne.isDisabled(), true, `${viewport.width}: a typed draft is never mixed with the queued text`);
+    await queueShot("2-typing");
+    await box.fill("");
+    await page.waitForFunction(() => !document.querySelector("[data-queued-insert]")?.hasAttribute("title"));
+    const insertBefore = { direct: directInputs.length, cancels: posted("session.message.cancel").length };
+    await insertOne.click();
+    await queueShot("3-inserting");
+    for (let i = 0; i < 100 && directInputs.length === insertBefore.direct; i++) await page.waitForTimeout(50);
+    assert.equal(posted("session.message.cancel").length, insertBefore.cancels + 1, "withdrawn first, once");
+    assert.match(String(posted("session.message.cancel").at(-1)!.reason), /插进了当前这一轮/);
+    assert.equal(directInputs.length, insertBefore.direct + 1, "then sent once as an addition");
+    assert.deepEqual([directInputs.at(-1)!.content, directInputs.at(-1)!.expectedTurnId], ["顺便看一下 390 宽。", "turn-2"]);
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "");
+    await page.locator("[data-receipt-phase]").waitFor();
+
     // Withdraw the queued message from above the composer.
     await page.getByRole("region", { name: "排队消息" }).getByRole("button", { name: "撤回" }).click();
     await page.getByText("已撤回，原文放回了输入框。").waitFor();
@@ -289,12 +314,15 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
 
     // A runtime that cannot take additions: Enter queues for the next turn, and the page says why.
     steer = false;
-    await page.getByRole("button", { name: "重新读取", exact: true }).click();
-    // Said once, in the destination line above the box; the key (Enter 排队) is among the hints under it.
-    await page.locator("[data-destination]").getByText(/只能排在这一轮之后/).waitFor({ timeout: 8000 });
-    assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 排队", { exact: true }).count(), 1);
+    await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: /^重新读取/ }).click();
+    // 插话 greys; the queued message's 插入这一轮 greys too, with the reason in plain words as its tooltip.
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>(".session-composer-host [data-send-option=steer]")?.disabled === true, undefined, { timeout: 8000 });
+    await page.waitForFunction(() => /^现在插不了：.*消息只能等这一轮结束。$/.test(document.querySelector("[data-queued-insert]")?.getAttribute("title") ?? ""));
+    assert.equal(await page.getByRole("button", { name: "把第 1 条消息插进这一轮" }).isDisabled(), true);
+    if (shots) await page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-4-no-steer-${viewport.width}.png`) });
     await box.fill("没法补充时排队");
-    await page.getByRole("button", { name: "发送，排到下一轮" }).waitFor();
+    await page.getByRole("button", { name: "发送（排队）", exact: true }).waitFor();   // the one way left while 插话 cannot be used
+    assert.equal(await page.getByRole("radio", { name: "插话" }).isDisabled(), true, "插话 stays in view, disabled, with the reason beside it");
     const directBefore = directInputs.length;
     await box.press("Enter");
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "");
@@ -329,8 +357,8 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
 
     // No ordinary message can be saved but the turn takes additions: Cmd/Ctrl+Enter does nothing and says why.
     steer = true; canSave = false;
-    await page.getByRole("button", { name: "重新读取", exact: true }).click();
-    await page.getByText("Enter 补充到这一轮", { exact: true }).waitFor({ timeout: 8000 });
+    await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: /^重新读取/ }).click();
+    await page.locator(".session-composer-host[data-enter=steer]").waitFor({ timeout: 8000 });
     const noQueue = { direct: directInputs.length, posts: commands.length };
     await box.fill("不能排队的一句");
     await box.press("Control+Enter");
@@ -371,7 +399,7 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
       await page.getByLabel("访问令牌").fill("fixture-token");
       await page.getByRole("button", { name: "进入", exact: true }).click();
       await page.getByRole("heading", { name: "外部协作者" }).waitFor();
-      await page.getByText("Enter 保存，保存后需人工转交").waitFor();
+      await page.getByPlaceholder("写给外部智能体，保存后需人工转交…").waitFor();
       await page.getByRole("combobox", { name: "消息" }).fill("请转交给外部协作者");
       await page.getByRole("combobox", { name: "消息" }).press("Enter");
       await page.getByText("已发出，已排队", { exact: false }).waitFor();
@@ -485,7 +513,7 @@ test("a send whose answer was lost, once checked as received or applied, clears 
   const boxValue = () => box.inputValue();
 
   // 即时输入: the answer is lost; the draft stays and nothing can be sent until the original input is checked.
-  await page.getByText("Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息").waitFor();
+  await page.locator(".session-composer-host[data-enter=start][data-other=post]").waitFor();
   await box.fill("第一条即时输入");
   await box.press("Enter");
   await page.getByText("发送结果未知，需核对原操作").waitFor();
@@ -496,7 +524,7 @@ test("a send whose answer was lost, once checked as received or applied, clears 
   await page.locator("[data-receipt-phase]").waitFor();   // the checked input is told by the one receipt
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='消息']")?.value === "");
   await box.press("Enter");
-  await page.getByRole("link", { name: "统筹安排" }).first().click();
+  await page.getByRole("link", { name: /^团队/ }).first().click();
   await page.getByRole("heading", { name: "团队", exact: true }).waitFor();
   await page.goBack();
   await box.waitFor();

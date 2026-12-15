@@ -76,7 +76,7 @@
 | token | 大小 | 用途 |
 | --- | --- | --- |
 | `font-tab` | 11px | 手机标签栏里空间的名字（`text-tab`） |
-| `font-caption` | 12px | 时间、计数、徽标、输入框下方的提示 |
+| `font-caption` | 12px | 只放数据：时间、计数、单位、徽标、短标签；不放说明句（见[不写小号说明句](principles.md#不写小号说明句)） |
 | `font-label` | 13px | 区块小标题、工具摘要、筛选标签 |
 | `font-small` | 14px | 界面文字、列表、右栏事实；也是页面继承的字号（`base.css` 的 `body`），没写字号的文字都是 14px |
 | `font-figure` | 15px | 图例里、进度条旁的数字 |

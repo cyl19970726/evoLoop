@@ -234,33 +234,35 @@ test("what the composer says will happen to a message, row by row of the table i
     enter: "post" as const, modEnter: "post" as const, execution: { state: "unverified" as const, reason: grant }, stopNote: null, steerNote: null };
   const noInsert = "不能插入当前这一轮：当前运行时不支持插入正在进行的一轮";
   const stuck = "这一轮的实时状态未读回，暂不能从这里停止";
+  const q = "按顺序交给它，不保证回复";
   const rows: Array<[string, Parameters<typeof messageOutlook>[0], string, string[], string]> = [
-    // The service's sentence already says 保存消息不保证回复: ours is not repeated.
-    ["1 空闲 · 执行前待核验", base, `它现在空闲。这条消息保存为待处理消息。${grant}`, [], "按顺序交给它，不保证回复"],
-    ["1′ 空闲 · 执行前待核验，服务原话没说回复", { ...base, execution: { state: "unverified", reason: "执行前仍须核验。" } },
-      "它现在空闲。这条消息保存为待处理消息，不保证回复。执行前仍须核验。", [], "按顺序交给它，不保证回复"],
-    ["2 空闲 · 自动回复未启用", { ...base, execution: { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" } },
-      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。", [], "普通自动回复未启用，不会自动处理"],
+    // The service's sentences are written for operators; the line says in plain words what happens, and why from the reasonCode.
+    ["1 空闲 · 执行前待核验", base, `它现在空闲：这条消息${q}。`, [], q],
+    ["2 空闲 · 自动回复未启用", { ...base, execution: { state: "disabled", reasonCode: "SESSION_MESSAGES_DISABLED", reason: "普通自动回复未启用；保存后当前不会启动此会话。" } },
+      "它现在空闲：这条消息会存下，但它不会自己处理（它没开自动回复）。", [], "它不会自己处理，要有人叫它（它没开自动回复）"],
     ["2′ 空闲 · 自动回复未启用，服务没给原因", { ...base, execution: { state: "disabled", reason: "" } },
-      "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用。", [], "普通自动回复未启用，不会自动处理"],
-    ["3 空闲 · 受限", { ...base, execution: { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" } },
-      "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。", [], "自动处理当前受限，现在不能预期自动处理"],
+      "它现在空闲：这条消息会存下，但它不会自己处理。", [], "它不会自己处理，要有人叫它"],
+    ["3 空闲 · 受限（缺消息授权）", { ...base, execution: { state: "blocked", reasonCode: "MESSAGE_GRANT_MISSING", reason: "当前发送人与接收会话没有完整的精确授权。" } },
+      "它现在空闲：这条消息会存下，但它现在处理不了（还没有允许它处理你发的消息，要找值守开通）。", [],
+      "它现在处理不了，消息存着不会丢（还没有允许它处理你发的消息，要找值守开通）"],
+    ["3′ 忙着别的（服务说受限 · SESSION_BUSY）不是受阻", { ...base, execution: { state: "blocked", reasonCode: "SESSION_BUSY", reason: "会话正在处理另一项工作，普通回复需等待。" } },
+      `它现在空闲：这条消息${q}。`, [], q],
     ["4 空闲 · 无法核实（旧服务没给状态）", { ...base, execution: null },
-      "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。", [], "能否自动处理无法核实，不能预期回复"],
-    ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", [], "按顺序交给它，不保证回复"],
+      "它现在空闲：这条消息会存下，但这里确定不了它会不会处理。", [], "这里确定不了它会不会处理，消息存着不会丢"],
+    ["5 空闲 · 可以直接开始一轮", { ...base, enter: "start" }, "它现在空闲：这条消息会马上开始新的一轮。", [], q],
     ["6 运行中 · 只能排队 · 停不了", { ...base, running: true, stopNote: stuck },
-      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [stuck], "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在工作。这条消息排在这一轮之后，${q}。`, [stuck], `这一轮结束后${q}`],
     ["6′ 运行中 · 只能排队 · 不能插入的原因", { ...base, running: true, steerNote: noInsert },
-      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [noInsert], "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在工作。这条消息排在这一轮之后，${q}。`, [noInsert], `这一轮结束后${q}`],
     ["6″ 运行中 · 只能排队 · 不能插入也停不了", { ...base, running: true, steerNote: noInsert, stopNote: stuck },
-      `它正在工作。这条消息只能排在这一轮之后。${grant}`, [noInsert, stuck], "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在工作。这条消息排在这一轮之后，${q}。`, [noInsert, stuck], `这一轮结束后${q}`],
     ["7 运行中 · 可以插入", { ...base, running: true, taskTitle: "做表格", modEnter: "steer" },
-      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它。${grant}要现在就插入这项任务「做表格」，点“插入当前这一轮”。`,
-      [], "这一轮结束后按顺序交给它，不保证回复"],
+      `它正在做任务「做表格」。这条消息默认排在这一轮之后，不打断它；${q}。要现在就插入这项任务「做表格」，把发送方式切到“插话”再发。`,
+      [], `这一轮结束后${q}`],
     ["8 运行中 · 自动回复未启用", { ...base, running: true, replying: true, execution: { state: "disabled", reason: "" } },
-      "它正在回复一条消息。这条消息只能排在这一轮之后，不会自动处理。普通自动回复未启用。", [], "普通自动回复未启用，不会自动处理"],
+      "它正在回复一条消息。这条消息排在这一轮之后，会存下，但它不会自己处理。", [], "它不会自己处理，要有人叫它"],
     ["9 运行中 · 只能补充到这一轮", { ...base, running: true, enter: "steer", modEnter: null }, "它正在工作。这条消息会补充到当前这一轮。", [],
-      "这一轮结束后按顺序交给它，不保证回复"],
+      `这一轮结束后${q}`],
     ["10 已暂停", { ...base, held: "模型服务额度不足或欠费" }, "已暂停（模型服务额度不足或欠费）。现在发的消息会保存排队，恢复前不会处理。", [], "已暂停：恢复前不会处理"],
     ["11 外部 · 可保存", { ...base, kind: "external", execution: null }, "这是外部智能体：消息只保存，需要人工转交，不会自动处理。", [], "需要人工转交，不会自动处理"],
     ["12 外部 · 不能保存", { ...base, kind: "external", execution: null, disabledReason: "外部连接已撤销。" },
@@ -272,7 +274,7 @@ test("what the composer says will happen to a message, row by row of the table i
   ];
   for (const [name, facts, above, below, queueNote] of rows) assert.deepEqual(messageOutlook(facts), { above, below, queueNote }, name);
   // No row promises a reply, and the stop note shows only while a turn runs.
-  for (const [name, facts] of rows) assert.doesNotMatch(Object.values(messageOutlook(facts)).join(" "), /会回复|并回复|保存后按顺序处理/, name);
+  for (const [name, facts] of rows) assert.doesNotMatch(Object.values(messageOutlook(facts)).join(" "), /会回复|并回复|保存后按顺序处理|配置准入|精确授权|原生|Task/, name);
   for (const [name, facts] of rows) assert.ok((messageOutlook(facts).above.match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: 不保证回复 said at most once`);
   assert.deepEqual(messageOutlook({ ...base, stopNote: stuck }).below, [], "idle: nothing to stop");
   assert.deepEqual(messageOutlook({ ...base, steerNote: noInsert }).below, [], "idle: no turn to insert into");
@@ -289,8 +291,8 @@ test("an execution state this build does not know is never told as ready: it rea
       const outlook = messageOutlook({ ...base, running, execution });
       const said = Object.values(outlook).join(" ");
       assert.doesNotMatch(said, /已就绪|undefined|function|object/, `${state}${running ? " while running" : ""}: ${said}`);
-      assert.match(outlook.above, /不能预期回复。服务没有给出普通回复的执行状态。/, state);
-      assert.equal(outlook.queueNote, running ? "能否自动处理无法核实，不能预期回复" : unknown.queueNote, state);
+      assert.match(outlook.above, /这里确定不了它会不会处理。$/, state);
+      assert.equal(outlook.queueNote, unknown.queueNote, state);
     }
   }
 });
