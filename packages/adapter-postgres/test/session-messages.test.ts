@@ -174,6 +174,13 @@ for(const history of ['absent','empty'] as const){
   });
 }
 
+async function acquireHandoffTestLease(){
+  // PoolClient.release(true) closes the old socket locally before PostgreSQL
+  // necessarily releases its session lock. Wait for that server-side boundary.
+  await pool.query('SELECT pg_advisory_xact_lock(731209842)');
+  return acquireCoordinatorLease(pool);
+}
+
 for(const attempt of [1,2])for(const historyFirst of [true,false]){
   test(`coordinator handoff on refusal ${attempt}, ${historyFirst?'successor reads history first':'receipt commits first'}`,async t=>{
     const target=randomUUID(),thread=randomUUID();
@@ -202,7 +209,7 @@ for(const attempt of [1,2])for(const historyFirst of [true,false]){
           return {data:[],nextCursor:null};},listItems:async()=>assert.fail('No Turn was started')}),
       resumeRefusal:{delaysMs:[5000,30000,120000]},now:()=>time,pollIntervalMs:2000,
       onError:(error,item)=>{if(!item||item.id===msg.id)throw error;}});
-    const old=await acquireCoordinatorLease(pool);
+    const old=await acquireHandoffTestLease();
     t.after(()=>old.release());
     const original=pump(new DelayedReceipt(deps),thread,old.canWrite);
     if(attempt===2){await original.tick();time+=5000;}
@@ -213,7 +220,7 @@ for(const attempt of [1,2])for(const historyFirst of [true,false]){
     try{
       if(!historyFirst){resume.resolve();await settling;}
       await old.release();
-      const successor=await acquireCoordinatorLease(pool);
+      const successor=await acquireHandoffTestLease();
       t.after(()=>successor.release());
       const current=pump(new SessionMessageService(deps),nextConnection,successor.canWrite);
       await current.tick();
