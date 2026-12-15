@@ -27,7 +27,7 @@ export function sentStartedText({ sent, started }: SentStarted): string {
 
 /**
  * How a round got into the Session's line, in words (Task c58b83e2). The reader's own identity is "你派发"; the line's controller
- * is "Leader 派发"; any other identity that queued it (the requirements Session while the Leader is stopped) is named, "代派";
+ * is "统筹派发"; any other identity that queued it (the requirements Session while the Leader is stopped) is named, "代派";
  * a schedule is named by its title; a return after a failed acceptance is "验收退回后返工". Nothing read: "来源待核对" — never a guess.
  */
 export function dispatchLabel(dispatch: RunDispatch | null | undefined, me: string | null): string {
@@ -36,7 +36,7 @@ export function dispatchLabel(dispatch: RunDispatch | null | undefined, me: stri
   if (dispatch.source === "schedule") return `日程触发 · ${dispatch.scheduleTitle?.trim() || "日程名待核对"}`;
   if (dispatch.source === "rework") return "验收退回后返工";
   if (me !== null && dispatch.actorId === me) return "你派发";
-  return dispatch.viaController ? "Leader 派发" : `${dutyName(dispatch.actorId)} 代派`;
+  return dispatch.viaController ? "统筹派发" : `${dutyName(dispatch.actorId)} 代派`;
 }
 
 /** The one-line label of a Run's round: how it was dispatched and for which Task. */

@@ -275,7 +275,7 @@ test("rebuilt legacy parts read, write and fail as the record allows, at three w
   const firstInbox = fresh.locator("[data-today-block=waiting]");
   await firstInbox.locator("[data-waiting-failed]").waitFor({ timeout: 20000 });
   assert.match(await firstInbox.locator("[data-waiting-failed]").innerText(), /有 1 类没读到（依据变化）：读取失败不代表没有事/);
-  assert.doesNotMatch(await firstInbox.locator("[data-waiting-folded]").innerText({ timeout: 1000 }).catch(() => ""), /依据变化/, "a failed kind is never among the empty ones");
+  assert.doesNotMatch(await firstInbox.locator("[data-waiting-count]").getAttribute("title") ?? "", /当前没有事项的类别：.*依据变化/, "a failed kind is never among the empty ones");
   assert.equal(await firstInbox.locator("[data-waiting-row=impact]").count(), 0);
   await fresh.close();
   await fetch(`${base}/__fixture/heal?what=impacts`);

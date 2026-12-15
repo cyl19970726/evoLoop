@@ -247,6 +247,19 @@ export function timeline(name) {
     tool("tool-3", "截图 1024 宽度", "右栏收起，按钮在页首右侧", 12, "turn-2"),
     assistant("answer-2", "已核对：1024 下右栏默认收起，只有点“展开右栏”才会打开抽屉。", 10, "turn-2"),
   ];
+  // FIXTURE_CHAT_ASK=1 (对话与确认, ChatDone): a reply that delivers a small page as an ```html block and a file as a link.
+  if (name === "dev" && process.env.FIXTURE_CHAT_ASK === "1") entries.push(assistant("answer-page", [
+    "表格视图的列设置做好了，先看效果：",
+    "",
+    "```html",
+    "<title>列设置预览</title>",
+    "<style>body{font:14px system-ui;margin:16px;color:#1f2328}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left}th{background:#f6f8fa}</style>",
+    "<h1 style=\"font-size:16px\">任务表格 · 列设置</h1>",
+    "<table><tr><th>标题</th><th>状态</th><th>负责</th></tr><tr><td>任务列表与筛选</td><td>进行中</td><td>前端实现</td></tr><tr><td>日程提醒接入</td><td>已暂停</td><td>前端实现</td></tr></table>",
+    "```",
+    "",
+    "截图和说明在 [列设置对比.png](https://files.example.com/shots/列设置对比.png \"改前改后两张截图\")。",
+  ].join("\n"), 4, "turn-2"));
   // FIXTURE_LONG_TEXT: the long texts the chat has to show (Task b2daa3b1): a long message with an unbroken path and a code fence,
   // a reply the source cut inside a code block, and a reply with complete web addresses.
   if (name === "dev" && process.env.FIXTURE_LONG_TEXT === "1") {

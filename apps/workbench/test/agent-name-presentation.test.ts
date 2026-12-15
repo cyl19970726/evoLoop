@@ -84,21 +84,26 @@ test("设置展示信息 shows the service's name as the starting point but refu
   assert.equal(sessionProfileCommand({ session: { ...(registered.session as object), title: "前端评审" } } as unknown as SessionSnapshot, { displayName: "前端评审", membership: "current" }).displayName, "前端评审");
 });
 
-test("an unnamed project-run agent says which runtime it is on, so a developer and a reviewer of one role read differently", async () => {
-  const { agentDisplayName, agentNameCollisions, agentRuntimeLabel } = await import("../src/shared/agentNamePresentation.ts");
+test("an unnamed project-run seat is named by its number within its duty, never by its runtime or an identifier", async () => {
+  const { agentDisplayName, agentRuntimeLabel, rememberSeats, clearSeats } = await import("../src/shared/agentNamePresentation.ts");
+  clearSeats();
   const owned = (key: string, provider: "codex" | "claude", model: string | null, displayName: string | null = null) => ({
-    key, kind: "owned" as const, title: "功能开发", profile: displayName ? { displayName } : null, runtime: { provider, model } });
-  const developer = owned("owned:8cf291f4-0000-4000-8000-000000000001", "claude", "sonnet"), reviewer = owned("owned:11111111-0000-4000-8000-000000000002", "codex", null);
-  assert.equal(agentDisplayName(developer), "功能开发 · Claude");
-  assert.equal(agentDisplayName(reviewer), "功能开发 · Codex");
-  assert.equal(agentRuntimeLabel(developer), "Claude · sonnet");
-  assert.equal(agentRuntimeLabel(reviewer), "Codex · 默认模型", "no configured model is said as the default, not left blank");
-  // A registered name is used as written; an older service (no runtime) and an external agent are unchanged.
-  assert.equal(agentDisplayName(owned("owned:3", "claude", "sonnet", "功能开发 · 验收")), "功能开发 · 验收");
-  assert.equal(agentDisplayName({ key: "owned:4", kind: "owned", title: "功能开发" }), "功能开发");
+    key, kind: "owned" as const, title: "功能开发", profile: displayName ? { displayName } : null, runtime: { provider, model }, roles: [{ id: "dev", title: "功能开发" }], membership: "current" });
+  const named = owned("owned:00000000-0000-4000-8000-000000000009", "codex", null, "功能开发 · 验收");
+  const later = owned("owned:817f61f5-0000-4000-8000-000000000003", "codex", null), earlier = owned("owned:1c2059d3-0000-4000-8000-000000000002", "claude", "sonnet");
+  // Before any directory read: the duty's title alone, no runtime and no identifier.
+  assert.equal(agentDisplayName(earlier), "功能开发");
+  rememberSeats([named, later, earlier]);
+  assert.equal(agentDisplayName(earlier), "功能开发 · 二号");
+  assert.equal(agentDisplayName(later), "功能开发 · 三号");
+  assert.equal(agentDisplayName(named), "功能开发 · 验收", "a registered name is used as written");
+  assert.equal(agentRuntimeLabel(earlier), "Claude · sonnet");
+  assert.equal(agentRuntimeLabel(later), "Codex · 默认模型", "no configured model is said as the default, not left blank");
+  // A duty with a single unnamed seat keeps its title alone.
+  const lone = { key: "owned:44444444-0000-4000-8000-000000000004", kind: "owned" as const, title: "分工", roles: [{ id: "staff", title: "分工" }], membership: "current", runtime: { provider: "codex" as const, model: null } };
+  rememberSeats([lone]);
+  assert.equal(agentDisplayName(lone), "分工");
   assert.equal(agentRuntimeLabel({}), null);
   assert.equal(agentDisplayName({ key: "external:5", kind: "external", title: "功能开发 · 外部 0aba35cb", runtime: null }), "功能开发 · 外部接入的智能体");
-  // Two unnamed agents on the same runtime still collide in a list, and then the short identifier tells them apart.
-  const second = owned("owned:22222222-0000-4000-8000-000000000003", "claude", "sonnet");
-  assert.deepEqual([...agentNameCollisions([developer, reviewer, second])].sort(), [["owned:22222222-0000-4000-8000-000000000003", "22222222"], ["owned:8cf291f4-0000-4000-8000-000000000001", "8cf291f4"]]);
+  clearSeats();
 });

@@ -106,7 +106,7 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.equal(await waiting.getAttribute("data-waiting-settled"), "true");
     const spaceLink = page.locator(width < 760 ? "[data-shell=tabs] a:has([data-space-icon=today])" : "[data-shell=sidebar] a[data-entry=overview]");
     assert.match(await spaceLink.innerText(), /^今天\s*6\s*，6 件等你处理$/, "今天 carries the same number");
-    assert.match(await waiting.innerText(), /决定请求在上方作答/);
+    assert.doesNotMatch(await waiting.innerText(), /决定请求在上方作答/, "no small sentence explains why the decision requests are not in the list");
     const row = (index: number) => waiting.locator("[data-waiting-row]").nth(index);
     // The title of the first row is the heavier one; the others are regular.
     assert.deepEqual(await waiting.locator("[data-waiting-title]").evaluateAll(nodes => nodes.map(node => Number(getComputedStyle(node).fontWeight) >= 600)), [true, false, false, false, false]);
@@ -160,8 +160,8 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     assert.match(await row(0).locator("[data-hold-since]").innerText(), /^自 /);
     const request = page.locator(`[data-daily-decision="${decisions[0]!.id}"]`);
     assert.equal(await waiting.getByText(decisions[0]!.title, { exact: true }).count(), 0);
-    await request.getByRole("button", { name: "决定问题待发起人补充" }).click();
-    await request.locator("[data-decision-answer]").getByText("你的决定").first().waitFor();
+    // The card is answerable as it stands (对话与确认): no row to open first.
+    await request.getByRole("group", { name: "你的决定" }).or(request.getByRole("textbox", { name: "你的决定" })).first().waitFor();
     assert.equal(await request.getByRole("link", { name: "关联任务" }).getAttribute("href"), `/p/${projectId}/tasks/${decisions[0]!.taskId}`);
     // A proposal opens its place; its detail is folded until asked for.
     assert.match(await row(1).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/roles\?role=d0000003/);
@@ -179,13 +179,16 @@ test("今天: the complete inbox, dispatch details and archive navigation", { sk
     await row(3).locator("[data-waiting-detail-toggle]").click();
     assert.match(await row(3).locator("[data-waiting-note]").innerText(), /^(必须使用才能关闭|只是声明的使用者) · 尚未记录使用$/);
     assert.match(await row(3).locator("[data-waiting-link]").getAttribute("href") ?? "", /\/tasks\/[^?]+\?tab=delivery/, "a delivery opens the task's 交付与使用");
-    assert.equal(await waiting.locator("[data-waiting-folded]").innerText(), "这些类别当前没有事项：依据变化、用量与上下文告警、结果未知的操作。");
+    assert.equal(await waiting.locator("[data-waiting-folded]").count(), 0, "the empty kinds are not a small line under the list");
+    assert.match(await waiting.locator("[data-waiting-count]").getAttribute("title") ?? "", /当前没有事项的类别：依据变化、用量与上下文告警、结果未知的操作$/);
     // No two kinds on the page share an icon tile's colour and shape by accident: every row has a tile.
     assert.equal(await waiting.locator("[data-waiting-row] [data-tone]").first().count(), 1);
     // 卡住的任务: the task stalled for four days, in its own block, not in the count; the one stalled for a day is not listed.
     const stalled = page.locator("[data-today-block=stalled]");
     assert.match(await stalled.locator("h2").innerText(), /^卡住的任务 · 1$/);
-    assert.match(await stalled.innerText(), /不计入上面的数[\s\S]*卡了 4 天/);
+    assert.match(await stalled.locator("h2").getAttribute("title") ?? "", /不计入上面的数/, "the rule is the heading's tooltip, not a small line");
+    assert.doesNotMatch(await stalled.innerText(), /不计入上面的数/);
+    assert.match(await stalled.innerText(), /卡了 4 天/);
     assert.match(await stalled.locator("[data-stalled-row] a").getAttribute("href") ?? "", /\/tasks\/70000204-0000-4000-8000-000000000204$/);
     assert.doesNotMatch(await page.locator("main").innerText(), /卡了 1 天/, "a task stalled for under three days is not a row");
     // The counts of the one line are the index's own, the longest wait is the stalled task's; opening shows the 调度动态.

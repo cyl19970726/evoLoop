@@ -47,7 +47,7 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
     const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "start" }));
     return () => cancelAnimationFrame(frame);
   }, [hash, settled, shown]);
-  return <SettingsPage title="项目设置" description="核对项目、登录身份和可用权限。" className="project-settings"
+  return <SettingsPage title="项目设置" description="核对项目、登录身份和可用权限。具体对象、操作和固定版本仍由服务端核验；连接已有智能体不会自动获得发消息或启动执行的权限。" className="project-settings"
     action={<Button onClick={() => { void project.refetch(); void session.refetch(); }} disabled={reading}>
       <RefreshCw aria-hidden="true" className={reading ? "animate-spin" : undefined} />重新读取</Button>}>
     {error && <Notice tone="error" title="项目本次读取失败">{error}。{current ? "下面是上次读回的内容。" : ""}</Notice>}
@@ -74,7 +74,6 @@ export function ProjectSettings({ context, reference }: { context: MutationConte
         ["Session 范围", principal.sessionIds?.length ? <span key="sessions" className="break-all">{principal.sessionIds.join("、")}</span> : "本项目全部 Session"],
         ["最后读取", identityReadText({ hasData: !!session.data, fetching: session.isFetching, failed: !!session.error, readAt: readTime(session.dataUpdatedAt) })],
       ]} />
-      <p className="text-caption text-muted-foreground">具体对象、操作和固定版本仍由服务端核验；连接已有智能体不会自动获得发消息或启动执行的权限。</p>
     </SettingsSection>
     <SettingsSection id="settings-sources" title="各类记录在哪里">
       <LinkList label="各类记录的入口" items={[

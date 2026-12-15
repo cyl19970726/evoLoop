@@ -192,7 +192,7 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
       </p>}
       {shown > 0 && <>
         <div aria-hidden="true" className="flex gap-6 px-4 text-caption text-muted-foreground max-compact:hidden compact:px-4.5">
-          <span className="flex-[999_1_300px]">任务 · 属于哪个里程碑 · 怎么来的</span>
+          <span className="flex-[999_1_300px]">任务</span>
           <span className="flex-[1_1_240px]">现在卡在谁手里</span>
           <span className="flex-[0_0_140px]">谁在做</span>
           <span className="flex-[0_0_100px] text-right">最近一次变化</span>
@@ -207,10 +207,10 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
           </div>)}
         </div>
       </>}
-      {open && !list.loading && allOpenItems.length > factLimit && <p className={cn(pageMuted, "m-0")} data-fact-limit="">
+      {open && !list.loading && allOpenItems.length > factLimit && <p className="m-0 text-small text-text-secondary" data-fact-limit="">
         来源和约好再看的时间只读了前 {factLimit} 项（没关的共 {allOpenItems.length} 项）；其余的行写“来源未读回”，也不会归到“约好以后再看”。</p>}
-      {!list.loading && attention.error && <p className={cn(pageMuted, "m-0")} role="status" data-attention-unread="">要跟进的事项没读回，行上暂不标；打开任务仍能看到。</p>}
-      {!list.loading && attention.data && !attention.data.complete && <p className={cn(pageMuted, "m-0")} role="status" data-attention-partial="">
+      {!list.loading && attention.error && <p className="m-0 text-small text-text-secondary" role="status" data-attention-unread="">要跟进的事项没读回，行上暂不标；打开任务仍能看到。</p>}
+      {!list.loading && attention.data && !attention.data.complete && <p className="m-0 text-small text-text-secondary" role="status" data-attention-partial="">
         要跟进的事项只读了前 {attentionPageLimit * 100} 项，没标出的任务可能也有；打开任务能看全。</p>}
       {empty && <EmptyState {...emptyListText(list, view)}
         action={<Button size="compact" onClick={() => onView({ query: "", filter: "open", kind: "all", scope: "all", phase: "", milestone: "" })}>清除筛选</Button>} />}
@@ -311,7 +311,7 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
         <Select compact aria-label="任务类型筛选" value={view.kind} onChange={event => onView({ kind: event.target.value })}>
           {Object.entries(kindFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </Select>
-        <Select compact aria-label="任务排序" value={view.sort} onChange={event => onView({ sort: event.target.value as TaskListView["sort"] })}>
+        <Select compact aria-label="任务排序" title={view.sort === "default" ? undefined : `按${sortLabels[view.sort]}排序作用于${list.openList ? "全部未关闭的" : "已载入的"} ${list.tasks.length} 项${list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。分组不变，组内按这个顺序。`} value={view.sort} onChange={event => onView({ sort: event.target.value as TaskListView["sort"] })}>
           {taskSorts.map(sort => <option key={sort} value={sort}>排序：{sortLabels[sort]}</option>)}
         </Select>
         {view.phase && view.filter === "open" && <span className="flex items-center gap-1.5 text-caption text-text-secondary" data-phase-filter="">
@@ -319,8 +319,6 @@ function Filters({ list, view, onView, listHref, milestones }: { list: TaskListR
             : Object.hasOwn(phaseStatus, view.phase) ? phaseStatus[view.phase as keyof typeof phaseStatus].label : "所选阶段"}的任务
           <Button variant="link" onClick={() => onView({ phase: "" })}>看全部</Button></span>}
       </div>
-      {view.sort !== "default" && <p className="m-0 mt-1.5 text-caption text-muted-foreground" data-sort-scope="">
-        按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未关闭的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。分组不变，组内按这个顺序。</p>}
     </details>
   </div>;
 }
@@ -382,13 +380,13 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
         : "正在核对当前进展…"}</span>
       {!closed && waited != null && longest > 0 && <Meter thin tone={rowGroupTones[group]} percent={Math.min(100, Math.max(4, waited / longest * 100))} label="等待时长，相对现在该动的任务里等得最久的一项" className="w-30" />}
       {toFollow > 0 && <a className={cn(pageLink, "w-fit text-caption")} href={attentionHref(linkFor(task.id))} data-row-attention={toFollow}>{toFollow} 项要跟进</a>}
-      {item?.phase === "rework" && <span className="text-caption" style={{ color: toneColor("waiting") }} data-return-reason="">
+      {item?.phase === "rework" && <span style={{ color: toneColor("waiting") }} data-return-reason="">
         {observation ? <>上次退回：<a className="underline underline-offset-2" href={taskObservationHref(linkFor(task.id), observation.id)}>
           {returnReason(fact?.detail?.observations, observation.id)}</a></> : "上次执行或交付未通过，原因见任务。"}</span>}
       {later && later.at && Date.parse(later.at) > now && <span className="text-caption text-muted-foreground" data-later={later.reason}>
         约在 <time dateTime={later.at}>{shortWhen(later.at, dayKeyOf(new Date(now)))}</time> {later.reason === "start" ? "开始" : "再看"}</span>}
       {(reader?.kind === "opinion" || reader?.kind === "acceptance") && reader.consumer === actorId && !canRespond &&
-        <span className="text-caption text-text-secondary">当前账号只有查看权限</span>}
+        <span className="text-text-secondary">当前账号只有查看权限</span>}
     </div>
     <span className="min-w-0 flex-[0_0_140px] text-label" data-owner-cell="">
       {item?.personalHandoff?.reviewBy ? <TaskActor projectId={projectId} actor={item.personalHandoff.reviewBy} me={actorId} />

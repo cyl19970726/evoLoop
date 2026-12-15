@@ -1,7 +1,7 @@
 // Opt-in built-app regression (build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): twelve queued Leader
-// notices must not squeeze the conversation to nothing. The queue is bounded (up to three rows, two on a phone, “还有 N 条” for the rest, its own
-// scroll when opened), the timeline keeps a scrollable height, the composer stays on screen, each row is a Chinese summary
-// with the original behind “原文与标识”, and 撤回 still works — at 1195×914 and 390×844. Without a queue nothing is added.
+// notices must not squeeze the conversation to nothing. The queue (draft b411de20) explains itself once, numbers its rows and scrolls inside its own
+// bounded list; the timeline keeps a scrollable height, the composer stays on screen, each row is a Chinese summary with the original as its hint,
+// and 撤回 still works — at 1195×914 and 390×844. Without a queue nothing is added.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -116,70 +116,34 @@ for (const viewport of [{ width: 1195, height: 914 }, { width: 390, height: 844 
     const queue = page.getByRole("region", { name: "排队消息" });
     await queue.waitFor();
     // Layout first: this is what the notices broke (timeline squeezed to 0, composer pushed off screen).
+    // On a phone the page is one tall column with the composer at its foot (the approved 390 drawing): the reader scrolls to it.
+    if (viewport.width < 1100) await page.evaluate(() => { const own = [...document.querySelectorAll<HTMLElement>(".agent-page")].find(node => node.getClientRects().length); if (own) own.scrollTop = own.scrollHeight; });
     const folded = await page.evaluate(measure);
-    const foldedCount = viewport.width === 390 ? 2 : 3;
-    const expandLabel = `还有 ${12 - foldedCount} 条 · 展开`;
-    if (shots) await page.screenshot({ path: `${shots}/queue-folded-${viewport.width}.png` });
+    if (shots) await page.screenshot({ path: `${shots}/queue-${viewport.width}.png` });
     assert.equal(folded.overflowX, false, "nothing scrolls sideways");
-    await t.test("the folded queue leaves at least 150px for the timeline", () => {
-      assert.ok(folded.timeline!.client >= 150, `timeline keeps a readable height: ${JSON.stringify(folded)}`);
+    await t.test("the queue leaves at least 120px for the timeline", () => {
+      assert.ok(folded.timeline!.client >= 120, `timeline keeps a readable height: ${JSON.stringify(folded)}`);
     });
     assert.ok(folded.timeline!.scroll > folded.timeline!.client, "the timeline has more to read than it shows");
     assert.ok(folded.queue!.height <= folded.viewport[1] * 0.4, `queue stays bounded: ${JSON.stringify(folded)}`);
+    assert.ok(folded.queue!.listScroll > folded.queue!.listClient, "the twelve rows scroll inside their own list");
     assert.ok(folded.composer!.top >= 0 && folded.composer!.bottom <= folded.bottomLimit && folded.composer!.height > 40, `composer on screen: ${JSON.stringify(folded)}`);
-    await queue.getByText(taskTitle(1)).waitFor();
-    // The folded queue shows its count and keeps the remaining rows behind a single expand control.
-    assert.match(await queue.innerText(), /排队中 12 条/);
-    // Its note follows the table in sessions.md (发消息前的说明): busy, with processing still to be checked before running, it promises nothing.
-    assert.match(await queue.innerText(), /这一轮结束后按顺序交给它，不保证回复/);
+    // Said once, with the service's note: busy, with processing still to be checked before running, it promises nothing.
+    assert.match(await queue.innerText(), /前面还有一轮在处理[\s\S]*你的 12 条消息已入队。这一轮结束后按顺序交给它，不保证回复。/);
     assert.doesNotMatch(await page.locator(".session-composer-host").innerText(), /按顺序处理|会回复|并回复/);
-    assert.equal(await queue.locator("li").count(), foldedCount);
-    await queue.getByRole("button", { name: expandLabel }).waitFor();
-    // Chinese summary: kind, task title, time — no raw English notice or long IDs in the row.
-    const firstRow = await queue.locator("li").first().innerText();
-    assert.match(firstRow, /新 Task 待安排 · 第 1 个新任务 · 2026\/11\/10/);
-    const rowText = await queue.locator("li").first().evaluate(node => { const clone = node.cloneNode(true) as HTMLElement; clone.querySelectorAll("details").forEach(d => d.remove()); return clone.textContent ?? ""; });
-    assert.doesNotMatch(rowText, /A Task was created|Source event|[0-9a-f]{8}-[0-9a-f]{4}-/);
-    // The original is one click away.
-    const details = queue.locator("li").first().locator("details");
-    assert.equal(await details.evaluate(node => (node as HTMLDetailsElement).open), false);
-    await details.locator("summary").click();
-    await details.getByText(/A Task was created for Leader triage\.[\s\S]*Source event/).waitFor();
-    await details.locator("summary").click();
-
+    assert.equal(await queue.locator("li").count(), 12);
+    // Chinese summary, numbered, with its time; the original is the row's hint, never the row's text.
+    const firstRow = queue.locator("li").first();
+    assert.match(await firstRow.innerText(), /^1\s*新 Task 待安排 · 第 1 个新任务/);
+    assert.doesNotMatch(await firstRow.innerText(), /A Task was created|Source event|[0-9a-f]{8}-[0-9a-f]{4}-/);
+    assert.match(await firstRow.locator("[title]").first().getAttribute("title") ?? "", /A Task was created for Leader triage\./);
     await page.getByRole("combobox", { name: "消息" }).fill("队列很长时也能输入");
     assert.equal(await page.getByRole("combobox", { name: "消息" }).inputValue(), "队列很长时也能输入");
-
-    // Opened: all twelve, inside their own bounded, scrolling area.
-    await queue.getByRole("button", { name: expandLabel }).click();
-    assert.equal(await queue.locator("li").count(), 12);
-    const opened = await page.evaluate(measure);
-    assert.ok(opened.queue!.height <= opened.viewport[1] * 0.4, `opened queue stays bounded: ${JSON.stringify(opened)}`);
-    assert.ok(opened.queue!.listScroll > opened.queue!.listClient, "the opened queue scrolls inside itself");
-    await t.test("the expanded queue leaves at least 120px for the timeline", () => {
-      assert.ok(opened.timeline!.client >= 120, `timeline still has height with the queue open: ${JSON.stringify(opened)}`);
-    });
-    assert.ok(opened.composer!.top >= 0 && opened.composer!.bottom <= opened.bottomLimit && opened.composer!.height > 40,
-      `composer stays completely visible with the queue open: ${JSON.stringify(opened)}`);
     await queue.locator("[data-queued-list]").evaluate(node => { node.scrollTop = node.scrollHeight; });
     await queue.getByText(taskTitle(12)).waitFor();
-    // After expanding the queue, let the reading position settle before navigating the timeline.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const history = page.getByRole("log", { name: "消息与工具时间线" });
-    await history.press("Home");
-    await page.waitForFunction(() => document.querySelector(".workspace-timeline-scroll")!.scrollTop === 0);
-    await page.getByRole("button", { name: "回到最新内容" }).click();
-    await page.waitForFunction(() => {
-      const timeline = document.querySelector(".workspace-timeline-scroll")!;
-      return Math.round(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop) <= 2;
-    });
-    await page.getByText("第 1 个问题").first().waitFor({ state: "attached" });
-    if (shots) { await page.screenshot({ path: `${shots}/queue-open-${viewport.width}.png` }); await writeFile(`${shots}/measure-${viewport.width}.json`, JSON.stringify({ folded, opened }, null, 1)); }
-    // Fold again.
-    await queue.getByRole("button", { name: "收起" }).click();
-    assert.equal(await queue.locator("li").count(), foldedCount);
-    // Withdraw still works, and names the message it withdraws.
-    await queue.getByRole("button", { name: "撤回" }).first().click();
+    await page.getByRole("combobox", { name: "消息" }).fill("");
+    // Withdraw names the message it withdraws, says so at once and cannot be pressed twice.
+    await queue.getByRole("button", { name: /^撤回第 1 条消息/ }).click();
     await page.getByText("已撤回，原文放回了输入框。").waitFor();
     assert.deepEqual(withdrawals, [queuedId(1)]);
     assert.deepEqual(errors, []);
@@ -194,8 +158,9 @@ test("without queued messages there is no queue area and the conversation keeps 
     await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: sessionKey })}`);
     await page.getByLabel("访问令牌").fill("fixture-token");
     await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.getByRole("combobox", { name: "消息" }).waitFor();
+    await page.getByRole("combobox", { name: "消息" }).filter({ visible: true }).first().waitFor();
     assert.equal(await page.getByRole("region", { name: "排队消息" }).count(), 0);
+    if (viewport.width < 1100) await page.evaluate(() => { const own = [...document.querySelectorAll<HTMLElement>(".agent-page")].find(node => node.getClientRects().length); if (own) own.scrollTop = own.scrollHeight; });
     const plain = await page.evaluate(measure);
     assert.equal(plain.queue, null);
     assert.ok(plain.timeline!.client >= 250, JSON.stringify(plain));

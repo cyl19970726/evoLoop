@@ -61,11 +61,10 @@ export function DocumentOriginal({ revision, query }: { revision: DocumentRevisi
   const body = available?.body ?? revision.body;
   const html = revision.format === "html";
   return <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
-    <p className="text-caption text-muted-foreground">{revision.originalName}</p>
+    <p className="text-caption text-muted-foreground" title="报告按静态副本显示，原件脚本不会运行。这里保存的是这一版的完整 HTML 原文和资源。">{revision.originalName}</p>
     {body === null
       ? <p className="text-caption text-muted-foreground">{query.isPending && !query.isError ? "正在读取原件…" : "这份原件目前不可用。"}</p>
       : <>
-        {html && <p className="text-caption text-muted-foreground">报告按静态副本显示，原件脚本不会运行。这里保存的是这一版的完整 HTML 原文和资源。</p>}
         <Button size="compact" className="self-start" onClick={() => download(revision.originalName,
           new Blob([body], { type: `${revision.mediaType};charset=utf-8` }))}>下载原件</Button>
         {html && <details><summary className="cursor-pointer text-label text-foreground">查看 HTML 原文</summary>
@@ -87,7 +86,7 @@ function Assets({ original }: { original: AvailableOriginal }) {
           <Button size="compact" variant="ghost" onClick={() => download(asset.path.split("/").at(-1) ?? "resource", new Blob([blobBytes(asset.base64)], { type: asset.mediaType }))}>下载</Button>
         </span>
         {image ? <details><summary className="cursor-pointer text-caption text-muted-foreground">预览</summary>
-          {image.mismatch && <p className="text-caption text-muted-foreground">资源声明为 {asset.mediaType}，图片字节识别为 {image.mediaType}。预览按图片解码，下载保留原字节。</p>}
+          {image.mismatch && <p className="text-small text-text-secondary">资源声明为 {asset.mediaType}，图片字节识别为 {image.mediaType}。预览按图片解码，下载保留原字节。</p>}
           <img alt={`资源 ${asset.path} 的静态预览`} src={`data:${image.mediaType};base64,${asset.base64}`} className="mt-1 max-h-[320px] w-auto" /></details>
           : asset.mediaType === "text/css" ? <details><summary className="cursor-pointer text-caption text-muted-foreground">预览</summary>
             <pre className="mt-1 max-h-[240px] overflow-auto whitespace-pre-wrap font-mono text-caption">{new TextDecoder().decode(bytes(asset.base64))}</pre></details>

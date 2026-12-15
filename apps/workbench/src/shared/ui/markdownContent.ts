@@ -48,7 +48,12 @@ export const outlineSelector = '.markdown-body [data-source-level="2"], .markdow
 export const maxDiagramLength = 6_000;
 const maxDiagrams = 4;
 const unsafeDiagram = /\b(?:click|href|callback|linkStyle|classDef)\b|%%\{|<[A-Za-z!/?]|javascript:|data:|https?:\/\//i;
-export type MarkdownPart = { kind: "html"; value: string } | { kind: "diagram"; value: string };
+export type MarkdownPart = { kind: "html"; value: string } | { kind: "diagram"; value: string } | { kind: "page"; value: string };
+/** The largest ```html block shown as a page (对话与确认, ChatDone); a larger one stays code. */
+export const maxHtmlPage = 200_000;
+const fileExtension = /\.(csv|tsv|png|jpe?g|gif|webp|svg|pdf|html?|md|txt|json|ya?ml|zip|xlsx?|docx?|pptx?)(?=[?#]|$)/i;
+/** A link to a file, in a reply: a small card with its type, its name and the link's own title as its one line (对话与确认, ChatDone). */
+const fileCard = "file-card mx-0.5 my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-raised px-2.5 py-1 align-middle text-small font-medium text-foreground no-underline hover:border-line-strong hover:no-underline before:rounded-sm before:bg-field before:px-1 before:text-caption before:font-semibold before:text-text-secondary before:content-[attr(data-ext)] after:text-caption after:font-normal after:text-muted-foreground after:content-[attr(data-note)]";
 interface ParsedTokenView { type: string; tag?: string; level?: number; content?: string; children?: ParsedTokenView[] | null }
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!); }
 
@@ -114,7 +119,7 @@ export function markdownRefKeys(source: string, projectId?: string): string[] {
   return [...keys];
 }
 
-export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; readableIds?: boolean; formatText?: (text: string) => string; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
+export function splitMarkdown(source: string, options: { omitLeadingTitle?: string; projectId?: string; topHeading?: number; linkify?: boolean; readableIds?: boolean; formatText?: (text: string) => string; htmlPages?: boolean; refs?: (key: string) => RefAnswer | undefined } = {}): MarkdownPart[] {
   const markdown = markdownFor(options.projectId, options.linkify === true);
   const tokens = markdown.parse(source, {});
   const TokenCtor = (MarkdownIt as unknown as {Token: new (type: string, tag: string, nesting: number) =>
@@ -180,7 +185,7 @@ export function splitMarkdown(source: string, options: { omitLeadingTitle?: stri
           child.content = child.type === "text" && options.formatText ? options.formatText(label) : label;
         }
       }
-      if (token.type === "code_block" || (token.type === "fence" && token.info.trim() !== "mermaid")) token.content = readable(token.content);
+      if (token.type === "code_block" || (token.type === "fence" && token.info.trim() !== "mermaid" && !(options.htmlPages && /^html?$/i.test(token.info.trim())))) token.content = readable(token.content);
     }
   }
   const expectedTitle = options.omitLeadingTitle?.replace(/\s+/gu, " ").trim();
@@ -221,8 +226,21 @@ export function splitMarkdown(source: string, options: { omitLeadingTitle?: stri
     if (pending.length) parts.push({ kind: "html", value: markdown.renderer.render(pending, markdown.options, {}) });
     pending = [];
   };
+  if (options.htmlPages) for (const inline of tokens) for (const child of inline.children ?? []) {
+    const target = child.type === "link_open" ? child.attrGet("href") : null;
+    const name = target ? (() => { try { return decodeURIComponent(new URL(target, "https://x.invalid").pathname.split("/").pop() ?? ""); } catch { return ""; } })() : "";
+    const ext = fileExtension.exec(name)?.[1];
+    if (!ext) continue;
+    child.attrSet("class", [child.attrGet("class"), fileCard].filter(Boolean).join(" "));
+    child.attrSet("data-ext", ext.toUpperCase());
+    const note = child.attrGet("title");
+    if (note) child.attrSet("data-note", note);
+  }
   for (const token of tokens) {
-    if (token.type === "fence" && token.info.trim().toLowerCase() === "mermaid") {
+    if (options.htmlPages && token.type === "fence" && /^html?$/i.test(token.info.trim()) && token.content.trim() && token.content.length <= maxHtmlPage) {
+      flush();
+      parts.push({ kind: "page", value: token.content });
+    } else if (token.type === "fence" && token.info.trim().toLowerCase() === "mermaid") {
       flush();
       diagrams++;
       parts.push(diagrams <= maxDiagrams && token.content.length <= maxDiagramLength && !unsafeDiagram.test(token.content)
