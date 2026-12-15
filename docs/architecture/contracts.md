@@ -646,7 +646,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 **引擎怎么用它（迁移 161）。**
 
 - **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者或验收对象的 Task 从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定。
-- **选谁。** 数据库函数 `flow_pick_member` 在一步的成员名单里选一个：不选作者；同一 Task 同一步上次选过的人优先（返工回到看过的人）；再按 Session 就绪、恢复门打开、手上待派项少、名单顺序。名单里没人绑定时退回 Flow 版本所核团队里的第一个成员。
+- **选谁。** 数据库函数 `flow_pick_member` 在一步的成员名单里选一个：同一 Task 同一步上次选过的人优先（返工回到看过的人），第一个必需步再优先登记时补上的验收人；再按 Session 就绪、恢复门打开、手上待派项少、名单顺序；作者本人排最后。名单里没人绑定时退回 Flow 版本所核团队里的第一个成员。
 - **并行排队。** 技术检查通过的交付，按固定的 Flow 版本每个检查步排一项，同时进各自检查人的队伍。待派队列 `delivery_acceptance_queue` 多了 `check_id`（旧 Task 是空串），主键是 `(project_id, delivery_id, check_id)`；派发、预留、回执核对和旧的自动验收共用同一套代码，每项按自己的 `message_id` 推进。
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
