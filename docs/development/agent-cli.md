@@ -126,6 +126,14 @@ evoloop flow show --project "$PROJECT"
 2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
 3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
 
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工，Leader 收到一条立即通知。发件身份在协调器私有配置里按项目写一次：
+
+```json
+{ "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }
+```
+
+不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
+
 ### 交给某个人或某个会话
 
 以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。
@@ -633,6 +641,6 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 每个项目内，一个接收身份对应一个会话。协调器用绑定的 CLI 向本服务核验具名智能体及其本项目 Task 权限。发件身份须有本项目 Session 权限、目标会话范围和普通消息授权，安排业务会话或统筹接力还需 Task 决定权。协调器每两秒检查待派队列。具名直送、业务会话和统筹接力都在开始领取时重核固定交付及有效前置标记。前置作废后，原消息等重新标记。接力回执带回另一消息编号时，协调器保留预留编号，按原操作核对实际消息的发件人、会话、任务和修订。核对期间暂停领取；关联成功后，按实际消息编号检查前置和当前发件资格。
 
-用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。流转排的检查项一个交付有几项，正文另加 `checkId` 指定哪一项，查记录用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY?checkId=CHECK`。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
 
 在任务的「交付与使用」查看逐次耗时。排队从交付登记计到原生开始回执或本人阅读，已证实从未启动的预留排除在外。签收计到符合当次身份和独立性约定的验收者首次亲自登记 `used`。历史代述保留原始观察，交付继续等待具名验收者。具名独立验收者本人以智能体身份签署的有效 used 或 failed 会让该交付退出待派队列。缺少开始或签收回执时，对应时长显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

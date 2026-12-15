@@ -89,12 +89,19 @@ export function flowProblems(flowName: string, spec: FlowSpec,
   return problems;
 }
 
+/** One check step's queue item on one Delivery and the member picked for it. */
+export interface FlowCheckItem { checkId: string; recipient: string }
+
 export interface FlowReader {
   /** The latest revision of every name, retired ones included (spec null). */
   current(): Promise<FlowRevision[]>;
   get(name: string, version?: number): Promise<FlowRevision | null>;
+  /** The check items queued for a Delivery of a pinned Task (empty for a Task without a pin). */
+  checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
 }
 export interface FlowTransaction extends FlowReader {
   configure(revision: FlowRevision): Promise<void>;
+  /** The member a check step goes to now, by the same rule the queue uses at delivery (null: nobody listed is bound). */
+  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null>;
 }
 export type { TaskKind };
