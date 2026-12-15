@@ -441,9 +441,11 @@ for (const [width, height, returning] of [[1440, 900, false], [390, 844, false],
         await link.scrollIntoViewIfNeeded();
       } else await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       if (width === 390 && !returning) {
-        // The link is above the viewport on a phone. The reader scrolls it into view.
+        // The link is above the viewport on a phone. The reader scrolls it into view, to the middle of the screen: not to the very top
+        // of the page, where no browser keeps content in place (scroll anchoring stops at 0; with Linux's fonts the page is 619px long).
         await page.mouse.move(width / 2, height / 2);
-        await page.mouse.wheel(0, -620);
+        const back = await page.evaluate(() => { const rect = document.querySelector("[data-task-opinion] a[href*=observation]")!.getBoundingClientRect(); return Math.round(rect.top + rect.height / 2 - innerHeight / 2); });
+        await page.mouse.wheel(0, back);
         await page.waitForFunction(() => {
           const link = document.querySelector("[data-task-opinion] a[href*=observation]");
           const rect = link?.getBoundingClientRect();
@@ -452,17 +454,22 @@ for (const [width, height, returning] of [[1440, 900, false], [390, 844, false],
       }
       const box = await link.boundingBox();
       assert.ok(box && box.y >= 0 && box.y + box.height <= height);
+      if (width === 390 && !returning) assert.ok(await page.evaluate(() => scrollY > 0), "the reader is not at the very top of the page");
       const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
       const hit = () => link.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point);
       await page.mouse.move(point.x, point.y);
       assert.equal(await hit(), true, "the initial press lands on the record link");
+      const geometry = () => page.evaluate(() => { const b = document.querySelector("[data-task-brief]")!.getBoundingClientRect(); const l = document.querySelector("[data-task-opinion] a[href*=observation]")!.getBoundingClientRect();
+        return { scrollY, max: document.documentElement.scrollHeight - innerHeight, briefH: Math.round(b.height), briefTop: Math.round(b.top), linkTop: Math.round(l.top), linkH: Math.round(l.height), font: getComputedStyle(document.body).fontFamily.slice(0, 40) }; });
+      const before = await geometry();
       await page.mouse.down();
       release.resolve();
       await pending.waitFor({ state: "hidden" });
       await page.locator("[data-task-brief] [data-task-responsibility]").waitFor();
       const onLink = await hit();
+      const after = await geometry();
       await page.mouse.up();
-      assert.equal(onLink, true, "the same release position still lands on the record link");
+      assert.equal(onLink, true, `the same release position still lands on the record link (point ${JSON.stringify(point)} before ${JSON.stringify(before)} after ${JSON.stringify(after)})`);
       const current = page.locator('[data-observation="' + observationId + '"][aria-current="true"]');
       await current.waitFor();
       assert.equal(new URL(page.url()).searchParams.get("observation"), observationId);

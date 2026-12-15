@@ -158,7 +158,9 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(0));
     await step.hover();
     await finishTransitions(quiet);
-    assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(1));
+    const landed = await step.evaluate((el: HTMLElement) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} hit=${hit?.tagName}.${String(hit?.className).slice(0, 60)} inside=${el.contains(hit)} hover=${el.matches(":hover")}`; });
+    assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(1), `hovering the step shows its quiet parts (${landed})`);
     assert.equal(await step.locator("[data-step-state]").evaluate((el: HTMLElement) => Number(getComputedStyle(el).opacity)), 1);
 
     // The composer card: a 1px line in the line-strong colour (not the text colour) and 16px corners; its hint lines take no room until it is used.

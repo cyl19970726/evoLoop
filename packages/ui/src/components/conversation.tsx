@@ -25,7 +25,7 @@ export interface MessageBubbleProps {
   className?: string | undefined;
 }
 
-/** What a person sent (the drawing's .bubble): a light bubble on the right, 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
+/** What a person sent (the drawing's .bubble): a bubble on the right (light grey; dark grey in the dark theme, 12-15), 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
 export function MessageBubble({ children, footer, quietFooter = false, className }: MessageBubbleProps) {
   return (
     <div className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
