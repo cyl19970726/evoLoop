@@ -87,7 +87,7 @@ export function composerPlan(facts: ComposerFacts): ComposerPlan {
   const queueNote = facts.canSave ? null : `现在不能排到下一轮：${facts.saveReason || "这个智能体不能保存普通消息"}`;
   const off = (reason: string): ComposerPlan => ({ ...base, enter: null, modEnter: null, sendMode: running ? "queue" : "send", disabledReason: reason, hint: "" });
   if (!facts.canWrite) return off("当前身份只有读取权限，不能发消息。");
-  if (facts.blocked) return off("本项目还有结果未确认的操作，请先按原操作核对，再发消息。");
+  // An operation of unknown outcome does not lock the box (list item 39): what is written is kept and goes out once the page has checked it.
   if (facts.kind === "external") {
     if (!facts.canSave) return off(facts.saveReason || "当前不能保存消息。");
     return { ...base, enter: "post", modEnter: "post", sendMode: "send", disabledReason: null,
@@ -302,3 +302,33 @@ export const receiptText: Record<Exclude<ReceiptPhase, "sent">, string> = {
   replied: "已回复：回复在上方对话里。",
   failed: "没有处理成功：处理失败或被中断，详情见这条消息的“消息详情”。",
 };
+
+
+/**
+ * Where a message would go if sent now, said in a few words before sending (canvas ChatSend 4): 它闲着 · 马上就到, 它在忙 · 排在这一轮之后,
+ * 它没开着 · 要先叫醒, 收不到 (the reason is the notice above the box). `tone` picks the mark's colour.
+ */
+export interface ReachState { key: "ready" | "busy" | "asleep" | "unreachable" | "held"; tone: "ok" | "wait" | "off"; label: string; title: string }
+export function reachState(f: { kind: "owned" | "external"; disabledReason: string | null; held: string | null; running: boolean; runtimeState: string | null | undefined; enter: ComposerAction | null }): ReachState | null {
+  if (f.kind === "external") return { key: "asleep", tone: "wait", label: "外部智能体 · 要人工转交", title: "消息只保存，需要有人转交给它，不会自动处理" };
+  if (f.disabledReason) return { key: "unreachable", tone: "off", label: "现在收不到", title: f.disabledReason };
+  if (f.runtimeState === "closed" || f.runtimeState === "closing") return { key: "unreachable", tone: "off", label: "它已关闭，收不到", title: "它已经关闭，不再收消息" };
+  if (f.held !== null) return { key: "held", tone: "wait", label: "已暂停 · 恢复后才处理", title: f.held ? `模型服务已暂停（${f.held}）：消息会存下，恢复前不会处理` : "模型服务已暂停：消息会存下，恢复前不会处理" };
+  if (f.runtimeState && f.runtimeState !== "ready") return { key: "asleep", tone: "wait", label: "它没开着 · 要先叫醒", title: "它现在没有在运行：消息先存下，要等它被叫醒后才处理" };
+  if (f.running) return { key: "busy", tone: "wait", label: "它在忙 · 排在这一轮之后", title: "它正在做事，消息排在这一轮结束之后" };
+  return { key: "ready", tone: "ok", label: f.enter === "start" ? "它闲着 · 马上就到" : "它闲着 · 按顺序处理", title: f.enter === "start" ? "它现在空闲，这条消息会马上开始新的一轮" : "它现在空闲，消息按顺序交给它" };
+}
+
+/** A long text pasted into the box is kept beside it instead of filling the box (canvas ChatSend 8): from this many lines on, or when it does not fit. */
+export const pasteLineLimit = 40;
+export const messageMaxLength = 16000;
+export function pasteKeptApart(text: string, current: string, max = messageMaxLength): boolean {
+  return text.split("\n").length > pasteLineLimit || current.length + text.length > max;
+}
+export const pasteLabel = (text: string) => `粘贴的文本 · ${text.split("\n").length} 行`;
+/** The message as it is sent: the box's text with the long pastes after it, in the order they were pasted. */
+export function withPastes(text: string, pastes: ReadonlyArray<{ text: string }>): string {
+  return pastes.length ? [text.trim(), ...pastes.map(paste => paste.text.trim())].filter(Boolean).join("\n\n") : text.trim();
+}
+/** How far past the limit the message is (0 when it fits): the page says so and sends nothing, instead of cutting the text. */
+export const overLimit = (content: string, max = messageMaxLength) => Math.max(0, content.length - max);
