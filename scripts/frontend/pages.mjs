@@ -5,6 +5,7 @@
 import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
 import { docs, formalAcceptanceTask, nowTasks, opinionTask, personalTask, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
+import { teamTaskBlockageIndex } from "./fixture/team.mjs";
 
 const p = path => `/p/${projectId}/${path}`;
 const heading = (name, level) => page => page.getByRole("heading", { name, exact: true, ...(level ? { level } : {}) }).filter({ visible: true }).first().waitFor();
@@ -149,7 +150,17 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("首个可用版本")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024],
+    ready: both(heading("目标与里程碑"), text("首个可用版本")),
+    prepare: page => page.getByRole("link", { name: "记录里程碑回看", exact: true }).waitFor(),
+    before: page => page.route(`**/api/projects/${projectId}/stages/milestones*`, async route => {
+      const response = await route.fetch();
+      const projection = await response.json();
+      const milestones = projection.stages.map(stage => stage.id === stages.s4.id
+        ? { ...stage, dueOn: "2026-11-20", status: "overdue_awaiting_review", statusLabel: "已到期待回看" }
+        : stage);
+      await route.fulfill({ response, json: { ...projection, stages: milestones } });
+    }) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 
@@ -180,6 +191,10 @@ export const scenes = [
   // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
   // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
   { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  { name: "team-task-blockage", path: p("team"), ready: both(heading("团队"), text("等待前置任务")),
+    before: page => page.route(`**/api/projects/${projectId}/work-management/index?view=tasks&*`,
+      route => route.fulfill({ json: teamTaskBlockageIndex() })),
+    prepare: page => page.locator("[data-team-person]").filter({ hasText: "等待前置任务" }).evaluate(row => row.scrollIntoView({ block: "center" })) },
   { name: "team-personal", path: p("team"), env: { FIXTURE_TEAM_HANDOFF: "1" },
     ready: both(heading("团队"), heading("交给我的"), text("待交证据"), text("花了多少")),
     prepare: async page => {
@@ -212,6 +227,12 @@ export const scenes = [
     await page.getByRole("button", { name: "读取最近的投递" }).first().click();
     await page.getByText(/投递 21/).first().waitFor();
   } },
+
+  { name: "journey-goal-rail", path: p("journey"), widths: [1440, 390], ready: both(heading("目标与里程碑"), text("首个可用版本")),
+    prepare: async page => {
+      if (page.viewportSize()?.width === 390) await page.getByRole("button", { name: "打开项目导航" }).click();
+      await page.getByRole("navigation", { name: "目标与里程碑", exact: true }).getByText("首个可用版本", { exact: true }).waitFor();
+    } },
 
   // The component samples (no project, no reads).
   { name: "ui-samples", path: "/ui", login: false, ready: heading("按钮与输入") },

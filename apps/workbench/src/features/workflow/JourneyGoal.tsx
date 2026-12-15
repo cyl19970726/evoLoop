@@ -15,9 +15,9 @@ import { GoalCreateForm, GoalReviseForm, StageProposeForm, goalFieldLabels } fro
 import { Disclosure, RevisionHistory, link, muted } from "./journeyParts";
 import { goalDeadlineDate, goalShort, milestonePath } from "./journeyPresentation";
 
-export function GoalCard({ context, active, goal, paused, today, milestones, projectionError }: {
+export function GoalCard({ context, active, goal, paused, today, milestones, projectionError, canReview }: {
   context: MutationContext; active: boolean; goal: Goal; paused: string | null; today: string | undefined;
-  milestones: JourneyMilestone[] | null; projectionError: boolean;
+  milestones: JourneyMilestone[] | null; projectionError: boolean; canReview: boolean;
 }) {
   const projectId = context.projectId;
   const deadline = goalDeadlineDate(goal.outcome.trim());
@@ -55,7 +55,7 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
         <span>{achieved} 个达成</span><span>{awaitingReview} 个等你回看</span><span>{working} 个在做</span>{other > 0 && <span>{other} 个其他状态</span>}
       </p>
     </div>}
-    <GoalGaps projectId={projectId} active={active} milestones={milestones} projectionError={projectionError} />
+    <GoalGaps projectId={projectId} active={active} milestones={milestones} projectionError={projectionError} canReview={canReview} />
   </section>;
 }
 

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import {
-  checkSummary, defaultSelection, goalGaps, milestoneGapLine, goalTree, groupByStage, milestonePath, orderReviews, splitStageTasks, stageTaskTag, orderStageTasks, phaseCounts, reviewStanding, stageNextStep, stageStatus,
+  checkSummary, defaultSelection, goalGaps, milestoneGapLine, goalTree, milestonePath, orderReviews, splitStageTasks, stageTaskTag, orderStageTasks, phaseCounts, reviewStanding, stageNextStep, stageStatus,
 } from "../src/features/workflow/journeyPresentation.ts";
 import { leaderPhaseLabel } from "../src/shared/leaderWorkLoad.ts";
 
@@ -31,14 +31,10 @@ test("a stage's next step follows its state and its tasks, and never concludes f
   assert.deepEqual(Object.values(stageStatus).map(item => item.label), ["待接受", "推进中", "已回看"]);
 });
 
-test("tasks group under the stages that were read; others are counted outside, open work first", () => {
-  const tasks = [row("a", "closed", "s1"), row("b", "running", "s1"), row("c", "unknown", "s1"), row("d", "ready", null), row("e", "ready", "gone")];
-  const groups = groupByStage(tasks, [{ id: "s1" }, { id: "s2" }]);
-  assert.deepEqual(groups.byStage.get("s1")?.map(item => item.taskId), ["a", "b", "c"]);
-  assert.equal(groups.byStage.has("s2"), false);
-  assert.deepEqual(groups.outside.map(item => item.taskId), ["d", "e"]);
-  assert.deepEqual(orderStageTasks(groups.byStage.get("s1")!).map(item => item.taskId), ["c", "b", "a"]);
-  assert.equal(phaseCounts(groups.byStage.get("s1")!, phase => leaderPhaseLabel[phase]), "结果未知 1 · 运行中 1 · 已关闭 1");
+test("a milestone's tasks show open work first with counts in phase order", () => {
+  const tasks = [row("a", "closed", "s1"), row("b", "running", "s1"), row("c", "unknown", "s1")];
+  assert.deepEqual(orderStageTasks(tasks).map(item => item.taskId), ["c", "b", "a"]);
+  assert.equal(phaseCounts(tasks, phase => leaderPhaseLabel[phase]), "结果未知 1 · 运行中 1 · 已关闭 1");
 });
 
 test("the latest review is current only on a fresh read; earlier ones were replaced", () => {
@@ -58,9 +54,9 @@ test("the page opens on the first stage being worked on, lists stages under thei
   assert.deepEqual(defaultSelection(goals, [stages[0]!]), { stageId: "s1" });
   assert.deepEqual(defaultSelection(goals, []), { goalId: "g1" });
   assert.equal(defaultSelection([], []), null);
-  const tree = goalTree(goals, stages);
-  assert.deepEqual(tree.items.map(item => [item.goal.id, item.stages.map(stage => stage.id)]), [["g1", ["s1"]], ["g2", ["s2"]]]);
-  assert.deepEqual(tree.orphans.map(stage => stage.id), ["s3"]);
+  const tree = goalTree(goals, stages.map(stage => ({ stage })));
+  assert.deepEqual(tree.items.map(item => [item.goal.id, item.milestones.map(row => row.stage.id)]), [["g1", ["s1"]], ["g2", ["s2"]]]);
+  assert.deepEqual(tree.orphans.map(row => row.stage.id), ["s3"]);
 });
 
 test("a Task under the chosen milestone is tagged by whose hands it is in, open ones first and closed ones apart", () => {
