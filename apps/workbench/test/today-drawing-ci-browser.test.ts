@@ -237,14 +237,20 @@ test("daily report shows current decisions, milestones and real waiting parties 
       ["summary", "figures", "decisions", "advance", "last-day", "milestones"]);
     const figures = report.locator("[data-today-block=figures]");
     assert.equal(await figures.locator("[data-today-figure]").count(), 4);
-    assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*1\s*件/);
+    assert.match(await figures.locator("[data-today-figure=decisions]").innerText(), /要你决定\s*4\s*件/);
     assert.match(await figures.locator("[data-today-figure=milestones]").innerText(), /个里程碑：\d+ 已达成 · \d+ 等你回看 · \d+ 在做/);
     assert.ok(await report.locator("[data-daily-group] [data-daily-task]").count() > 0, "today's tasks are grouped by whose hands they are in");
     assert.equal(await report.locator("[data-today-block=milestones] [data-daily-progress]").count(), await report.locator("[data-daily-milestone]").count());
     const summary = report.locator("[data-today-block=summary]");
     await report.getByText(/今天要推进 13 项任务/).waitFor();
-    assert.match(await summary.innerText(), /今天有 1 件事要你决定，今天要推进 13 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
+    assert.match(await summary.innerText(), /今天有 4 件事要你决定，今天要推进 13 项任务，目标 2026-12-10 到期（还有 4 天），还差 3 个里程碑等你回看、2 个在做/);
     if (shots) await page.screenshot({ path: `${shots}/today-${width}-first.png` });
+    // 待你回看: the three milestones waiting for the look-back are their own group in 要你决定, each opening the look-back.
+    const reviewRows = report.locator("[data-today-reviews] [data-today-review]");
+    assert.equal(await reviewRows.count(), 3);
+    assert.equal(await report.locator(`[data-today-review="${needsReview.stageId}"]`).getByRole("link", { name: /记录.*回看/ }).getAttribute("href"),
+      `/p/${projectId}/journey?stage=${needsReview.stageId}&action=review`);
+    assert.match(await report.locator(`[data-today-review="${needsReview.stageId}"]`).innerText(), /算达成了吗？/);
     const reviewCard = report.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
     // The goal page's words for the same milestone (stages' journeyMilestones): 等你回看.
     assert.match(await reviewCard.innerText(), /等你回看/);
@@ -394,7 +400,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     const requestsPage = await open(width, height, "requests");
     const requestsReport = requestsPage.locator("[data-today-report]");
     requestCommands.length = 0;
-    await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
+    await requestsReport.getByText(/今天有 6 件事要你决定/).waitFor();
     const brief = requestsReport.locator(`[data-daily-decision="${request.id}"]`);
     const expand = brief.getByRole("button", { name: new RegExp(request.readerBrief.question.replace("？", "")) });
     await expand.waitFor();
@@ -417,7 +423,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
     assert.equal(await requestsPage.evaluate(() => document.documentElement.scrollWidth), width);
     await brief.getByRole("button", { name: "按建议", exact: true }).click();
     await brief.getByText("已答复：继续核对").waitFor();
-    await requestsReport.getByText(/今天有 2 件事要你决定/).waitFor();
+    await requestsReport.getByText(/今天有 5 件事要你决定/).waitFor();
     assert.deepEqual(requestCommands.map(({ answer, reason }) => [answer, reason]), [["继续核对", "未填写理由"]]);
 
     const missing = requestsReport.locator(`[data-daily-decision="${legacyRequest.id}"]`);
@@ -450,7 +456,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
     await free.getByRole("textbox", { name: "你的决定" }).fill("先查覆盖率");
     await free.getByRole("button", { name: "答复", exact: true }).click();
     await free.getByText("已答复：先查覆盖率").waitFor();
-    await requestsReport.getByText(/今天 0 件待决定/).waitFor();
+    // Every request answered: the three milestones waiting for the look-back are what is left to decide.
+    await requestsReport.getByText(/今天有 3 件事要你决定/).waitFor();
     assert.deepEqual(await requestsReport.locator("[data-daily-decision]").evaluateAll(rows => rows.map(row => row.getAttribute("data-daily-decision"))),
       [request.id, legacyRequest.id, freeRequest.id]);
     await requestsPage.context().close();
@@ -459,7 +466,8 @@ test("daily report shows current decisions, milestones and real waiting parties 
       const equivalent = await open(width, height, "calm", "overview", method, null);
       const equivalentCard = equivalent.locator(`[data-daily-milestone="${needsReview.stageId}"]`);
       const missingCard = equivalent.locator(`[data-daily-milestone="${noReviewer.stageId}"]`);
-      await equivalent.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
+      await equivalent.locator("[data-today-reviews] [data-today-review]").nth(2).waitFor();
+      assert.match(await equivalent.locator(`[data-today-review="${needsReview.stageId}"]`).innerText(), index < 2 ? /说好由需求会话先发起回看/ : /由release-ready 小组先发起回看/);
       const next = equivalentCard.locator("[data-daily-review-next]");
       assert.equal(await next.innerText(), index < 2 ? "，等需求会话发起" : "，等release-ready 小组发起");
       assert.match(await missingCard.innerText(), /等你回看[\s\S]*任务都做完了，等回看结论/);
@@ -478,7 +486,7 @@ test("daily report shows current decisions, milestones and real waiting parties 
   }
 
   const calm = await open(1440, 900, "calm", "documents");
-  await calm.getByText("今天没有要你决定的事。", { exact: true }).waitFor();
+  await calm.locator("[data-today-reviews] [data-today-review]").nth(2).waitFor();
   const seen: string[] = [];
   calm.on("request", request => seen.push(request.url()));
   const work = calm.waitForResponse(response => response.url().includes("includeClosed=true"));
@@ -492,7 +500,9 @@ test("daily report shows current decisions, milestones and real waiting parties 
 
   const failed = await open(390, 844, "failure");
   const decisionsBlock = failed.locator("[data-today-block=decisions]");
-  await decisionsBlock.getByText("今天要你决定的事暂未核对完整。").waitFor();
+  // The decision requests did not read; the milestones did, so 待你回看 stays and the rest is said to be unchecked.
+  await decisionsBlock.getByText("除了待你回看，其他要你决定的事暂未核对完整。").waitFor();
+  assert.equal(await decisionsBlock.locator("[data-today-review]").count(), 3);
   assert.equal(await decisionsBlock.getByText("今天没有要你决定的事。").count(), 0);
   await failed.context().close();
   assert.deepEqual(errors, []);

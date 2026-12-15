@@ -94,6 +94,15 @@ export const scenes = [
     await restPointer(page);
     await page.locator("[data-today-block=milestones] h2").evaluate(node => node.scrollIntoView({ block: "start" }));
   } },
+  // 待你回看 (the owner's 12-15 decision): a milestone past its due day waits for the look-back and counts in 要你决定 as its own group.
+  { name: "overview-reviews", path: p("overview"), widths: [1440, 390], ready: both(dailyReportReady, text("待你回看")),
+    before: page => page.route(`**/api/projects/${projectId}/stages/milestones*`, async route => {
+      const response = await route.fetch();
+      const projection = await response.json();
+      await route.fulfill({ response, json: { ...projection, stages: projection.stages.map(stage => stage.id === stages.s4.id
+        ? { ...stage, dueOn: "2026-11-20", status: "overdue_awaiting_review", statusLabel: "已到期待回看" } : stage) } });
+    }),
+    prepare: async page => { await restPointer(page); await page.locator("[data-today-reviews]").evaluate(node => node.scrollIntoView({ block: "center" })); } },
   // A milestone's count opens the task list filtered to it.
   { name: "tasks-milestone", path: p(`work?milestone=${stages.s1.id}`), widths: [1440, 390], prepare: restPointer,
     ready: both(heading("任务", 1), text(tasks.t2.title)) },

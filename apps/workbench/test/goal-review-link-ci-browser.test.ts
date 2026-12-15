@@ -77,7 +77,11 @@ test("open a pending review for the selected goal on desktop and mobile", { skip
       };
 
       await open(today);
-      await decideCount.filter({ hasText: /0\s*件/ }).waitFor();
+      // 待你回看 (the owner's 12-15 decision): a milestone waiting for the look-back counts in 要你决定 and opens the look-back.
+      await decideCount.filter({ hasText: /1\s*件/ }).waitFor();
+      const todayReview = page.locator(`[data-today-review="${first.id}"]`);
+      assert.equal(await todayReview.getByRole("link").getAttribute("href"), `${journey}?stage=${first.id}&action=review`);
+      assert.match(await page.locator("[data-today-reviews] h3").innerText(), /待你回看\s*·\s*1/);
       await open(`${journey}?goal=${oldGoal.id}`);
       await gap.waitFor();
       assert.equal(await singleAction.count(), 1, "the old decision-area shortcut is replaced by the review action");
