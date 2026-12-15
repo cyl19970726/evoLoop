@@ -200,6 +200,9 @@ export const scenes = [
   // 团队 (the team page of 2026-12-11): what is wrong first, then duties and their people, this week's changes and the spend.
   // 统筹安排, the agent directory and 项目用量 are no longer pages of their own (/arrangement and /sessions open 团队).
   { name: "team", path: p("team"), widths: [1440, 390, 1024], ready: both(heading("团队"), text("职责和人"), text("花了多少")) },
+  // 花了多少 (spend drawing of 2026-12-15): the seven days stacked by duty, today's parts, the daily cap and the duty × day table.
+  { name: "team-spend", path: p("team"), widths: [1440, 390], ready: both(heading("团队"), text("每项职责每天用了多少")),
+    prepare: async page => { await page.locator("#team-spend-block").evaluate(node => node.scrollIntoView({ block: "start" })); await restPointer(page); } },
   { name: "team-task-blockage", path: p("team"), ready: both(heading("团队"), text("等待前置任务")),
     before: page => page.route(`**/api/projects/${projectId}/work-management/index?view=tasks&*`,
       route => route.fulfill({ json: teamTaskBlockageIndex() })),
