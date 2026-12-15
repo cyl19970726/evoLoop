@@ -28,6 +28,12 @@ export function registerSessionTimelineRoutes(app:FastifyInstance,service:Sessio
     }else if(q.runId)throw new DomainError('FORBIDDEN','Worker Run scope cannot be self-asserted');
     return service.item(principal,projectId,key,q.turnId,itemId,request.workerIdentity?q.runId:undefined);
   });
+  // The files one Turn changed (item 21 with requirement 12): per file, added and removed lines, the diff and whether anything was cut.
+  app.get('/api/projects/:projectId/session-work/:key/turns/:turnId/changes',async request=>{
+    const {projectId,key,turnId}=path.extend({turnId:z.string().min(1).max(256)}).parse(request.params);
+    if(request.workerIdentity)throw new DomainError('FORBIDDEN','Worker timeline scope requires an exact fixed Run Item');
+    return service.changes(who(request.principal),projectId,key,turnId);
+  });
   app.get('/api/projects/:projectId/session-work/:key/timeline/updates',request=>{
     const {projectId,key}=path.parse(request.params);
     const q=z.strictObject({after:z.string().min(1).max(8192).optional(),

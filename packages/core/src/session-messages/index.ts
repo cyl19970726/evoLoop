@@ -7,7 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
-import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
+import { NEVER_STARTED_FAILURE_CATEGORY, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -90,7 +90,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
     if(command.target.kind==='owned'){
       const session=required(await tx.getRuntimeSession(command.target.sessionId),'Session');
       if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-        throw new DomainError('SESSION_NOT_READY','owned recipient must be a ready bound Session');
+        throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'owned recipient must be a ready bound Session');
       if(!mayAccessSession(principal,command.projectId,session.id))
         throw new DomainError('FORBIDDEN','This identity is not granted access to that Session');
     }else{
@@ -236,7 +236,7 @@ export class SessionMessageService {
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-      throw new DomainError('SESSION_NOT_READY','recipient is unavailable');
+      throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));

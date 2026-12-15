@@ -156,3 +156,26 @@ export interface SessionMessageTransaction extends SessionMessageReader {
   /** Lock the source Task and reject a linked todo whose fixed revision is no longer current. */
   assertCurrentLeaderSource(messageId: string): Promise<void>;
 }
+
+/** Stable cause a Session gives for not taking a message (send capability and the post refusal share it). */
+export type SessionSendBlockCode = "SESSION_NEEDS_WAKE" | "SESSION_STARTING" | "SESSION_NO_THREAD" | "SESSION_CLOSING" | "SESSION_CLOSED" | "SESSION_STATE_UNKNOWN";
+/**
+ * Why an owned Session cannot take a message right now, from its runtime state: "reserved" and "no record" need waking first, "creating" only needs a
+ * moment, "closing" and "closed" will not come back by themselves, "unknown" needs checking. A ready Session with a bound native Thread returns null.
+ */
+export function sessionSendBlock(state: string | null | undefined, hasNativeThread = true): { code: SessionSendBlockCode; reason: string } | null {
+  switch (state) {
+    case "ready": return hasNativeThread ? null : { code: "SESSION_NO_THREAD", reason: "此会话已就绪但还没有绑定原生线程，需先唤醒（准备）后才能收消息。" };
+    case "reserved": return { code: "SESSION_NEEDS_WAKE", reason: "此会话已预留但尚未启动，需先唤醒后才能收消息。" };
+    case "creating": return { code: "SESSION_STARTING", reason: "此会话正在启动，就绪后即可发消息。" };
+    case "closing": return { code: "SESSION_CLOSING", reason: "此会话正在关闭，不能再收消息。" };
+    case "closed": return { code: "SESSION_CLOSED", reason: "此会话已关闭，不能再收消息。" };
+    case "unknown": return { code: "SESSION_STATE_UNKNOWN", reason: "此会话的运行状态未能确认，需先核对；确认前不能发消息。" };
+    default: return { code: "SESSION_NEEDS_WAKE", reason: "此会话还没有运行记录，需先唤醒（准备）后才能收消息。" };
+  }
+}
+/** Machine-readable lead of a saved waiting reason ("CODE: text", also with a full-width colon); null for a free-text reason. */
+export function waitCodeOf(reason: string | null | undefined): string | null {
+  const match = /^([A-Z][A-Z0-9_]{2,})\s*[:：]/.exec(reason ?? "");
+  return match ? match[1]! : null;
+}
