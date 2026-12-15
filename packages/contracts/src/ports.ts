@@ -238,6 +238,8 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   appendOutbox(event: OutboxEvent): Promise<void>;
 }
 export interface UnitOfWork {
+  /** Hold the cross-owner dispatch fence until the native result has been recorded. */
+  tryLockMessageDispatch?(projectId: string, messageId: string): Promise<(() => Promise<void>) | null>;
   // One transaction/client, serializes commands per project; reads use a consistent snapshot.
   transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T>;
   read<T>(projectId: string, action: (reader: Reader) => Promise<T>): Promise<T>;

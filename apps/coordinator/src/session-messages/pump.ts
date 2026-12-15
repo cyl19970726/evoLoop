@@ -264,7 +264,12 @@ export class SessionMessagePump {
       }
       const release=this.deps.lock?.tryAcquire(message.projectId,session.id);
       if(this.deps.lock&&!release)return;
+      let releaseDispatch:(()=>Promise<void>)|null=null;
       try{
+        if(this.deps.service.tryLockMessageDispatch){
+          releaseDispatch=await this.deps.service.tryLockMessageDispatch(message.projectId,message.id);
+          if(!releaseDispatch||!this.deps.canWrite())return;
+        }
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
         try{
           record=continuation||localBusyRetry?record:
@@ -329,7 +334,9 @@ export class SessionMessagePump {
             await this.deps.service.failBeforeStart(message.projectId,message.id,`Native pre-turn rejection: ${error.message}`);
           else await this.deps.service.markUnknown(message.projectId,message.id,'Native start acknowledgement unavailable; reconcile original marker before any retry');
         }
-      }finally{release?.();}
+      }finally{
+        try{await releaseDispatch?.();}finally{release?.();}
+      }
       return;
     }
     if(!record)return;
@@ -338,8 +345,7 @@ export class SessionMessagePump {
     let first:RuntimePage<RuntimeTurn>;
     try{first=await runtime.listTurns(binding);}catch(error){
       if(!record.nativeTurnId&&['dispatching','unknown'].includes(record.state)&&error instanceof RuntimeServerError&&error.method==='thread/turns/list'&&error.category==='rollout_not_found'){
-        if(record.state==='dispatching'&&!message.blockedReason&&!this.deps.lock?.isBusy(message.projectId,session.id))await this.deps.service.noteDispatchRetry(message.projectId,message.id,record.operationId,
-          'ROLLOUT_ABSENT_REVIEW: 原线程暂无记录，等待原操作对账',null);
+        if(record.state==='dispatching'&&!message.blockedReason&&!this.deps.lock?.isBusy(message.projectId,session.id))await this.deps.service.noteMissingRollout(message.projectId,message.id,record.operationId);
         return;
       }
       throw error;
@@ -487,7 +493,7 @@ export class SessionMessagePump {
     // Commit the receipt and deadline together before the optional child replacement can interrupt us.
     const recorded=await this.deps.service.noteDispatchRetry(message.projectId,message.id,operationId,
       retryReason,claimReason,false,proof);
-    if(!recorded||attempt!==2||!policy.remedy)return;
+    if(!recorded||attempt!==2||!policy.remedy||!this.deps.canWrite())return;
     let remedy:ResumeRemedy;
     try{remedy=await policy.remedy(refusal);}catch{remedy='failed';}
     const outcome=remedy==='replaced'?'replaced':remedy==='skipped'?'not replaced (other work is running on it)':'replacement failed';

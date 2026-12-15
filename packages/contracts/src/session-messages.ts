@@ -143,6 +143,8 @@ export interface ResumeRefusalReceipt {
   attempt: number; connectionId: string; requestId: number; inputHash: string;
 }
 export interface SessionMessageTransaction extends SessionMessageReader {
+  /** Fence a negative history observation against a writer settling the original dispatch. */
+  tryLockMessageHistory?(messageId: string): Promise<boolean>;
   recordResumeRefusal(processing: SessionMessageProcessing, receipt: ResumeRefusalReceipt): Promise<boolean>;
   insertSessionMessage(value: SessionMessageRecord): Promise<void>;
   updateSessionMessage(value: SessionMessageRecord, expectedVersion: number): Promise<void>;

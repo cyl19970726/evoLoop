@@ -8,7 +8,7 @@ import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
-import { PgSessionMessages } from "./session-messages.js";
+import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
@@ -1006,6 +1006,25 @@ class PgTransaction extends PgReader implements Transaction {
 
 export class PostgresUnitOfWork implements UnitOfWork {
   constructor(private readonly pool: pg.Pool, private readonly queueAuthority: QueueAuthority = {}) {}
+  async tryLockMessageDispatch(projectId:string,messageId:string):Promise<(() => Promise<void>) | null>{
+    // This connection owns only the transient fence. A slow native call must not
+    // occupy a project transaction or exhaust the pool needed to persist its result.
+    const client=new pg.Client(this.pool.options);
+    // On connection loss PostgreSQL releases the fence. The ordinary claim,
+    // receipt and version checks still apply to any late result.
+    let connectionError:Error|undefined;
+    client.on('error',(error:Error)=>{connectionError=error;});
+    await client.connect();
+    try{
+      const result=await client.query(`SELECT pg_try_advisory_lock(${messageDispatchKey}) AS acquired`,[projectId,messageId]);
+      if(result.rows[0].acquired)return async()=>{
+        await client.end();
+        if(connectionError)throw connectionError;
+      };
+    }catch(error){await client.end();throw error;}
+    await client.end();
+    return null;
+  }
   async transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let open = false;

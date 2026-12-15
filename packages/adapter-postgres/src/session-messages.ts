@@ -72,8 +72,15 @@ const SELECT_MESSAGE = `SELECT m.*, rr.actor_id AS receipt_actor_id,rr.evidence 
     WHERE project_id=m.project_id AND message_id=m.message_id ORDER BY recorded_at LIMIT 1
   ) rr ON true`;
 
+// Disjoint from the project transaction lock. Both participants use the same message key.
+export const messageDispatchKey = "hashtextextended('session-message-dispatch:' || $1::text || ':' || $2::text, 0)";
+
 export class PgSessionMessages implements SessionMessageTransaction {
   constructor(private readonly client:PoolClient,private readonly projectId:string){}
+  async tryLockMessageHistory(messageId:string):Promise<boolean>{
+    const result=await this.client.query(`SELECT pg_try_advisory_xact_lock(${messageDispatchKey}) AS acquired`,[this.projectId,messageId]);
+    return result.rows[0].acquired;
+  }
   private scope(projectId:string){if(projectId!==this.projectId)throw new DomainError('PROJECT_SCOPE','message belongs to another project');}
   async assertCurrentConnectorSource(messageId:string,
     grant:NonNullable<SessionMessageDispatchGrant['connector']>):Promise<void>{

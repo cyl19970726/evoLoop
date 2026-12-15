@@ -227,6 +227,7 @@ export class SessionMessageService {
       await reader.sessionMessages?.getSessionMessageManualStopPreflight(messageId)??null);
   }
   constructor(private readonly deps:SessionMessageServiceDeps){}
+  get tryLockMessageDispatch(){return this.deps.uow.tryLockMessageDispatch?.bind(this.deps.uow);}
   private async admission(projectId:string,messageId:string,reader:Reader,retry=false){
     const store=reader.sessionMessages;
     if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
@@ -309,6 +310,17 @@ export class SessionMessageService {
   async isBusy(projectId:string,sessionId:string){return this.deps.uow.read(projectId,async r=>await r.sessionMessages?.hasActiveSessionMessage(sessionId)??false);}
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
+  async noteMissingRollout(projectId:string,messageId:string,operationId:string):Promise<void>{
+    await this.deps.uow.transaction(projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      if(store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))return;
+      const p=await store.getSessionMessageProcessing(messageId);
+      const m=await store.getSessionMessage(messageId);
+      if(p?.operationId!==operationId||p.state!=='dispatching'||p.nativeTurnId||m?.state!=='processing'||m.blockedReason!==null)return;
+      await store.updateSessionMessage({...m,blockedReason:'ROLLOUT_ABSENT_REVIEW: 原线程暂无记录，等待原操作对账',
+        version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+    });
+  }
   /** Reserve or consume a pre-start retry under the same transaction as its message. */
   async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false,receipt?:ResumeRefusalReceipt):Promise<boolean>{
     return this.deps.uow.transaction(projectId,async tx=>{
@@ -383,7 +395,8 @@ export class SessionMessageService {
       if(['completed','failed'].includes(p.state))return;
       const m=required(await store.getSessionMessage(messageId),'message');
       // A history read may complete after the pending native request has already settled.
-      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion))return;
+      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion||
+        (store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))))return;
       if(writerProof){
         const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
         if(writerProof.threadId!==session.nativeThreadId||writerProof.operationId!==p.operationId||
