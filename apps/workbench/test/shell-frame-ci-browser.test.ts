@@ -24,7 +24,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
-  const open = async (width: number, height: number, path: string, options: { now?: boolean; theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow"; builtAt?: string } = {}) => {
+  const open = async (width: number, height: number, path: string, options: { now?: boolean; theme?: "light" | "dark"; runtime?: "ok" | "notice" | "faults" | "down" | "failed" | "slow"; builtAt?: string; longJourney?: boolean } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
     const page = await context.newPage();
@@ -41,6 +41,15 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     });
     if (options.builtAt) await page.route(/\/api\/(?:projects\/[^/]+\/)?version(\?.*)?$/, (route: any) => route.fulfill({ status: 200, contentType: "application/json",
       body: JSON.stringify({ commit: "0".repeat(40), builtAt: options.builtAt, startedAt: "2026-11-10T00:00:00.000Z" }) }));
+    if (options.longJourney) await page.route(`**/api/projects/${projectId}/stages/milestones*`, async route => {
+      const response = await route.fetch();
+      const projection = await response.json();
+      const current = projection.stages.find((stage: { id: string }) => stage.id === projection.currentStageId);
+      const extra = Array.from({ length: 8 }, (_, i) => ({
+        ...current, id: `bad2000${i}-0000-4000-8000-000000000001`, shortName: `当前目标里程碑 ${i + 1}`,
+      }));
+      await route.fulfill({ response, json: { ...projection, stages: [...projection.stages, ...extra] } });
+    });
     await page.goto(`${fixture.base}${path}`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
     await page.locator("main").waitFor({ timeout: 30000 });
@@ -184,7 +193,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     // 目标与里程碑 lists the goal tree, longer than its room (no 往日日报 and no 团队现在 there: they belong to 今天's own page): its rows fade
     // out over the last 24px instead of being cut flush against the account row, which stays 8px and more below the list, and scrolled to its
     // end the last row is clear of the fade.
-    const journey = await open(1440, 900, `${root}/journey`);
+    const journey = await open(1440, 900, `${root}/journey`, { longJourney: true });
     await journey.page.getByRole("heading", { name: "目标与里程碑" }).waitFor();
     assert.deepEqual([await journey.page.locator("aside[aria-label=项目导航] [data-today-rail]").count(), await journey.page.locator("aside[aria-label=项目导航] [data-team-now]").count()], [0, 0], "目标与里程碑: neither 往日日报 nor 团队现在");
     const cut = await railList(journey.page);
@@ -266,7 +275,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     // In the phone's drawer the whole drawer scrolls: a list longer than the screen fades out over its last 24px instead of being cut by the
     // screen's edge, a link brought in by the keyboard stops above the fade, and scrolled to the end the account row is clear of it.
     {
-      const tall = await open(390, 600, `${root}/journey`);
+      const tall = await open(390, 600, `${root}/journey`, { longJourney: true });
       await tall.page.getByRole("button", { name: "打开项目导航" }).click();
       const drawer = tall.page.locator(".mobile-navigation");
       await drawer.locator("[data-drawer-fade]").waitFor();
