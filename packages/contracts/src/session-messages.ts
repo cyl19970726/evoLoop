@@ -139,7 +139,11 @@ export interface SessionMessageReader {
   mustYieldBusiness(sessionId:string):Promise<boolean>;
   hasActiveSessionMessage(sessionId:string):Promise<boolean>;
 }
+export interface ResumeRefusalReceipt {
+  attempt: number; connectionId: string; requestId: number; inputHash: string;
+}
 export interface SessionMessageTransaction extends SessionMessageReader {
+  recordResumeRefusal(processing: SessionMessageProcessing, receipt: ResumeRefusalReceipt): Promise<boolean>;
   insertSessionMessage(value: SessionMessageRecord): Promise<void>;
   updateSessionMessage(value: SessionMessageRecord, expectedVersion: number): Promise<void>;
   insertSessionMessageProcessing(value: SessionMessageProcessing): Promise<void>;

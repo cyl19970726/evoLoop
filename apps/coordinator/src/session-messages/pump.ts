@@ -318,8 +318,13 @@ export class SessionMessagePump {
               'Native writer conflict before ordinary turn/start; original operation awaits exact reconciliation and authorized handoff',
               {threadId:error.rejectedThreadId!,operationId:record.operationId,requestId:error.requestId,
                 code:-32600,inputHash});
-          else if(!continuation&&this.deps.resumeRefusal&&error instanceof RuntimeServerError&&error.method==='thread/resume'&&error.code===-32600)
-            await this.retryRefusedResume(message,session.id,record.operationId,priorAttempts+1,error,claimReason,inputHash,connectionId);
+          else if(!continuation&&this.deps.resumeRefusal&&error instanceof RuntimeServerError&&error.method==='thread/resume'&&error.code===-32600){
+            if(!this.deps.canWrite())return;
+            if(connectionId&&runtime.nativeInputConnectionId?.()===connectionId&&Number.isSafeInteger(error.requestId)&&error.requestId>0)
+              await this.retryRefusedResume(message,session.id,record.operationId,priorAttempts+1,error,claimReason,inputHash,connectionId);
+            else await this.deps.service.markUnknown(message.projectId,message.id,
+              'Resume response cannot be attributed to the original native connection and request');
+          }
           else if(!continuation&&error instanceof RuntimeProtocolError && !(error instanceof RuntimeUnknownError))
             await this.deps.service.failBeforeStart(message.projectId,message.id,`Native pre-turn rejection: ${error.message}`);
           else await this.deps.service.markUnknown(message.projectId,message.id,'Native start acknowledgement unavailable; reconcile original marker before any retry');
@@ -333,7 +338,7 @@ export class SessionMessagePump {
     let first:RuntimePage<RuntimeTurn>;
     try{first=await runtime.listTurns(binding);}catch(error){
       if(!record.nativeTurnId&&['dispatching','unknown'].includes(record.state)&&error instanceof RuntimeServerError&&error.method==='thread/turns/list'&&error.category==='rollout_not_found'){
-        if(record.state==='dispatching'&&!message.blockedReason)await this.deps.service.noteDispatchRetry(message.projectId,message.id,record.operationId,
+        if(record.state==='dispatching'&&!message.blockedReason&&!this.deps.lock?.isBusy(message.projectId,session.id))await this.deps.service.noteDispatchRetry(message.projectId,message.id,record.operationId,
           'ROLLOUT_ABSENT_REVIEW: 原线程暂无记录，等待原操作对账',null);
         return;
       }
@@ -342,6 +347,8 @@ export class SessionMessagePump {
     let nativeTurnId=record.nativeTurnId;
     let turn:RuntimeTurn|undefined;
     if(!nativeTurnId){
+      // History can be read during a send. Its empty page cannot settle the current writer's request.
+      if(this.deps.lock?.isBusy(message.projectId,session.id))return;
       const provider=sessionProvider(session);
       const now=()=>this.deps.now?.()??Date.now();
       if(!message.blockedReason?.startsWith('Retry dispatched;')&&neverStartedProof(record,first.data,now(),provider)){
@@ -365,9 +372,10 @@ export class SessionMessagePump {
         observed?.currentTurn?.status==='inProgress'&&observed.currentTurn.id===match.turn.id;
       if(!match.turn||(observed?.status==='active'&&!identifiedActiveTurn)||
         hasUncheckedNativeTurn(record,match.checkedTurns,observed)){
-        if(record.state==='dispatching')await this.deps.service.markUnknown(message.projectId,message.id,
+        if(record.state==='dispatching'&&!this.deps.lock?.isBusy(message.projectId,session.id))await this.deps.service.markUnknown(message.projectId,message.id,
           match.turn||match.incomplete?'Original operation marker not confirmed within bounded native history'
-            :'No unique original operation marker in owned native history');
+            :'No unique original operation marker in owned native history',undefined,
+          {messageVersion:message.version,processingVersion:record.version});
         return;
       }
       turn=match.turn;
@@ -460,29 +468,31 @@ export class SessionMessagePump {
    * operation can be tried again. Backoff, one remedy (replacing the Codex child, only when nothing else runs on it), a cap; past the cap the message fails as it always
    * did and the recovery gate closes for a person, with the attempts in the reason.
    */
-  private async retryRefusedResume(message:SessionMessageRecord,sessionId:string,operationId:string,attempt:number,error:RuntimeServerError,claimReason:string|null,inputHash:string,connectionId:string|null):Promise<void>{
+  private async retryRefusedResume(message:SessionMessageRecord,sessionId:string,operationId:string,attempt:number,error:RuntimeServerError,claimReason:string|null,inputHash:string,connectionId:string):Promise<void>{
     const policy=this.deps.resumeRefusal!;
     const refusal:ResumeRefusal={projectId:message.projectId,messageId:message.id,sessionId,method:error.method,code:error.code,category:error.category,
       attempt:attempt,maxAttempts:policy.delaysMs.length+1,nativeMessage:error.privateNative?.message??null,nativeData:error.privateNative?.data};
     try{policy.record?.(refusal);}catch{/* a diagnostics sink cannot decide the message */}
-    const receipt='; input='+inputHash+'; request='+error.requestId+'@'+(connectionId??'unknown');
+    const proof={attempt,connectionId,requestId:error.requestId,inputHash};
+    const receipt='; input='+inputHash+'; request='+error.requestId+'@'+connectionId;
     if(attempt>policy.delaysMs.length){
       await this.deps.service.failBeforeStart(message.projectId,message.id,
-        `Native pre-turn rejection after ${attempt} attempts: ${error.message}${receipt}`,claimReason);
+        `Native pre-turn rejection after ${attempt} attempts: ${error.message}${receipt}`,claimReason,{operationId,receipt:proof});
       return;
-    }
-    let remedy:ResumeRemedy|null=null;
-    if(attempt===2&&policy.remedy){
-      const claimed='Retry dispatched; reconciling Codex child remedy '+randomUUID()+receipt;
-      if(!await this.deps.service.noteDispatchRetry(message.projectId,message.id,operationId,claimed,claimReason))return;
-      claimReason=claimed;
-      try{remedy=await policy.remedy(refusal);}catch{remedy='failed';}
     }
     const delay=policy.delaysMs[attempt-1]!;
     const retryAt=(this.deps.now?.()??Date.now())+delay;
+    const retryReason=`${RESUME_RETRY}: thread/resume refused (${error.category}, code ${error.code}) before any Turn start; nothing was sent; attempt ${attempt} of ${refusal.maxAttempts}; `+
+      `retry in ${Math.round(delay/1000)} s; retryAt=${retryAt}${receipt}`;
+    // Commit the receipt and deadline together before the optional child replacement can interrupt us.
+    const recorded=await this.deps.service.noteDispatchRetry(message.projectId,message.id,operationId,
+      retryReason,claimReason,false,proof);
+    if(!recorded||attempt!==2||!policy.remedy)return;
+    let remedy:ResumeRemedy;
+    try{remedy=await policy.remedy(refusal);}catch{remedy='failed';}
+    const outcome=remedy==='replaced'?'replaced':remedy==='skipped'?'not replaced (other work is running on it)':'replacement failed';
     await this.deps.service.noteDispatchRetry(message.projectId,message.id,operationId,
-      `${RESUME_RETRY}: thread/resume refused (${error.category}, code ${error.code}) before any Turn start; nothing was sent; attempt ${attempt} of ${refusal.maxAttempts}; `+
-      `retry in ${Math.round(delay/1000)} s${remedy?`; Codex child ${remedy==='replaced'?'replaced':remedy==='skipped'?'not replaced (other work is running on it)':'replacement failed'}`:''}; retryAt=${retryAt}${receipt}`,claimReason);
+      `${retryReason}; Codex child ${outcome}`,retryReason);
   }
   private liveNativeObservation(projectId:string,sessionId:string,binding:RuntimeBinding):CurrentNativeObservation|null{
     const observed=this.deps.nativeTurn?.(projectId,sessionId);

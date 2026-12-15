@@ -1,6 +1,6 @@
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
-import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -310,7 +310,7 @@ export class SessionMessageService {
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
   /** Reserve or consume a pre-start retry under the same transaction as its message. */
-  async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false):Promise<boolean>{
+  async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false,receipt?:ResumeRefusalReceipt):Promise<boolean>{
     return this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;
       const p=await store.getSessionMessageProcessing(messageId);
@@ -323,6 +323,7 @@ export class SessionMessageService {
         await store.assertCurrentLeaderSource(messageId);
         await tx.recovery?.assertStartupAllowed(session.id,'message',messageId);
       }
+      if(receipt&&!await store.recordResumeRefusal(p,receipt))return false;
       if(m.blockedReason===reason)return true;
       await store.updateSessionMessage({...m,blockedReason:reason,version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
       return true;
@@ -375,11 +376,14 @@ export class SessionMessageService {
     });
   }
   async markUnknown(projectId:string,messageId:string,reason:string,
-    writerProof?:Pick<PreTurnProof,'threadId'|'operationId'|'requestId'|'code'|'inputHash'>):Promise<void>{
+    writerProof?:Pick<PreTurnProof,'threadId'|'operationId'|'requestId'|'code'|'inputHash'>,
+    observed?:{messageVersion:number;processingVersion:number}):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(['completed','failed'].includes(p.state))return;
       const m=required(await store.getSessionMessage(messageId),'message');
+      // A history read may complete after the pending native request has already settled.
+      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion))return;
       if(writerProof){
         const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
         if(writerProof.threadId!==session.nativeThreadId||writerProof.operationId!==p.operationId||
@@ -474,13 +478,15 @@ export class SessionMessageService {
     });
   }
   /** An explicit native rejection or pre-turn policy drift proves no Turn was accepted. */
-  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null):Promise<void>{
+  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null,refusal?:{operationId:string;receipt:ResumeRefusalReceipt}):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
+      if(refusal&&(p.operationId!==refusal.operationId||p.state!=='dispatching'||p.nativeTurnId))return;
       if(p.state!=='dispatching'||p.nativeTurnId)throw new DomainError('PROCESSING_STATE','cannot reject an uncertain or started native Turn');
       const m=required(await store.getSessionMessage(messageId),'message');
       if(m.state!=='processing')throw new DomainError('MESSAGE_STATE','message is not dispatching');
       if(expectedReason!==undefined&&m.blockedReason!==expectedReason)return;
+      if(refusal&&!await store.recordResumeRefusal(p,refusal.receipt))return;
       const now=this.deps.clock.now();
       await store.updateSessionMessageProcessing({...p,state:'failed',failure:reason.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',blockedReason:null,version:m.version+1,updatedAt:now},m.version);
