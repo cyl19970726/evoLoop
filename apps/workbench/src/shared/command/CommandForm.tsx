@@ -178,8 +178,8 @@ export function CommandFrame({ context, command, label, submitLabel, dirty, onSu
     className="shrink-0">{command.busy ? "正在提交…" : submitLabel}</Button>;
   const notices = <>
     {waiting && <Notice tone="waiting">{waiting}</Notice>}
-    {denied && <p className="text-caption text-muted-foreground">{denied}</p>}
-    {blocked && <p className="text-caption text-muted-foreground">{block ? `暂不能提交：${block}` : blockedText}</p>}
+    {denied && <p className="text-small text-text-secondary">{denied}</p>}
+    {blocked && <p className="text-small text-text-secondary">{block ? `暂不能提交：${block}` : blockedText}</p>}
     {changed && <BaselineNotice awaiting={command.awaitingReread} onReread={reread} onKeep={onKeep} onRefill={onRefill} keepLabel={keepLabel}
       keepNote={keepNote} changed={[...new Set([...command.changed, ...changedFields])]} copy={copy} rereading={rereading || !!waiting} title={baselineTitle}
       conflicts={conflicts} onResolve={onResolve} />}
@@ -188,7 +188,7 @@ export function CommandFrame({ context, command, label, submitLabel, dirty, onSu
       {command.outcome?.unconfirmed ? command.outcome.message : `请在上方按原操作 ID 核对，确认前不要再次提交。${unconfirmedNote}`}
       {command.outcome?.unconfirmed && command.outcome.detail && <Diagnostic detail={command.outcome.detail} />}</Notice>}
     {command.outcome && !command.outcome.unconfirmed && !(changed && command.outcome.stale) && <OutcomeNotice outcome={command.outcome} />}
-    {saved && !command.outcome && <p role="status" className="text-caption text-muted-foreground">已保存，上面已是读回的最新内容。</p>}
+    {saved && !command.outcome && <p role="status" className="text-small text-text-secondary">已保存，上面已是读回的最新内容。</p>}
   </>;
   return <form data-ui="" aria-label={label} data-dirty={dirty ? "true" : undefined} noValidate
     onSubmit={event => { event.preventDefault(); if (!disabled) onSubmit(); }}
@@ -403,7 +403,7 @@ export function FieldInput({ field, value, values, error, hideLabel, onChange }:
   const legendId = React.useId();
   if (field.kind === "radio" || field.kind === "multi") {
     const picked = field.kind === "multi" ? chosen(value) : [];
-    return <fieldset className="flex min-w-0 flex-col gap-1.5" aria-describedby={error ? errorId : undefined}>
+    return <fieldset className="flex min-w-0 flex-col gap-1.5" title={field.hint} aria-describedby={error ? errorId : undefined}>
       <legend id={legendId} className="mb-1 text-label font-semibold text-foreground">{label}</legend>
       {field.options?.length ? field.kind === "radio"
         ? <RadioGroup aria-labelledby={legendId} name={field.name} value={value || null} onValueChange={onChange}>{field.options.map(option => <label key={option.value} className={optionRow}>
@@ -414,8 +414,8 @@ export function FieldInput({ field, value, values, error, hideLabel, onChange }:
             onCheckedChange={checked => onChange(JSON.stringify(checked === true ? [...picked, option.value] : picked.filter(item => item !== option.value)))} />
           <span className="min-w-0 [overflow-wrap:anywhere]">{option.label}</span></label>)
         : <p className="text-caption text-muted-foreground">没有可选项。</p>}
-      {field.hint && <p className="text-caption text-muted-foreground">{field.hint}</p>}
-      {error && <p id={errorId} className="text-caption text-destructive">{error}</p>}
+      {field.hint && <p className="sr-only">{field.hint}</p>}
+      {error && <p id={errorId} className="text-small text-destructive">{error}</p>}
     </fieldset>;
   }
   return <Field label={label} hint={field.hint} error={error} className={hideLabel ? "[&>label]:sr-only" : undefined}>{control => field.kind === "custom"

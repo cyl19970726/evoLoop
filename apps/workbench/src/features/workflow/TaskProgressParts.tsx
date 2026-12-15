@@ -62,7 +62,7 @@ function useListedIndex(projectId: string): { items: LeaderWorkTask[]; complete:
 }
 
 /** 关闭后下一步: open Tasks that list this one as a prerequisite. Nothing when no record says any; no order is made up. */
-export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; projectId: string; taskId: string; closed: boolean }) {
+export function TaskAfterClose({ id, projectId, taskId }: { id: string; projectId: string; taskId: string }) {
   const read = useListedIndex(projectId);
   const index = typeof read === "string" ? null : read;
   const dependents = index ? dependentsOf(taskId, index.items) : [];
@@ -74,7 +74,7 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
     {!index ? <p className="text-label text-muted-foreground">未完成任务的列表没有读到，在等这项任务的工作暂不能列出。</p>
       : !dependents.length ? <p className="text-label text-muted-foreground">已读到的未完成任务里没有在等它的；{index.stale ? "最近一次重新读取失败，这是上次读回的，当前待核对。" : "列表没有读全，不能说没有。"}</p>
       : <>
-        <p className="text-caption text-muted-foreground">按前置记录，下面的任务在等这项任务{closed ? "（它已关闭）" : "关闭"}；先后没有记录，按列表的顺序列出。{index.stale && <span className="text-warning" data-after-stale=""> 列表重新读取失败，这是上次读回的，当前待核对。</span>}</p>
+        {index.stale && <p className="text-small text-warning" data-after-stale="">列表重新读取失败，这是上次读回的，当前待核对。</p>}
         <ul className="flex min-w-0 flex-col gap-1.5">{dependents.map(item => {
           const status = { ...phaseStatus[item.phase], label: personalPhaseLabel(item) ?? phaseStatus[item.phase].label };
           const look = statusChip[status.tone];
@@ -86,7 +86,7 @@ export function TaskAfterClose({ id, projectId, taskId, closed }: { id: string; 
             <Chip tone={tint ?? look.tone}>{status.label}</Chip>
           </a></li>;
         })}</ul>
-        {!index.complete && <p className="text-caption text-muted-foreground">未完成任务没有读全，可能还有任务在等它。</p>}
+        {!index.complete && <p className="text-small text-text-secondary">未完成任务没有读全，可能还有任务在等它。</p>}
       </>}
   </CentreSection>;
 }
@@ -152,10 +152,10 @@ export function TaskProgressTimeline({ projectId, detail, leader, leaderState, a
     {earlier > 0 && <p className="text-caption text-muted-foreground">更早的 {earlier} 条没有列出。<a className="text-primary hover:underline" href={historyHref}
       onClick={event => { event.preventDefault(); openHistory(); }}>在历史里看全部</a></p>}
     {items.length ? <Timeline items={items} label="进展" /> : !reading && <p className="text-label text-muted-foreground">还没有可以列出的进展记录。</p>}
-    {open && leaderState === "failed" && <p className="text-caption text-muted-foreground" data-progress-now="unread">现在走到哪一步没有读到：当前工作安排暂不可读取。</p>}
+    {open && leaderState === "failed" && <p className="text-small text-text-secondary" data-progress-now="unread">现在走到哪一步没有读到：当前工作安排暂不可读取。</p>}
     {reading && <p role="status" className="text-caption text-muted-foreground">正在读取修订与分派记录…</p>}
-    {unread.length > 0 && <p className="text-caption text-warning" data-progress-unread="">没有读到{unread.join("、")}，进展里缺这部分；交付与验收照常列出。
-      <Button variant="link" className="ml-1 text-caption" onClick={() => { void revisions.refetch(); void assignments.refetch(); }}>重新读取</Button></p>}
-    {assignments.data?.nextCursor && <p className="text-caption text-muted-foreground">分派记录只读了第一页，更早的分派在“运行与关联”。</p>}
+    {unread.length > 0 && <p className="text-small text-warning" data-progress-unread="">没有读到{unread.join("、")}，进展里缺这部分；交付与验收照常列出。
+      <Button variant="link" className="ml-1" onClick={() => { void revisions.refetch(); void assignments.refetch(); }}>重新读取</Button></p>}
+    {assignments.data?.nextCursor && <p className="text-small text-text-secondary">分派记录只读了第一页，更早的分派在“运行与关联”。</p>}
   </div>;
 }

@@ -110,7 +110,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       if (item.kind === "decision_request") return { request: item, id: item.id };
       const data = decisionText(item, questions[questionRequests.findIndex(question => question.id === item.id)]?.data);
       return { id: item.id, question: data.question || "具体问题未读回", facts: data.context ? [data.context] : [],
-        why: todayActor(actorText(item.proposedBy)) ? `${todayActor(actorText(item.proposedBy))} 请你决定。` : "这项决定指向你的账号。",
+        why: todayActor(actorText(item.proposedBy)) ? `${todayActor(actorText(item.proposedBy))} 请你决定。` : "",
         to: decisionLink(projectId, item, actorId) ?? `${href(projectId, "overview")}#waiting-decision`,
         linkText: item.kind === "stage_proposal" ? "打开里程碑" : linkedTask(item) ? "打开任务" : item.kind === "role_proposal" ? "打开职责" : "打开待处理事项" };
     }),
@@ -118,7 +118,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       const prompt = prompts[index]?.data;
       const fact = reportText(prompt?.context);
       return { request: undefined, id: item.taskId, question: reportText(prompt?.question) || "具体问题未读回",
-        facts: fact ? [fact] : [], why: "这份交付已通过检查，任务请你本人给意见。",
+        facts: fact ? [fact] : [], why: "",
         to: href(projectId, "task", item.taskId), linkText: "打开任务" };
     }),
   ];
@@ -174,14 +174,13 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
       goalId={goal?.id} goalName={goalName} deadline={deadline} milestones={goalMilestones} pending={tasksPending} milestoneState={milestoneState} />
     <section aria-labelledby="today-decisions" data-today-block="decisions" className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 id="today-decisions" className={cn(todayHeading, "scroll-mt-16")}>要你决定{(cards.length > 0 || reviews.length > 0) && !decisions.isError && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
-        {cards.length > 1 && <span className={cn(muted, "max-compact:hidden")} data-decision-keys=""><kbd className="rounded-sm border border-border px-1">J</kbd> <kbd className="rounded-sm border border-border px-1">K</kbd> 上下移动，数字键直接答</span>}
+        <h2 id="today-decisions" title="J / K 上下移动，数字键直接答" className={cn(todayHeading, "scroll-mt-16")}>要你决定{(cards.length > 0 || reviews.length > 0) && !decisions.isError && <span className="font-normal" style={{ color: toneColor("waiting") }}> · {pendingDecisions}</span>}</h2>
       </div>
       {(cards.length > 0 || reviews.length > 0) && <div ref={decisionList} className="flex min-w-0 flex-col gap-3" data-decision-list="">{cards.map(card => {
         if (card.request) {
           const item = card.request;
           const session = sessionOf.get(item.proposedBy);
-          return <Suspense key={item.id} fallback={<p className={cn(muted, "my-2")} role="status">正在打开决定请求…</p>}>
+          return <Suspense key={item.id} fallback={<p className={cn(secondary, "my-2")} role="status">正在打开决定请求…</p>}>
             <DecisionAnswer context={context} item={item} place="today" targeted={hash === `#${decisionRequestAnchor(item.id)}`}
               answered={answeredById.get(item.id)} elsewhere={elsewhereIds.has(item.id)} readFailed={decisions.isError}
               fresh={!!seenRequests.current && !seenRequests.current.has(item.id)}
@@ -200,7 +199,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
             <h3 className="m-0 text-figure font-semibold text-foreground">{plainNames(card.question)}</h3>
             {facts.length > 0 && <div className="text-label text-text-secondary">{facts.map((fact, index) =>
               <p className="m-0 inline after:mx-1.5 after:text-muted-foreground after:content-['·'] last:after:hidden" key={index}>{plainNames(fact)}</p>)}</div>}
-            {card.why && <span className={muted}>{card.why}</span>}
+            {card.why && <span className="text-label text-text-secondary">{card.why}</span>}
           </div>
           {advice && <span data-daily-advice="" className="min-w-0 flex-[1_1_12.5rem] text-label" style={{ color: toneColor("waiting") }}>建议：{plainNames(advice)}</span>}
           <a data-decision-open="" className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={card.to}>{card.linkText}<Icon name="chevron-right" size={14} /></a>
@@ -216,7 +215,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
           <div className="flex min-w-0 flex-[999_1_30rem] flex-col gap-0.5">
             <h4 className="m-0 text-figure font-medium text-foreground">「{plainNames(review.name)}」算达成了吗？</h4>
             {review.status && <p className="m-0 text-label text-text-secondary">{review.status}</p>}
-            <span className={muted}>{review.why}</span>
+            {review.why && <p className="m-0 text-label text-text-secondary">{review.why}</p>}
           </div>
           <a className={cn(link, "inline-flex min-h-8 items-center gap-1 whitespace-nowrap text-small font-medium")} href={review.to}
             aria-label={`记录「${plainNames(review.name)}」的回看`}>记录回看<Icon name="chevron-right" size={14} /></a>
@@ -236,7 +235,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
         {saved && <a href={briefHref(projectId, saved.id)} className={link}>打开今天的存档简报</a>}
         <a href={href(projectId, "journey")} className={link}>目标与里程碑</a>
       </nav>
-      {work.data && <p className={cn(muted, "m-0")}>工作读于 {date(work.data.observedAt)}{work.checking ? " · 正在重新核对" : work.isError ? " · 上次读回" : ""}。</p>}
+      {work.data && work.isError && <p className={cn(secondary, "m-0")} role="status">工作这次没有读到，上面是 {date(work.data.observedAt)} 读回的。</p>}
       {footer}
     </div>
     {inbox && <>

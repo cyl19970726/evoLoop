@@ -2,7 +2,6 @@ import { TriangleAlert } from "lucide-react";
 import type { RoutineHealth, RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { Button, EmptyState, Notice as UiNotice, StatusTag, cn } from "@evoloop/ui";
 import { isSampleTitle } from "../../shared/sampleObjects";
-import { date } from "../../shared/ui/shared";
 import { taskStateLabel } from "../workflow";
 import { groupRoutines, lastTriggerView, needsAttention, nextText, overdueText, periodText, routineStateLabel, routineTime, warnsSkips } from "./routineHealth";
 import { scheduleRuleText, scheduleTaskHref } from "./presentation";
@@ -76,7 +75,6 @@ export function RoutineHealthTable({ view, projectId, actorId, onOpen, onRetry, 
   return <section aria-label="例行健康" data-routine-health="" className="flex flex-col gap-2">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h2 className="text-heading font-semibold text-foreground">例行健康{health ? ` · ${health.items.length}` : ""}</h2>
-      {health && <span className={muted}>读于 {date(health.observedAt)}</span>}
     </div>
     {view.error && <UiNotice tone="error"><span>健康表读不到：{view.error}。左侧的日程列表与日程详情仍可使用。</span> <Button size="compact" variant="ghost" onClick={onRetry} disabled={view.loading}>重试</Button></UiNotice>}
     {!health && !view.error && <p className="text-small text-text-secondary">正在读取例行健康…</p>}

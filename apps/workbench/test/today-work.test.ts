@@ -149,10 +149,10 @@ test("待你回看: every active milestone waiting for the look-back, the curren
   assert.deepEqual(cards.map(card => card.id), ["b", "e", "f", "a"], "working and proposed milestones are not waiting; the current goal first");
   assert.equal(cards[0]!.to, "/p/x/journey?stage=b&action=review");
   assert.equal(cards[0]!.status, "", "a status that only repeats the group's title is left out");
-  assert.equal(cards[0]!.why, "名下的任务都做完了，等你看算不算达成。");
-  assert.equal(cards[1]!.why, "名下的任务都做完了，等你看算不算达成。说好由需求会话先发起回看。");
-  assert.equal(cards[2]!.why, "名下的任务都做完了，等你看算不算达成。接手的后续任务还没做完：补齐样本。");
-  assert.deepEqual([cards[3]!.status, cards[3]!.goal, cards[3]!.why], ["过期 5 天，等你回看", "旧目标", "过了到期日 5 天，还没有回看结论。"]);
+  assert.equal(cards[0]!.why, "名下的任务都做完了。");
+  assert.equal(cards[1]!.why, "名下的任务都做完了。说好由需求会话先发起回看。");
+  assert.equal(cards[2]!.why, "名下的任务都做完了。接手的后续任务还没做完：补齐样本。");
+  assert.deepEqual([cards[3]!.status, cards[3]!.goal, cards[3]!.why], ["过期 5 天，等你回看", "旧目标", ""]);
 });
 
 test("the opening sentence names the look-backs of other goals, so its count agrees with 待你回看; rows under one other goal share one line", async () => {

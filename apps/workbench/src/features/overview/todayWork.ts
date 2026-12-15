@@ -83,7 +83,8 @@ export function reviewCards(milestones: readonly TodayMilestone[], journeyHref: 
     .map(row => ({
       // The group's own title already says 待你回看; a status that only repeats it is left out.
       id: row.stage.id, name: row.name || "里程碑名称未登记", status: /^等(?:你)?回看$/u.test(row.shortStatus) ? "" : row.shortStatus,
-      why: [row.late > 0 ? `过了到期日 ${row.late} 天，还没有回看结论。` : row.allClosed ? "名下的任务都做完了，等你看算不算达成。" : "等你看算不算达成。",
+      // The title already asks 算达成了吗 and the status already says how many days late; what is left is what else is known about it.
+      why: [row.late <= 0 && row.allClosed ? "名下的任务都做完了。" : "",
         // The same reading as the milestone list below: who the check method says starts the look-back, or the follow-up still open.
         row.successors.length ? `接手的后续任务还没做完：${row.successors.map(task => task.title || "任务标题没读到").join("、")}。`
           : !row.stage.latestReview && row.stage.tasks.total > 0 && row.stage.tasks.total === row.stage.tasks.closed && todayActor(reviewInitiation(row.stage.checkMethod)?.actor)

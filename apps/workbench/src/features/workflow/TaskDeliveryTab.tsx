@@ -24,7 +24,7 @@ import { deliveryRunHref, recentDeliveryRunIds, verifiedDeliveryRun } from "./de
 import { DocumentLink } from "./DocumentLink";
 import { EvidenceText } from "./EvidenceText";
 import { observationResultLabel, observationsForDelivery, observerKindLabel } from "./observationPresentation";
-import { Fine, ReadNote, TabSection } from "./TaskForms";
+import { Fine, Say, ReadNote, TabSection } from "./TaskForms";
 import { actorRow, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
@@ -95,8 +95,8 @@ function HumanRelayAction({ context, item, observation, mayLink, onChanged }: {
   }
   if (item.observationId) return null;
   if (item.humanReadAt && !mayLink && pending?.step !== "observation")
-    return <Fine>已确认阅读。关联使用观察需要任务写权限。</Fine>;
-  if (item.humanReadAt && !observation && !pending) return <Fine>已确认阅读。核对固定成果并登记使用观察后，可在这里关联该条记录。</Fine>;
+    return <Say>已确认阅读。关联使用观察需要任务写权限。</Say>;
+  if (item.humanReadAt && !observation && !pending) return <Fine>已确认阅读</Fine>;
   return <div className="flex flex-col items-start gap-1">
     <Button variant="secondary" size="compact" disabled={context.blocked || sending} onClick={() => void record()}>
       {item.humanReadAt ? (mayLink ? "关联本次使用观察" : "核对原观察关联") : "确认已读验收安排"}
@@ -168,7 +168,7 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
       {precondition && <p className={`text-label ${precondition.waiting ? "text-warning" : "text-text-secondary"}`} data-precondition={precondition.waiting ? "waiting" : "met"}>
         {precondition.text}{precondition.waiting ? "；满足并标记之前不能验收" : ""}</p>}
       {precondition?.evidence && <Fine>标记依据：{precondition.evidence}</Fine>}
-      {active && deliveries.length > 5 && <Fine>只自动核对最近 5 次交付的来源运行；更早的可以逐条核对。</Fine>}
+      {active && deliveries.length > 5 && <Say>只自动核对最近 5 次交付的来源运行；更早的可以逐条核对。</Say>}
       {!deliveries.length && <p className="text-label text-text-secondary">还没有交付。任务状态和运行结束都不代替成果与使用记录。</p>}
       <div className="flex flex-col">
         {[...deliveries].reverse().map(delivery => <DeliveryRecord key={delivery.id} projectId={projectId} detail={detail} delivery={delivery}
@@ -201,14 +201,14 @@ export function TaskDeliveryTab({ projectId, detail, active, actionsHref, actorI
       {!(detail.closures ?? []).length ? <p className="text-label text-text-secondary">还没有验收决定；交付和使用记录不等于已验收。</p>
         : <div className="flex flex-col gap-4">{(detail.closures ?? []).map(closure => <article key={closure.id} className="flex flex-col gap-2 border-t border-border pt-3 first:border-t-0 first:pt-0">
           <h3 className="text-small font-semibold text-foreground">验收决定 · {date(closure.createdAt)}</h3>
-          <Fine>{closure.decisionId ? "依据：已结算的判断。只完成本轮判断，不代表来源业务任务完成。" : "依据：本任务的交付。"} 审阅者 {actorText(closure.actorId)}</Fine>
+          <Fine>{closure.decisionId ? "依据：已结算的判断。" : "依据：本任务的交付。"} 审阅者 {actorText(closure.actorId)}</Fine>
           <EvidenceText label="逐项验收证据" value={closure.acceptanceEvidence} projectId={projectId} />
           <EvidenceText label="理由" value={closure.reason} projectId={projectId} />
           {(closure.sourceTaskId || closure.handoffTaskId) && <p className="flex flex-wrap gap-x-3 text-label">
             {closure.sourceTaskId && <a className="text-primary hover:underline" href={href(projectId, "task", closure.sourceTaskId)}>原业务任务</a>}
             {closure.handoffTaskId && <a className="text-primary hover:underline" href={href(projectId, "task", closure.handoffTaskId)}>交接出的待办任务（仍要独立完成）</a>}
           </p>}
-          {closure.waitingInboxId && <Fine>还有待承接的来源事项，原业务责任仍要处理。</Fine>}
+          {closure.waitingInboxId && <Say>还有待承接的来源事项，原业务责任仍要处理。</Say>}
           <FullIdentifiers rows={[{ label: "交付", value: closure.deliveryId }, { label: "判断", value: closure.decisionId },
             { label: "来源入站", value: closure.sourceInboxId }, { label: "来源事件", value: closure.sourceEventId },
             { label: "待承接入站", value: closure.waitingInboxId }, { label: "正式子派发", value: closure.handoffDispatchId }, { label: "验收记录", value: closure.id },
@@ -259,8 +259,7 @@ function DeliveryRecord({ timing, projectId, detail, delivery, latest, title, ru
         : target.href ? <a className="text-small font-medium text-primary hover:underline [overflow-wrap:anywhere]" href={target.href}
           target={appPath(target.href) ? undefined : "_blank"} rel={appPath(target.href) ? undefined : "noopener noreferrer"}>{target.label}</a>
           : <p className="text-small font-medium text-foreground [overflow-wrap:anywhere]">{target.kind === "fallback" ? target.label : "成果入口不可打开"}</p>}
-      {target.kind === "document" && title?.checked && !title.title && <Fine>标题或原件校验未通过；请在完整标识里核对原始位置。</Fine>}
-      {(target.kind === "knowledge" || target.kind === "evaluation") && <Fine>入口指向{target.kind === "knowledge" ? "知识" : "评价"}的固定修订；产物声明的版本见完整标识。</Fine>}
+      {target.kind === "document" && title?.checked && !title.title && <Say>标题或原件校验未通过；请在完整标识里核对原始位置。</Say>}
     </div>
     <p className="text-label text-text-secondary">登记时的任务修订：<a className="text-primary hover:underline" href={taskSectionHref(projectId, delivery.taskId, { revisionId: delivery.taskRevisionId })}>
       {current ? "当前修订" : "打开当时的修订（只读）"}</a></p>
@@ -275,7 +274,6 @@ function DeliveryRecord({ timing, projectId, detail, delivery, latest, title, ru
             : <span>尚未核对。<Button size="compact" variant="ghost" disabled={!active} onClick={() => onCheckRun(delivery.runId!)}>核对来源运行</Button>
               {!!run?.error && <span className="text-destructive"> {errorText(run.error)}</span>}</span>}</div>
     <EvidenceText label="技术检查证据" value={delivery.technicalEvidence} projectId={projectId} />
-    <Fine>来源运行由登记者声明；运行结束不代表交付合格，也不证明产物由模型生成。产物修订、摘要和实际内容要分别核对。</Fine>
     <div className="flex flex-col gap-2" aria-label="这次交付的使用观察">
       <h4 className="text-label font-semibold text-foreground">这次交付的使用观察</h4>
       {!observations.length ? <p className="text-label text-text-secondary">尚无这次交付的使用观察。</p>

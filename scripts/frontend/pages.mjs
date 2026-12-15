@@ -35,9 +35,9 @@ const plainThree = [1440, 1024, 390];
 const unconfirmedReceipt = { actorId, projectId, taskId: tasks.t1.id, operationId: id(900), commandType: "task.assignment.set", createdAt: ago(12) };
 /** The pointer stays where the login button was; move it off the page so no row is drawn hovered. */
 const restPointer = page => page.mouse.move(0, 0);
-/** The report has read the current work and drawn its milestone rows. */
+/** The report has read the current work (the 今天要推进 tile no longer says 正在核对) and drawn its milestone rows. */
 const milestonesReady = page => page.locator("[data-daily-milestone]").first().waitFor();
-const dailyReportReady = both(milestonesReady, page => page.locator("[data-today-report]").getByText(/工作读于/).waitFor());
+const dailyReportReady = both(milestonesReady, page => page.waitForFunction(() => { const tile = document.querySelector('[data-today-figure="advance"]'); return !!tile && !tile.textContent?.includes("正在核对"); }));
 
 export const scenes = [
   ...["light", "dark"].map(theme => ({
