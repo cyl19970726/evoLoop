@@ -240,7 +240,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - 预占时在同一事务里给那条消息加行锁并校验，不合格返回 `INTERJECT_SOURCE_INVALID`，什么也不预占；Session 空闲返回 `INTERJECT_NOT_RUNNING`，消息留在队里自己发；人看到的那一轮已变、主回合未绑定，返回 `INTERJECT_REFUSED`，消息仍在原位，**不会**像普通插入那样另存一条排队消息。
 - 原生确认接收（`accept`，无论哪条路径先得知）时，同一事务把原消息置为 `cancelled`，`blockedReason` 以 `INTERJECTED:` 开头并写明输入编号；时间线上这条消息的 `outcome` 是 `interjected`。
 - 预占到确认之间，`listPendingSessionMessages` 不再提供这条消息（输入处于 `attempted` 或 `unknown`），所以崩溃或回执丢失时队列不会把同一句话再开一轮；输入被拒绝后消息自动回到原来的位置。
-- 一条消息同时只能有一个未被拒绝的插话（迁移 171 的部分唯一索引）；`fromMessageId` 写入后不可改。
+- 一条消息同时只能有一个未被拒绝的插话（迁移 172 的部分唯一索引）；`fromMessageId` 写入后不可改。
 
 ### 排队消息的等待原因和不能收消息的原因
 
