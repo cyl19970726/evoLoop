@@ -94,7 +94,8 @@ test("今天 and the Journey default show the same current goal and open the rig
     const { page, context, errors } = await open(width, [oldGoal,currentGoal], [...oldRows,...newRows], oldRows[0]!.id);
     try {
       const summary = page.locator("[data-today-block=summary]");
-      await summary.filter({ hasText: /到期/ }).waitFor({ timeout: 12000 });
+      // Wait for the finished sentence: the due date can show while the milestones are still being read (正在核对里程碑).
+      await summary.filter({ hasText: /里程碑等你回看/ }).waitFor({ timeout: 12000 });
       assert.match(await summary.innerText(), /还有 3 天.*还差 2 个里程碑等你回看、3 个没做完/);
       assert.doesNotMatch(await summary.innerText(), /2026-12-10/);
       const tile = page.locator("[data-today-figure=milestones]");
