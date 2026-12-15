@@ -150,7 +150,7 @@ for (const receiver of ['named-agent', 'business-session', 'leader'] as const) {
         ...(actorId === 'leader' ? { senderClass: 'leader' as const } :
           receiver === 'business-session' ? { senderClass: actorId === receiver ? 'session' as const : 'requirements' as const } : {}),
       }));
-      const config = await loadIntegrations();
+      const config = await loadIntegrations(undefined, { allowedRoots: null });
       config.sessionMessages = { enabled: true, pollIntervalMs: 1000, grants: receiver === 'named-agent' ?
         [{ ...baseGrant, projectId, sessionId, receiverRoleId: roleId, receiverActorId: receiver, senderKind: 'local', maxTurns: 1 }] : [] };
       config.residentQueue = { enabled: true, pollIntervalMs: 1000, actionGrants: [],
