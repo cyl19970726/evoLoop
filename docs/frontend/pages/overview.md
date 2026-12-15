@@ -9,7 +9,7 @@
 ## 页面顺序
 
 1. **总述**一句话加四格数字：要你决定、今天推进、过去 24 小时、里程碑分布；四格可点到对应块。
-2. **要你决定**一行一件：问题和建议先露出，可按建议答复，展开看要点、依据和选项；待回看的里程碑自成一组「待你回看」，别的按目标归组，可直接回看。
+2. **要你决定**一件一张卡：谁问、问题、要点和选项，建议项是主按钮；J/K 换卡，数字键直接答，点后 5 秒内可撤销，答完收成一行；待回看的里程碑另成一组，按目标归。
 3. **今天要推进的任务**按卡在谁手里分组，包括「派了，等接手」「改过了，这一版还没派」和「验收过了，等发布或关闭」。重新安排从当前修订起算。每行列标题、里程碑、来源、当前责任和等待时长，返工项带退回原因。交给后续任务或约明天起处理的归入「不用今天管的」，与任务列表「约好以后再看」同一规则。两表覆盖已读的未关闭任务。
 4. **昨天到今天 · 过去 24 小时**四张卡带数字：任务完成、被打回、停住了、新提出，每条前有一栏时间或次数，先列四条。模型服务暂停时「停住了」第一条写全队停工。
 5. **里程碑走到哪**列当前目标的里程碑。其他目标各一行，带待回看数并直达目标。
@@ -43,12 +43,12 @@
 
 ![今天，手机](../../assets/frontend-pages/overview-390.png)
 
-[就地展开决定请求，桌面](../../assets/frontend-pages/overview-decisions-1440.png) · [就地展开决定请求，手机](../../assets/frontend-pages/overview-decisions-390.png)
+[决定卡，桌面](../../assets/frontend-pages/overview-decisions-1440.png) · [决定卡，手机](../../assets/frontend-pages/overview-decisions-390.png)
 
 ## 代码与测试
 
 - 日报在 `apps/workbench/src/features/overview/`；与任务列表、任务页共用的规则在 `shared/taskSource.ts`、`shared/taskGroups.ts`、`shared/readerText.ts`，`same-rules.test.ts` 钉住各页同源。
-- `apps/workbench/test/today-drawing-ci-browser.test.ts` 覆盖双宽、就地答复和冲突后的输入保留、两种等待对照、读取失败和刷新范围。`apps/workbench/test/overview-first-screen-ci-browser.test.ts` 验证完整待处理和存档导航。
+- `apps/workbench/test/today-drawing-ci-browser.test.ts` 覆盖双宽、决定卡的撤销与答复、冲突后保留输入、两种等待对照、读取失败和刷新范围。`apps/workbench/test/overview-first-screen-ci-browser.test.ts` 验证完整待处理和存档导航。
 
 ## 相关
 

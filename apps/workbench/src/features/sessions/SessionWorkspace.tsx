@@ -3,6 +3,7 @@
 // useProjectQuery: the snapshot polls while a project-run agent is open, an external one checks the change feed, and
 // recovery follows each snapshot. A read that is running or failed is never shown as “none”, “idle” or 0; a failed
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
+import { usePinnedDecisions } from "./PinnedDecisions";
 import { holdCauseLabel } from "../../shared/providerHoldPresentation";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
@@ -398,6 +399,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       page.removeEventListener("keydown", key); page.removeEventListener("wheel", stop); page.removeEventListener("touchstart", stop);
     };
   }, [sessionKey, wideLayout, phoneTab, hasSnapshot]);
+  // What this agent asked the reader and is waiting for (对话与确认): pinned above the composer, and 等你 at the top of the rail.
+  const asks = usePinnedDecisions(context, ownedId, active);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
     {snapshotRead.isError ? <Notice tone="error" title="智能体暂不可读取" action={<Button size="compact" onClick={() => void snapshotRead.refetch()}>重试</Button>}>{errorText(snapshotRead.error)}。</Notice>
@@ -711,7 +714,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     { key: "close", label: session.kind === "owned" ? "关闭这个智能体…" : "归档与归类…", detail: closeConsequence, danger: true, onSelect: () => setCloseOpen(true) },
   ];
 
-  const timelineView = active && <SessionTimeline key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
+  const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
     waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
@@ -723,6 +726,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // The rail (340px, as the drawing): the four cards, the group this seat serves when it serves one, then the diagnostics line. Below 1100px
   // the cards move into the page's tabs and the drawer keeps only the diagnostics.
   const railCards = <>
+    {asks.waiting && <SectionBoundary label="等你">{asks.waiting}</SectionBoundary>}
     <SectionBoundary label="手上的活">{handsCard}</SectionBoundary>
     <SectionBoundary label="最近做完">{doneCard}</SectionBoundary>
     <SectionBoundary label="花了多少">{spendCard}</SectionBoundary>

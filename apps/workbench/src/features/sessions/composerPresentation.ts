@@ -24,7 +24,7 @@ export interface ComposerFacts {
   canWrite: boolean;
   /** The project has an operation of unknown outcome. */
   blocked: boolean;
-  /** The Leader's page: while it works, "插入当前这一轮" and "排队" are two named buttons. Other agents keep Enter and ⌘/Ctrl+Enter. */
+  /** While it works: the two ways the composer's 排队 / 插话 switch offers (对话与确认). Enter is the switch's way, ⌘/Ctrl+Enter the other. */
   leader?: boolean;
 }
 
@@ -284,7 +284,7 @@ export function messageOutlook(f: OutlookFacts): MessageOutlook {
   const doing = f.taskTitle ? `它正在做任务「${f.taskTitle}」` : f.replying ? "它正在回复一条消息" : "它正在工作";
   if (f.enter === "steer") return outlook(`${doing}。这条消息会补充到当前这一轮。`);
   if (f.modEnter !== "steer") return outlook(`${doing}。这条消息排在这一轮之后，${fate.fate}${because}。`);
-  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它；${fate.fate}${because}。要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。`);
+  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它；${fate.fate}${because}。要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，把发送方式切到“插话”再发。`);
 }
 
 /** The single receipt of a sent message: it changes in place from 已发出 to 处理中 to 已回复, or says why it failed. */

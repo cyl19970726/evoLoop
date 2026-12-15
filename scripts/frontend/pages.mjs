@@ -2,7 +2,7 @@
 // that only appears once its reads are answered. `widths` (default 1440 and 390) are shot as the page opens; `drawer`
 // (true = 1024) opens the right column as a drawer first, with the button `drawerButton` (default 展开右栏). `before` runs before the page loads (e.g. a failing read),
 // `prepare` after it is ready. Names are the file names under docs/assets/frontend-pages/ and stay fixed.
-import { actorId, agentKey, ago, id, projectId, roles } from "./fixture/common.mjs";
+import { actorId, agentKey, agents, ago, id, projectId, roles } from "./fixture/common.mjs";
 import { docs, formalAcceptanceTask, nowTasks, opinionTask, personalTask, stages, tasks, workIndex } from "./fixture/work.mjs";
 import { evaluations, knowledge, schedules, timedFocus } from "./fixture/spaces.mjs";
 import { teamTaskBlockageIndex } from "./fixture/team.mjs";
@@ -19,9 +19,10 @@ const toTop = page => page.evaluate(() => {
   window.scrollTo(0, 0);
 });
 const agentReady = both(text("已核对：1024 下右栏默认收起"), async page => {
-  // The agent page's composer (drawing of 2026-12-15): 排队发送 first, 插入当前这一轮 beside it while a round runs.
-  await page.getByRole("button", { name: "排队发送", exact: true }).filter({ visible: true }).first().waitFor();
-  await page.getByRole("button", { name: "插入当前这一轮", exact: true }).filter({ visible: true }).first().waitFor();
+  // The agent page's composer (对话与确认 drawing): one send key, and the 排队 / 插话 switch before it while a round runs.
+  await page.getByRole("button", { name: "发送（排队）", exact: true }).filter({ visible: true }).first().waitFor();
+  // 插话 is shown at once and enabled once the round is checked to take it (as 插入当前这一轮 appeared before).
+  await page.waitForFunction(() => [...document.querySelectorAll("[role=radio]")].some(radio => radio.textContent?.includes("插话") && !radio.disabled && radio.getClientRects().length > 0));
 });
 const taskReady = both(heading(tasks.t1.title, 1), heading("怎样算做成"));
 /** The report renders inside an isolated frame; wait for its last section. */
@@ -73,16 +74,17 @@ export const scenes = [
 
 [里程碑](${p(`journey?stage=${stages.s1.id}`)}) · [检查说明](${p(`documents/${docs.rule.id}?revision=${docs.rule.rev}`)})`,
           options: ["开始核对", "先补样本", "改到下一轮"], version: 1,
-          readerBrief: { question: "首轮样本齐了，现在开始核对吗？", facts: ["首轮样本已齐。", "检查说明已固定。", "建议：开始核对。"] } },
+          readerBrief: { question: "首轮样本齐了，现在开始核对吗？", facts: ["对象：首轮 12 份样本", "影响：验收要用大约 2 小时", "能否撤回：开始后随时可以停", "检查说明已固定。", "建议：开始核对。"] } },
         { kind: "decision_request", id: id(951), title: "回看时间", proposedBy: "leader", at: ago(60), taskId: null,
           detail: "请选择下一次回看的时间。", options: ["明天上午", "明天下午"], version: 1,
           readerBrief: { question: "下一次回看安排在什么时候？", facts: ["建议：明天上午。"] } },
       ],
     } })),
+    // 对话与确认 (2026-12-15): one card per request; J puts the focus ring on the first card.
     prepare: async page => {
-      await page.getByRole("button", { name: /首轮样本齐了，现在开始核对吗/ }).click();
-      await page.getByText("看完整说明", { exact: true }).click();
+      await page.locator("[data-decision-card]").first().waitFor();
       await page.locator("[data-today-block=decisions] h2").evaluate(node => node.scrollIntoView({ block: "start" }));
+      if (page.viewportSize()?.width !== 390) await page.keyboard.press("j");
       await restPointer(page);
     },
   },
@@ -222,6 +224,27 @@ export const scenes = [
   // The other representative drawer-open 1024 shot (see task-drawer above); 已核对：1024 下右栏默认收起 is the fixture's
   // own confirmation that the default (no drawer) is what a fresh open shows, true for both shots below.
   { name: "agent", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390, 1024], ready: agentReady },
+  // 对话与确认 (ChatAsk, ChatDone): this agent's open request pinned above the composer, 等你 at the top of the right column, and a reply
+  // with a small page (预览 / 源码) and a file card. The member 功能开发会话 is shown as this agent (its display binding).
+  { name: "agent-ask", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390], env: { FIXTURE_CHAT_ASK: "1" },
+    ready: both(agentReady, page => page.locator("[data-pinned-decision] [data-decision-card]").filter({ visible: true }).first().waitFor()),
+    before: async page => {
+      await page.route(`**/api/projects/${projectId}/members`, async route => {
+        const body = await (await route.fetch()).json();
+        route.fulfill({ json: { ...body, items: body.items.map(item => item.actorId === "dev-impl" ? { ...item, displayBinding: { kind: "session", id: agents.dev.sessionId } } : item) } });
+      });
+      await page.route(`**/api/projects/${projectId}/decisions-for-me`, route => route.fulfill({ json: { observedAt: ago(0), items: [
+        { kind: "decision_request", id: id(960), title: "列设置默认", proposedBy: "dev-impl", at: ago(6), taskId: tasks.t2.id,
+          detail: "表格视图的列设置已经做好，要定默认显示哪几列。", options: ["按我的方案", "全部显示", "先不定"], version: 1,
+          readerBrief: { question: "表格默认只显示标题、状态、负责三列，可以吗？", facts: ["影响：所有人打开任务表格时看到的列", "能否撤回：之后在设置里随时能改", "建议：按我的方案。"] } },
+      ] } }));
+    },
+    prepare: async page => {
+      await page.locator("[data-html-page]").first().waitFor();
+      // A phone: the request panel right above the composer, as the phone drawing shows it.
+      if (page.viewportSize()?.width === 390) await page.locator(".session-composer-host").filter({ visible: true }).first().evaluate(node => node.scrollIntoView({ block: "end" }));
+      await restPointer(page);
+    } },
   { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], ready: agentReady },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], ready: text("从这里开始沟通") },

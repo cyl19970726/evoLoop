@@ -172,14 +172,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     assert.ok(((await host.boundingBox())?.width ?? 0) <= 720.5, "the composer is at most 720px wide");
     // The running fixture offers both choices. The destination stays above the box and the key hints take no room.
     const note = host.locator("[data-destination]"), hints = host.locator("[data-composer-hints]");
-    const ways = host.getByRole("group", { name: "发送方式" });
-    await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).waitFor();
-    assert.equal(await ways.getByRole("button", { name: "排队发送", exact: true }).isVisible(), true);
+    const ways = host.getByRole("radiogroup", { name: "发送方式" });
+    await ways.getByRole("radio", { name: "插话" }).waitFor();
+    assert.equal(await host.getByRole("button", { name: "发送（排队）", exact: true }).isVisible(), true);
     assert.match(await note.innerText(), /默认排在这一轮之后，不打断它/, "where the message goes is shown without focus");
     assert.ok(((await note.boundingBox())?.height ?? 0) > 10);
     assert.equal((await note.innerText()).match(/排在这一轮之后/g)?.length, 1, "the default is stated once in the destination");
     assert.equal(await host.locator("[data-composer-meta]").getByText(/排在这一轮之后/).count(), 0);
-    assert.match(await hints.innerText(), /模型[\s\S]*Enter 排到这一轮之后 · ⌘\/Ctrl\+Enter 插入当前这一轮/);
+    assert.match(await hints.innerText(), /模型[\s\S]*⌘\/Ctrl\+Enter 插话/);
     assert.equal(await hints.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the hints take no room");
     assert.equal(await opacity(hints), 0);
     const sendAt = await host.locator("[data-composer-tools] button").last().boundingBox();
@@ -469,7 +469,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await details.waitFor({ state: "attached" });
     assert.equal(await shown(messageLine), 0, "message:m3 starts with its footer hidden");
     assert.equal(await focused(), false);
-    for (let tab = 0; tab < 50 && !await focused(); tab++) await page.keyboard.press("Tab");
+    // Focus starts at the opened steps and Tab wraps round the whole page (rail, sidebar, header) before it reaches the message above them.
+    for (let tab = 0; tab < 80 && !await focused(); tab++) await page.keyboard.press("Tab");
     assert.ok(await focused(), "Tab must reach 消息详情 on message:m3");
     await waitForFooterOpacity(messageFooter, 1, "message:m3 消息详情");
     assert.ok(await focused(), "消息详情 still holds focus when its footer is fully visible");
@@ -746,14 +747,14 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
                 page.setDefaultTimeout(12000);
                 await scene.ready(page);
               }
-              const ways = host.getByRole("group", { name: "发送方式" });
+              const ways = host.getByRole("radiogroup", { name: "发送方式" });
               await ways.waitFor({ timeout: 12000 });
-              assert.equal(await ways.getByRole("button", { name: "排队发送", exact: true }).isVisible(), true);
-              assert.equal(await ways.getByRole("button", { name: "插入当前这一轮", exact: true }).isVisible(), true);
+              assert.equal(await host.getByRole("button", { name: "发送（排队）", exact: true }).isVisible(), true);
+              assert.equal(await ways.getByRole("radio", { name: "插话" }).isVisible(), true);
             } else {
               // An external agent's message is only saved for a person to hand over, and its button says so.
               await host.getByRole("button", { name: key === `owned:${rowAgentId(6)}` ? "保存" : "发送", exact: true }).waitFor({ timeout: 12000 });
-              assert.equal(await host.getByRole("group", { name: "发送方式" }).count(), 0);
+              assert.equal(await host.getByRole("radiogroup", { name: "发送方式" }).count(), 0);
               assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no insertion or stop explanation");
             }
             assert.match(await host.locator("[data-destination]").innerText(), destination);
@@ -766,7 +767,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
             assert.ok(shape.width > 0 && shape.width <= Math.min(720.5, width), `${width}: the card fits`);
             if (width === 390 && running) {
               const input = await host.getByRole("combobox", { name: "消息" }).boundingBox();
-              const actions = await host.getByRole("group", { name: "发送方式" }).boundingBox();
+              const actions = await host.getByRole("radiogroup", { name: "发送方式" }).boundingBox();
               assert.ok(input && actions && input.width >= shape.width - 32 && actions.y >= input.y + input.height,
                 "phone: both named actions sit below the full-width input");
             }

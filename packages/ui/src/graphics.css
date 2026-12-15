@@ -92,9 +92,16 @@
 @utility live-pulse { animation: live-pulse var(--duration-pulse) var(--ease-out) infinite; }
 @utility step-spin { animation: step-spin var(--duration-spin) linear infinite; }
 
+/* A card that arrives after the first reading fades in from 8px above; it plays once (the component drops the class). */
+@keyframes card-arrive { from { opacity: 0; transform: translateY(-8px); } }
+@utility card-arrive { animation: card-arrive var(--duration-arrive) var(--ease-out) both; }
+/* The undo window: a bar that drains once over --duration-undo. With 减少动态效果 it stands still and the text says how long. */
+@keyframes undo-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@utility undo-drain { transform-origin: left center; animation: undo-drain var(--duration-undo) linear both; }
+
 /* With 减少动态效果 on, nothing here moves: figures are drawn at their reading, the dot and the step mark stand still. */
 @media (prefers-reduced-motion: reduce) {
-  .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin, .fold-motion { animation: none; }
+  .figure-grow-x, .figure-grow-y, .figure-arc, .figure-pop, .live-pulse, .step-spin, .fold-motion, .card-arrive, .undo-drain { animation: none; }
   .figure-move-x, .figure-move-y, .figure-move-arc { transition: none; }
   .time-hint { transition: none; }
 }
