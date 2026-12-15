@@ -126,8 +126,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     spend?.today != null ? `今天用了 ${amountText(spend.today)}${usualText ? `，${usualText}` : ""}。` : "",
   ].join("");
 
-  return <Frame busy={busy} reread={reread} meta={<span className="text-label text-primary">{people.length} 个智能体 · {dutyCount} 项职责</span>}
-    read={`读于${clockText(new Date(sessions.dataUpdatedAt || now).toISOString(), now)}`}>
+  return <Frame busy={busy} reread={reread} meta={<span className="text-label text-primary">{people.length} 个智能体 · {dutyCount} 项职责</span>}>
     <p className="m-0 max-w-[900px] text-body text-foreground compact:text-heading" data-team-sentence="">{sentence}</p>
     {sessions.data.page.nextCursor && <Notice tone="waiting">智能体较多，下面只包含已读到的前 {agents.length} 个。</Notice>}
     <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 desktop:grid-cols-4" data-team-tiles="">
@@ -214,14 +213,13 @@ function DutyAvatar({ group, duties, size = 28, ground = "card", className }: { 
   return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground={ground} size={size} className={className} />;
 }
 
-function Frame({ children, busy, reread, meta, read }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode; read?: string }) {
+function Frame({ children, busy, reread, meta }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode }) {
   return <div data-ui="" data-team-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10">
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 tabIndex={-1} className="m-0 text-title font-semibold text-foreground outline-none compact:text-display">团队</h1>
         {meta}
         <span className="flex-1" />
-        {read && <span className={pageMuted}>{read}</span>}
         <IconButton label="重新读取" onClick={reread} disabled={busy} data-rereading={busy ? "" : undefined} icon={<Icon name="refresh" size={18} className={busy ? "animate-spin motion-reduce:animate-none" : undefined} />} />
       </div>
     </header>
@@ -275,10 +273,10 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
   const groupAsked = groupFlags.filter(reading => reading.word === "you").length;
   const total = asked.length + rows.length + groupFlags.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
-    <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} side="等你的排最前；每行：怎么了 · 谁 · 接下来是谁的事" />
-    {attentionNote && <p className={cn(pageMuted, "m-0")} role="status">{attentionNote}</p>}
+    <Heading id="team-flagged" text="出了状况的" count={tasksRead ? String(total) : undefined} warn={total > 0} />
+    {attentionNote && <p className="m-0 text-small text-text-secondary" role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
-    {tasksError && tasksRead && <p className="m-0 text-caption text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
+    {tasksError && tasksRead && <p className="m-0 text-small text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
     {(shownAsked.length > 0 || groupAsked > 0) && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
       <TeamGroupFlags projectId={ctx.projectId} readerId={ctx.readerId} flagged={groupFlags} now={ctx.now} row={exceptionRow} tone="asked" />
       {shownAsked.map(item => { const named = dutiesNamed(item, groups); const suggestion = suggestionOf(item);
@@ -288,7 +286,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
           <span className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere]"><span className="text-foreground">{item.title}</span>{suggestion && <> {suggestion}</>}</span>
           <a className={cn(pageLink, "whitespace-nowrap font-medium")} href={item.kind === "decision_request" ? decisionRequestHref(ctx.projectId, item.id) : href(ctx.projectId, "overview")}>去决定</a>
         </div>; })}
-      {asked.length > shownAsked.length && <p className={cn(pageMuted, "m-0 pb-3")}>还有 {asked.length - shownAsked.length} 件在今天页。</p>}
+      {asked.length > shownAsked.length && <p className="m-0 pb-3 text-label"><a className={pageLink} href={href(ctx.projectId, "overview")}>还有 {asked.length - shownAsked.length} 件，在今天页</a></p>}
     </div>}
     {(shown.length > 0 || groupFlags.length > groupAsked) && <div className={pagePanel} data-team-flags="">
       <TeamGroupFlags projectId={ctx.projectId} readerId={ctx.readerId} flagged={groupFlags} now={ctx.now} row={exceptionRow} tone="other" />
@@ -308,8 +306,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
         </div>; })}
     </div>}
     {hidden.length > 0 && <a href="#team-people" className={cn(pageLink, "text-label")}>还有 {hidden.length} 条（{flagSummary(hidden)}）</a>}
-    {tasksRead && !total && <p className={cn(pageMuted, "m-0")}>没有停住的、闲了一天多的、搁着的或没人接的事。每个人在做什么，看下面按职责排的名单。</p>}
-    {tasksRead && total > 0 && <p className={cn(pageMuted, "m-0")}>没出状况的不在这里，在下面按职责排。</p>}
+    {tasksRead && !total && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
   </section>;
 }
 
@@ -335,8 +332,7 @@ function PeopleSection({ ctx, groups, people, tasksRead }: { ctx: RowContext; gr
   const top = Math.max(1, ...groups.map(group => group.usedToday ?? 0));
   const layers: ["business" | "system", string][] = [["business", "业务职责"], ["system", "系统职责"]];
   return <section aria-labelledby="team-people" id="team-people-block" className={pageSection}>
-    <Heading id="team-people" text="职责和人" count={`${groups.filter(group => group.role).length} 项职责，${people.length} 个智能体`}
-      side={many ? "职责默认收起，只有出了状况的展开，展开后先排出状况的人" : "一个职责一行，点开是人；8 个人以内全部展开"} />
+    <Heading id="team-people" text="职责和人" count={`${groups.filter(group => group.role).length} 项职责，${people.length} 个智能体`} />
     {many && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="只看">
       <span className={pageMuted}>只看</span>
       {filters.map(([id, label]) => <Button key={id} size="compact" variant={filter === id ? "secondary" : "ghost"} aria-pressed={filter === id} onClick={() => setFilter(id)}>
@@ -422,7 +418,7 @@ function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: Le
 
 function TaskBlockage({ projectId, task }: { projectId: string; task: LeaderWorkTask }) {
   const { impact, prerequisites, remaining, queue } = taskBlockage(task);
-  return <span className="block text-caption text-text-secondary [overflow-wrap:anywhere]">
+  return <span className="block text-small text-text-secondary [overflow-wrap:anywhere]">
     {impact && <span className="block">{impact}</span>}
     {prerequisites.length > 0 && <span className="block">等待前置任务{prerequisites.map(item =>
       <React.Fragment key={item.taskId}>「<a href={href(projectId, "task", item.taskId)} className={pageLink}>{item.title}</a>」</React.Fragment>
@@ -453,8 +449,8 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
           <span className={cn("text-caption", idleLong ? "text-warning" : stateText[personStateTone[person.state]])}>{word}</span>
         </span>
       </a>
-      {sessionReason && <p className={cn(pageMuted, "m-0 mt-1 [overflow-wrap:anywhere]")}>{sessionReason}</p>}
-      {attention && <p className={cn(pageMuted, "m-0 mt-1 [overflow-wrap:anywhere]")}>会话提醒 · {attention.reason?.trim() || "原因暂未读到"}</p>}
+      {sessionReason && <p className="m-0 mt-1 text-small text-text-secondary [overflow-wrap:anywhere]">{sessionReason}</p>}
+      {attention && <p className="m-0 mt-1 text-small text-text-secondary [overflow-wrap:anywhere]">会话提醒 · {attention.reason?.trim() || "原因暂未读到"}</p>}
     </div>
     <div className="flex min-w-0 flex-col gap-1.5">
       {person.tasks.length ? person.tasks.slice(0, 3).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} />)
@@ -471,7 +467,7 @@ function UnheldRow({ ctx, tasks }: { ctx: RowContext; tasks: LeaderWorkTask[] })
   return <div className={personRow} data-team-unheld="">
     <span className="flex items-center gap-2.5 text-muted-foreground"><span aria-hidden="true" className="size-7 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />还没人接</span>
     <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} unheld />)}
-      {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项，在任务列表里</a>}</div>
+      {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项</a>}</div>
     <span />
     <span className="pt-0.5 text-caption text-muted-foreground">等统筹指定人</span>
   </div>;
@@ -509,8 +505,8 @@ function ChangesSection({ projectId, histories, failed, reviews, reviewer, leade
           {!more && hidden > 0 && <Button variant="link" size="inline" onClick={() => setMore(true)}>
             {week.length > 6 && older > 0 ? `展开其余 ${Math.min(hidden, changeRowsOpen - shown.length)} 处（这周 ${week.length - 6} 处，更早 ${older} 处）`
               : week.length > 6 ? `展开这周其余 ${week.length - 6} 处` : `展开更早的 ${Math.min(older, changeRowsOpen - shown.length)} 处`}</Button>}
-          {more && hidden > 0 && <span>{`还有更早的 ${hidden} 处，在各职责的历次修订里（每行的“看职责”）。`}</span>}
-          {!histories.complete && <span>{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
+          {more && hidden > 0 && <span title="更早的在各职责的历次修订里（每行的“看职责”）">{`还有更早的 ${hidden} 处`}</span>}
+          {!histories.complete && <span className="text-small text-text-secondary">{`只读了前 ${changeDutyLimit} 项职责。`}</span>}</p>}
       </div>
       <div className={cn(pagePanel, "flex flex-col gap-4 py-4")} data-team-review="">
         <Note projectId={projectId} title="复盘怎么说" note={review} empty="还没有复盘文档。" now={now} wrote="复盘写了一份" link="读这份复盘" who={reviewer} quote />

@@ -193,7 +193,8 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     assert.match(menuBuilt, /^\d{2}-\d{2} \d{2}:\d{2} UTC[+-]\d/, "the menu writes the reader's time with its zone");
     await settingsMenu.locator("[data-menu-version]").click();
     await settings.page.waitForFunction(() => { const top = document.getElementById("settings-version")?.getBoundingClientRect().top ?? 9999; return location.hash === "#settings-version" && top >= 0 && top < innerHeight / 2; });
-    assert.match(await settings.page.locator("[data-settings-version]").innerText(), /源码提交[\s\S]*构建时间[\s\S]*启动时间[\s\S]*不是发布时间/);
+    assert.match(await settings.page.locator("[data-settings-version]").innerText(), /源码提交[\s\S]*构建时间[\s\S]*启动时间/);
+    assert.match(await settings.page.locator("[data-settings-version] [title*=不是发布时间]").getAttribute("title") ?? "", /不是发布时间/, "构建时间 is not the release time: said in a tooltip");
     assert.ok((await settings.page.locator("[data-settings-version]").innerText()).includes(menuBuilt), `the section's 构建时间 is the menu's ${menuBuilt}`);
     await settings.context.close();
     const docs = await open(1440, 900, `${root}/documents?kind=organization_review`);

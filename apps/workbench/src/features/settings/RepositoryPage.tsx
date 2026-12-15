@@ -10,7 +10,7 @@ import { listedCapabilities } from "../../shared/collaborationSwitch";
 import { useProjectCapabilities, useProjectRepositories } from "../../shared/projectConfiguration";
 import { allowedPathsText, repositoryStanding } from "../../shared/repositoryPresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
-import { date, href } from "../../shared/ui/shared";
+import { href } from "../../shared/ui/shared";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { Facts, LinkList, SettingsPage, SettingsSection } from "../../shared/ui/SettingsParts";
 import { capabilitiesUnavailableText, capabilityNotices, capabilityRows } from "./capabilityPresentation";
@@ -23,8 +23,7 @@ const note = "text-caption text-muted-foreground";
 function ReadLine({ what, read }: { what: string; read: { dataUpdatedAt: number; isFetching: boolean; isError: boolean; checking: boolean; refetch(): unknown } }) {
   const button = <Button size="compact" variant="ghost" onClick={() => void read.refetch()} disabled={read.isFetching}>
     <RefreshCw aria-hidden="true" className={read.isFetching ? "animate-spin" : undefined} />重新读取</Button>;
-  return <div className="flex flex-wrap items-center justify-between gap-2">
-    <p className={note}>按服务端在 {date(new Date(read.dataUpdatedAt).toISOString())} 读回的{what}；具体对象和操作仍由服务端核验。</p>
+  return <div className="flex flex-wrap items-center justify-end gap-2">
     {read.checking && !read.isError ? <RefreshingIndicator label={`正在重新读取${what}`} /> : button}
   </div>;
 }
@@ -76,10 +75,9 @@ function Repositories({ projectId }: { projectId: string }) {
         : standing.kind === "refused" ? "仓库登记被拒，现在读不了 Git" : "无法判断"}>{standing.text}</Notice>}
     {standing.items.length > 0 && <Facts rows={standing.items.map(item => [item.repositoryId, <span key={item.repositoryId} className="flex flex-col gap-0.5">
       <span>允许读取：{allowedPathsText(item.allowedPaths)}</span>
-      {standing.kind === "refused" && <span className={note}>整份登记被拒，这个仓库现在读不了。</span>}
+      {standing.kind === "refused" && <span className="text-small text-text-secondary">整份登记被拒，这个仓库现在读不了。</span>}
     </span>] as [string, ReactNode])} />}
     {standing.kind === "unknown" && <FullIdentifiers rows={[{ label: "原因代码", value: standing.code }]} />}
-    <p className={note}>只列仓库标识和允许读取的路径；服务器上的检出位置不在页面上，服务端也没有仓库网址。</p>
     <ReadLine what="仓库清单" read={read} />
   </>;
 }
@@ -96,8 +94,7 @@ export function RepositorySections({ projectId, reference }: { projectId: string
     <SettingsSection title="登记固定 Git 来源与正式采用">
       <SectionBoundary label="固定来源登记">{reference}</SectionBoundary>
     </SettingsSection>
-    <SettingsSection title="evoLoop 自身的规范">
-      <p className={note}>下面的链接固定打开 evoLoop 仓库 main 分支的现行文档，不随项目变化；服务端没有提供本项目仓库的网址，所以这里不能生成本项目自己的规范链接。任务实际采用哪一版，请回任务查看固定的 commit。</p>
+    <SettingsSection title="evoLoop 自身的规范" hint="下面的链接固定打开 evoLoop 仓库 main 分支的现行文档，不随项目变化；任务实际采用哪一版，请回任务查看固定的 commit。">
       <h3 className="text-caption font-semibold text-text-secondary">从这里开始</h3>
       <LinkList label="从这里开始" items={[
         { href: `${evoLoopDocs}/CONTRIBUTING.md`, title: "贡献与变更入口", detail: "怎样参与贡献、提交变更与验证要求。", icon: <FileText />, external: true },
@@ -110,7 +107,7 @@ export function RepositorySections({ projectId, reference }: { projectId: string
         { href: `${evoLoopDocs}/docs/decisions.md`, title: "当前决定", detail: "已采纳的选择与被取代的依据。", icon: <FileText />, external: true },
       ]} />
     </SettingsSection>
-    <p className={note}>项目工作中产生的方案、报告和讨论是过程文档，不在这里。<a href={href(projectId, "documents")} className="ml-1 text-foreground underline">查看过程文档</a></p>
+    <p className="m-0 text-label"><a href={href(projectId, "documents")} className="text-primary hover:underline" title="项目工作中产生的方案、报告和讨论是过程文档，不在这里。">查看过程文档</a></p>
   </>;
 }
 

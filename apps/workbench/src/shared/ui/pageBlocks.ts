@@ -14,7 +14,7 @@ export const pagePanel = cn(cardSurface, "min-w-0 px-4 compact:px-4.5");
 export const pageSection = "flex min-w-0 flex-col gap-3";
 /** The page body: sections 36px apart on a wide screen. */
 export const pageStack = "flex min-w-0 flex-col gap-6 compact:gap-9";
-/** Small quiet text: a hint beside a heading, a time, a unit. */
+/** Small quiet text for data only: a time, a count, a unit. Not for an explanatory sentence (docs/frontend/principles.md). */
 export const pageMuted = "text-caption text-muted-foreground";
 /** A link in running text. */
 export const pageLink = "rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]";

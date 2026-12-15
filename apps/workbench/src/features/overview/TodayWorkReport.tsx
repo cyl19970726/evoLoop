@@ -72,7 +72,7 @@ function NextWork({ projectId, actorId, today, now, facts, work }: ReportContext
   const observation = item.phase === "rework" ? returnedObservations(item)[0] : null;
   return <><WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
     {at && Date.parse(at) > now && item.phase !== "rework" && <span className="block">约在 <When at={at} today={today} /> 处理。</span>}
-    {item.phase === "rework" && <span className="mt-1 block text-caption" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}</>;
+    {item.phase === "rework" && <span className="mt-1 block" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}</>;
 }
 
 function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" | "today"> & { work: LaterWork }) {
@@ -88,11 +88,8 @@ export function AdvanceSection({ context, rows, later, complete, pending }: { co
   const { projectId, today, facts } = context;
   const longest = Math.max(0, ...rows.map(({ item }) => item.timing?.current.elapsedMs ?? 0));
   return <section aria-labelledby="today-advance" data-today-block="advance" className={section}>
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-      <h2 id="today-advance" className={heading}>今天要推进的任务{rows.length > 0 && <span className={count}> · {rows.length}</span>}</h2>
-      {rows.length > 0 && <span className={muted}>每行：属于哪个里程碑 · 怎么来的 · 现在卡在谁手里</span>}
-    </div>
-    {!complete && <p role="status" className={cn(muted, "m-0")}>{pending ? "正在核对今天的任务。" : "任务暂未核对完整。"}</p>}
+    <h2 id="today-advance" className={heading}>今天要推进的任务{rows.length > 0 && <span className={count}> · {rows.length}</span>}</h2>
+    {!complete && <p role="status" className="m-0 text-small text-text-secondary">{pending ? "正在核对今天的任务。" : "任务暂未核对完整。"}</p>}
     {rows.length ? <div className={cn(todayPanel, "pb-1.5")}>{groupAdvance(rows).map(({ group, rows: members }) =>
       <div key={group} role="group" aria-labelledby={`today-group-${group}`} data-daily-group={group}>
         <h3 id={`today-group-${group}`} style={{ color: groupTones[group] === "idle" ? undefined : toneColor(groupTones[group]) }}
@@ -187,7 +184,7 @@ export function LastDaySection({ context, lastDay, complete, milestoneComplete }
           ...overdue.map(({ stage }) => <HistoryRow key={stage.id} at={stage.dueOn ? `${stage.dueOn.slice(5)} 到期` : "已过期"}>
             <a className={link} href={`${href(projectId, "journey")}?stage=${encodeURIComponent(stage.id)}`}>{todayText(stage.shortName) || "里程碑名称未登记"}</a>：等你回看</HistoryRow>),
         ]} />
-      <HistoryCard label="新提出" kind="proposed" tone="idle" count={proposed.length} complete={complete} sub={proposed.length > 0 && "按怎么来的分"}>
+      <HistoryCard label="新提出" kind="proposed" tone="idle" count={proposed.length} complete={complete}>
         {proposed.length ? <>
           <StackedBar thin label={`新登记 ${proposed.length} 项任务的来源`} segments={proposedKinds.map(([kind, total]) => ({ value: total, tone: originTone[kind], label: originLabels[kind] }))} />
           <p className={cn(muted, "m-0 text-text-secondary")} data-proposed-count="">新登记 {proposed.length} 项任务{proposedKinds.length > 0 && <>：{proposedKinds.map(([kind, total], index) =>
@@ -228,12 +225,12 @@ export function SummaryTiles({ projectId, decisions, rows, lastDay, goalId, goal
     <a data-today-figure="decisions" href="#today-decisions" style={asking ? { "--tone": toneColor("waiting") } as CSSProperties : undefined} className={asking ? cn(tileBase, "tone-wash") : tile}>
       <span className={cn("text-caption", asking ? "tone-ink" : "text-muted-foreground")}>要你决定</span>
       <span className={cn(figure, asking && "tone-ink")}>{decisions ?? "—"}<span className={unit}>件</span></span>
-      <span className={note}>{decisions === null ? "正在核对" : decisions ? "每件一句话，在下面" : "今天不用你决定"}</span>
+      {decisions === null && <span className={note}>正在核对</span>}
     </a>
     <a data-today-figure="advance" href="#today-advance" className={tile}>
       <span className={muted}>今天要推进</span>
       <span className={figure}>{pending ? "—" : rows.length}<span className={unit}>项</span></span>
-      <span className={note}>{pending ? "正在核对" : groups.length ? groups.map(({ group, rows: members }) => `${members.length} ${todayGroupLabels[group].replace(/^.*，/u, "")}`).join(" · ") : "今天没有要推进的任务"}</span>
+      <span className={note}>{pending ? "正在核对" : groups.map(({ group, rows: members }) => `${members.length} ${todayGroupLabels[group].replace(/^.*，/u, "")}`).join(" · ")}</span>
     </a>
     <a data-today-figure="last-day" href="#today-last-day" className={tile}>
       <span className={muted}>过去 24 小时</span>
@@ -269,7 +266,7 @@ export function MilestoneSection({ projectId, goalId, milestones, goals, allMile
       <h2 id="today-milestones" className={heading}>里程碑走到哪</h2>
       <a className={cn(link, "text-label")} href={journeyGoalHref(projectId, goalId)}>看目标与里程碑</a>
     </div>
-    {(loading || failed) && <p role="status" className={cn(muted, "m-0")}>{failed ? "里程碑暂未读回。" : "正在读取里程碑。"}</p>}
+    {(loading || failed) && <p role="status" className="m-0 text-small text-text-secondary">{failed ? "里程碑暂未读回。" : "正在读取里程碑。"}</p>}
     {milestones.length > 0 && <ul className={cn(todayPanel, "m-0 list-none divide-y divide-border py-1")}>{milestones.map(({ stage, group, shortStatus, gap, awaitingReview, successors }) => {
       const initiator = awaitingReview && !successors.length && !stage.latestReview && stage.tasks.total > 0 && stage.tasks.total === stage.tasks.closed
         ? todayActor(reviewInitiation(stage.checkMethod)?.actor) : null;
