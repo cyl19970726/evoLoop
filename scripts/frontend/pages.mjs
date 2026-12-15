@@ -150,7 +150,17 @@ export const scenes = [
           intervals: round.intervals.map(interval => ({ ...interval, source: { kind: "delivery", id: item.delivery.deliveryId } })) })) } };
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ...index, items: index.items.map(mine) }) });
     }); } },
-  { name: "journey", path: p("journey"), widths: [1440, 390, 1024], ready: both(heading("目标与里程碑"), text("首个可用版本")) },
+  { name: "journey", path: p("journey"), widths: [1440, 390, 1024],
+    ready: both(heading("目标与里程碑"), text("首个可用版本")),
+    prepare: page => page.getByRole("link", { name: "记录里程碑回看", exact: true }).waitFor(),
+    before: page => page.route(`**/api/projects/${projectId}/stages/milestones*`, async route => {
+      const response = await route.fetch();
+      const projection = await response.json();
+      const milestones = projection.stages.map(stage => stage.id === stages.s4.id
+        ? { ...stage, dueOn: "2026-11-20", status: "overdue_awaiting_review", statusLabel: "已到期待回看" }
+        : stage);
+      await route.fulfill({ response, json: { ...projection, stages: milestones } });
+    }) },
   { name: "evaluations", path: p("evaluations"), ready: both(heading("评价与后果"), text("只给需求总图")) },
   { name: "evaluation", path: p(`evaluations/${evaluations.id}`), widths: [1440, 390, 1024], ready: heading("加入固定知识页后，右栏核对是否一次通过？", 1) },
 
