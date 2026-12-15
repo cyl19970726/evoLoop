@@ -589,7 +589,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
         return client.get(`${prefix}/acceptance-relay/mine?direct=1`);
       }
       if(args.words[2]){
-        const relays=await client.get(`${prefix}/tasks/${uuid(args.words[2],"Task")}/acceptance-relay`);
+        const relays=await client.get(`${prefix}/tasks/${uuid(args.words[2],"Task")}/acceptance-relay${brief ? "" : "?direct=1"}`);
         return brief?briefRelays(relays as Record<string,any>):relays;
       }
       const limit=option(args,"limit")??"50",cursor=option(args,"cursor");
