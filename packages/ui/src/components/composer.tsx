@@ -112,6 +112,11 @@ export interface ComposerProps {
    * Used where the person must see which of two ways the message goes; the keys stay as they are.
    */
   splitSend?: { sendLabel: string; queueLabel: string; sendWay?: "insert" | "queue"; queueWay?: "insert" | "queue" } | undefined;
+  /**
+   * The page's own send row in place of the round send key (and of `splitSend`): for example why a way is closed, a secondary way and the primary
+   * way as named buttons. Enter still runs `onSend`; the buttons call the page's own handlers with the controlled `value`.
+   */
+  actions?: React.ReactNode | undefined;
   /** A file or image was pasted into the box: the caller says it was not sent (the text part is pasted as usual). */
   onPasteFiles?: ((files: File[]) => void) | undefined;
   /** One line above the box (for example that a pasted or dropped file was not sent); the person can close it. */
@@ -130,12 +135,14 @@ export interface ComposerProps {
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
 
 export function Composer({
-  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
+  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
   onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
   const keepInputRow = splitSend && onQueue;
+  // Named action buttons (and the line beside them) are wider than a round key: with them the box keeps its own full row at every height.
+  const ownRow = !!actions;
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
   const textarea = React.useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = React.useState<number | null>(null);
@@ -207,7 +214,7 @@ export function Composer({
       return;
     }
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); return; }
-    if (event.key === "Escape" && running && onStop && !value) { event.preventDefault(); onStop(); }
+    // Escape in the text field never reaches the agent's round: stopping is the 停止这一轮 control's alone.
   }
 
   const skills = items.filter(entry => entry.type === "command" && entry.item.kind === "skill");
@@ -215,7 +222,7 @@ export function Composer({
   const businessAgents = items.filter(entry => entry.type === "agent" && !entry.item.system);
   const systemAgents = items.filter(entry => entry.type === "agent" && entry.item.system);
   const optionId = (index: number) => `${listId}-option-${index}`;
-  const showStop = running && !value.trim() && onStop;
+  const showStop = running && !value.trim() && onStop && !actions;
 
   function renderGroup(title: string | null, group: MenuItem[]) {
     if (group.length === 0) return null;
@@ -323,7 +330,7 @@ export function Composer({
           </div>
         )}
         <div className={cn("flex min-w-0 flex-wrap items-end gap-x-2 gap-y-1.5",
-          keepInputRow ? "compact:[@media(max-height:859px)]:flex-nowrap" : "[@media(max-height:859px)]:flex-nowrap")}>
+          ownRow ? undefined : keepInputRow ? "compact:[@media(max-height:859px)]:flex-nowrap" : "[@media(max-height:859px)]:flex-nowrap")}>
         <textarea
           ref={textarea}
           id={boxId}
@@ -347,11 +354,11 @@ export function Composer({
           onBlur={() => setDismissed(value)}
           onFocus={() => setDismissed(null)}
           className={cn("max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0",
-            keepInputRow ? "compact:[@media(max-height:859px)]:flex-[1_1_0%]" : "[@media(max-height:859px)]:flex-[1_1_0%]")}
+            ownRow ? undefined : keepInputRow ? "compact:[@media(max-height:859px)]:flex-[1_1_0%]" : "[@media(max-height:859px)]:flex-[1_1_0%]")}
         />
         {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
         <div data-composer-tools="" className={cn("flex min-w-0 flex-[1_1_100%] items-center gap-0.5",
-          keepInputRow ? "compact:[@media(max-height:859px)]:flex-none max-compact:justify-end" : "[@media(max-height:859px)]:flex-none")}>
+          ownRow ? "justify-end" : keepInputRow ? "compact:[@media(max-height:859px)]:flex-none max-compact:justify-end" : "[@media(max-height:859px)]:flex-none")}>
           {onAttach && (
             <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="-ml-2 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-secondary outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
               <Icon name="plus" size={20} />
@@ -359,10 +366,10 @@ export function Composer({
           )}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
           <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
-          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮（Esc）" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
+          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
               <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
             </button>}
-          {splitSend && onQueue ? (
+          {actions ? <div data-composer-actions="" className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1.5">{actions}</div> : splitSend && onQueue ? (
             <div role="group" aria-label="发送方式" className="flex shrink-0 items-center gap-1.5">
               {/* The drawing draws only the round send key (an idle agent); these two, while a turn runs and can take an addition, are the page's
                   shared text buttons: the default way primary, the other secondary (38px, 14px at 600). */}

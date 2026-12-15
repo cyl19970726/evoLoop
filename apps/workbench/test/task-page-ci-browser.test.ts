@@ -745,9 +745,11 @@ test("the stopped task keeps its acceptance, states the closure decision and ope
     const target = page.locator(`[id="${anchor}"]`);
     await target.getByText(request.title, { exact: true }).waitFor();
     await target.getByRole("textbox", { name: "你的决定", exact: true }).fill("照这轮结果收尾。");
-    await target.getByLabel("理由").fill("原图已封存。");
+    await target.getByRole("button", { name: "加一句话", exact: true }).click();
+    await target.getByLabel("理由（选填）").fill("原图已封存。");
     await target.getByRole("button", { name: "答复", exact: true }).click();
-    await target.getByText("已答复：照这轮结果收尾。").waitFor();
+    // 5 seconds to undo before it is told (对话与确认), then one line.
+    await target.getByText("已答复：照这轮结果收尾。").waitFor({ timeout: 15000 });
     assert.equal(answered, true);
     await open(rework);
     if (width === 390) await page.getByRole("button", { name: "任务信息", exact: true }).click();

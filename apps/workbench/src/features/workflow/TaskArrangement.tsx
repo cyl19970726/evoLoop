@@ -22,7 +22,7 @@ import { date, href } from "../../shared/ui/shared";
 import { CommandForm, CommandFrame, conflictingFields, followLatest, formDirty, keepEdits, overLimitText, useCommand, type FormState } from "../../shared/command";
 import { attentionResolveCommand, followUpCommand, localInput, publicationCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
-import { ActionRow, Fact, Fine, ReadNote, readCurrent, reasonField } from "./TaskForms";
+import { ActionRow, Fact, Fine, Say, ReadNote, readCurrent, reasonField } from "./TaskForms";
 import { attentionAccess, followUpHeadMatches, taskAttentionKey } from "./taskAttentionRead";
 import { followUpParty } from "./TaskFollowUpSummary";
 import { withReturn } from "../../shared/returnLink";
@@ -127,14 +127,14 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
       {value && <span className="text-caption text-muted-foreground">{open.length ? `${open.length} 项已关注` : "已读范围内没有待处理的关注项"}{cursor ? "；还有未读的续页" : ""}</span>}
       <Button size="compact" variant="ghost" className="ml-auto" disabled={read.isFetching} onClick={() => { setMore(null); void read.refetch(); }}>重新读取</Button>
     </div>
-    {value === null ? <Fine>当前身份无权查看跟进安排。</Fine> : <ReadNote read={read} what="关注项" />}
+    {value === null ? <Say>当前身份无权查看跟进安排。</Say> : <ReadNote read={read} what="关注项" />}
     {items.length > 0 && <ul className="flex flex-col gap-2">{items.map(item => <li key={item.id} className="flex flex-col gap-1 border-t border-border px-0 py-3" data-attention-item={item.id}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-label font-medium text-foreground">{signalLabel[item.signal] ?? "关注项"}</span>
         <StatusTag tone={item.state === "open" ? item.severity === "urgent" ? "blocked" : "waiting" : "done"} label={`${item.severity === "urgent" ? "紧急" : "观察"} · ${item.state === "open" ? "待解决" : "已解决"}`} />
       </div>
       <Fine>首次发现 {date(item.firstDetectedAt)} · 最近核对 {date(item.lastDetectedAt)} · {attentionWaiting(item, revisionId, leader)}</Fine>
-      {item.taskRevisionId !== revisionId && <Fine>属于任务的旧修订，不能按当前版本解决。</Fine>}
+      {item.taskRevisionId !== revisionId && <Say>属于任务的旧修订，不能按当前版本解决。</Say>}
       <Fine>依据：{Object.keys(item.evidence ?? {}).length ? `${Object.keys(item.evidence).length} 项观察记录` : "没有附带的观察记录"} · 来源观察于 {date(item.sourceObservedAt)}；原文见完整标识。</Fine>
       {item.state === "open" && item.taskRevisionId === revisionId && canManage && <ActionRow title="解决这一项">
         <CommandForm context={editContext} submitLabel="记录已解决" baseline={{ itemId: item.id, itemVersion: item.version }} fields={[reasonField("解决依据")]}
@@ -147,7 +147,7 @@ export function TaskAttentionSection({ context, detail, leader, read }: {
     {value && more?.error && <Notice tone="error">{more.error}</Notice>}
     {value && <div id="task-follow-up" tabIndex={-1} className="flex min-w-0 scroll-mt-20 flex-col gap-2 rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]">
       <h4 className="text-label font-semibold text-foreground">跟进安排</h4>
-      {staleFollowUp && <Fine>已有的跟进属于任务的旧修订；核对当前任务后，按已有跟进的第 {value.followUp!.version} 版保存新的安排。</Fine>}
+      {staleFollowUp && <Say>已有的跟进属于任务的旧修订；核对当前任务后，按已有跟进的第 {value.followUp!.version} 版保存新的安排。</Say>}
       {followUp ? <p className="text-label text-text-secondary [overflow-wrap:anywhere]">{decisionLabel[followUp.decision]} · {followUp.actionTaken}</p> : !staleFollowUp && <p className="text-label text-text-secondary">还没有跟进安排。</p>}
       {followUp && <Fine>跟进更新于 <time dateTime={followUp.updatedAt}>{date(followUp.updatedAt)}</time></Fine>}
       <Fine>等待方 {followUp ? followUpParty(followUp.waitingOn) : "责任未知"} · 下一检查点 {followUp?.nextCheckAt ? date(followUp.nextCheckAt) : "未定"}</Fine>
@@ -292,8 +292,8 @@ export function TaskArrangementFacts({ projectId, detail, leader, responsibleNam
             ? <>{personal} · {date(timing.current.startedAt ?? undefined)} 起（个人交接单独计时）</>
             : <>{timingStageLabel[interval.stage] ?? "阶段未知"} · {date(interval.startedAt ?? undefined)} 至 {interval.endedAt ? date(interval.endedAt) : "进行中"}</>}</li>)}</ul>
         </li>)}</ol></details>}
-      <Fine>阶段来源{timing.current.source ? "见完整标识" : "未知"} · 观察于 {date(timing.observedAt)}；未知的时间不计为零。</Fine>
-    </div> : <Fine>阶段时间还没有读回。</Fine>}
+      <Fine>阶段来源{timing.current.source ? "见完整标识" : "未知"} · 观察于 {date(timing.observedAt)}</Fine>
+    </div> : <Say>阶段时间还没有读回。</Say>}
     <div className="grid grid-cols-2 gap-x-6 gap-y-3 max-compact:grid-cols-1">
       <Fact label="责任">{responsibility}{leader.assignment && <span className="block text-caption text-muted-foreground">
         {leader.assignment.state === "accepted" ? "已接手" : leader.assignment.state === "assigned" ? "待接手" : "已释放"}{leader.assignment.targetKind === "owned" ? " · 项目内智能体" : " · 外部接入的智能体"}</span>}</Fact>

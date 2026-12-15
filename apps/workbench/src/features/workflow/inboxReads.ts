@@ -3,8 +3,9 @@
 // after the project opens, and the work-index reading (inboxDeliveries.ts) loads on demand after sign-in.
 import type { AcceptanceHumanItem } from "@evoloop/contracts/acceptance-relay";
 import { hasPermission, mayRespondAsHuman, type Impact, type Principal } from "@evoloop/contracts";
-import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { api } from "../../shared/api";
+import { decisionsKey, readDecisions } from "../../shared/decisions/read";
+export { readDecisions };
 import { useProjectQuery } from "../../shared/query";
 import { inboxBadge, type InboxBadge } from "./inboxModel";
 import type { DeliveriesForMe } from "./inboxDeliveries";
@@ -15,7 +16,7 @@ export type { DeliveriesForMe } from "./inboxDeliveries";
 export const inboxKeys = {
   acceptance: (actorId: string) => ["acceptance", "mine", actorId] as const,
   impacts: ["impacts"] as const,
-  decisions: (actorId: string) => ["inbox", "decisions", actorId] as const,
+  decisions: decisionsKey,
   deliveries: (actorId: string) => ["inbox", "deliveries", actorId] as const,
   usage: ["inbox", "usage"] as const,
 };
@@ -32,11 +33,6 @@ export async function readImpacts(projectId: string): Promise<Impact[]> {
   return value;
 }
 
-export async function readDecisions(projectId: string): Promise<DecisionsForMe> {
-  const value = await api().decisionsForMe(projectId);
-  if (!Array.isArray(value?.items)) throw new Error("待我决定响应不完整");
-  return value;
-}
 
 const readDeliveries = async (projectId: string, actorId: string, signal: AbortSignal, canRespond: boolean): Promise<DeliveriesForMe> =>
   (await import("./inboxDeliveries")).readDeliveriesForMe(projectId, actorId, signal, canRespond);

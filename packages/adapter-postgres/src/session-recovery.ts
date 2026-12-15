@@ -10,6 +10,7 @@ const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,se
   version:r.version,phase:r.phase,causeKind:r.cause_kind,causeId:r.cause_id,causeState:r.cause_state,
   reason:r.reason,queueId:r.queue_id,claimId:r.claim_id,retryRunId:r.retry_run_id,
   resumeMessageId:r.resume_message_id,decisionOperationId:r.decision_operation_id,updatedAt:iso(r.updated_at),
+  ...(r.blocked_since ? {blockedSince:iso(r.blocked_since)} : {}),
   failureCategory:r.failure_category??null});
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,
   revisionId:r.revision_id,version:r.version,previousRevisionId:r.previous_revision_id,

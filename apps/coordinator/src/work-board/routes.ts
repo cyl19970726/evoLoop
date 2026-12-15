@@ -1,16 +1,19 @@
 import type { FastifyInstance } from "fastify";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SchedEvent, SchedEventsPage, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import { z } from "zod";
 import { briefWorkBoard } from "./brief.js";
 import { USABILITY_UNKNOWN } from "../runtime/session-usability.js";
 import type { SchedEventHub } from "./hub.js";
 import { computeBoardMetrics } from "./metrics.js";
+import { computeRecoveryBlocking } from "./recovery-metrics.js";
 
 export interface WorkBoardReads {
   board(projectId: string): Promise<WorkBoardSnapshot>;
   events(projectId: string, query: { after?: number; limit: number; from?: string; to?: string; category?: string }): Promise<SchedEventsPage>;
+  recovery(projectId: string, from: string, through: string): Promise<{ episodes: WorkBoardRecoveryEpisode[]; truncated: boolean }>;
+  recoveryDecision(projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null>;
 }
 export interface WorkBoardRouteDeps { service: { getProject(principal: Principal, projectId: string): Promise<unknown> }; reads: WorkBoardReads; hub: SchedEventHub; keepAliveMs?: number;
   /** Whether each Session can start work now (needs the private configuration, so it is judged here and not in the database read). */
@@ -129,6 +132,17 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
       after = page.cursor; // time reads page by seq: continue behind the last one
     }
     const truncated = events.length >= MAX_METRIC_EVENTS;
-    return { ...computeBoardMetrics(events, from, to, truncated), truncated };
+    const observedThrough = new Date(Math.min(Date.parse(to), now)).toISOString();
+    const recovery = await deps.reads.recovery(p.projectId, from, observedThrough);
+    return { ...computeBoardMetrics(events, from, to, truncated), truncated,
+      recoveryBlocking: computeRecoveryBlocking(recovery.episodes, from, observedThrough, recovery.truncated) };
+  });
+
+  app.get("/api/projects/:projectId/work-board/recovery-decisions/:decisionId", async request => {
+    const p = z.object({ projectId: z.uuid(), decisionId: z.uuid() }).parse(request.params);
+    await deps.service.getProject(who(request), p.projectId);
+    const decision = await deps.reads.recoveryDecision(p.projectId, p.decisionId);
+    if (!decision) throw new DomainError("NOT_FOUND", "Recovery decision not found");
+    return decision;
   });
 }

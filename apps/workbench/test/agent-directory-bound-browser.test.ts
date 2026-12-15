@@ -1,6 +1,6 @@
 // Opt-in built-app regression (build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): two Sessions of one
-// business Role that nobody named — one on Claude, one on Codex — both sit under 业务层, not 待归类, and the list says
-// which is which and what each runs on. The directory read is replaced; everything else is the screenshot fixture.
+// business Role that nobody named — one on Claude, one on Codex — both sit under 业务层, not 待归类, and the list tells
+// them apart by their seat number in the duty. The directory read is replaced; everything else is the screenshot fixture.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolve } from "node:path";
@@ -44,10 +44,9 @@ test("bound Sessions of one Role are business agents, told apart by runtime and 
   await nav.getByText("业务层", { exact: true }).waitFor();
   const text = await nav.innerText();
   assert.equal(await nav.getByText(/^待归类/).count(), 0, "nothing is filed under 待归类");
-  assert.equal((text.match(/功能开发 · Claude/g) ?? []).length, 2, "the two Claude agents read alike by name …");
-  assert.equal((text.match(/功能开发 · Codex/g) ?? []).length, 1);
-  // … and are told apart by the first four characters of the identifier, at the end of line 1, only where the name is shared.
-  assert.equal(await nav.locator(".session-nav-short").allInnerTexts().then(list => list.sort().join(",")), "5d2e,8cf2");
+  // Seats nobody named are told apart by their number within the duty (owner-approved drawing of 2026-12-15), never by an identifier.
+  for (const seat of ["功能开发 · 一号", "功能开发 · 二号", "功能开发 · 三号"]) assert.equal((text.match(new RegExp(seat, "g")) ?? []).length, 1, seat);
+  assert.equal(await nav.locator(".session-nav-short").count(), 0, "no identifier fragment once the names differ");
   assert.doesNotMatch(text, /标识|Claude · sonnet|Codex · 默认模型/, "no identifier, provider or model in a row (they live in the right column)");
   assert.deepEqual(errors, []);
 });

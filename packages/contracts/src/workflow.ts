@@ -127,8 +127,10 @@ export const workflowCommands = [
     type: z.literal("observation.record"),
     taskId: id,
     deliveryId: id,
-    acceptanceBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
-    opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional(),
+    acceptanceBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional()
+      .describe("Only for formal acceptance by the declared human (human_required) on a technically passed Delivery. Omit for independent agent acceptance and opinion requests."),
+    opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional()
+      .describe("Only for the declared human's response (result: used) to a Task that requests an opinion with a question. Omit for formal acceptance and independent agent acceptance."),
     conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional(),
     observer: text,
     observerKind: z.enum(["human", "agent"]),

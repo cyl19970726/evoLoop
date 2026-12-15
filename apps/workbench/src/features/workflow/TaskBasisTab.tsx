@@ -16,7 +16,7 @@ import { CommandForm } from "../../shared/command";
 import { DocumentLink } from "./DocumentLink";
 import { impactSeen, reviewBasisCommand } from "./taskCommands";
 import { useFixedRevision, type DocumentRead } from "./taskDocuments";
-import { ActionRow, Fine, TabSection, reasonField } from "./TaskForms";
+import { ActionRow, Fine, Say, TabSection, reasonField } from "./TaskForms";
 import { actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
 
@@ -59,7 +59,7 @@ export function BasisList({ projectId, taskId, basis, content, reads }: {
         {retention && <details className="text-caption text-text-secondary">
           <summary className="w-fit cursor-pointer text-primary hover:underline">开始时明确保留旧版的记录</summary>
           <p className="mt-1 whitespace-pre-wrap text-label text-foreground">{retention.reason}</p>
-          <Fine>{actorText(retention.actorId)} · {date(retention.createdAt)}；这个决定只覆盖当时核对的发布版，来源再改版仍要复核。</Fine>
+          <Fine>{actorText(retention.actorId)} · {date(retention.createdAt)}</Fine>
           <ActorIdentifiers actors={[["保留决定者", retention.actorId]]} />
         </details>}
         <FullIdentifiers rows={[{ label: "文档", value: row.documentId }, { label: "固定修订", value: row.revisionId },
@@ -77,13 +77,12 @@ export function TaskBasisTab({ context, detail, reads, canReview }: {
   const handled = detail.impacts.filter(impact => impact.state !== "pending");
   return <div className="flex flex-col gap-8">
     <TabSection title="任务固定的依据" meta={`第 ${detail.task.version} 版 · 开始时固定`}>
-      <Fine>点文档在右栏打开任务固定的那一版。文档以后发布新版，不会自动改写这项任务的依据。</Fine>
       <BasisList projectId={projectId} taskId={detail.task.id} basis={detail.basis} content={{ documentId: detail.task.contentDocumentId, revisionId: detail.task.contentRevisionId }} reads={reads} />
     </TabSection>
     <TabSection title="待复核的依据变化" meta={`${pending.length} 项`}>
       {pending.length === 0 ? <p className="text-label text-text-secondary">当前没有待复核的依据变化。</p>
         : <>
-          <Fine>每项变化单独处理：先读任务固定的旧版和文档的新版，再决定采用新版或保留旧版。{canReview ? "" : "当前身份没有任务决定权限，可以阅读两版。"}</Fine>
+          {!canReview && <Say>当前身份没有任务决定权限，可以阅读两版。</Say>}
           <div className="flex flex-col" data-impact-list="">
             {pending.map((impact, index) => <ImpactItem key={impact.id} context={context} detail={detail} impact={impact}
               title={reads[impact.documentId]?.data?.document?.title ?? (reads[impact.documentId]?.error ? "文档名称暂不可读" : "正在读取文档名称…")}
@@ -127,8 +126,8 @@ function ImpactItem({ context, detail, impact, title, canReview, defaultOpen }: 
       </div>
       <FullIdentifiers rows={[{ label: "文档", value: impact.documentId }, { label: "任务固定修订", value: impact.fromRevisionId },
         { label: "文档新修订", value: impact.toRevisionId }, { label: "变化记录", value: impact.id }]} />
-      {!canReview ? <Fine>当前身份没有任务决定权限，不能决定采用或保留。</Fine>
-        : !before.data || !after.data ? <Fine>读到两版后才能决定。</Fine>
+      {!canReview ? <Say>当前身份没有任务决定权限，不能决定采用或保留。</Say>
+        : !before.data || !after.data ? <Say>读到两版后才能决定。</Say>
           : <div className="flex flex-col"><ActionRow title="决定采用新版或保留旧版" description="读完两版再决定；提交时按打开这里时的任务版本核对。"><CommandForm context={context} label={`复核《${title}》的变化`} submitLabel="提交复核决定" permission="task" decision baseline={impactSeen(detail.task, impact)}
             fields={[
               { name: "decision", label: "这次变化怎样影响任务", kind: "radio", initial: "adopt",

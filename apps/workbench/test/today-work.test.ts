@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { DailyWork } from "../src/features/overview/dailyReport.ts";
+import { todayReaderText } from "../src/features/overview/todayPresentation.ts";
 import { advanceGroup, groupAdvance } from "../src/shared/taskGroups.ts";
 import type { ReportTaskFacts } from "../src/shared/taskFacts.ts";
 import { completedInLastDay, originKind, firstReportSentence, inLastDay, returnedObservations, splitAdvice, suggestedAnswer, stalledSince, todayWorkGroups } from "../src/features/overview/todayWork.ts";
@@ -10,6 +11,20 @@ import { completedInLastDay, originKind, firstReportSentence, inLastDay, returne
 const now = Date.parse("2026-12-08T00:01:00+08:00");
 const hour = 3_600_000;
 const iso = (at: number) => new Date(at).toISOString();
+
+test("Today renders the observed internal names and references while preserving ordinary identifiers", () => {
+  for (const [source, displayed] of [
+    ["每日复盘：让 User 实际用一遍当天的成果", "每日复盘：让独立体验实际用一遍当天的成果"],
+    ["Leader 每日排程对账", "统筹每日排程对账"],
+    ["#699 发布后核验：长时间卡住告警、解除与去重", "发布后核验：长时间卡住告警、解除与去重"],
+    ["Codex 会话 01a2664c 第 34792 行的说法", "会话记录的说法"],
+    ["流程检查发现 PR merge 不进去。", "流程检查发现合并请求无法合入。"],
+    ["核对 PR #699，保留 5 项 CI 结果。", "核对合并请求，保留 5 项自动检查结果。"],
+    ["原消息丢失（#695 补登记）", "原消息丢失（补登记）"],
+    ["DEC-068、HTTP 409、迁移 135–138、12 月 17 日、第 2 行", "DEC-068、HTTP 409、迁移 135–138、12 月 17 日、第 2 行"],
+    ["比较 Leader 总览、UserProfile、Skill.md 和 api/Task", "比较 Leader 总览、UserProfile、Skill.md 和 api/Task"],
+  ] as const) assert.equal(todayReaderText(source), displayed);
+});
 
 test("the rolling window keeps yesterday after midnight and excludes expired and future timestamps", () => {
   assert.equal(inLastDay("2026-12-07T23:59:00+08:00", now), true);
@@ -114,4 +129,38 @@ test("quick answers send the original option; unclear suggestions leave the choi
   assert.equal(suggestedAnswer("等一会", []), "等一会");
   assert.equal(suggestedAnswer(null, ["同意"]), null);
   assert.equal(suggestedAnswer("A–B", ["A-B", "A—B"]), null);
+});
+
+test("待你回看: every active milestone waiting for the look-back, the current goal's first, each opening the goal page's look-back", async () => {
+  const { reviewCards } = await import("../src/features/overview/todayWork.ts");
+  type Row = Parameters<typeof reviewCards>[0][number];
+  const row = (id: string, goalId: string, extra: Partial<Row> & { stage?: Partial<Row["stage"]> } = {}): Row => ({
+    name: `里程碑 ${id}`, group: "review", shortStatus: "等你回看", late: 0, allClosed: true, successors: [], awaitingReview: true, ...extra,
+    stage: { id, goalId, state: "active", latestReview: null, checkMethod: null, tasks: { total: 2, closed: 2 }, ...extra.stage },
+  } as unknown as Row);
+  const cards = reviewCards([
+    row("a", "other", { late: 5, shortStatus: "过期 5 天，等你回看" }),
+    row("b", "current"),
+    row("c", "current", { group: "working" }),
+    row("d", "current", { stage: { state: "proposed" } as never }),
+    row("e", "current", { stage: { checkMethod: "谁查：需求会话核对证据。本次回看由需求会话发起。" } as never }),
+    row("f", "current", { successors: [{ id: "t", title: "补齐样本" }] }),
+  ], "/p/x/journey", "current", id => id === "other" ? "旧目标" : null);
+  assert.deepEqual(cards.map(card => card.id), ["b", "e", "f", "a"], "working and proposed milestones are not waiting; the current goal first");
+  assert.equal(cards[0]!.to, "/p/x/journey?stage=b&action=review");
+  assert.equal(cards[0]!.status, "", "a status that only repeats the group's title is left out");
+  assert.equal(cards[0]!.why, "名下的任务都做完了。");
+  assert.equal(cards[1]!.why, "名下的任务都做完了。说好由需求会话先发起回看。");
+  assert.equal(cards[2]!.why, "名下的任务都做完了。接手的后续任务还没做完：补齐样本。");
+  assert.deepEqual([cards[3]!.status, cards[3]!.goal, cards[3]!.why], ["过期 5 天，等你回看", "旧目标", ""]);
+});
+
+test("the opening sentence names the look-backs of other goals, so its count agrees with 待你回看; rows under one other goal share one line", async () => {
+  const { otherGoalReviews, reviewGroups } = await import("../src/features/overview/todayWork.ts");
+  const own = { goal: null, current: true }, old = { goal: "第一批任务做完", current: false };
+  assert.equal(otherGoalReviews([own]), "");
+  assert.equal(otherGoalReviews([own, old, old, old, old]), "；另有 4 个属于目标「第一批任务做完」");
+  assert.equal(otherGoalReviews([own, old, { goal: "别的", current: false }]), "；另有 2 个属于别的目标");
+  assert.equal(otherGoalReviews([own, { goal: null, current: false }]), "；另有 1 个属于别的目标", "a goal whose name was not read is not called the current one");
+  assert.deepEqual(reviewGroups([own, old, old]).map(group => [group.goal, group.rows.length]), [[null, 1], ["第一批任务做完", 2]]);
 });

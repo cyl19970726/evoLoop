@@ -60,9 +60,9 @@ function PanelSection({ title, children }: { title: string; children: ReactNode 
 }
 
 function CoordinatorFacts({ status, fresh, loading, projectId }: { status: SchedulingStatus | null; fresh: boolean; loading: boolean; projectId: string }) {
-  if (!status) return <p className={muted}>{loading ? "正在读取协调器状态与授权…" : "协调器状态尚未读回。"}</p>;
+  if (!status) return <p className="text-small text-text-secondary">{loading ? "正在读取协调器状态与授权…" : "协调器状态尚未读回。"}</p>;
   return <div className="flex flex-col gap-2">
-    {!fresh && <p className={muted} role="status">以下为上次读回，当前待核对{loading ? "（正在重新读取）" : "（重新读取失败）"}。</p>}
+    {!fresh && <p className="text-small text-text-secondary" role="status">以下为上次读回，当前待核对{loading ? "（正在重新读取）" : "（重新读取失败）"}。</p>}
     <Facts rows={[
       ["协调器", coordinatorLabel[status.state]],
       ["最近检查", status.lastTickAt ? date(status.lastTickAt) : "尚无成功检查时刻"],
@@ -150,7 +150,7 @@ export function SchedulingPanel({ context, refresh }: { context: MutationContext
       meta={<>{stateLabel[schedule.state]} · {ruleText(schedule.revision.rule, schedule.revision.timezone)}<br />{lastResults[`${schedule.id}:${schedule.version}`] ?? "上次结果尚未读回"}</>} />;
   };
   const createForm = status && status.grants.length > 0
-    ? <>{!fresh && <p className={muted}>以下为上次读回的授权；重新核对完成前不可提交。</p>}{bounded("创建日程表单", <ActionForm context={{ ...formContext, draftScope: "schedule:create", draftBaseline: JSON.stringify(status.grants.map(grant => grantKey(grant)).sort()) }} requiredPermissions={["management"]} title="创建日程" fields={withMemberChoice(scheduleFields(status.grants, names, undefined, fresh).filter(field => field.name !== "state"), context.projectId)} build={v => ({ type: "schedule.create", scheduleId: crypto.randomUUID(), revisionId: crypto.randomUUID(), watermarkUtc: new Date().toISOString(), ...scheduleCommandValues({ ...v, state: "active" }, context.principal.actorId, status.grants), state: "active" })} />)}</>
+    ? <>{!fresh && <p className="text-small text-text-secondary">以下为上次读回的授权；重新核对完成前不可提交。</p>}{bounded("创建日程表单", <ActionForm context={{ ...formContext, draftScope: "schedule:create", draftBaseline: JSON.stringify(status.grants.map(grant => grantKey(grant)).sort()) }} requiredPermissions={["management"]} title="创建日程" fields={withMemberChoice(scheduleFields(status.grants, names, undefined, fresh).filter(field => field.name !== "state"), context.projectId)} build={v => ({ type: "schedule.create", scheduleId: crypto.randomUUID(), revisionId: crypto.randomUUID(), watermarkUtc: new Date().toISOString(), ...scheduleCommandValues({ ...v, state: "active" }, context.principal.actorId, status.grants), state: "active" })} />)}</>
     : <p className="text-small text-text-secondary">{loading ? "正在核对当前身份的创建授权。" : <ScheduleGrantHelp />}</p>;
   return <div data-ui="" className="schedule-page mx-auto flex w-full max-w-[980px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
     {schedules.length > 0 && <ContextRailContent>
@@ -165,10 +165,9 @@ export function SchedulingPanel({ context, refresh }: { context: MutationContext
     </ContextRailContent>}
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>日程</h1>
-        <p className="mt-1 text-small text-text-secondary">日程是项目里的规则：到点由协调器按授权创建待办任务，并交给 Leader 或直派到队伍；生成后仍要在任务里核对责任、计划、依赖与执行。下方“定时任务”是某个 Task 自己的执行时间，不是日程定义。</p>
-        <p className={cn(muted, "schedule-read-scope mt-1")} role="status">{value ? `日程与当前身份授权读于 ${date(value.observedAt)}；已读 ${schedules.length} 项。${fresh ? "" : "以下保留上次读回，授权与后续触发待核对。"}`
-          : loading ? "正在读取本项目日程与当前身份授权…" : "本项目日程与当前身份授权尚未读回。"}</p>
+        <h1 className="text-title font-semibold text-foreground" tabIndex={-1} title="日程是项目里的规则：到点由协调器按授权创建待办任务，并交给 Leader 或直派到队伍；生成后仍要在任务里核对责任、计划、依赖与执行。下方“定时任务”是某个 Task 自己的执行时间，不是日程定义。">日程</h1>
+        {(!value || !fresh) && <p className="mt-1 text-small text-text-secondary" role="status" data-schedule-read-scope="">{value ? "以下保留上次读回，授权与后续触发待核对。"
+          : loading ? "正在读取本项目日程与当前身份授权…" : "本项目日程与当前身份授权尚未读回。"}</p>}
       </div>
       <div className="flex items-center gap-2">
         {schedules.length > 0 && <Button onClick={() => setCreating(true)} aria-pressed={showCreate}><Plus aria-hidden="true" />创建日程</Button>}
@@ -186,7 +185,6 @@ export function SchedulingPanel({ context, refresh }: { context: MutationContext
     {showCreate
       ? <section aria-label="创建日程" className="flex flex-col gap-3 rounded-xl bg-raised p-4 border border-border compact:p-5">
         {schedules.length === 0 && !loading && !error ? <EmptyState title="还没有日程" reason="这里不会自行启动定时任务。建立日程后，协调器按规则和授权创建待办任务。" /> : <h2 className="text-heading font-semibold text-foreground">创建日程</h2>}
-        <p className={muted}>支持一次、固定分钟间隔和每天固定时刻，暂不支持更复杂的重复规则。时间按所选时区的当地时间填写；授权和到期时间需与协调器实际许可一致。</p>
         {createForm}
         {schedules.length > 0 && <Button variant="ghost" className="w-fit" onClick={toTable}>返回日程</Button>}
       </section>
@@ -290,7 +288,7 @@ function ScheduleCard({ definition, context, grants, names, status, fresh, loadi
       </div>
       {error && <UiNotice tone="error">{error}</UiNotice>}
       {history ? <>
-        <p className={muted}>本定义 v{definition.version} 的记录读于 {historyReadAt ? date(historyReadAt) : "未核"}{error || !fresh ? " · 保留上次读回" : ""}。生成任务不等于已执行，也不等于已验收。</p>
+        {(error || !fresh) && <p className="text-small text-text-secondary">本定义 v{definition.version} 的记录保留上次读回，当前待核对。</p>}
         {history.occurrences.length === 0 && !dispatch.data?.logs.length ? <p className="text-small text-text-secondary">尚无已检查的发生时刻；定义日程不等于执行任务。</p>
           : <TriggerList rows={triggerRows(history.occurrences, dispatch.data ? dispatch.data.logs : null)} zoneOf={zoneOf} taskHref={taskHref}
             dispatchProblem={dispatch.isError ? errorText(dispatch.error) : dispatch.isPending ? "正在读取" : null} />}
@@ -305,7 +303,6 @@ function ScheduleCard({ definition, context, grants, names, status, fresh, loadi
     </section>
     {definition.state !== "stopped" && <details className={cn(card, "text-small")}>
       <summary className="cursor-pointer font-medium text-foreground">修订规则、暂停或恢复</summary>
-      <p className={muted}>修订以当前版本为基线；已排队的旧修订时刻仍需单独核对，不会悄悄改写。</p>
       {targetRead.state === "verified" ? bounded("日程修订表单", <ActionForm context={editContext} requiredPermissions={["management"]} title="保存日程修订"
         baseline={{ grants: JSON.stringify(grants.map(grant => grantKey(grant)).sort()) }} fields={withMemberChoice(scheduleFields(grants, names, definition, fresh), context.projectId)} build={v => ({ type: "schedule.revise", scheduleId: definition.id, expectedVersion: definition.version, revisionId: crypto.randomUUID(), ...scheduleCommandValues(v, context.principal.actorId, grants, definition) })} />)
         : targetRead.state === "checking" ? <p className="text-text-secondary">请等候固定目标核对完成，再编辑日程。</p>
@@ -314,7 +311,6 @@ function ScheduleCard({ definition, context, grants, names, status, fresh, loadi
               options: [option("paused", "暂停"), option("stopped", "停止（不能恢复）")] }, reasonField,
           ]} build={v => suspendSchedule(definition, v.state as "paused" | "stopped", v.reason, context.principal.actorId)} />)}
     </details>}
-    <p className={muted}>暂停或停止只影响以后的触发；已经生成的任务、在途运行和智能体各有自己的状态。</p>
     <ContextPanelContent>
       <div className="schedule-panel flex flex-col gap-4">
         <PanelSection title="触发条件">
@@ -328,7 +324,6 @@ function ScheduleCard({ definition, context, grants, names, status, fresh, loadi
         </PanelSection>
         <PanelSection title="下次时间">
           <p className="text-small text-foreground">{definition.state !== "active" ? (definition.state === "paused" ? "已暂停，以后不触发" : "已停止，以后不触发") : nextTimeText(revision.rule, revision.timezone, Date.now(), value => scheduleTime(value, revision.timezone))}</p>
-          {definition.state === "active" && <p className={muted}>是否真的创建任务，取决于协调器、授权以及错过和重叠的处理方式。</p>}
         </PanelSection>
         <PanelSection title="产生的任务">
           {created.length ? <ul className="flex flex-col gap-1.5">{[...created].reverse().slice(0, 6).map(item => <li key={`${item.revisionId}:${item.plannedAtUtc}`} className="flex flex-col">

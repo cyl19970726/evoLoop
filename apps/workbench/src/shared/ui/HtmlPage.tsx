@@ -1,0 +1,49 @@
+// A ```html block in an agent's reply, shown as the page it is (对话与确认 drawing, ChatDone): a frame with 预览 / 源码 and 放大. The preview
+// is a sandbox="" iframe (no scripts, no forms, its own origin) with a Content-Security-Policy that allows no request, so it cannot go online,
+// as the Mermaid diagrams are shown (MarkdownBody). Its height can be dragged; 放大 opens it in a dialog.
+import { useId, useState } from "react";
+import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Icon, Segmented, SegmentedItem, cn } from "@evoloop/ui";
+
+const csp = "default-src 'none'; script-src 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'";
+
+export function pageDocument(source: string): string {
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width">${source}`;
+}
+
+export function pageTitle(source: string): string {
+  return /<title[^>]*>([^<]{1,80})<\/title>/i.exec(source)?.[1]?.trim() || /<h1[^>]*>([^<]{1,80})<\/h1>/i.exec(source)?.[1]?.trim() || "网页";
+}
+
+export function HtmlPage({ source }: { source: string }) {
+  const [view, setView] = useState<"preview" | "source">("preview");
+  const [big, setBig] = useState(false);
+  const panel = useId();
+  const title = pageTitle(source);
+  const doc = pageDocument(source);
+  return <figure className="markdown-page my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-raised" data-html-page="">
+    <figcaption className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2">
+      <Icon name="code" size={14} className="shrink-0 text-primary" />
+      <span className="min-w-0 truncate text-small font-semibold text-foreground">{title}</span>
+      <span className="text-caption text-muted-foreground max-compact:hidden">在沙盒里显示，不能联网</span>
+      <Segmented role="tablist" aria-label="怎么看这一页" ground="card" className="ml-auto">
+        <SegmentedItem role="tab" aria-controls={panel} selected={view === "preview"} className="px-2.5 text-label" onClick={() => setView("preview")}>预览</SegmentedItem>
+        <SegmentedItem role="tab" aria-controls={panel} selected={view === "source"} className="px-2.5 text-label" onClick={() => setView("source")}>源码</SegmentedItem>
+      </Segmented>
+      <Button variant="link" className="text-label" onClick={() => setBig(true)}>放大<Icon name="arrow-up" size={12} className="rotate-45" /></Button>
+    </figcaption>
+    <div id={panel} role="tabpanel" aria-label={view === "preview" ? "预览" : "源码"}>
+      {view === "preview"
+        ? <div className="h-[360px] min-h-40 resize-y overflow-hidden bg-white" data-page-frame="">
+          <iframe title={`网页预览：${title}`} sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="block size-full border-0" />
+        </div>
+        : <pre className="!my-0 max-h-[360px] overflow-auto whitespace-pre-wrap px-3 py-2 text-caption [overflow-wrap:anywhere]"><code>{source}</code></pre>}
+    </div>
+    <Dialog open={big} onOpenChange={setBig}>
+      <DialogContent aria-describedby={`${panel}-big`} className={cn("flex h-[88dvh] w-[min(1200px,calc(100vw-32px))] flex-col gap-2")}>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription id={`${panel}-big`}>在沙盒里显示，不能联网，也不运行脚本。</DialogDescription>
+        <iframe title={`网页预览（放大）：${title}`} sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="block min-h-0 w-full flex-1 rounded-md border border-border bg-white" />
+      </DialogContent>
+    </Dialog>
+  </figure>;
+}

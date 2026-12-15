@@ -34,7 +34,7 @@ export function ReviewFilter({ list, view, onView, compact }: {
 }
 
 export function TaskListNotices({ list, query = "", compact = false }: { list: TaskListRead; query?: string; compact?: boolean }) {
-  const line = compact ? "text-caption" : "text-label";
+  const line = "text-label";
   return <>
     {list.statusProblem && <Notice tone="waiting" data-status-warning="" className={cn(compact && "px-3 py-2")}
       title={list.statusProblem.kind === "partial" ? "部分任务的工作进度尚未读回，已加载任务仍可查看。" : "工作进度暂时无法读取，已加载任务仍可查看。"}
@@ -212,14 +212,12 @@ export function TaskRail({ list, view, onView, selectedId, linkFor, milestone, m
         {Object.entries(kindFilterLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </Select>
     </div>}
-    {moreOpen && <Select compact aria-label="任务排序" value={view.sort} onChange={event => onView({ sort: event.target.value as TaskListView["sort"] })}>
+    {moreOpen && <Select compact aria-label="任务排序" title={sorted ? `按${sortLabels[view.sort]}排序作用于${list.openList ? "全部未关闭的" : "已载入的"} ${list.tasks.length} 项${list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。` : undefined} value={view.sort} onChange={event => onView({ sort: event.target.value as TaskListView["sort"] })}>
       {taskSorts.map(sort => <option key={sort} value={sort}>排序：{sortLabels[sort]}</option>)}
     </Select>}
-    {sorted && <p className="px-1 text-caption text-muted-foreground" data-sort-scope="">
-      按{sortLabels[view.sort]}排序作用于{list.openList ? "全部未关闭的" : "已载入的"} {list.tasks.length} 项{list.hasMore ? "，后续页尚未载入" : ""}；没有这项数据的任务排在最后。</p>}
     <TaskListNotices list={list} query={view.query.trim()} compact />
     {selectedId && !list.loading && list.tasks.some(task => task.id === selectedId) && !list.visible.some(task => task.id === selectedId) &&
-      <p className="px-1 text-caption text-muted-foreground">打开的任务不在当前筛选结果中。</p>}
+      <p className="px-1 text-label text-text-secondary">打开的任务不在当前筛选结果中。</p>}
     <div ref={listRef} className="flex flex-col gap-1">
       {list.loading && <LoadingState lines={4} label="正在读取任务列表" />}
       {list.firstError && <ErrorState title="任务列表读取失败" happened={list.firstError} next="可以重新读取；读取失败不代表没有任务。"

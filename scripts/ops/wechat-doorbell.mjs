@@ -25,6 +25,7 @@ function check(ok, message) {
   if (!ok) throw new ContractError(message);
 }
 const cursorOK = value => Number.isSafeInteger(value) && value >= 0;
+const senderIdOK = value => typeof value === 'string' && /^[^\s\x00-\x1f\x7f]+$/.test(value);
 export function configFrom(raw, dryRun) {
   const c = { pollSeconds: 30, mode: 'dry-run', unansweredDecisions: true, healthTimeZone: 'Asia/Shanghai', ...raw };
   for (const k of ['cliPath', 'wechatPath', 'stateDir']) check(typeof c[k] === 'string' && isAbsolute(c[k]), k + ' requires an absolute path');
@@ -35,6 +36,8 @@ export function configFrom(raw, dryRun) {
   for (const k of ['pollSeconds', 'unansweredSeconds']) check(Number.isSafeInteger(c[k]) && c[k] > 0, 'Set ' + k + ' in seconds');
   check(c.groupId === undefined || (typeof c.groupId === 'string' && uuid.test(c.groupId)), 'Invalid groupId');
   c.groupId = c.groupId?.toLowerCase();
+  check(c.internalSenderIds === undefined || (Array.isArray(c.internalSenderIds) && c.internalSenderIds.every(senderIdOK)),
+    'Set internalSenderIds to an array of exact WeChat sender IDs');
   check(typeof c.unansweredDecisions === 'boolean', 'Invalid unansweredDecisions');
   check(typeof c.healthTimeZone === 'string' && c.healthTimeZone, 'Invalid healthTimeZone');
   try {
@@ -178,16 +181,22 @@ export function storage(c) {
   };
 }
 
-function readPage(io, after, now) {
+function readPage(io, after, now, internalSenderIds) {
   const page = io.read(after);
   const observedAt = now();
   check(Array.isArray(page.events) && typeof page.has_more === 'boolean' && cursorOK(page.next_cursor) &&
     page.next_cursor >= after && (!page.has_more || page.next_cursor > after), 'Unexpected read pagination');
   let last = after;
-  return { more: page.has_more, next: page.next_cursor, events: page.events.map(({ cursor, direction, kind }) => {
+  return { more: page.has_more, next: page.next_cursor, events: page.events.map(({ cursor, direction, kind, message }) => {
     check(cursorOK(cursor) && cursor > last && cursor <= page.next_cursor && ['incoming', 'outgoing', 'unknown'].includes(direction), 'Unexpected event metadata');
     last = cursor;
-    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined, observedAt };
+    let senderClass;
+    if (direction === 'incoming' && internalSenderIds !== undefined) {
+      const id = message?.sender;
+      senderClass = !senderIdOK(id) ? 'unknown' : internalSenderIds.includes(id) ? 'internal' : 'external';
+    }
+    // Keep only the classification past the read boundary.
+    return { cursor, direction, kind: typeof kind === 'string' ? kind : undefined, observedAt, senderClass };
   }) };
 }
 
@@ -365,7 +374,7 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     let more;
     for (let n = 0; n < 10; n++) {
       if (n > 0) heartbeat?.();
-      const page = readPage(io, after, now);
+      const page = readPage(io, after, now, c.internalSenderIds);
       events.push(...page.events);
       after = page.next;
       more = page.more;
@@ -391,17 +400,19 @@ function pollChannel(c, io, store, now, log, heartbeat) {
       (s.needsWake > wake.cursor || events.some(e => e.cursor > wake.cursor && e.direction !== 'outgoing')) &&
       (s.sending || wakeState(s.lastWake) !== 'queued');
     const previousWait = s.unanswered;
-    for (const { cursor, direction, kind, observedAt } of events) {
+    for (const { cursor, direction, kind, observedAt, senderClass } of events) {
       const edited = kind === 'message_updated';
       if (direction === 'unknown') {
         log({ event: 'unknown', cursor, kind, at: observedAt });
         rememberWake(cursor);
       } else if (direction === 'incoming') {
         const seenAt = observedAt;
-        log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt });
+        log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt, ...(senderClass ? { senderClass } : {}) });
         rememberWake(cursor);
-        if (!edited) s.unanswered = { cursor, seenAt, retriedAt: null };
-        if (!edited && heartbeat) recordHealthEvent(c, s, direction, seenAt, cursor);
+        if (!edited && (senderClass === undefined || senderClass === 'external')) {
+          s.unanswered = { cursor, seenAt, retriedAt: null };
+          if (heartbeat) recordHealthEvent(c, s, direction, seenAt, cursor);
+        }
       } else if (!edited) {
         // WeChat gives the outgoing event's position, not which customer it
         // answers. Limit the preceding wake to the cursor it carried.
@@ -412,7 +423,9 @@ function pollChannel(c, io, store, now, log, heartbeat) {
         // observed during the earlier input, before the follow-up was queued.
         // Retain the fact until the exact follow-up finishes. A late outgoing
         // seen after dispatch cannot confirm that follow-up's older wait.
-        if (waiting && waiting === previousWait && waiting.cursor === s.needsWake &&
+        const pendingFrom = s.needsWakeFrom ?? s.needsWake;
+        if (waiting && waiting === previousWait && s.needsWake !== null &&
+            waiting.cursor >= pendingFrom && waiting.cursor <= s.needsWake &&
             covered < waiting.cursor && waiting.cursor < cursor &&
             !s.sending && wakeState(wake) === 'processing') {
           waiting.replyEvidence ??= { outgoingCursor: cursor, observedAt };
@@ -458,7 +471,7 @@ function pollChannel(c, io, store, now, log, heartbeat) {
     // before the original deadline. A recovered receipt keeps its send time.
     if (!retry && waiting?.retriedAt === null && waiting.cursor >= fromCursor && waiting.cursor <= cursor) {
       if (confirmedAt > (waiting.retryFrom ?? waiting.seenAt)) waiting.retryFrom = confirmedAt;
-      if (waiting.replyEvidence && waiting.cursor === cursor) waiting.replyEvidence.followUpId = id;
+      if (waiting.replyEvidence) waiting.replyEvidence.followUpId = id;
     }
     s.sending = null;
     store.save();
