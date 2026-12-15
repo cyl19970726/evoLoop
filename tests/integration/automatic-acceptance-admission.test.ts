@@ -501,6 +501,12 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
       [[job.messageOperationId,restored.message_operation_id]])).rows,
   });
   const before = await snapshot();
+  // Migration 154 adds this nullable clock to existing messages. Keep the full
+  // 148 rows as evidence and also verify its value after the upgrade.
+  const expected = {
+    ...before,
+    messages: before.messages.map(message => ({...message, unknown_since: null})),
+  };
   assert.equal(before.claims[0]?.state, stage === "running" || stage === "dispatching" ? stage : undefined);
   const beforeQueue = (await f.pool.query("SELECT to_jsonb(q) AS row FROM delivery_acceptance_queue q WHERE delivery_id=$1",[deliveryId])).rows[0].row;
   await migrate(process.env.TEST_DATABASE_URL!,f.schema);
@@ -525,11 +531,11 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
   assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,posted ? 1 : 0);
   assert.deepEqual(held.reservation_before_reconciliation,beforeQueue);
   if (stage === "posted") await assert.rejects(f.claim(job.messageId), {code:"ACCEPTANCE_SOURCE_SUPERSEDED"});
-  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(await snapshot(),expected);
   if (pending) {
     await assert.rejects(dispatchAcceptance(pending,f.sender,f.deps), {code:"STORAGE_REJECTED"});
     const after = await snapshot();
-    assert.deepEqual(after.messages,before.messages);
+    assert.deepEqual(after.messages,expected.messages);
     assert.deepEqual(after.claims,before.claims);
     const late = after.receipts.find(row => row.operation_id === pending.messageOperationId);
     assert.equal(late?.result.code,"STORAGE_REJECTED");
