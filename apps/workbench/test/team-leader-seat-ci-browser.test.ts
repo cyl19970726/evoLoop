@@ -95,8 +95,10 @@ test("统筹's seat and 团队 tell absence from an incomplete and a failed dire
     await page.goto(`${root}/sessions?session=${encodeURIComponent(agentKey("dev"))}`);
     await page.getByLabel("访问令牌").fill(token);
     await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.getByRole("button", { name: "会话详情", exact: true }).click();
-    const materials = page.locator(".session-panel").filter({ visible: true }).getByRole("region", { name: "它能用的资料" });
+    // Diagnostics (with 它能用的资料) are one folded line, opened from the ··· menu (owner-approved drawing of 2026-12-15).
+    await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
+    const materials = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first().getByRole("region", { name: "它能用的资料" });
     await materials.getByRole("link", { name: "职责说明 · 文档整理", exact: true }).waitFor({ timeout: 9000 });
     assert.deepEqual((await materials.locator("[data-material=duty] a").allTextContents()).map((link: string) => link.trim()),
       ["职责说明 · 功能开发", "职责说明 · 文档整理"]);

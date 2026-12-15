@@ -210,7 +210,7 @@ export interface OutlookFacts {
   enter: ComposerAction | null;
   modEnter: "post" | "steer" | null;
   /** For an owned agent, the service's word on ordinary processing; the caller passes an older server's missing field as unknown, as the service does. */
-  execution: { state: ExecutionState; reason: string } | null;
+  execution: { state: string; reasonCode?: string | null; reason: string } | null;
   /** While a turn runs: why it cannot be stopped from here, when it cannot. */
   stopNote: string | null;
   /** While a turn runs: why nothing can be inserted into it, when nothing can (composerPlan's steerNote). */
@@ -225,47 +225,66 @@ export interface MessageOutlook {
   queueNote: string;
 }
 
-// What happens to a saved message under each state, in our words; the service's own sentence follows it (or, when it gave none, the cause). Never
-// more than the service says: no state promises a reply.
-const fates: Record<ExecutionState, { fate: string; cause: string; queued: string }> = {
-  unverified: { fate: "不保证回复", cause: "执行前仍需核对执行配置。", queued: "按顺序交给它，不保证回复" },
-  disabled: { fate: "不会自动处理", cause: "普通自动回复未启用。", queued: "普通自动回复未启用，不会自动处理" },
-  blocked: { fate: "现在不能预期自动处理", cause: "自动处理当前受限。", queued: "自动处理当前受限，现在不能预期自动处理" },
-  unknown: { fate: "不能预期回复", cause: "服务没有给出普通回复的执行状态。", queued: "能否自动处理无法核实，不能预期回复" },
-  manual: { fate: "需要人工转交，不会自动处理", cause: "", queued: "需要人工转交，不会自动处理" },
+// What happens to a saved message under each state, in plain words. The service's own sentence (its reasonCode's text) is not shown here: it
+// is written for operators ("当前发送人与接收会话没有完整的精确授权") — the cause is said in the reader's words from the code, and the original
+// stays in 运行环境与诊断. No state promises a reply.
+const fates: Record<ExecutionState, { fate: string; queued: string }> = {
+  unverified: { fate: "按顺序交给它，不保证回复", queued: "按顺序交给它，不保证回复" },
+  disabled: { fate: "会存下，但它不会自己处理", queued: "它不会自己处理，要有人叫它" },
+  blocked: { fate: "会存下，但它现在处理不了", queued: "它现在处理不了，消息存着不会丢" },
+  unknown: { fate: "会存下，但这里确定不了它会不会处理", queued: "这里确定不了它会不会处理，消息存着不会丢" },
+  manual: { fate: "需要人工转交，不会自动处理", queued: "需要人工转交，不会自动处理" },
 };
 const sentence = (text: string) => { const trimmed = text.trim(); return trimmed && !/[。！？.!?]$/.test(trimmed) ? `${trimmed}。` : trimmed; };
+/** Why, in the reader's words, from the service's reasonCode; an unknown code says nothing rather than the service's operator sentence. */
+export const plainCauses: Readonly<Record<string, string>> = {
+  FORBIDDEN: "你现在的身份不能让它处理消息",
+  MESSAGE_GRANT_MISSING: "还没有允许它处理你发的消息，要找值守开通",
+  MESSAGE_BUDGET_EXHAUSTED: "允许它回你的次数用完了，要找值守加",
+  SESSION_UNAVAILABLE: "它现在还没准备好接消息",
+  RUNTIME_UNAVAILABLE: "它的运行环境现在连不上",
+  RUNTIME_DISABLED: "这里没有开启让它自己运行",
+  SESSION_MESSAGES_DISABLED: "它没开自动回复",
+  EXECUTION_PROFILE_NOT_ACTIVE: "它的运行设置还没生效",
+  SESSION_EXECUTION_GRANT_MISSING: "它自己的运行授权现在用不了",
+  SESSION_CWD_UNAVAILABLE: "它的工作目录还没核对过",
+  EXECUTION_STATUS_UNAVAILABLE: "这次没读到它能不能处理",
+};
+/**
+ * The service's word, as the page reads it. Busy is not blocked: the service says blocked/SESSION_BUSY while the agent works on something else, and
+ * that only means the message waits its turn (the same as a queue behind a running round).
+ */
+export function executionReading(execution: { state: string; reasonCode?: string | null } | null | undefined): { state: ExecutionState; cause: string | null } {
+  if (!execution) return { state: "unknown", cause: null };
+  if (execution.state === "blocked" && execution.reasonCode === "SESSION_BUSY") return { state: "unverified", cause: null };
+  const state = Object.hasOwn(fates, execution.state) ? execution.state as ExecutionState : "unknown";
+  return { state, cause: state === "unverified" || state === "manual" ? null : plainCauses[execution.reasonCode ?? ""] ?? null };
+}
 
 /**
  * Every sentence about what will happen to a message comes from here, so no two places disagree (the line above the composer, the line under it and
  * the queue's note): from the agent's kind, a pause, whether a turn runs and what Enter does, and the service's word on ordinary processing.
  */
 export function messageOutlook(f: OutlookFacts): MessageOutlook {
-  // A state this build does not know (a newer service, or a name like "toString") reads as 无法核实, and the service's sentence for it is not repeated:
-  // it may say what no known state says (已就绪). Never a promise from a state we cannot read.
-  const read = f.kind === "owned" ? f.execution : null;
-  const execution = f.kind === "owned" ? (read && Object.hasOwn(fates, read.state) ? read : { state: "unknown" as const, reason: "" }) : null;
-  const fate = execution ? fates[execution.state] : fates.manual;
-  const said = execution ? sentence(execution.reason) : "";
-  const because = said || (execution ? fate.cause : "");
-  // Said once: when the service's own sentence already says what happens (保存消息不保证回复), our half is not repeated.
-  const then = said.includes(fate.fate) ? "" : `，${fate.fate}`;
+  // A state this build does not know (a newer service, or a name like "toString") reads as 无法核实. Never a promise from a state we cannot read.
+  const reading = f.kind === "owned" ? executionReading(f.execution) : null;
+  const fate = reading ? fates[reading.state] : fates.manual;
+  const because = reading?.cause ? `（${reading.cause}）` : "";
   // Under the box, always shown while a turn runs: why it cannot take an insertion, then why it cannot be stopped from here.
   const below = f.running ? [f.steerNote, f.stopNote].filter((part): part is string => !!part) : [];
   const queueNote = f.blocked ? "项目里还有结果未确认的操作，核对后才能撤回"
     : f.kind === "external" ? fates.manual.queued
       : f.held !== null ? "已暂停：恢复前不会处理"
-        : `${f.running && execution?.state === "unverified" ? "这一轮结束后" : ""}${fate.queued}`;
+        : `${f.running && reading?.state === "unverified" ? "这一轮结束后" : ""}${fate.queued}${because}`;
   const outlook = (above: string): MessageOutlook => ({ above, below, queueNote });
   if (f.disabledReason) return outlook(`${f.kind === "external" ? "现在不能向这个外部智能体保存或转交消息。" : "现在不能在这里发消息。"}${sentence(f.disabledReason)}`);
   if (f.kind === "external") return outlook("这是外部智能体：消息只保存，需要人工转交，不会自动处理。");
   if (f.held !== null) return outlook(`${f.held ? `已暂停（${f.held}）` : "已暂停"}。现在发的消息会保存排队，恢复前不会处理。`);
-  if (!f.running) return outlook(f.enter === "start" ? "它现在空闲：这条消息会马上开始新的一轮。" : `它现在空闲。这条消息保存为待处理消息${then}。${because}`);
+  if (!f.running) return outlook(f.enter === "start" ? "它现在空闲：这条消息会马上开始新的一轮。" : `它现在空闲：这条消息${fate.fate}${because}。`);
   const doing = f.taskTitle ? `它正在做任务「${f.taskTitle}」` : f.replying ? "它正在回复一条消息" : "它正在工作";
   if (f.enter === "steer") return outlook(`${doing}。这条消息会补充到当前这一轮。`);
-  // Short enough for a phone: what happens first, then the service's own sentence.
-  if (f.modEnter !== "steer") return outlook(`${doing}。这条消息只能排在这一轮之后${then}。${because}`);
-  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它${then}。${because}要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。`);
+  if (f.modEnter !== "steer") return outlook(`${doing}。这条消息排在这一轮之后，${fate.fate}${because}。`);
+  return outlook(`${doing}。这条消息默认排在这一轮之后，不打断它；${fate.fate}${because}。要现在就插入${f.taskTitle ? `这项任务「${f.taskTitle}」` : "这一轮"}，点“插入当前这一轮”。`);
 }
 
 /** The single receipt of a sent message: it changes in place from 已发出 to 处理中 to 已回复, or says why it failed. */

@@ -8,6 +8,7 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLine, SessionLineEntry } from "@evoloop/contracts/session-line";
 import { request, requestNullable } from "./api";
+import { rememberSeats } from "./agentNamePresentation";
 import { checkedLiveRead, checkedSessionSnapshot, checkedTimelinePage } from "./sessionShapes";
 
 const part = encodeURIComponent;
@@ -26,8 +27,12 @@ export function sessionClient(token: string, projectId: string) {
   const base = `/api/projects/${part(projectId)}`;
   const get = <T>(path: string, signal?: AbortSignal) => request<T>(token, path, 15000, { signal });
   return {
-    directory: (options: { limit?: number; cursor?: string; search?: string; membership?: string } = {}, signal?: AbortSignal) =>
-      get<SessionDirectory>(`${base}/session-work?${query({ limit: 50, ...options })}`, signal),
+    directory: async (options: { limit?: number; cursor?: string; search?: string; membership?: string } = {}, signal?: AbortSignal) => {
+      const page = await get<SessionDirectory>(`${base}/session-work?${query({ limit: 50, ...options })}`, signal);
+      // A whole, unfiltered listing numbers the unnamed seats of each duty (二号、三号), so every page names them alike.
+      if (!options.cursor && !options.search && page && Array.isArray(page.items) && !page.nextCursor) rememberSeats(page.items);
+      return page;
+    },
     snapshot: async (key: string, signal?: AbortSignal) => checkedSessionSnapshot(await get<unknown>(`${base}/session-work/${part(key)}`, signal)),
     recovery: (sessionId: string, signal?: AbortSignal) => get<SessionRecoveryView>(`${base}/runtime/sessions/${part(sessionId)}/recovery`, signal),
     runtimeSessions: (signal?:AbortSignal) => get<RuntimeSessionRecord[]>(`${base}/runtime/sessions`,signal),

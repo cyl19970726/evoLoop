@@ -4,13 +4,12 @@
 // recovery follows each snapshot. A read that is running or failed is never shown as “none”, “idle” or 0; a failed
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
 import { holdCauseLabel } from "../../shared/providerHoldPresentation";
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { Info } from "lucide-react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import { commandSchema, type Command } from "@evoloop/contracts";
-import { AgentAvatar, Button, Chip, CollapsibleRow, Icon, IconButton, Notice, StatusTag, Steps, Tabs, TabsContent, TabsList, TabsTrigger, cn, segmentedTrack } from "@evoloop/ui";
+import { Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogTitle, Notice, Tabs, TabsContent, TabsList, TabsTrigger, cn, segmentedTrack } from "@evoloop/ui";
 import { ApiError, api, errorText, isUnconfirmed } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { sessionProfileCommand, sessionProfileFields } from "./sessionProfilePresentation";
@@ -34,23 +33,20 @@ import { useDuties } from "../../shared/duties";
 import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
 import { SessionOpenEntry } from "./SessionOpenEntry";
-import { nextWork, nowWork, type LineRead, type NextItem, type NowTiming } from "./sessionWorkPresentation";
+import { nextWork, nowWork, type LineRead, type NowTiming } from "./sessionWorkPresentation";
 import { ActivityFeed, clearActivityDetails, type ActivityFilter } from "./ActivityFeed";
 import { SessionRecoveryOverview, SessionRecoveryResources } from "./SessionRecoveryObservation";
 import { checkedRecoveryView, type RecoveryRead } from "./recoveryPresentation";
 import { dispatchLabel } from "./roundPresentation";
-import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, agentHeaderStatus, agentStatus, headerChipKind, replyingPhrase, sessionResultUseLabel, type HeaderFacts } from "./sessionStatusPresentation";
+import { currentNativeRunId, currentWorkRelationLabel, idleSessionResult, idleDuration, agentHeaderStatus, agentStatus, headerChipKind, replyingPhrase, type HeaderFacts } from "./sessionStatusPresentation";
 import { agentLook, stateChipOf } from "./agentLook";
-import { AgentIdentityBlock, RecentResultsCard, ResultsLibrary, TrialCard, type DutyRead } from "./AgentPanel";
-import { layerCaption } from "./agentPanelPresentation";
+import { ResultsLibrary, TrialCard, type DutyRead } from "./AgentPanel";
 import { taskStepOf, taskSteps } from "../../shared/taskSteps";
-import { panelCard, panelCardHeading } from "./panelCard";
 import { shortClassLabel } from "./timelineRounds";
 import { NativeSessionPanel } from "./NativeSessionPanel";
 import { SessionClosePanel } from "./SessionClosePanel";
 import { SessionExecutionFacts } from "./SessionExecutionFacts";
 import { RuntimeEnvironmentCard } from "./RuntimeEnvironmentCard";
-import { SessionUsagePanel } from "./UsageBudgetPanel";
 import { SessionIdentityControl } from "./SessionIdentityControl";
 import { nativeInputPresentation } from "./nativeInputPresentation";
 import { nativeObservationPresentation } from "./nativeObservationPresentation";
@@ -58,16 +54,27 @@ import { observedRunTaskLink } from "./taskRunLink";
 import { sessionTaskReturn, sourceParams } from "./sessionReturn";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { SessionTimeline, clearSessionTimelineViews } from "./SessionTimeline";
+import { useMediaQuery } from "../../shared/ui/useMediaQuery";
+import { useUsageRead } from "./UsageBudgetPanel";
+import { contextPercent } from "./usagePresentation";
+import { readerName } from "../../shared/readerNames";
+import { agoText, spanText } from "../../shared/shanghaiTime";
+import { agentSpend, amountText, spendDayNote } from "../../shared/spendPresentation";
+import { afterStep, sinceActivity, doneTag, isStuck, waitWho, type ComposerSummary, type RoundStats } from "./agentPagePresentation";
+import { ActionsCard, AgentHeader, AgentStateLine, DoneCard, HandsCard, NowCard, PhoneTiles, SpendCard,
+  type ActionRow, type DoneRow, type HandRow, type HeadChip, type HeaderMenuAction, type NowCardView, type SpendView } from "./AgentPageParts";
 import { UsableMaterials } from "./UsableMaterials";
 import { SourceLimitations } from "./SourceLimitations";
 import { clearSessionTimelineReads } from "./useSessionTimeline";
+import { shownTaskTitle } from "../../shared/taskTitle";
+import { isLeaderSession } from "./arrangementModel";
+import { sessionHref } from "./SessionNavigation";
 
 /** `tab` in the address: activity and queue open 动态 in the right column, results opens 资料库. */
 type Tab = "activity" | "queue" | "results";
 type PanelTab = "activity" | "results";
+type PhoneTab = "talk" | "hands" | "done" | "spend";
 const tabNames: Record<Tab, string> = { activity: "活动与对话", queue: "任务与队列", results: "成果" };
-const sessionMembership = (value: SessionSnapshot["session"]["membership"]) =>
-  value === "current" ? "当前团队" : value === "historical" ? "历史会话" : "待归类";
 function tabFromHash(sessionKey: string): Tab {
   const values = new URLSearchParams(currentPath().split("?")[1] ?? "");
   const value = values.get("tab");
@@ -101,12 +108,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const [informationOpen, setInformationOpen] = useState(() => viewFromHash(sessionKey).informationOpen);
   const [source, setSource] = useState(() => sessionTaskReturn(currentPath(), projectId, sessionKey, context.principal.actorId));
   const [closeOpen, setCloseOpen] = useState(false);
-  // Opening the close panel brings it into view: the right column scrolls, and on a phone it has just opened as a sheet.
-  useEffect(() => {
-    if (!closeOpen) return;
-    const timer = window.setTimeout(() => document.getElementById("session-close-panel")?.scrollIntoView({ block: "nearest" }), 80);
-    return () => window.clearTimeout(timer);
-  }, [closeOpen]);
   const [readAgain, setReadAgain] = useState(0);
   // The files this conversation's steps read, for 它能用的资料 (reported by the timeline).
   const [readFiles, setReadFiles] = useState<{ path: string; at: string | null }[]>([]);
@@ -217,10 +218,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     return `${href(projectId, "task", taskId)}?${params}`;
   }
   const panel = useContextPanel();
-  // 会话详情 in the header is this page's one switch for the right column; the shell's own 收起右栏 / 展开右栏 step aside.
-  const claimSwitch = panel?.claimSwitch;
-  useEffect(() => active ? claimSwitch?.() : undefined, [claimSwitch, active]);
-  const panelTab: PanelTab = tab === "results" ? "results" : "activity";
+  // The rail holds the page's four cards: where it stands beside the page (1100px and up) it opens when the page does. The shell's own
+  // 收起右栏 still closes it.
+  const panelSetOpen = panel?.setOpen;
+  useEffect(() => { if (active && wide()) panelSetOpen?.(true); }, [active, sessionKey]);
   // A link to this agent's queue or results asks for that view: on a wide window the right column opens on it.
   // Below 1100px the column is a drawer and opens only when the reader asks.
   useEffect(() => { if (active && (tab === "queue" || tab === "results") && wide()) panel?.setOpen(true); }, [active, tab]);
@@ -323,6 +324,80 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     duties.reread();
     void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId, "runtime", "usage") });
   };
+  // The agent page's own reads (drawing of 2026-12-15): the layout switch, today's use for 花了多少, the team for the seat count, and what
+  // the conversation and the composer report up for the 现在 card and 你能对它做什么.
+  const wideLayout = useMediaQuery("(min-width: 1100px)");
+  const compactUp = useMediaQuery("(min-width: 760px)");
+  const usage = useUsageRead(projectId, context.token);
+  const team = useProjectQuery(projectId, ["session-work", "directory", "current"], async signal => {
+    const page = await sessionClient("", projectId).directory({ membership: "current" }, signal);
+    if (!Array.isArray(page.items)) throw new Error("智能体目录响应不完整");
+    return page;
+  }, { enabled: active && owned, retry: false });
+  const [round, setRound] = useState<RoundStats | null>(null);
+  const [reach, setReach] = useState<ComposerSummary | null>(null);
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>("talk");
+  // On a phone the conversation stays mounted under the other tabs (its draft and its reading place are kept: the timeline puts its place back
+  // when it shows again). The page itself scrolls on a phone; its offset is put back first, before the timeline measures where it was.
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const pageScroll = useRef<{ page: number; talk: number } | null>(null);
+  const talkScroller = () => pageRef.current?.querySelector<HTMLElement>(".session-conversation-scroll") ?? null;
+  const choosePhoneTab = (next: PhoneTab) => {
+    if (phoneTab === "talk" && next !== "talk" && pageRef.current) pageScroll.current = { page: pageRef.current.scrollTop, talk: talkScroller()?.scrollTop ?? 0 };
+    setPhoneTab(next);
+  };
+  useLayoutEffect(() => {
+    const saved = pageScroll.current;
+    if (phoneTab !== "talk" || !saved || !pageRef.current) return;
+    pageRef.current.scrollTop = saved.page;
+    // After the timeline's own restore (it runs once the conversation has a size again), the exact place wins: nothing changed meanwhile.
+    const frame = window.requestAnimationFrame(() => { const node = talkScroller(); if (node) node.scrollTop = saved.talk; pageScroll.current = null; });
+    return () => window.cancelAnimationFrame(frame);
+  }, [phoneTab]);
+  useEffect(() => { setRound(null); setReach(null); setPhoneTab("talk"); }, [sessionKey, projectId]);
+  // Below 1100 the page scrolls as one, and the conversation (with the composer at its foot) takes the rest of the first screen under the
+  // header, the tiles and the tabs (at least 440px, and 260px for the conversation itself): so the composer is on the first screen and
+  // nothing covers the newest lines. Where that does not fit, the page scrolls just enough to show the whole composer, until the reader scrolls.
+  const hasSnapshot = !!snapshot;
+  useEffect(() => {
+    const page = pageRef.current;
+    if (wideLayout || phoneTab !== "talk" || !page || typeof ResizeObserver === "undefined") return;
+    let done = false, seen: HTMLElement | null = null;
+    const fit = () => {
+      const talk = page.querySelector<HTMLElement>("[data-talk-panel]"), composer = talk?.querySelector<HTMLElement>(".session-composer-host");
+      if (!talk || !composer) return;
+      // The composer mounts after the page (its parts load on their own): watch its size once it is there.
+      if (composer !== seen) { seen = composer; watch.observe(composer); added.disconnect(); }
+      const frame = page.getBoundingClientRect();
+      const top = talk.getBoundingClientRect().top - frame.top + page.scrollTop;
+      // At least 440px, and at least 260px for the conversation itself beside everything else in the panel (the composer, which grows with a
+      // queue or a to-do list, and any notice above it).
+      const flow = talk.querySelector<HTMLElement>(".workspace-timeline-scroll");
+      const rest = talk.getBoundingClientRect().height - (flow?.clientHeight ?? 0);
+      const height = `${Math.max(440, Math.ceil(rest) + 260, Math.floor(frame.height - top - 8))}px`;
+      if (talk.style.height !== height) talk.style.height = height;
+      if (done) return;
+      const box = composer.getBoundingClientRect();
+      const short = Math.min(box.bottom - frame.bottom, box.top - frame.top - 8);
+      if (short > 1) page.scrollTop += Math.ceil(short);
+    };
+    // The reader taking the page: a wheel, a touch or a scrolling key (a click that brings something into view is not).
+    const stop = () => { done = true; };
+    const key = (event: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key) && event.target === page) done = true; };
+    const watch = new ResizeObserver(fit);
+    watch.observe(page);
+    for (const child of Array.from(page.children)) watch.observe(child);
+    const added = new MutationObserver(fit);
+    added.observe(page, { childList: true, subtree: true });
+    page.addEventListener("keydown", key);
+    page.addEventListener("wheel", stop, { passive: true });
+    page.addEventListener("touchstart", stop, { passive: true });
+    return () => {
+      watch.disconnect(); added.disconnect();
+      const talk = page.querySelector<HTMLElement>("[data-talk-panel]"); if (talk) talk.style.height = "";
+      page.removeEventListener("keydown", key); page.removeEventListener("wheel", stop); page.removeEventListener("touchstart", stop);
+    };
+  }, [sessionKey, wideLayout, phoneTab, hasSnapshot]);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
     {snapshotRead.isError ? <Notice tone="error" title="智能体暂不可读取" action={<Button size="compact" onClick={() => void snapshotRead.refetch()}>重试</Button>}>{errorText(snapshotRead.error)}。</Notice>
@@ -398,6 +473,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const exactTiming = timing.data && !timing.isError ? timing.data.timing : null;
   // The queue is arrangement (统筹安排); recovery facts are 运行与接入.
   const queueHref = href(projectId, "team"), recoveryHref = href(projectId, "runtime");
+  const leaderSeatKey = team.data?.items.find(item => isLeaderSession(item) && item.key !== sessionKey)?.key ?? null;
+  const leaderHref = leaderSeatKey ? sessionHref(projectId, leaderSeatKey) : null;
 
   const now = nowWork({ session, work, assignments: current.assignments, relationLabel, messageRunning, replyingPhrase: replyingPhrase(replyingTo), idleResult, titleOf,
     questionCount: discussionQuestionCount + nativeQuestionCount,
@@ -412,28 +489,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         : !lineRead.data.available ? { status: "none", reason: "服务还不提供智能体队伍" } : { status: "ready", entries: lineEntries };
   const next = nextWork({ kind: session.kind, currentTaskId: now.task?.id ?? null, line, queue: current.queue, assignments: current.assignments,
     partial: current.metadata.partial, titleOf, phaseOf });
-  const cardHeading = "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1";
-  const taskTitle = (taskId: string, title: string | null) => <a className="min-w-0 text-small font-medium text-foreground [overflow-wrap:anywhere] hover:underline" href={taskHref(taskId)}>{title || "任务标题暂不可读"}</a>;
-  const nextRow = (item: NextItem) => <li key={item.key} className="flex min-w-0 items-start gap-2">
-    {/* The number is the place in its own line or queue; an assignment nothing has ordered gets an empty mark. */}
-    <span aria-hidden="true" className="mt-px flex size-5 shrink-0 items-center justify-center rounded-sm bg-line-strong font-numeric text-caption font-semibold text-foreground">{item.order ?? ""}</span>
-    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-      {taskTitle(item.taskId, item.title)}
-      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted-foreground [overflow-wrap:anywhere]">{item.caption}
-        {item.flag && <StatusTag tone={item.flag.tone} label={item.flag.label} />}{item.flag?.detail && <span className="min-w-0">{item.flag.detail}</span>}</span>
-      {/* The server's code and wording behind a paused entry's reason (原始标识放在来源层). */}
-      {item.flag?.source && <FullIdentifiers summary="暂停代码与原文" rows={[{ label: "代码", value: item.flag.source.code }, { label: "原文", value: item.flag.source.original, text: true }]} />}
-    </span>
-  </li>;
-  // 接下来: the agent's line in order, then the execution queue, then assignments nothing has ordered yet.
-  const nextBlock = <section aria-label="接下来" className="session-next-work flex min-w-0 flex-col gap-1.5 border-t border-border pt-2.5">
-    <div className={cardHeading}><h3 className="text-caption font-normal text-muted-foreground">接下来{next.items.length > 0 && <span className="ml-1.5">{next.items.length} 项</span>}</h3>
-      <a className="text-caption text-primary hover:underline" href={queueHref}>在统筹安排中查看</a></div>
-    {next.items.length ? <ol className="session-task-summary flex min-w-0 flex-col gap-2">{next.items.slice(0, 3).map(nextRow)}</ol>
-      : <p className="text-small text-text-secondary">{next.empty}</p>}
-    {next.items.length > 3 && <CollapsibleRow summary={`还有 ${next.items.length - 3} 项`}><ol className="flex min-w-0 flex-col gap-2">{next.items.slice(3).map(nextRow)}</ol></CollapsibleRow>}
-    {next.note && <p className="text-caption text-text-secondary [overflow-wrap:anywhere]" role={line.status === "failed" ? "alert" : "status"}>{next.note}{line.status === "failed" && <> <Button variant="link" onClick={() => void lineRead.refetch()}>重试</Button></>}</p>}
-  </section>;
   // How this agent is drawn here and on the team's other pages (agentLook.ts): the duty's colour, the layer's shape, the state chip.
   const status = agentStatus(session, { holdReason: headerFacts.holdReason ?? null, runtimeAvailable });
   const look = agentLook(session, duties.toneOf);
@@ -443,7 +498,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const running = chipKind === "working" || chipKind === "replying";
   const dutyId = session.roles[0]?.id ?? null;
   const dutyRecord = duties.byId(dutyId);
-  const duty: DutyRead = duties.failed ? { status: "failed" } : duties.roles ? { status: "ready", role: dutyRecord, stale: duties.stale } : { status: "loading" };
   const ownTone = look.tone && look.tone !== "ink" ? look.tone : undefined;
   const nowAt = Date.now();
   // The duty's page, with the way back to this agent (shared/returnLink.ts).
@@ -454,27 +508,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // or with the other Tasks this page names (taskFacts). Not read yet is a bar with no step lit that says so; a cancelled Task has none.
   const nowPhase = !now.task ? null : now.task.id === work?.id ? (timing.data && !timing.isError && timing.data.taskId === work.id ? timing.data.phase : null) : phaseOf(now.task.id);
   const nowStep = now.task ? taskStepOf(nowPhase) : null;
-  // 正在做: one Task (or a message, 空闲, or why it cannot be told) with its step bar, how it was taken on and how long it has run;
-  // then 接下来 in the same card, as the drawing has it.
-  const nowSection = <section aria-label="正在做" className={`session-current-work ${panelCard}`}>
-    <div className={cardHeading}><h2 className={panelCardHeading}><Icon name="work" size={16} />正在做</h2><StatusTag tone={now.tone} label={now.badge} /></div>
-    {now.task && <a className="min-w-0 text-body font-semibold leading-(--leading-tight) text-foreground [overflow-wrap:anywhere] hover:underline" href={taskHref(now.task.id)}>{now.task.title || "任务标题暂不可读"}</a>}
-    {nowStep && nowStep.kind !== "none" && <Steps compact steps={taskSteps} current={nowStep.kind === "at" ? nowStep.current : Number.NaN} tone={ownTone ?? "blue"} className="my-1"
-      label={nowStep.kind === "unread" ? `进度：${nowPhase === "unknown" ? "阶段结果未知" : "阶段没有读到"}，共 4 步` : undefined} />}
-    {nowStep?.kind === "unread" && <p className="text-caption text-muted-foreground">{nowPhase === "unknown" ? "任务阶段结果未知，不标在哪一步" : timing.isLoading || taskFacts.isLoading ? "正在读取任务阶段…" : "任务阶段没有读到，不标在哪一步"}</p>}
-    {nowStep?.kind === "none" && <p className="text-caption text-muted-foreground">任务已取消，不再标步骤</p>}
-    {!now.task && <p className="flex min-w-0 items-center gap-2 text-small text-text-secondary"><Icon name="circle" size={16} filled={false} className="text-muted-foreground" />{now.summary ?? "没有正在做的任务"}</p>}
-    {now.task && now.summary && <p className="text-small text-text-secondary">{now.summary}</p>}
-    {now.lines.map(text => <p key={text} className="text-caption text-text-secondary [overflow-wrap:anywhere]">{text}</p>)}
-    {now.timing && <p className="session-current-task-timing text-caption text-text-secondary [overflow-wrap:anywhere]">{now.timing}</p>}
-    {now.questions && <p className="text-caption font-medium text-warning">{now.questions}</p>}
-    {/* 空闲 still says what was handed over last: the Task, its technical result and its use, kept apart. */}
-    {now.recent && <div className="flex min-w-0 flex-col gap-0.5 text-caption text-text-secondary [overflow-wrap:anywhere]">
-      <p>最近交付：<a className="text-foreground hover:underline" href={taskHref(now.recent.taskId)}>{now.recent.taskTitle || "任务标题未提供"}</a></p>
-      <p>技术结果：{now.recent.technicalResult || "未提供"} · {sessionResultUseLabel(now.recent)} · {date(now.recent.submittedAt)}{current.metadata.partial ? " · 已读范围有限" : ""}</p>
-    </div>}
-    {nextBlock}
-  </section>;
   // Under the card, quieter: assignments already handed over, and the project's execution queue for this agent (read when opened).
   const nextExtras = (next.ended.length > 0 || session.kind === "owned" && session.target.kind === "owned") && <div className="flex min-w-0 flex-col gap-0.5 px-1">
     {next.ended.length > 0 && <CollapsibleRow summary={`已交出或已结束的分派 · ${next.ended.length} 项`}>
@@ -485,7 +518,6 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     </CollapsibleRow>}
   </div>;
   const showLibrary = () => { showPanelTab("results"); };
-  const recentCard = <RecentResultsCard results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} onShowAll={showLibrary} />;
   const resultsSection = <ResultsLibrary results={current.results} partial={current.metadata.partial} projectId={projectId} taskHref={taskHref} sourceUrl={viewUrl()} />;
   // 试行: only while the duty is on trial and its dates can be read (TrialCard draws nothing otherwise); a duty that is not on trial has no card.
   const trialCard = dutyRecord && rolesHref ? <TrialCard role={dutyRecord} now={nowAt} rolesHref={rolesHref} stale={duties.stale} /> : null;
@@ -494,18 +526,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const environmentCard = <RuntimeEnvironmentCard context={context} session={session} recovery={recoveryRead}
     configuredModel={current.resources.configuredModel.value} actualModel={actualModel} modelLabelOf={model => modelLabel(model, modelCatalog)}
     busy={busyNow} onApplied={() => void snapshotRead.refetch()} />;
-  const nativeUsage = observation.progress?.usage ? { inputTokens: observation.progress.usage.total.inputTokens ?? null,
-    outputTokens: observation.progress.usage.total.outputTokens ?? null, current: observation.progress.freshness === "live" && nativeReadCurrent } : null;
-  const usageCard = session.kind === "owned" && session.target.kind === "owned"
-    ? <SessionUsagePanel projectId={projectId} token={context.token} sessionId={session.target.sessionId} nativeUsage={nativeUsage} tone={ownTone} />
-    : <section aria-label="上下文与用量" className={`session-usage ${panelCard}`}>
-      <h2 className={panelCardHeading}><Icon name="lines" size={16} />上下文与用量</h2>
-      <p className="text-small text-text-secondary">外部接入的智能体没有同步上下文和用量，不按 0 计。</p>
-    </section>;
-  const details = <details ref={undefined} className="session-information group min-w-0 border-t border-border pt-4" id="session-information-panel" open={informationOpen}
-    onToggle={event => { if (event.currentTarget.open !== informationOpen) showInformation(event.currentTarget.open); }}>
-    <summary className="cursor-pointer text-label font-semibold text-foreground">详情与来源</summary>
-    <div className="mt-3 flex min-w-0 flex-col gap-4">
+  // The deepest layer of 运行环境与诊断: settings, the original entry, duty and assignments, resources, recovery, execution facts, the
+  // project activity and the full identifiers. Nothing here moved out of reach; it only folded away.
+  const records = <div className="session-information flex min-w-0 flex-col gap-4">
       <details className="session-identity-settings min-w-0 text-caption">
         <summary className="w-fit cursor-pointer text-label font-semibold text-foreground">标识设置</summary>
         <div className="mt-2"><SessionIdentityControl context={context} session={session} onApplied={() => void snapshotRead.refetch()} /></div>
@@ -539,7 +562,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         {session.capabilities.ordinaryExecution && <p className={mutedText} data-execution-read="">
           执行状态读于 {date(session.capabilities.ordinaryExecution.observedAt)}{snapshotRead.isError ? ` · ${staleLabel}` : ""}</p>}
       </div>}
-      <p className={mutedText}>工作区读于 {date(current.metadata.generatedAt)}。{current.metadata.partial || historyPages.some(page => page.metadata.partial) ? "来源只展示已读范围。" : ""}</p>
+      <p className={mutedText}>工作区读于 {date(current.metadata.generatedAt)}。{current.metadata.partial || historyPages.some(page => page.metadata.partial) ? "更早的来源这次没读到。" : ""}</p>
       {limitation.length > 0 && <CollapsibleRow summary="来源限制与未确认信息"><SourceLimitations className="text-caption text-muted-foreground" items={limitation} /></CollapsibleRow>}
       <details ref={setActivityDetails} className="session-project-activity min-w-0" open={activitySectionOpen} onToggle={event => setActivitySectionOpen(event.currentTarget.open)}>
         <summary className="cursor-pointer text-label font-semibold">项目活动与来源记录<span className="ml-1.5 font-normal text-muted-foreground">{activity.length} 项已读</span></summary>
@@ -553,112 +576,212 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       </details>
       <FullIdentifiers rows={[{ label: "智能体标识", value: session.key }, { label: "来源", value: `${session.source.kind}:${session.source.id}` },
         { label: "服务生成的名称", value: agentNameIsGenerated(session) ? session.title : null, text: true }]} />
-    </div>
-  </details>;
-  // The right column (docs/frontend/pages/sessions.md 右栏, the drawing's 智能体信息): the 动态 / 资料库 switch and 重新读取; who
-  // this agent is; under 动态 what it does now and next, its context and today's use, its trial and its latest deliveries; under
-  // 资料库 what it may use (the duty and what its runtime loads) and everything it delivered. Closing it opens under the identity block, on either tab. Below the cards, for both: what it runs on, and details and sources.
-  const ownedSessionId = session.target.kind === "owned" ? session.target.sessionId : null;
-  // The drawing's AgentE column is 340px wide.
-  const facts = <ContextPanelContent defaultWidth={340}>
-    <Tabs value={panelTab} onValueChange={value => showPanelTab(value as PanelTab)} className="session-panel flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 items-center gap-1.5">
-        {/* As AgentE draws it: the track takes the row up to the two buttons, in two equal halves. */}
-        <TabsList aria-label="动态与资料库" className={cn(segmentedTrack("panel", true), "min-w-0 flex-1")}>
-          <TabsTrigger value="activity">动态</TabsTrigger><TabsTrigger value="results">资料库</TabsTrigger>
-        </TabsList>
-        {/* Its own name, so it is not confused with the header's 重新读取 when both are on screen. */}
-        <IconButton label="重新读取智能体信息" icon={<Icon name="refresh" size={20} spin={snapshotRead.isFetching} />} onClick={reread} disabled={snapshotRead.isFetching && !snapshotRead.isRefetching} />
-        {/* The drawing's 收起右栏 at the end of the row (this page took the shell's own switch: 会话详情 in the header opens the column again). Only
-            where the column stands beside the page: below 1100px it is a drawer or a sheet with its own close button. */}
-        <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => panel?.setOpen(false)} data-panel-close=""
-          className="hidden min-[1100px]:inline-flex" />
-      </div>
-      <AgentIdentityBlock session={session} name={name} look={look} running={running} duty={duty} now={nowAt} status={{ tone: status.tone === "progress" ? "running" : status.tone === "waiting" ? "waiting" : status.tone === "blocked" ? "blocked" : "idle", live: running, label: statusLabel }}
-        facts={`${session.kind === "owned" ? "项目受管" : "外部接入"} · ${sessionMembership(session.membership)} · 所在机器待接入`} />
-      {/* 关闭受管智能体 / 归档与归类 opens here, under the identity block and above the cards on either tab, and is scrolled into view (the effect on
-          `closeOpen`): below the cards a click on the header's button changed nothing the reader could see. */}
-      {closeOpen && <div id="session-close-panel" className="scroll-mt-3 rounded-xl border border-line-strong p-3.5"><SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary></div>}
-      <TabsContent value="activity" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
-        <SectionBoundary label="正在做">{nowSection}</SectionBoundary>
-        {/* A session that serves a chat group (features/groups): the group's health, where its messages come from, what it may do. */}
-        {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionRail context={context} sessionId={ownedSessionId} /></SectionBoundary>}
-        {nextExtras}
-        <SectionBoundary label="上下文与用量">{usageCard}</SectionBoundary>
+  </div>;
+  // ------------------------------------------------------------------------------------------------ the agent page (drawing of 2026-12-15)
+  const selfId = session.target.kind === "owned" ? session.target.sessionId : null;
+  const ownedSessionId = selfId;
+  const firstRole = session.roles[0] ?? null;
+  const seatsInDuty = dutyId && team.data ? team.data.items.filter(item => item.roles[0]?.id === dutyId).length : null;
+  const dutyPhrase = session.kind !== "owned" ? "外部接入的智能体"
+    : !firstRole ? "还没分职责"
+      : firstRole.roleClass === "system" ? `系统职责「${readerName(firstRole.title)}」`
+        : `业务职责「${firstRole.title}」${seatsInDuty && seatsInDuty > 1 ? ` ${seatsInDuty} 人之一` : ""}`;
+  const headerLine = [session.profile?.purpose?.trim() || null, dutyPhrase].filter(Boolean).join(" · ");
+  // One clock for the stage: its own start, read against now (the header, the 现在 card and 手上的活 say the same); the service's elapsed only
+  // where the start is not given.
+  const stageStart = exactTiming?.current.startedAt && Number.isFinite(Date.parse(exactTiming.current.startedAt)) ? Date.parse(exactTiming.current.startedAt) : null;
+  const elapsedMs = stageStart !== null ? Math.max(0, nowAt - stageStart)
+    : exactTiming && typeof exactTiming.current.elapsedMs === "number" && Number.isFinite(exactTiming.current.elapsedMs) ? exactTiming.current.elapsedMs : null;
+  const progressAt = session.lastProgressAt && Number.isFinite(Date.parse(session.lastProgressAt)) ? Date.parse(session.lastProgressAt) : null;
+  // While it works the last sign is now; otherwise it is never older than the stage's start.
+  const sinceProgress = sinceActivity(progressAt !== null ? Math.max(0, nowAt - progressAt) : null, elapsedMs);
+  const deliveredSinceStage = stageStart !== null && current.results.some(result => Date.parse(result.submittedAt) >= stageStart);
+  const stuck = isStuck({ hasTask: !!now.task, working: running, elapsedMs, sinceActivityMs: sinceProgress, deliveredSinceStage });
+  const waitingText = exactTiming ? waitWho(exactTiming.current.waitingFor, selfId, () => null) : null;
+  const closedSeat = session.kind === "owned" && session.runtimeState === "closed";
+  const headChip: HeadChip = closedSeat ? { tone: "idle" as const, live: false, label: "已关闭", title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+    : stuck ? { tone: "waiting" as const, live: false, label: `卡住 · ${spanText(elapsedMs)}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+    : now.task && running && chipKind === "working" ? { tone: stateChip.tone, live: stateChip.live, label: `在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+      : chipKind === "replying" ? { tone: stateChip.tone, live: stateChip.live, label: "在回消息", title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+        : chipKind === "idle" ? { tone: stateChip.tone, live: false, label: `闲着${sinceProgress !== null ? ` · ${spanText(sinceProgress)}` : ""}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+          : { tone: stateChip.tone, live: stateChip.live, label: stateChip.label, title: statusLabel, statusTone: status.tone, inHeader: compactUp };
+  const stepIndex = nowStep?.kind === "at" ? nowStep.current : null;
+  const roundView = round && round.total > 0 ? { total: round.total, failed: round.failed, marks: round.marks, running: round.running } : null;
+  const lastSign = { label: "上次动静", value: agoText(sinceProgress) };
+  const latestResult = [...current.results].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt))[0] ?? null;
+  const nowView: NowCardView = now.task && stuck ? {
+    kind: "stuck", label: `卡住了 · ${spanText(elapsedMs)}没有进展`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id), step: stepIndex,
+    stuckAt: `${exactTiming ? timingStageLabel[exactTiming.current.stage] ?? "阶段没读到" : "阶段没读到"}${stepIndex !== null ? `（第 ${stepIndex + 1} 步「${taskSteps[stepIndex]!.label}」）` : ""}`,
+    waitingFor: waitingText ?? "没读到在等谁", since: `已经 ${spanText(elapsedMs)}没有变化`,
+    // The drawing's two ways out: read the record of what it is stuck on (the task's own page), and tell 统筹 (its conversation), or the team
+    // page where no 统筹 seat is read.
+    actions: [{ label: "看卡住的原文", href: taskHref(now.task.id), primary: true }, leaderHref ? { label: "提醒统筹", href: leaderHref } : { label: "去团队页改派", href: queueHref }],
+  } : now.task && running && replyingTo !== null ? {
+    // Answering a message while a Task is in hand: the card says what it is doing right now, as the header does, and keeps the Task as a fact.
+    kind: "message", label: "现在在回消息", summary: replyingPhrase(replyingTo),
+    facts: [lastSign, { label: "手上的任务", value: (shownTaskTitle(now.task.title) || "任务标题没读到") }], round: roundView,
+  } : now.task ? {
+    kind: "task", label: `现在在做${headerFacts.dispatch ? ` · ${headerFacts.dispatch}` : ""}`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id),
+    step: stepIndex, tone: ownTone ?? "blue",
+    stepNote: nowStep?.kind === "none" ? "任务已取消，不再标步骤" : nowStep?.kind === "unread" ? (timing.isLoading || taskFacts.isLoading ? "正在读任务走到哪一步…" : "没读到任务走到哪一步") : null,
+    facts: [{ label: "已做", value: elapsedMs !== null ? spanText(elapsedMs) : "没读到" }, lastSign,
+      ...(waitingText && !waitingText.startsWith("它自己") ? [{ label: "在等", value: waitingText }] : [])],
+    flag: now.questions, round: roundView, after: afterStep(stepIndex),
+  } : chipKind === "replying" || messageRunning ? {
+    kind: "message", label: "现在在回消息", summary: replyingPhrase(replyingTo), facts: [lastSign], round: roundView,
+  } : chipKind === "idle" ? {
+    kind: "idle", summary: sinceProgress !== null ? `闲着，${spanText(sinceProgress)}没有新的活` : "闲着，没有在做的活",
+    last: latestResult ? { title: (shownTaskTitle(latestResult.taskTitle) || "任务标题没读到"), href: taskHref(latestResult.taskId), at: latestResult.submittedAt } : null, note: now.questions,
+    facts: [...(sinceProgress !== null ? [lastSign] : []), { label: "手上", value: next.items.length > 0 ? `${next.items.length} 项排着` : "没有排着的活" }],
+  } : { kind: "unknown", summary: now.summary ?? statusLabel };
+
+  // 手上的活: the Task in hand first, then its line in order; assignments nothing has ordered are counted apart (统筹 has to place them).
+  const ordered = next.items.filter(item => item.order !== null);
+  const handRows: HandRow[] = [
+    ...(now.task ? [{ key: `now:${now.task.id}`, order: 1, title: (shownTaskTitle(now.task.title) || "任务标题没读到"), href: taskHref(now.task.id), now: true,
+      caption: stuck ? `卡住 · ${spanText(elapsedMs)}` : `正在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}` }] : []),
+    ...ordered.map((item, index) => ({ key: item.key, order: (now.task ? 2 : 1) + index, title: shownTaskTitle(item.title) || "任务标题没读到", href: taskHref(item.taskId),
+      caption: `${index === 0 ? "下一件 · " : ""}${item.caption}`, flag: item.flag ? { tone: item.flag.tone, label: item.flag.label } : null })),
+  ];
+  const unorderedRows: HandRow[] = next.items.filter(item => item.order === null).map(item => ({ key: item.key, order: null, title: shownTaskTitle(item.title) || "任务标题没读到",
+    href: taskHref(item.taskId), caption: item.caption, flag: item.flag ? { tone: item.flag.tone, label: item.flag.label } : null }));
+  const handsCard = <HandsCard rows={handRows} unordered={unorderedRows} empty={handRows.length || unorderedRows.length ? null : next.empty ?? "手上没有活"}
+    note={next.note} teamHref={queueHref} onRetry={line.status === "failed" ? () => void lineRead.refetch() : undefined} compactList={!wideLayout} />;
+
+  // 最近做完: the latest three deliveries with what became of each; 看全部 opens everything it delivered.
+  const weekAgo = nowAt - 7 * 86_400_000;
+  const doneRows: DoneRow[] = [...current.results].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt)).slice(0, 3).map(result => ({
+    key: `${result.taskId}:${result.submittedAt}`, tag: doneTag(result), title: shownTaskTitle(result.taskTitle) || "任务标题没读到", at: result.submittedAt,
+    href: taskHref(result.taskId), linkLabel: "看交付" }));
+  const doneCard = <DoneCard rows={doneRows} weekCount={current.results.filter(result => Date.parse(result.submittedAt) >= weekAgo).length} onShowAll={showLibrary} />;
+
+  // 花了多少: the team page's definitions (shared/spendPresentation.ts). No money: the agent-page drawing says 没接账单，暂不能折算, and the team
+  // spend drawing counts usage without converting it (reports/spend-1215/notes.md), so no estimate from public unit prices is shown.
+  const usageRow = selfId && usage.data ? usage.data.sessions.find(item => item.sessionId === selfId) ?? null : null;
+  const nativeWindow = observation.progress?.usage && observation.progress.usage.modelContextWindow
+    ? (observation.progress.usage.last.inputTokens ?? 0) / observation.progress.usage.modelContextWindow * 100 : null;
+  const ringPercent = contextPercent(usageRow?.context) ?? (nativeWindow !== null && Number.isFinite(nativeWindow) ? nativeWindow : null);
+  const ringTone = ringPercent === null ? (ownTone ?? "blue") : ringPercent >= 90 ? "blocked" as const : ringPercent >= 75 ? "waiting" as const : (ownTone ?? "blue");
+  const priceModel = actualModel ?? configuredModel ?? null;
+  const spendView: SpendView = session.kind !== "owned" || !selfId ? { status: "none", message: "外部接入的智能体没有同步用量，不按 0 算。" }
+    : usage.isError && !usage.data ? { status: "failed", message: errorText(usage.error) }
+      : !usage.data ? { status: "loading" }
+        : (() => {
+          const spend = agentSpend(usage.data, selfId);
+          return { status: "ready", today: spend.today, team: spend.team, share: spend.share, rank: spend.rank, reread: spend.reread, week: spend.week.map(day => day.use),
+            money: { usd: null, note: "没接账单，暂不能折算" },
+            context: { percent: ringPercent, tone: ringTone,
+              text: usageRow?.context.configured ? "到线会换新会话" : contextPercent(usageRow?.context) === null && nativeWindow !== null ? "按模型上限算" : "没设换新会话的线" } };
+        })();
+  const spendCard = <SpendCard view={spendView} tone={ownTone ?? "blue"} />;
+
+  // 你能对它做什么: what the composer says about each way to reach it now, and closing (which lives in ···).
+  const closeConsequence = session.kind === "owned" ? "会退出团队，不再接新活；手上还有没做完的活时关不了，要先交出或改派" : "外部接入的会话只在这里归档，原来的宿主不受影响";
+  const actionRows: ActionRow[] = [
+    { key: "send", label: "发消息", state: reach ? (reach.send.ok ? "ok" : "off") : "off", text: reach?.send.text ?? "正在读能不能发…" },
+    { key: "steer", label: "插话", state: reach ? (reach.steer.ok ? "ok" : "off") : "off", text: reach?.steer.text ?? "正在读能不能插话…" },
+    { key: "stop", label: "停止这一轮", state: reach ? (reach.stop.ok ? "ok" : "off") : "off", text: reach?.stop.text ?? "会中断当前命令；已做的改动不会撤回" },
+    closedSeat ? { key: "close", label: "已关闭", state: "off", text: "它已经关闭：不再接新活，也不会处理新消息" }
+      : { key: "close", label: session.kind === "owned" ? "关闭它" : "归档它", state: "danger", text: `在右上角 ··· 里；${closeConsequence}` },
+  ];
+
+  // 运行环境与诊断: one line folded at the foot of the rail; opened, it holds the layers (what it runs on and may use, the queue, records).
+  const providerName = session.runtime?.provider ? ({ codex: "Codex", claude: "Claude" } as Record<string, string>)[session.runtime.provider] ?? session.runtime.provider : null;
+  const environmentLine = [providerName, priceModel ? modelLabel(String(priceModel), modelCatalog) : null].filter(Boolean).join(" · ") || "运行环境没读到";
+  const diagnostics = <div id="session-information-panel" className="scroll-mt-3 border-t border-border pt-3" data-agent-diagnostics="">
+    <CollapsibleRow open={informationOpen} onOpenChange={showInformation} triggerClassName="text-small"
+      summary={<span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold text-foreground">运行环境与诊断</span> · {environmentLine}</span>}>
+      <div className="flex min-w-0 flex-col gap-3 pt-1">
+        <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
         {trialCard && <SectionBoundary label="试行">{trialCard}</SectionBoundary>}
-        <SectionBoundary label="最近的成果">{recentCard}</SectionBoundary>
-        {/* The drawing ends 动态 with what it may use; the runtime is asked only once the card comes into view. */}
-        {panelTab === "activity" && <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
-          enabled={active && (panel?.open ?? true)} readFiles={readFiles} /></SectionBoundary>}
-      </TabsContent>
-      <TabsContent value="results" tabIndex={-1} className="flex min-w-0 flex-col gap-3">
-        {panelTab === "results" && <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
-          enabled={active && (panel?.open ?? true)} readFiles={readFiles} /></SectionBoundary>}
-        <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
-      </TabsContent>
-      <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
-      <SectionBoundary label="详情与来源">{details}</SectionBoundary>
-    </Tabs>
+        <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
+          enabled={active && informationOpen} readFiles={readFiles} /></SectionBoundary>
+        {nextExtras}
+        <CollapsibleRow summary="记录、来源与原始标识">{records}</CollapsibleRow>
+      </div>
+    </CollapsibleRow>
+  </div>;
+  const openDiagnostics = () => {
+    showInformation(true);
+    window.setTimeout(() => document.getElementById("session-information-panel")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 120);
+  };
+  const menu: HeaderMenuAction[] = [
+    { key: "reread", label: "重新读取", detail: "马上再读一次它的状态和对话", onSelect: reread, disabled: snapshotRead.isFetching && !snapshotRead.isRefetching },
+    { key: "diagnose", label: "运行环境与诊断", detail: "模型、它能用的资料、执行队列和原始记录", onSelect: openDiagnostics },
+    { key: "close", label: session.kind === "owned" ? "关闭这个智能体…" : "归档与归类…", detail: closeConsequence, danger: true, onSelect: () => setCloseOpen(true) },
+  ];
+
+  const timelineView = active && <SessionTimeline key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
+    refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
+    waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach}>
+    {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
+      <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
+        readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
+        replyBlockedReason={snapshotRead.isError || native.error ? null : rereading ? "正在重新读取当前状态，请稍候。" : context.blocked ? "当前还有结果未确认的操作；请先按原操作核对，再回答。" : null}
+        onAnswer={answerNative} taskHref={taskHref} section="questions" />}
+  </SessionTimeline>;
+  // The rail (340px, as the drawing): the four cards, the group this seat serves when it serves one, then the diagnostics line. Below 1100px
+  // the cards move into the page's tabs and the drawer keeps only the diagnostics.
+  const railCards = <>
+    <SectionBoundary label="手上的活">{handsCard}</SectionBoundary>
+    <SectionBoundary label="最近做完">{doneCard}</SectionBoundary>
+    <SectionBoundary label="花了多少">{spendCard}</SectionBoundary>
+    <SectionBoundary label="你能对它做什么"><ActionsCard rows={actionRows} /></SectionBoundary>
+  </>;
+  const rail = <ContextPanelContent defaultWidth={340}>
+    <div className="agent-rail session-panel flex min-w-0 flex-col gap-3">
+      {wideLayout && railCards}
+      {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionRail context={context} sessionId={ownedSessionId} /></SectionBoundary>}
+      <SectionBoundary label="运行环境与诊断">{diagnostics}</SectionBoundary>
+    </div>
   </ContextPanelContent>;
-  // The header's actions are quiet icon buttons with their names as hover hints; none of them went away.
-  const headerButton = (label: string, icon: ReactNode, onClick: () => void, extra: Record<string, unknown> = {}) =>
-    <IconButton label={label} icon={icon} onClick={onClick} {...extra} />;
-  const headerTask = now.task;
-  return <div data-ui="" className="session-workspace mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2" data-view={panelTab}>
+  const handsCount = handRows.length + unorderedRows.length;
+  const spendFigure = spendView.status === "ready" && spendView.today !== null && spendView.today !== undefined ? `${amountText(spendView.today)}` : spendView.status === "loading" ? "读取中" : "没有记录";
+  return <div ref={pageRef} data-ui="" className={cn("session-workspace agent-page mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2", !wideLayout && "overflow-y-auto")}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    {/* The drawing's header: one band across the whole centre column (its line runs edge to edge, 16px above and below, 32px in), the avatar
-        in the duty's colour, the name with its layer under it, then on the same row the state chip, the Task in hand and the actions. The status
-        sentence (what it is doing, in words) is the state chip's hover hint and is read with it; the Task chip beside it already names the work.
-        It wraps when narrow; the name keeps its room. */}
-    <header className="session-detail-header -mx-3 mb-2 flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-3 compact:-mx-8 compact:px-8 compact:py-4">
-      <div className="session-detail-heading flex min-w-[min(150px,100%)] flex-1 items-center gap-3">
-          <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={40} />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
-            <p className="min-w-0 truncate text-caption text-muted-foreground">{layerCaption[look.layer]}</p>
-          </div>
-      </div>
-      {/* On a phone the actions stay on the name's row and the chips take the second line. */}
-      <div className="flex min-w-0 max-w-full shrink items-center gap-1.5 max-compact:order-3 max-compact:basis-full">
-          <span className="inline-flex shrink-0" title={statusLabel} data-header-status="">
-            <Chip tone={stateChip.tone} live={stateChip.live}>{stateChip.label}</Chip>
-            <span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={status.tone}>{statusLabel}</span>
-          </span>
-          {headerTask && <a href={taskHref(headerTask.id)} className="min-w-0 rounded-(--radius-pill) outline-none focus-visible:shadow-[var(--focus-ring)]" title={headerTask.title ?? undefined}>
-            <Chip tone="ink" icon={<Icon name="work" size={16} />} className="max-w-[12rem] hover:text-foreground">{headerTask.title || "任务标题暂不可读"}</Chip>
-          </a>}
-      </div>
-      <div className="session-workspace-actions ml-auto flex shrink-0 items-center gap-0.5 max-compact:order-2">
-        {headerButton("重新读取", <Icon name="refresh" className={snapshotRead.isFetching ? "animate-spin motion-reduce:animate-none" : undefined} />, reread, { disabled: snapshotRead.isFetching && !snapshotRead.isRefetching })}
-        {headerButton("会话详情", <Info aria-hidden="true" strokeWidth={1.7} />, () => { if (panel?.open) panel.setOpen(false); else showInformation(true); }, { "aria-expanded": !!panel?.open, "aria-controls": "session-information-panel" })}
-        {/* The one action that ends something keeps its words where there is room: a bare × reads as "close this page". */}
-        <Button variant="ghost" size="compact" aria-label={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"} title={session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}
-          aria-expanded={closeOpen} aria-controls="session-close-panel" onClick={() => { panel?.setOpen(true); setCloseOpen(value => !value); }}
-          className="gap-1.5 px-2 font-normal text-text-secondary hover:text-foreground">
-          {session.kind === "owned" ? <Icon name="x" /> : <Icon name="document" />}
-          <span className="hidden min-[1280px]:inline">{session.kind === "owned" ? "关闭受管智能体" : "归档与归类"}</span>
-        </Button>
-      </div>
-    </header>
-    <div className="flex shrink-0 flex-col gap-2 empty:hidden">
+    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} readAt={snapshotRead.dataUpdatedAt ? new Date(snapshotRead.dataUpdatedAt).toISOString() : null} menu={menu} />
+    <div className="flex min-w-0 shrink-0 flex-col gap-2.5 pt-3">
+      <AgentStateLine chip={headChip} readAt={snapshotRead.dataUpdatedAt ? new Date(snapshotRead.dataUpdatedAt).toISOString() : null} />
       {/* Which group it serves and what waits on the group's owner (canvas board GroupAgent); nothing for a session that serves none. */}
       {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionBanner context={context} sessionId={ownedSessionId} /></SectionBoundary>}
-      {snapshotRead.isError && <Notice tone="error">{errorText(snapshotRead.error)}。下面是上次读回，当前待核对；请重新读取。</Notice>}
-      {changesError && <Notice tone="error">{changesError}。下面是上次读回，当前待核对。</Notice>}
-      {failedRun && <Notice tone="waiting">最近运行{failedRun.state === "failed" ? "失败" : failedRun.state === "interrupted" ? "已中断" : "结果未知"}；{recentRunHref ? <>请先<a className="text-primary hover:underline" href={recentRunHref}>核对这次运行</a>和当前任务，再决定下一步。</> : "这次运行缺少可核对的任务关联，暂不能直达；请重新读取并核对任务的运行记录。"}</Notice>}
+      {snapshotRead.isError && <Notice tone="error">{errorText(snapshotRead.error)}。下面是上次读到的，现在可能已经变了；请重新读取。</Notice>}
+      {changesError && <Notice tone="error">{changesError}。下面是上次读到的，现在可能已经变了。</Notice>}
+      {failedRun && <Notice tone="waiting">最近一次运行{failedRun.state === "failed" ? "失败了" : failedRun.state === "interrupted" ? "被中断了" : "结果没读到"}；{recentRunHref ? <>先<a className="text-primary hover:underline" href={recentRunHref}>看看这次运行</a>和手上的任务，再决定下一步。</> : "这次运行没有关联到任务，请重新读取后在任务里看运行记录。"}</Notice>}
       {(session.runtimeState === "unknown" || session.runtimeState === "closed" || recoveryRead.status === "failed") && session.kind === "owned" &&
-        <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={() => showInformation(true)}>查看恢复与接入详情</Button>}>{session.runtimeState === "closed" ? "这个受管智能体已关闭。" : "当前执行状态尚待核对。"}</Notice>}
+        <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
+      <SectionBoundary label="现在在做"><NowCard view={nowView} /></SectionBoundary>
+      {!wideLayout && <PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
+        spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : spendDayNote }}
+        onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} />}
     </div>
-    {active && <SessionTimeline key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
-      refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-      waitingTurnIds={waitingTurnIds} composerFacts={configuredModel ? [`模型 ${String(configuredModel)}`] : []} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles}>
-      {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
-        <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
-          readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
-          replyBlockedReason={snapshotRead.isError || native.error ? null : rereading ? "正在重新读取当前状态，请稍候。" : context.blocked ? "当前还有结果未确认的操作；请先按原操作核对，再回答。" : null}
-          onAnswer={answerNative} taskHref={taskHref} section="questions" />}
-    </SessionTimeline>}
-    {facts}
+    {wideLayout ? timelineView : <Tabs value={phoneTab} onValueChange={value => choosePhoneTab(value as PhoneTab)} className="agent-phone-tabs mt-3 flex flex-none flex-col gap-3">
+      <TabsList aria-label="这个智能体的内容" className={cn(segmentedTrack("panel", true), "sticky top-0 z-10 w-full shadow-[0_-12px_0_var(--color-background)]")}>
+        <TabsTrigger value="talk">对话</TabsTrigger><TabsTrigger value="hands">手上{handsCount > 0 && <span className="ml-1 text-muted-foreground">{handsCount}</span>}</TabsTrigger><TabsTrigger value="done">做完{current.results.length > 0 && <span className="ml-1 text-muted-foreground">{current.results.length}</span>}</TabsTrigger><TabsTrigger value="spend">花费</TabsTrigger>
+      </TabsList>
+      {/* The conversation stays mounted under the other tabs, so its draft and its place are kept. The page scrolls as one (the 390 drawing);
+          the conversation takes the rest of the first screen (set where it is measured, above). */}
+      <TabsContent value="talk" forceMount tabIndex={-1} data-talk-panel="" className="flex h-[calc(100dvh-8rem)] min-h-[440px] flex-none flex-col data-[state=inactive]:hidden">{timelineView}</TabsContent>
+      <TabsContent value="hands" tabIndex={-1}>{handsCard}</TabsContent>
+      <TabsContent value="done" tabIndex={-1}>{doneCard}</TabsContent>
+      <TabsContent value="spend" tabIndex={-1} className="flex flex-col gap-3">{spendCard}<ActionsCard rows={actionRows} /></TabsContent>
+    </Tabs>}
+    {rail}
+    {/* 关闭这个智能体: what it does first, then the existing close panel (it refuses while work is in hand and says why). */}
+    <Dialog open={closeOpen} onOpenChange={setCloseOpen}>
+      <DialogContent aria-describedby="agent-close-description" className="w-[min(520px,calc(100vw-32px))]">
+        <DialogTitle>{session.kind === "owned" ? `关闭「${name}」？` : `归档「${name}」？`}</DialogTitle>
+        <DialogDescription id="agent-close-description">{closeConsequence}。</DialogDescription>
+        <SectionBoundary label="结束会话"><SessionClosePanel context={context} snapshot={current} currentRead={active && readCurrent} onReadAgain={() => void snapshotRead.refetch()} /></SectionBoundary>
+      </DialogContent>
+    </Dialog>
+    {/* Everything it delivered (the address's tab=results opens it, as before). */}
+    <Dialog open={tab === "results"} onOpenChange={value => { if (!value) showPanelTab("activity"); }}>
+      <DialogContent aria-describedby="agent-library-description" className="max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto">
+        <DialogTitle>{name} 做完的全部</DialogTitle>
+        <DialogDescription id="agent-library-description">每一件交付和后来有没有用上。</DialogDescription>
+        <SectionBoundary label="成果与使用">{resultsSection}</SectionBoundary>
+      </DialogContent>
+    </Dialog>
   </div>;
 }
 
