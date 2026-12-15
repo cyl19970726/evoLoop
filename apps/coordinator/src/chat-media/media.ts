@@ -105,7 +105,8 @@ export class SessionMediaService {
       return await this.ingestBytes(projectId, sessionId, { ...common, bytes: read.bytes });
     } catch (error) {
       const reason = error instanceof ReadRefusal ? (error.code === "NOT_FOUND" ? "原件已经不存在，没能保存" :
-        error.code === "OUTSIDE_ROOT" ? "图片在 Session 工作目录之外，没有保存" : error.message) : "读取图片失败，没有保存";
+        error.code === "OUTSIDE_ROOT" ? "图片在 Session 工作目录之外，没有保存" :
+        error.code === "TOO_LARGE" ? `超过 ${Math.round(MEDIA_LIMITS.imageBytes / 1048576)} MB 上限，没有保存` : error.message) : "读取图片失败，没有保存";
       return this.ingestBytes(projectId, sessionId, { ...common, bytes: null, refusal: reason });
     }
   }
