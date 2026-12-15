@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attachmentIds } from "./session-media.js";
 import { messageTaskContext, type MessageTaskContext, type SessionMessageDispatchGrant } from "./session-messages.js";
 
 export interface DirectInputGrant extends SessionMessageDispatchGrant {
@@ -12,6 +13,8 @@ export const directInputCommand = z.strictObject({
   content: z.string().trim().min(1).max(16000),
   context: messageTaskContext.optional(),
   expectedTurnId: z.string().trim().min(1).max(256).nullable(),
+  /** Attachments uploaded to this Session (images go to the runtime as image input; other files into the workdir). */
+  attachmentIds: attachmentIds.optional(),
 });
 export type DirectInputCommand = z.infer<typeof directInputCommand>;
 export type DirectInputState = "pending" | "attempted" | "accepted" | "rejected" | "unknown";

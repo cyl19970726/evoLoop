@@ -9,14 +9,21 @@ import type { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
 import { senderPreamble, type SenderClass } from "../session-messages/sender.js";
 import { SessionSteerLock } from "../runtime/session-steer-lock.js";
 
+/** Image files to send as image input with the text (absolute paths of stored attachments). */
+export type TurnExtra={images?:string[]};
+/** Prepares and records the attachments of an input (see chat-media/media.ts). */
+export interface DirectInputAttachments{
+  prepare(projectId:string,sessionId:string,ids:string[]|undefined,supportsImages:boolean,runtimeLabel:string):Promise<{imagePaths:string[];note:string;ids:string[]}>;
+  consumed(projectId:string,ids:string[],inputId:string):Promise<void>;
+}
 type Native = {
   isReady():boolean;
   capabilities?():RuntimeCapabilities;
   capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
   registerBinding(binding:RuntimeBinding):Promise<void>;
   qualifyConversationThread(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
-  startConversationTurn(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
-  steerTurn(binding:RuntimeBinding,expectedTurnId:string,input:string,inputId:string):Promise<{turnId:string;itemId:string|null}>;
+  startConversationTurn(binding:RuntimeBinding,input:string,operationId:string,extra?:TurnExtra):Promise<RuntimeTurn>;
+  steerTurn(binding:RuntimeBinding,expectedTurnId:string,input:string,inputId:string,extra?:TurnExtra):Promise<{turnId:string;itemId:string|null}>;
   listTurns(binding:RuntimeBinding,cursor?:string):Promise<RuntimePage<RuntimeTurn>>;
   listItems(binding:RuntimeBinding,turnId:string,cursor?:string):Promise<RuntimePage<unknown>>;
 };
@@ -49,6 +56,8 @@ export interface DirectInputServiceDeps {
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
   /** Records the requested effort beside the one the Thread reported for the started Turn. Best effort. */
   observeEffort?(projectId:string,sessionId:string,inputId:string,turn:RuntimeTurn,requested:string|null):Promise<void>;
+  /** Attachment handling; without it an input that carries attachment IDs is refused. */
+  attachments?:DirectInputAttachments;
 }
 
 /** The HTTP caller never controls the native binding, source or mode. */
@@ -141,6 +150,11 @@ export class DirectInputService {
     await runtime.registerBinding(binding);
     const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
     if(!capabilities)throw new DomainError("NATIVE_CAPABILITY_UNKNOWN","Session runtime capabilities are unavailable");
+    if(command.attachmentIds?.length&&!this.deps.attachments)
+      throw new DomainError("ATTACHMENTS_UNAVAILABLE","这个实例没有启用附件，带附件的输入没有发送");
+    const prepared=this.deps.attachments?await this.deps.attachments.prepare(projectId,sessionId,command.attachmentIds,
+      capabilities.delivery.imageInput===true,capabilities.provider):{imagePaths:[],note:"",ids:[] as string[]};
+    const extra:TurnExtra=prepared.imagePaths.length?{images:prepared.imagePaths}:{};
     const release=this.lock.acquire(projectId,sessionId);
     let provedBusy=false;
     try{
@@ -171,6 +185,7 @@ export class DirectInputService {
         const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};
         input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${input}`;
       }
+      input+=prepared.note;
       // A grant for the other action does not authorize the action already reserved on this input.
       const current=await this.deps.admission(principal,projectId,sessionId,record.context).catch(()=>null);
       const allowed=record.mode==="start"?current?.grant.canStart:current?.grant.canSteer;
@@ -180,10 +195,12 @@ export class DirectInputService {
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
-        const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId);
+        const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId,extra);
+        await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
-      const turn=await runtime.startConversationTurn(binding,input,record.inputId);
+      const turn=await runtime.startConversationTurn(binding,input,record.inputId,extra);
+      await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
       await this.deps.observeEffort?.(projectId,record.sessionId,record.inputId,turn,binding.resumeProfile?.reasoningEffort??null).catch(()=>undefined);
       return accepted;

@@ -12,6 +12,7 @@ import type { DirectInputRecord } from '@evoloop/contracts/direct-input';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import { turnUsageOf } from '@evoloop/core/native-observation';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
+import type { TimelineEnricher } from '../chat-media/enrich.js';
 
 /** A started runner or a separately opened read-only adapter can own these exact reads. */
 export interface WorkspaceHistoryOwner {
@@ -182,7 +183,7 @@ export class SessionTimelineService {
   private unsubscribeUpdate:()=>void;
   private unsubscribeDisconnect:()=>void;
   constructor(private readonly deps:{uow:UnitOfWork; observation:SessionObservationService; runner?:WorkspaceHistoryOwner;
-    directInputs?:DirectInputLookup}){
+    directInputs?:DirectInputLookup; enrich?:TimelineEnricher}){
     this.unsubscribeUpdate=deps.runner?.onWorkspaceUpdate(event=>this.accept(event))??(()=>{});
     this.unsubscribeDisconnect=deps.runner?.onWorkspaceDisconnect(()=>this.disconnect())??(()=>{});
   }
@@ -358,8 +359,13 @@ export class SessionTimelineService {
         author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})};
     });
     const observation=await this.turnObservation(scope);
-    return {...live,entries,turns:live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation)),
-      limitations:[...live.limitations,...read.limitations]};
+    let outEntries=entries,outTurns=live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
+    if(this.deps.enrich&&this.mayReadFullNative(principal,scope.projectId,scope.sessionId)){
+      const more=await this.deps.enrich.enrich({projectId:scope.projectId,sessionId:scope.sessionId,title:scope.title,entries,turns:outTurns,pages:null})
+        .catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns}
+    }
+    return {...live,entries:outEntries,turns:outTurns,limitations:[...live.limitations,...read.limitations]};
   }
   /** The Session's saved native observation, read only for its per-Turn usage. */
   private async turnObservation(scope:Scope):Promise<NativeObservationRecord|null>{
@@ -494,7 +500,13 @@ export class SessionTimelineService {
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
         current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during read');
-    return {sessionKey:key,sessionTitle:scope.title,entries,pending,turns,
+    let outEntries=entries,outTurns=turns;
+    if(this.deps.enrich&&fullNative&&scope.sessionId){
+      const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,
+        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest'}).catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns}
+    }
+    return {sessionKey:key,sessionTitle:scope.title,entries:outEntries,pending,turns:outTurns,
       nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence):null,
       messagesCursor:readMessages?this.token(page.messages.nextCursor,messageFence):null,
       observedAt:native?.observedAt??now,partial:(readNative&&(!native||native.partial||!!native.nextCursor))||

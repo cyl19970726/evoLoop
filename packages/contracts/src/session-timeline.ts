@@ -1,4 +1,7 @@
 import type { SessionKey } from './session-work.js';
+import type { TimelineMediaRef } from './session-media.js';
+import type { TurnDiffSummary } from './turn-diffs.js';
+import type { PublishedPageRef } from './published-pages.js';
 
 export type WorkspacePhase = 'commentary' | 'partial_answer' | 'final_answer' | 'unknown';
 export type WorkspaceState = 'pending' | 'running' | 'completed' | 'failed' | 'interrupted' | 'declined' | 'unknown';
@@ -51,6 +54,8 @@ export interface WorkspaceEntryBase {
   freshness: 'persisted' | 'live' | 'stale';
   truncated: boolean;
   order?: WorkspaceOrderAnchor;
+  /** Images and files this Item produced or carried, stored in the instance (media read API). Absent when none. */
+  media?: TimelineMediaRef[];
 }
 export interface WorkspaceMessage extends WorkspaceEntryBase {
   kind: 'message';
@@ -88,6 +93,8 @@ export interface WorkspaceRecord extends WorkspaceEntryBase {
   imageName?: string;
   /** A native input notice that supersedes an earlier attribution for the same Item. */
   inputBindingIssue?: 'multiple-sources' | 'duplicate' | 'conflict' | 'compacted';
+  /** A page the Session published ("it drew this"); the entry's label is `Page`. */
+  page?: PublishedPageRef;
 }
 /**
  * One native reasoning record of a Turn: a Codex `reasoning` Item or one Claude thinking block, in native order.
@@ -125,6 +132,8 @@ export interface WorkspaceTurn {
   order?: WorkspaceOrderAnchor;
   /** Per-Turn native token usage when the source reported it; absent or null when unknown. */
   usage?: WorkspaceTurnUsage | null;
+  /** What this Turn's own edits changed, when its diff was recorded (read the files from the per-Turn diff API). */
+  diffSummary?: TurnDiffSummary;
 }
 export interface NativeWorkspacePage {
   entries: WorkspaceEntry[];

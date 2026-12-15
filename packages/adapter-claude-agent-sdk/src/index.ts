@@ -204,7 +204,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     return {
       provider: "claude", process: "per_turn",
       delivery: { midTurnInput: false, idleTurnStart: false, callerAssignedTurnKey: false,
-        callerAssignedSessionId: true },
+        callerAssignedSessionId: true, imageInput: false },
       errors: { notSent: true, rejected: false },
       compaction: { autoCompacts: true, mode: "unavailable" },
       history: { workTrace: false, workspace: true },

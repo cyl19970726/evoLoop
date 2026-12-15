@@ -30,7 +30,7 @@ test("the used surface passes when every sent method and notification is present
   const report = checkUsedSurface(schema());
   assert.deepEqual(report.problems, []);
   assert.deepEqual(report.features, { modern: false, workspace: false, compaction: false,
-    midTurnInput: false, executionProfileSwitch: false, capabilityLists: false });
+    midTurnInput: false, executionProfileSwitch: false, capabilityLists: false, imageInput: false });
 });
 
 test("a missing method, notification or newly required parameter is a problem", () => {
@@ -44,7 +44,7 @@ test("a missing method, notification or newly required parameter is a problem", 
 test("optional features are enabled only when all of their methods are present", () => {
   const all = Object.values(FEATURE_METHODS).flat();
   assert.deepEqual(checkUsedSurface(schema({ features: all })).features, { modern: true, workspace: true,
-    compaction: true, midTurnInput: true, executionProfileSwitch: true, capabilityLists: true });
+    compaction: true, midTurnInput: true, executionProfileSwitch: true, capabilityLists: true, imageInput: false });
   const partial = checkUsedSurface(schema({ features: ["thread/compact/start", "turn/steer"] })).features;
   assert.equal(partial.compaction, true);
   assert.equal(partial.midTurnInput, true, "mid-Turn input does not require thread/settings/update");

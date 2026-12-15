@@ -14,6 +14,7 @@ import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
+import { preparePage, previewPage } from "./page.js";
 
 class IdentityFileError extends Error {
   readonly code = "INVALID_IDENTITY_FILE";
@@ -29,7 +30,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
 function uuid(value: string | undefined, label: string): string {
@@ -156,6 +157,8 @@ const help = {
     `read ${[...Object.keys(reads), ...Object.keys(orchestrationReads)].join("|")} UUID --project UUID [${readModes.map(name => `--${name}`).join(" | ")}] [--cursor ITEM_CURSOR --turn-cursor TURN_CURSOR for run --trace]`,
     "read schedule UUID --project UUID (--dispatch | --dispatches [--limit 1..100 --cursor CURSOR]); read role UUID --project UUID --direct-list",
     "machine join --hub URL --code CODE --workspace-root DIR[,DIR] [--yes] | machine status | machine leave [--local-only] (this machine and a Hub; no coordinator token; roots are confirmed once)",
+    "page preview FILE.html [--out SHOT.png --width 240..1600 --theme light|dark] (local only: a headless Chrome renders the page under the same policy as the page origin; returns content height, console output, missing images and what could not be bundled; the agent is the only reader)",
+    "page publish FILE.html --project UUID --session OWNED_SESSION_UUID --title TEXT [--height PX --width PX] (bundles local images, stores the page in the instance and adds an \"it drew this\" entry to the Session's timeline; at most 512 KB; no network, no forms, no iframes; use the variables --bg --fg --muted --accent --border --surface --good --warn --bad so it follows light/dark; see docs/development/agent-cli.md)",
     "command types", "command schema TYPE", "command run JSON_FILE", "command JSON_FILE (legacy)", "request types", "request schema NAME",
     "request schema reference.task-decide (reviewed Run: kind=run, referenceId=Run ID, revision=source TaskRevision ID, contentHash=Run inputHash; read run ID --trace for native evidence)",
     "request NAME --project UUID --file JSON_FILE [--id UUID] [--receipt UUID for endpoints without server operation IDs]",
@@ -175,6 +178,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "machine") {
     // Local to this machine and the Hub: no coordinator token. join/leave/status read and write only the machine's own private credentials.
     return machineCommand(args.words.slice(1), args.options, env, io);
+  }
+  if (action === "page" && args.words[1] === "preview") {
+    // Local only: renders the file in a headless Chrome and tells the agent what it saw. Nothing is uploaded or stored.
+    check(args, 3, ["out", "width", "theme"]);
+    const width = Number(option(args, "width") ?? 720), theme = option(args, "theme") ?? "light";
+    if (!Number.isInteger(width) || width < 240 || width > 1600) throw new UsageError("--width must be 240..1600.");
+    if (theme !== "light" && theme !== "dark") throw new UsageError("--theme must be light or dark.");
+    try {
+      const out = option(args, "out");
+      return await previewPage(await preparePage(args.words[2]!), { ...(out ? { out } : {}), width, theme, env });
+    } catch (error) { throw new UsageError(error instanceof Error ? error.message : "Cannot preview the page."); }
   }
   if (action === "identity" && args.words[1] === "migrate") {
     check(args, 2, ["input", "out", "confirm-review-as-management"]);
@@ -241,6 +255,21 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       value => io.stderr(JSON.stringify(value) + "\n"), await verifiedActor());
   };
   const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
+  if (action === "page" && args.words[1] === "publish") {
+    // Bundles local images, previews to measure the content height, then stores the page and adds "it drew this" to the Session's timeline.
+    check(args, 3, ["project", "session", "title", "height", "width"]);
+    const title = option(args, "title"), sessionId = uuid(option(args, "session"), "Session");
+    if (!title) throw new UsageError("page publish requires --title TEXT.");
+    const prepared = await preparePage(args.words[2]!);
+    if (prepared.problems.length) throw new UsageError(`页面不能发布：${prepared.problems.join("；")}`);
+    let height = option(args, "height") ? Number(option(args, "height")) : NaN;
+    if (!Number.isInteger(height) || height < 1) {
+      try { height = (await previewPage(prepared, { width: Number(option(args, "width") ?? 720), theme: "light", env })).contentHeight; }
+      catch (error) { throw new UsageError(`${error instanceof Error ? error.message : "预览失败"}；也可以用 --height N 直接给出内容高度。`); }
+    }
+    const receipt = await client.post(`/api/projects/${project()}/sessions/${sessionId}/pages`, { title, html: prepared.html, height });
+    return { ...(record(receipt) ?? {}), bundledAssets: prepared.bundled, unbundled: prepared.missing };
+  }
   if ((action === "team" || action === "role") && args.words[1] === "apply") {
     check(args, 3, ["project", "operation", "hash"]);
     const manifest = await readManifest(args.words[2]!, action);

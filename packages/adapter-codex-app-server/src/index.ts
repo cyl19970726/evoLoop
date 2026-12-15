@@ -181,6 +181,8 @@ export type RuntimeCompactionPreflightStage = "request_validation" | "owner_resu
  * cause distinguish this from a lost compaction acknowledgement.
  */
 const CODEX_REASONING_EFFORTS: readonly string[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+/** Text first, then each image as a `localImage` item (Codex App Server UserInput). */
+const userInput=(text:string,images?:string[])=>[{type:'text',text},...(images??[]).map(path=>({type:'localImage',path}))];
 export class RuntimeCompactionPreflightError extends RuntimeProtocolError {
   readonly code: string;
   constructor(readonly stage: RuntimeCompactionPreflightStage, cause: unknown) {
@@ -461,7 +463,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     return {
       provider: "codex", process: "shared",
       delivery: { midTurnInput: this.features.midTurnInput, idleTurnStart: modern,
-        callerAssignedTurnKey: false, callerAssignedSessionId: false },
+        callerAssignedTurnKey: false, callerAssignedSessionId: false, imageInput: this.features.imageInput },
       errors: { notSent: true, rejected: true },
       compaction: { autoCompacts: true, mode: this.features.compaction ? "owned_request" : "unavailable" },
       history: { workTrace: true, workspace: this.options.workspaceExperimental === true && this.features.workspace },
@@ -1572,7 +1574,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   /** Caller first persists the ordinary message dispatch; one operation gets one native start. */
-  async startConversationTurn(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>{
+  async startConversationTurn(binding:RuntimeBinding,input:string,operationId:string,extra?:{images?:string[]}):Promise<RuntimeTurn>{
+    if(extra?.images?.length&&!this.features.imageInput)throw new RuntimeProtocolError('the pinned Codex protocol has no image input');
     this.owned(binding);
     if(!nonempty(input)||!nonempty(operationId)||!binding.resumeProfile||!fullProfile(binding.resumeProfile))
       throw new RuntimeProtocolError('full Session profile, input and durable operation ID required');
@@ -1616,7 +1619,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       let started:Record<string,unknown>|null;
       try{
         started=object(await this.request('turn/start',{
-          threadId,input:[{type:'text',text:input}],clientUserMessageId:operationId,
+          threadId,input:userInput(input,extra?.images),clientUserMessageId:operationId,
           cwd:binding.cwd,...(prior.model!=null?{model:prior.model}:{}),
           ...(profile.reasoningEffort?{effort:profile.reasoningEffort}:{}),
           summary:this.options.reasoningSummary??'auto',sandboxPolicy:FULL_POLICY,approvalPolicy:'never',
@@ -1655,7 +1658,8 @@ export class CodexAppServerAdapter implements RuntimePort {
 
   /** Add input to exactly the active Turn. An acknowledgement confirms enqueue only, not consumption. */
   async steerTurn(binding:RuntimeBinding,expectedTurnId:string,content:string,
-    inputId:string):Promise<{turnId:string;itemId:string|null}>{
+    inputId:string,extra?:{images?:string[]}):Promise<{turnId:string;itemId:string|null}>{
+    if(extra?.images?.length&&!this.features.imageInput)throw new RuntimeProtocolError('the pinned Codex protocol has no image input');
     this.owned(binding);
     if(!this.features.midTurnInput)
       throw new RuntimeProtocolError('mid-Turn input requires turn/steer in the pinned protocol');
@@ -1691,7 +1695,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       let ack:Record<string,unknown>|null;
       try{
         ack=object(await this.request('turn/steer',{
-          threadId,expectedTurnId,input:[{type:'text',text:content}],clientUserMessageId:inputId,
+          threadId,expectedTurnId,input:userInput(content,extra?.images),clientUserMessageId:inputId,
         }));
       }catch(error){
         if(error instanceof RuntimeProtocolError&&!(error instanceof RuntimeServerError)&&
