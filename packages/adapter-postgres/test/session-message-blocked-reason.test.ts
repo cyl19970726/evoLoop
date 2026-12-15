@@ -6,6 +6,7 @@ import { before, after, test } from 'node:test';
 import pg from 'pg';
 import { migrate, PostgresUnitOfWork } from '../src/index.ts';
 import { SessionMessageService } from '@evoloop/core/session-messages';
+import { SessionSteerLock } from '../../../apps/coordinator/src/runtime/session-steer-lock.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { sessionMessageCanStart } from '../../../apps/coordinator/src/session-messages/scheduling.ts';
 import type { WorkflowService } from '@evoloop/core';
@@ -131,34 +132,42 @@ test('stable blockers do not churn message revisions, observation head or journa
 
 // Exercise the production grant resolver: a named recipient with an explicit grant,
 // a requirements sender addressing a business Session, and a member addressing its Leader.
-for (const receiver of ['named-agent', 'business-session', 'leader'] as const) {
-  for (const outcome of ['local busy', 'ready', 'write unconfirmed'] as const) {
+const receiverKinds = ['named-agent', 'business-session', 'leader'] as const;
+async function prepareMessage(receiver:typeof receiverKinds[number]) {
+  const projectId = randomUUID(), sessionId = randomUUID(), roleId = randomUUID();
+  const target = { kind: 'owned' as const, sessionId };
+  const item = { ...message, projectId, id: randomUUID(), operationId: randomUUID(), target };
+  const cwd = baseGrant.cwd;
+  await pool.query('INSERT INTO project(project_id,title,created_at) VALUES($1,$2,$3)', [projectId, receiver, now]);
+  await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,
+    approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,$8,$9,$9)`,
+    [projectId, sessionId, roleId, cwd, randomUUID(), randomUUID(), randomUUID(), receiver, now]);
+  await uow.transaction(projectId, tx => tx.sessionMessages!.insertSessionMessage(item));
+
+  const identities: AuthConfig = [item.senderActorId, receiver].map(actorId => ({
+    actorId, token: randomUUID(), projectIds: [projectId], identityKind: 'agent', permissions: ['task','session'],
+    ...(actorId === 'leader' ? { senderClass: 'leader' as const } :
+      receiver === 'business-session' ? { senderClass: actorId === receiver ? 'session' as const : 'requirements' as const } : {}),
+  }));
+  const config = await loadIntegrations(undefined, { allowedRoots: null });
+  config.sessionMessages = { enabled: true, pollIntervalMs: 1000, grants: receiver === 'named-agent' ?
+    [{ ...baseGrant, projectId, sessionId, receiverRoleId: roleId, receiverActorId: receiver, senderKind: 'local', maxTurns: 1 }] : [] };
+  config.residentQueue = { enabled: true, pollIntervalMs: 1000, actionGrants: [],
+    roleActors: receiver === 'named-agent' ? [] : [{ projectId, roleId, actorId: receiver }] };
+  const authority = createCommunicationAuthority(async () => config, async () => identities);
+  const makeService = () => new SessionMessageService({ uow, ids: { next: randomUUID }, clock: { now: () => new Date().toISOString() },
+    grantFor: (m, s, r) => authority.ordinaryGrant(r, { projectId, sender: m.senderActorId, action: 'message' }, s) });
+  return {projectId,sessionId,item,makeService};
+}
+
+for (const receiver of receiverKinds) {
+  for (const outcome of ['local busy', 'ready', 'write unconfirmed', 'busy then write unconfirmed'] as const) {
     test(`${receiver}: ${outcome} preserves the original dispatch across pump restart`, async () => {
-      const projectId = randomUUID(), sessionId = randomUUID(), roleId = randomUUID();
-      const target = { kind: 'owned' as const, sessionId };
-      const item = { ...message, projectId, id: randomUUID(), operationId: randomUUID(), target };
-      const cwd = baseGrant.cwd;
-      await pool.query('INSERT INTO project(project_id,title,created_at) VALUES($1,$2,$3)', [projectId, receiver, now]);
-      await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,
-        approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
-        VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,$8,$9,$9)`,
-        [projectId, sessionId, roleId, cwd, randomUUID(), randomUUID(), randomUUID(), receiver, now]);
-      await uow.transaction(projectId, tx => tx.sessionMessages!.insertSessionMessage(item));
-
-      const identities: AuthConfig = [item.senderActorId, receiver].map(actorId => ({
-        actorId, token: randomUUID(), projectIds: [projectId], identityKind: 'agent', permissions: ['task','session'],
-        ...(actorId === 'leader' ? { senderClass: 'leader' as const } :
-          receiver === 'business-session' ? { senderClass: actorId === receiver ? 'session' as const : 'requirements' as const } : {}),
-      }));
-      const config = await loadIntegrations(undefined, { allowedRoots: null });
-      config.sessionMessages = { enabled: true, pollIntervalMs: 1000, grants: receiver === 'named-agent' ?
-        [{ ...baseGrant, projectId, sessionId, receiverRoleId: roleId, receiverActorId: receiver, senderKind: 'local', maxTurns: 1 }] : [] };
-      config.residentQueue = { enabled: true, pollIntervalMs: 1000, actionGrants: [],
-        roleActors: receiver === 'named-agent' ? [] : [{ projectId, roleId, actorId: receiver }] };
-      const authority = createCommunicationAuthority(async () => config, async () => identities);
-      const local = new SessionMessageService({ uow, ids: { next: randomUUID }, clock: { now: () => new Date().toISOString() },
-        grantFor: (m, s, r) => authority.ordinaryGrant(r, { projectId, sender: m.senderActorId, action: 'message' }, s) });
-
+      const {projectId,item,makeService}=await prepareMessage(receiver);
+      const local=makeService();
+      const busyFirst=outcome==='local busy'||outcome==='busy then write unconfirmed';
+      const uncertain=outcome==='write unconfirmed'||outcome==='busy then write unconfirmed';
       const attempts: string[] = [], writes: string[] = [], errors: unknown[] = [];
       const turn = { id: randomUUID(), status: 'inProgress' };
       const makePump = () => new SessionMessagePump({ service: local, projects: async () => [projectId],
@@ -169,12 +178,12 @@ for (const receiver of ['named-agent', 'business-session', 'leader'] as const) {
           startConversationTurn: async (_binding, input, operation) => {
             assert.ok(input.includes(operation));
             attempts.push(operation);
-            if (outcome === 'local busy' && attempts.length === 1) throw new RuntimeLocalBusyError('turn/start', 'thread busy');
+            if (busyFirst && attempts.length === 1) throw new RuntimeLocalBusyError('turn/start', 'thread busy');
             writes.push(operation);
-            if (outcome === 'write unconfirmed') throw new RuntimeUnknownError('turn/start', 1, 'reply lost');
+            if (uncertain) throw new RuntimeUnknownError('turn/start', 1, 'reply lost');
             return turn;
           },
-          listTurns: async () => ({ data: writes.length && outcome !== 'write unconfirmed' ? [turn] : [], nextCursor: null }),
+          listTurns: async () => ({ data: writes.length && !uncertain ? [turn] : [], nextCursor: null }),
           listItems: async () => ({ data: [], nextCursor: null }),
         }) });
       await makePump().tick();
@@ -184,7 +193,7 @@ for (const receiver of ['named-agent', 'business-session', 'leader'] as const) {
       assert.ok(original, "dispatch must reserve a processing row");
       assert.equal(original.receiverActorId, receiver);
       assert.deepEqual(attempts, [original.operationId]);
-      if (outcome === 'local busy') {
+      if (busyFirst) {
         assert.deepEqual(writes, []);
         assert.equal(original.state, 'dispatching');
         assert.equal(original.nativeTurnId, null);
@@ -195,20 +204,101 @@ for (const receiver of ['named-agent', 'business-session', 'leader'] as const) {
       const restarted = makePump();
       await restarted.tick();
       await restarted.tick();
+      if(outcome==='busy then write unconfirmed'){
+        const recovered=makeService();
+        assert.equal(await recovered.noteDispatchRetry(projectId,item.id,original.operationId,first.message.blockedReason!,null),false);
+        await restarted.tick();
+      }
       const last = await local.detail(projectId, item.id);
       assert.deepEqual(errors, []);
       assert.equal(last.message.operationId, item.operationId);
       assert.equal(last.processing?.id, original.id);
       assert.equal(last.processing?.operationId, original.operationId);
-      assert.equal(last.processing?.state, outcome === 'write unconfirmed' ? 'unknown' : 'running');
-      assert.equal(last.message.state, outcome === 'write unconfirmed' ? 'unknown' : 'processing');
-      assert.equal(last.processing?.nativeTurnId, outcome === 'write unconfirmed' ? null : turn.id);
+      assert.equal(last.processing?.state, uncertain ? 'unknown' : 'running');
+      assert.equal(last.message.state, uncertain ? 'unknown' : 'processing');
+      assert.equal(last.processing?.nativeTurnId, uncertain ? null : turn.id);
       assert.deepEqual(writes, [original.operationId]);
-      assert.deepEqual(attempts, outcome === 'local busy' ? [original.operationId, original.operationId] : [original.operationId]);
-      if (outcome === 'local busy') {
+      assert.deepEqual(attempts, busyFirst ? [original.operationId, original.operationId] : [original.operationId]);
+      if (busyFirst) {
         assert.match(first.message.blockedReason ?? '', /^SESSION_INPUT_BUSY/);
-        assert.equal(last.message.blockedReason, null);
+        if(!uncertain)assert.equal(last.message.blockedReason,null);
+        else assert.doesNotMatch(last.message.blockedReason??'',/^SESSION_INPUT_BUSY/);
       }
+    });
+  }
+}
+
+for(const receiver of receiverKinds){
+  for(const busyAttempt of [1,2]){
+    test(`${receiver}: successor reads history while busy receipt ${busyAttempt} is waiting to commit`,async()=>{
+      const {projectId,sessionId,item,makeService}=await prepareMessage(receiver);
+      const originalService=makeService(),successorService=makeService();
+      const lock=new SessionSteerLock();
+      const saving=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+      const note=originalService.noteDispatchRetry.bind(originalService);
+      let busyReceipts=0;
+      originalService.noteDispatchRetry=async(...args)=>{
+        if(args[3].startsWith('SESSION_INPUT_BUSY:')&&++busyReceipts===busyAttempt){
+          saving.resolve();
+          await release.promise;
+        }
+        return note(...args);
+      };
+
+      const attempts:string[]=[],writes:string[]=[],bindings:string[]=[],errors:unknown[]=[];
+      for(const service of [originalService,successorService]){
+        const bind=service.bindTurn.bind(service);
+        service.bindTurn=async(...args)=>{await bind(...args);bindings.push(args[2].id);};
+      }
+      const turn={id:randomUUID(),status:'inProgress'};
+      let historyReads=0,owner=originalService;
+      const runtime={isReady:()=>true,registerBinding:async()=>{},
+        qualifyConversationThread:async()=>({available:true,fingerprint:'a'.repeat(64),reason:''}),
+        startConversationTurn:async(_binding:unknown,input:string,operation:string)=>{
+          assert.ok(input.includes(operation));
+          attempts.push(operation);
+          if(attempts.length<=busyAttempt)throw new RuntimeLocalBusyError('turn/start','thread busy');
+          writes.push(operation);
+          return turn;
+        },
+        listTurns:async()=>{historyReads++;return {data:writes.length?[turn]:[],nextCursor:null};},
+        listItems:async()=>({data:[],nextCursor:null})};
+      const pump=(service:SessionMessageService)=>new SessionMessagePump({service,lock,runtime:()=>runtime,
+        projects:async()=>[projectId],canWrite:()=>service===owner,canStart:async()=>true,
+        pollIntervalMs:1000,onError:error=>errors.push(error)});
+
+      const first=pump(originalService);
+      if(busyAttempt===2)await first.tick();
+      const pending=first.tick();
+      await saving.promise;
+      const before=await originalService.detail(projectId,item.id);
+      const original=before.processing!;
+      const successor=pump(successorService);
+      try{
+        first.stop();
+        owner=successorService;
+        await successor.tick();
+        assert.equal(historyReads,1);
+        assert.deepEqual(writes,[]);
+        assert.deepEqual(bindings,[]);
+      }finally{release.resolve();await pending;}
+
+      const busy=await successorService.detail(projectId,item.id);
+      assert.match(busy.message.blockedReason??'',/^SESSION_INPUT_BUSY:/);
+      assert.equal(busy.processing?.state,'dispatching');
+      assert.equal(busy.processing?.nativeTurnId,null);
+      await Promise.all([successor.tick(),pump(successorService).tick()]);
+      await successor.tick();
+      const end=await successorService.detail(projectId,item.id);
+      assert.deepEqual([end.message.operationId,end.processing?.id,end.processing?.operationId,end.processing?.receiverActorId],
+        [item.operationId,original.id,original.operationId,receiver]);
+      assert.deepEqual([end.message.state,end.processing?.state,end.processing?.nativeTurnId],['processing','running',turn.id]);
+      assert.deepEqual(writes,[original.operationId]);
+      assert.deepEqual(bindings,[turn.id]);
+      assert.deepEqual(attempts,Array(busyAttempt+1).fill(original.operationId));
+      const gate=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(sessionId));
+      assert.equal(gate?.phase,'open');
+      assert.deepEqual(errors,[]);
     });
   }
 }
