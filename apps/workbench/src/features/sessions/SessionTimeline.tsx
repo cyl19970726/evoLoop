@@ -54,6 +54,7 @@ import { LongMessage } from "./LongMessage";
 import { foldAtBlock } from "./longText";
 import { SourceLimitations } from "./SourceLimitations";
 import type { NativeProgressView } from "./NativeSessionPanel";
+import { shownTaskTitle } from "../../shared/taskTitle";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
@@ -204,9 +205,15 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
     expandedTools.delete(scope); expandedTools.set(scope, saved);
     while (expandedTools.size > 2) expandedTools.delete(expandedTools.keys().next().value!);
     setChoice(next);
+    // Opened by the reader: once it has grown (200ms, none with reduced motion), bring as much of the list into view as fits, its top first.
+    if (next) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.setTimeout(() => holder.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }), reduced ? 0 : 220);
+    }
   };
+  const holder = useRef<HTMLDivElement>(null);
   // The card sits in the reply's column, under the text (the drawing's AgentE: 40px in, past the agent's avatar).
-  return <ToolSummary
+  return <div ref={holder} className="min-w-0 scroll-my-3"><ToolSummary
     className="workspace-tools pl-10"
     triggerClassName="workspace-tools-toggle"
     open={open}
@@ -251,7 +258,7 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
           <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen={!!preview} />
         </div> : undefined,
       };
-    })} />;
+    })} /></div>;
 }
 
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
@@ -566,7 +573,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     settled.forEach((result, index) => { if (result.status === "fulfilled" && result.value.taskId === unknownTasks[index]) titles[unknownTasks[index]!] = result.value.title; });
     return titles;
   }, { enabled: unknownTasks.length > 0 && !timeline.denied, retry: false, keepPrevious: true });
-  const titleOf = (taskId: string): string | null => snapshot.currentWork?.id === taskId ? snapshot.currentWork.title : knownTitleOf?.(taskId) ?? taskFacts.data?.[taskId] ?? null;
+  const titleOf = (taskId: string): string | null => shownTaskTitle(snapshot.currentWork?.id === taskId ? snapshot.currentWork.title : knownTitleOf?.(taskId) ?? taskFacts.data?.[taskId] ?? null);
   const taskLink = (taskId: string, runId: string) => `${taskHref(taskId)}${taskHref(taskId).includes("?") ? "&" : "?"}run=${encodeURIComponent(runId)}`;
   const grantNotice = useMemo(() => grantBlockedNotice(items), [items]);
   const summaries = useMemo(() => turnSummaries(items, timeline.turns, snapshot.results, waitingTurnIds, deliveryFacts), [items, timeline.turns, snapshot.results, waitingTurnIds, deliveryFacts]);
@@ -682,7 +689,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const delivered = line?.delivery
       ? <a className="text-primary hover:underline" href={nodeHref({ kind: "delivered", taskId: line.delivery.taskId, deliveryId: line.delivery.deliveryId, title: "", number: line.delivery.number, artifact: { kind: "other", label: "" }, technicalResult: "passed", by: "" }, taskHref)} data-turn-delivery="">{line.delivered}</a>
       : line?.delivered;
-    return line ? <TurnSummary key={`summary:${id}`} produced={line.produced} delivered={delivered} next={line.next} /> : null;
+    // One line per round (drawing AgentE): the steps line already counts what the tools did, so this line keeps only what it does not say —
+    // what was delivered and who moves next — and is left out when there is neither.
+    return line && (delivered || line.next) ? <TurnSummary key={`summary:${id}`} delivered={delivered} next={line.next} /> : null;
   };
   const turnOf = (turnId: string | null) => turnId === null ? undefined : timeline.turns.find(turn => turn.id === turnId);
   /** A reply's time: when the source gave one, else when the Turn finished (its last reply) or began, said as such. */
@@ -741,7 +750,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     <div className="mt-1.5 flex flex-col gap-1"><SourceLimitations items={limitations} /></div>
   </details> : null;
   const routing = { held: holdReason, replying: source?.kind === "message",
-    taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? snapshot.currentWork.title : null };
+    taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? shownTaskTitle(snapshot.currentWork.title) : null };
   return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" aria-label="活动与对话">
     {snapshot.session.kind === "external" && <p className="flex items-center gap-1.5 text-caption text-muted-foreground"><Info size={13} aria-hidden="true" />外部智能体 · 这里只显示已同步的内容，消息保存后需人工转交。</p>}
     {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>重新读取活动</Button>}>活动暂不可读取：{timeline.error}
@@ -749,7 +758,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
-    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
+    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_24px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
@@ -774,8 +783,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {activeTurn && (live
         ? <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
           text={liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
-          {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${snapshot.currentWork.title}」` : "查看关联任务"}</a>}
-          {reach?.stop.ok && <>{source?.taskId ? " · " : ""}<Button variant="link" className="text-caption text-text-secondary hover:text-destructive" onClick={() => setStopOpen(true)} data-stop-turn="">停止这一轮…</Button></>}
+          {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${shownTaskTitle(snapshot.currentWork.title)}」` : "查看关联任务"}</a>}
+          {reach?.stop.ok && <>{source?.taskId ? " · " : ""}<Button variant="ghost" size="compact" className="ml-1 h-6 rounded-md border border-destructive px-2 text-caption text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setStopOpen(true)} data-stop-turn="">停止这一轮…</Button></>}
         </LiveStatusLine>
         : <p className="workspace-turn-state stale text-label text-muted-foreground" role="status">上次读回时这一轮在进行，当前连接状态待核对。</p>)}
       {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}

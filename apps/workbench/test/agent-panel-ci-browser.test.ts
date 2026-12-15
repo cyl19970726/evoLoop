@@ -102,7 +102,9 @@ test("the agent page's header and right column draw the drawing's figures from r
       const bars = card.locator("[data-figure=day-bars]");
       assert.equal(await bars.locator("[data-no-reading]").count(), 6, "the six days the service lists no row for are no reading, not 0");
       assert.equal(await bars.locator("[data-now]").count(), 1, "today is lit");
-      assert.match(await card.innerText(), /金额：没有 gpt-6-sol 的公开单价，暂不能估算/, "no made-up money without a public price");
+      // The agent-page drawing's line: no money until bills are connected (usage is counted, not converted; reports/spend-1215/notes.md).
+      assert.match(await card.innerText(), /金额：没接账单，暂不能折算/, "no made-up money");
+      assert.doesNotMatch(await card.innerText(), /\$|估算/, "no estimate from public prices");
     };
     const cards = async (scope: Browserless) => { await hands(scope); await done(scope); await spend(scope); };
     if (width >= 1100) {

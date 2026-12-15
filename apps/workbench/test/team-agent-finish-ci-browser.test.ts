@@ -499,10 +499,11 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
   await t.test("the composer's lines follow the table in sessions.md, and none promises more than the service says", async subtest => {
     const grant = "配置准入已核对；执行前仍需核对原生完整执行配置、Task 答复顺序与持久占用。保存消息不保证回复。";
     const idle: Array<[string, { state: string; reason: string } | null, string]> = [
-      ["执行前待核验", { state: "unverified", reason: grant }, `它现在空闲。这条消息保存为待处理消息。${grant}`],
-      ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。"],
-      ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲。这条消息保存为待处理消息，现在不能预期自动处理。当前发送人与接收会话没有完整的精确授权。"],
-      ["旧服务没给状态", null, "它现在空闲。这条消息保存为待处理消息，不能预期回复。服务没有给出普通回复的执行状态。"],
+      // Plain words: the service's operator sentence (the reason) is never repeated on the line; a cause shows only from a reason code.
+      ["执行前待核验", { state: "unverified", reason: grant }, "它现在空闲：这条消息按顺序交给它，不保证回复。"],
+      ["普通自动回复未启用", { state: "disabled", reason: "普通自动回复未启用；保存后当前不会启动此会话。" }, "它现在空闲：这条消息会存下，但它不会自己处理。"],
+      ["受限", { state: "blocked", reason: "当前发送人与接收会话没有完整的精确授权。" }, "它现在空闲：这条消息会存下，但它现在处理不了。"],
+      ["旧服务没给状态", null, "它现在空闲：这条消息会存下，但这里确定不了它会不会处理。"],
     ];
     for (const [name, execution, above] of [...idle, ["运行时能直接开始一轮", { state: "unverified", reason: grant }, "它现在空闲：这条消息会马上开始新的一轮。"]] as typeof idle) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
@@ -541,7 +542,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       assert.equal(await host.locator("[data-composer-meta]").count(), 0, `${name}: nothing under the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
       assert.ok(((await host.locator("[data-destination]").innerText()).match(/不保证回复/g)?.length ?? 0) <= 1, `${name}: said once`);
-      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("普通自动回复未启用，不会自动处理").waitFor();
+      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("它不会自己处理，要有人叫它").waitFor();
       assert.equal(await host.locator("[data-composer-hints]").getByText(starts ? "Enter 立即开始一轮 · ⌘/Ctrl+Enter 保存为排队消息" : "Enter 保存", { exact: true }).count(), 1,
         `${name}: the hint names the keys only`);
       await context.close();
@@ -560,8 +561,8 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await host.locator("[data-composer-meta]").getByText("这一轮的实时状态未读回，暂不能从这里停止", { exact: true }).waitFor();
     await host.getByText("不能插入当前这一轮：当前运行时不支持插入正在进行的一轮", { exact: true }).waitFor();
     assert.equal(await host.locator("[data-composer-meta]").evaluate((el: HTMLElement) => getComputedStyle(el).position !== "absolute" && Number(getComputedStyle(el).opacity) === 1), true, "always shown, in place");
-    // The fixture's reason is the service's own sentence, which already says 保存消息不保证回复: ours is not repeated.
-    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息只能排在这一轮之后。配置准入已核对.*保存消息不保证回复。$/);
+    // In plain words, without the fixture's operator sentence.
+    assert.match(await host.locator("[data-destination]").innerText(), /^它正在(工作|做任务「[^」]+」)。这条消息排在这一轮之后，按顺序交给它，不保证回复。$/);
     // 详情与来源 → 原聊天入口 says what the entry is, and nothing about what happens to a message (that is the composer's line alone).
     const column = page.locator(".session-panel").filter({ visible: true }).first();
     await openDiagnostics(page, true);
@@ -808,7 +809,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
         const described = await host.getByRole("combobox", { name: "消息" }).evaluate((el: HTMLElement) =>
           el.ariaDescribedByElements?.map(description => description.textContent) ?? []);
         assert.deepEqual(described, detail ? [detail] : [], `${label}: screen readers get the same wording as a description of the input`);
-        assert.match(await host.locator("[data-destination]").innerText(), /这条消息只能排在这一轮之后/, `${label}: the line above still says what happens to the message`);
+        assert.match(await host.locator("[data-destination]").innerText(), /这条消息排在这一轮之后/, `${label}: the line above still says what happens to the message`);
         assert.deepEqual(errors, []);
       } finally { await context.close(); }
     }

@@ -24,9 +24,26 @@ export function waitWho(waiting: Waiting | null | undefined, self: string | null
   }
 }
 
-/** Stuck: a Task in hand, the agent not working or replying, and the stage unchanged past the threshold. */
-export function isStuck({ hasTask, working, elapsedMs }: { hasTask: boolean; working: boolean; elapsedMs: number | null | undefined }): boolean {
-  return hasTask && !working && typeof elapsedMs === "number" && Number.isFinite(elapsedMs) && elapsedMs >= stuckAfterMs;
+const long = (ms: number | null | undefined) => typeof ms === "number" && Number.isFinite(ms) && ms >= stuckAfterMs;
+
+/**
+ * Stuck: a Task in hand, the agent not working or replying, the stage unchanged past the threshold, and nothing else from the agent past the
+ * threshold either — no activity, no delivery since the stage began. A standing task keeps its stage for days while its seat delivers every
+ * day; such a seat is not stuck. When a reading is missing it is not stuck either: 卡住 is said only when every reading agrees.
+ */
+export function isStuck({ hasTask, working, elapsedMs, sinceActivityMs, deliveredSinceStage }: {
+  hasTask: boolean; working: boolean; elapsedMs: number | null | undefined; sinceActivityMs: number | null | undefined; deliveredSinceStage: boolean;
+}): boolean {
+  return hasTask && !working && !deliveredSinceStage && long(elapsedMs) && long(sinceActivityMs);
+}
+
+/**
+ * The agent's last sign of life, never older than the start of what it is doing: an activity before the stage began is the stage's start.
+ * A running round is not itself a sign: a long command can sit silent, so the time since its last event is told as it is.
+ */
+export function sinceActivity(sinceProgressMs: number | null, elapsedMs: number | null): number | null {
+  if (sinceProgressMs === null) return null;
+  return elapsedMs !== null ? Math.min(sinceProgressMs, elapsedMs) : sinceProgressMs;
 }
 
 /** What follows the step the Task is at (承接 → 进行 → 交付 → 验收), in the process's own terms. */

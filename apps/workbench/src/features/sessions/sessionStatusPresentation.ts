@@ -1,6 +1,7 @@
 import type { ObservedSession, ObservedTask, SessionResult } from "@evoloop/contracts/session-observation";
 import type { StatusTone } from "@evoloop/ui";
 import type { NativeProgressView } from "./NativeSessionPanel";
+import { shownTaskTitle } from "../../shared/taskTitle";
 
 type StatusSource = Pick<ObservedSession, "kind" | "runtimeState" | "busy"> & {
   dispatch?: ObservedSession["dispatch"];
@@ -152,7 +153,7 @@ export function headerChipKind(kind: AgentStatusKind, sentence: string): AgentSt
 export function agentHeaderStatus(session: StatusSource & Pick<ObservedSession, "currentTask"> & { awaitingReader?: boolean }, progress: NativeProgressView | null,
   currentRead: boolean, runtimeAvailable: boolean | null, facts: HeaderFacts = {}): string {
   const { kind } = agentStatus(session, { holdReason: facts.holdReason, runtimeAvailable });
-  const title = facts.taskTitle ?? session.currentTask?.title ?? null;
+  const title = shownTaskTitle(facts.taskTitle ?? session.currentTask?.title ?? null);
   const doing = () => title ? `正在做任务「${title}」（${facts.dispatch ?? "来源待核对"}）` : "正在执行任务";
   switch (kind) {
     case "held": return `已暂停（${facts.holdReason}）`;
@@ -239,7 +240,7 @@ export function agentRowStatus(session: ObservedSession, facts: AgentStatusFacts
   const status = agentStatus(session, facts);
   const text = ({
     held: `已暂停（${facts.holdReason}）`, waiting: "等你处理", unusable: unusableLabel(session) ?? "", unread: "状态未读到",
-    lifecycle: agentStatusLabel(session), unverified: "状态待核对", working: `正在做 ${session.currentTask?.title}`, replying: "在回复消息", idle: "空闲",
+    lifecycle: agentStatusLabel(session), unverified: "状态待核对", working: `正在做 ${shownTaskTitle(session.currentTask?.title) ?? ""}`, replying: "在回复消息", idle: "空闲",
   } satisfies Record<AgentStatusKind, string>)[status.kind];
   return { tone: status.tone, text, waitingOnMe: status.waitingOnMe };
 }

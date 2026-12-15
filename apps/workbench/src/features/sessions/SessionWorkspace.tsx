@@ -60,13 +60,15 @@ import { contextPercent } from "./usagePresentation";
 import { readerName } from "../../shared/readerNames";
 import { agoText, spanText } from "../../shared/shanghaiTime";
 import { agentSpend, amountText, spendDayNote } from "../../shared/spendPresentation";
-import { estimateUsd } from "../../shared/modelPrices";
-import { afterStep, doneTag, isStuck, waitWho, type ComposerSummary, type RoundStats } from "./agentPagePresentation";
+import { afterStep, sinceActivity, doneTag, isStuck, waitWho, type ComposerSummary, type RoundStats } from "./agentPagePresentation";
 import { ActionsCard, AgentHeader, AgentStateLine, DoneCard, HandsCard, NowCard, PhoneTiles, SpendCard,
   type ActionRow, type DoneRow, type HandRow, type HeadChip, type HeaderMenuAction, type NowCardView, type SpendView } from "./AgentPageParts";
 import { UsableMaterials } from "./UsableMaterials";
 import { SourceLimitations } from "./SourceLimitations";
 import { clearSessionTimelineReads } from "./useSessionTimeline";
+import { shownTaskTitle } from "../../shared/taskTitle";
+import { isLeaderSession } from "./arrangementModel";
+import { sessionHref } from "./SessionNavigation";
 
 /** `tab` in the address: activity and queue open 动态 in the right column, results opens 资料库. */
 type Tab = "activity" | "queue" | "results";
@@ -353,6 +355,49 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     return () => window.cancelAnimationFrame(frame);
   }, [phoneTab]);
   useEffect(() => { setRound(null); setReach(null); setPhoneTab("talk"); }, [sessionKey, projectId]);
+  // Below 1100 the page scrolls as one, and the conversation (with the composer at its foot) takes the rest of the first screen under the
+  // header, the tiles and the tabs (at least 440px, and 260px for the conversation itself): so the composer is on the first screen and
+  // nothing covers the newest lines. Where that does not fit, the page scrolls just enough to show the whole composer, until the reader scrolls.
+  const hasSnapshot = !!snapshot;
+  useEffect(() => {
+    const page = pageRef.current;
+    if (wideLayout || phoneTab !== "talk" || !page || typeof ResizeObserver === "undefined") return;
+    let done = false, seen: HTMLElement | null = null;
+    const fit = () => {
+      const talk = page.querySelector<HTMLElement>("[data-talk-panel]"), composer = talk?.querySelector<HTMLElement>(".session-composer-host");
+      if (!talk || !composer) return;
+      // The composer mounts after the page (its parts load on their own): watch its size once it is there.
+      if (composer !== seen) { seen = composer; watch.observe(composer); added.disconnect(); }
+      const frame = page.getBoundingClientRect();
+      const top = talk.getBoundingClientRect().top - frame.top + page.scrollTop;
+      // At least 440px, and at least 260px for the conversation itself beside everything else in the panel (the composer, which grows with a
+      // queue or a to-do list, and any notice above it).
+      const flow = talk.querySelector<HTMLElement>(".workspace-timeline-scroll");
+      const rest = talk.getBoundingClientRect().height - (flow?.clientHeight ?? 0);
+      const height = `${Math.max(440, Math.ceil(rest) + 260, Math.floor(frame.height - top - 8))}px`;
+      if (talk.style.height !== height) talk.style.height = height;
+      if (done) return;
+      const box = composer.getBoundingClientRect();
+      const short = Math.min(box.bottom - frame.bottom, box.top - frame.top - 8);
+      if (short > 1) page.scrollTop += Math.ceil(short);
+    };
+    // The reader taking the page: a wheel, a touch or a scrolling key (a click that brings something into view is not).
+    const stop = () => { done = true; };
+    const key = (event: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key) && event.target === page) done = true; };
+    const watch = new ResizeObserver(fit);
+    watch.observe(page);
+    for (const child of Array.from(page.children)) watch.observe(child);
+    const added = new MutationObserver(fit);
+    added.observe(page, { childList: true, subtree: true });
+    page.addEventListener("keydown", key);
+    page.addEventListener("wheel", stop, { passive: true });
+    page.addEventListener("touchstart", stop, { passive: true });
+    return () => {
+      watch.disconnect(); added.disconnect();
+      const talk = page.querySelector<HTMLElement>("[data-talk-panel]"); if (talk) talk.style.height = "";
+      page.removeEventListener("keydown", key); page.removeEventListener("wheel", stop); page.removeEventListener("touchstart", stop);
+    };
+  }, [sessionKey, wideLayout, phoneTab, hasSnapshot]);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
     {snapshotRead.isError ? <Notice tone="error" title="智能体暂不可读取" action={<Button size="compact" onClick={() => void snapshotRead.refetch()}>重试</Button>}>{errorText(snapshotRead.error)}。</Notice>
@@ -428,6 +473,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const exactTiming = timing.data && !timing.isError ? timing.data.timing : null;
   // The queue is arrangement (统筹安排); recovery facts are 运行与接入.
   const queueHref = href(projectId, "team"), recoveryHref = href(projectId, "runtime");
+  const leaderSeatKey = team.data?.items.find(item => isLeaderSession(item) && item.key !== sessionKey)?.key ?? null;
+  const leaderHref = leaderSeatKey ? sessionHref(projectId, leaderSeatKey) : null;
 
   const now = nowWork({ session, work, assignments: current.assignments, relationLabel, messageRunning, replyingPhrase: replyingPhrase(replyingTo), idleResult, titleOf,
     questionCount: discussionQuestionCount + nativeQuestionCount,
@@ -540,11 +587,20 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       : firstRole.roleClass === "system" ? `系统职责「${readerName(firstRole.title)}」`
         : `业务职责「${firstRole.title}」${seatsInDuty && seatsInDuty > 1 ? ` ${seatsInDuty} 人之一` : ""}`;
   const headerLine = [session.profile?.purpose?.trim() || null, dutyPhrase].filter(Boolean).join(" · ");
-  const elapsedMs = exactTiming && Number.isFinite(exactTiming.current.elapsedMs) ? exactTiming.current.elapsedMs : null;
-  const stuck = isStuck({ hasTask: !!now.task, working: running, elapsedMs });
+  // One clock for the stage: its own start, read against now (the header, the 现在 card and 手上的活 say the same); the service's elapsed only
+  // where the start is not given.
+  const stageStart = exactTiming?.current.startedAt && Number.isFinite(Date.parse(exactTiming.current.startedAt)) ? Date.parse(exactTiming.current.startedAt) : null;
+  const elapsedMs = stageStart !== null ? Math.max(0, nowAt - stageStart)
+    : exactTiming && typeof exactTiming.current.elapsedMs === "number" && Number.isFinite(exactTiming.current.elapsedMs) ? exactTiming.current.elapsedMs : null;
+  const progressAt = session.lastProgressAt && Number.isFinite(Date.parse(session.lastProgressAt)) ? Date.parse(session.lastProgressAt) : null;
+  // While it works the last sign is now; otherwise it is never older than the stage's start.
+  const sinceProgress = sinceActivity(progressAt !== null ? Math.max(0, nowAt - progressAt) : null, elapsedMs);
+  const deliveredSinceStage = stageStart !== null && current.results.some(result => Date.parse(result.submittedAt) >= stageStart);
+  const stuck = isStuck({ hasTask: !!now.task, working: running, elapsedMs, sinceActivityMs: sinceProgress, deliveredSinceStage });
   const waitingText = exactTiming ? waitWho(exactTiming.current.waitingFor, selfId, () => null) : null;
-  const sinceProgress = session.lastProgressAt && Number.isFinite(Date.parse(session.lastProgressAt)) ? nowAt - Date.parse(session.lastProgressAt) : null;
-  const headChip: HeadChip = stuck ? { tone: "waiting" as const, live: false, label: `卡住 · ${spanText(elapsedMs)}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+  const closedSeat = session.kind === "owned" && session.runtimeState === "closed";
+  const headChip: HeadChip = closedSeat ? { tone: "idle" as const, live: false, label: "已关闭", title: statusLabel, statusTone: status.tone, inHeader: compactUp }
+    : stuck ? { tone: "waiting" as const, live: false, label: `卡住 · ${spanText(elapsedMs)}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
     : now.task && running && chipKind === "working" ? { tone: stateChip.tone, live: stateChip.live, label: `在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
       : chipKind === "replying" ? { tone: stateChip.tone, live: stateChip.live, label: "在回消息", title: statusLabel, statusTone: status.tone, inHeader: compactUp }
         : chipKind === "idle" ? { tone: stateChip.tone, live: false, label: `闲着${sinceProgress !== null ? ` · ${spanText(sinceProgress)}` : ""}`, title: statusLabel, statusTone: status.tone, inHeader: compactUp }
@@ -554,16 +610,18 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const lastSign = { label: "上次动静", value: agoText(sinceProgress) };
   const latestResult = [...current.results].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt))[0] ?? null;
   const nowView: NowCardView = now.task && stuck ? {
-    kind: "stuck", label: `卡住了 · ${spanText(elapsedMs)}没有进展`, taskTitle: now.task.title || "任务标题没读到", taskHref: taskHref(now.task.id), step: stepIndex,
+    kind: "stuck", label: `卡住了 · ${spanText(elapsedMs)}没有进展`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id), step: stepIndex,
     stuckAt: `${exactTiming ? timingStageLabel[exactTiming.current.stage] ?? "阶段没读到" : "阶段没读到"}${stepIndex !== null ? `（第 ${stepIndex + 1} 步「${taskSteps[stepIndex]!.label}」）` : ""}`,
     waitingFor: waitingText ?? "没读到在等谁", since: `已经 ${spanText(elapsedMs)}没有变化`,
-    actions: [{ label: "打开这项任务", href: taskHref(now.task.id), primary: true }, { label: "去团队页改派", href: queueHref }],
+    // The drawing's two ways out: read the record of what it is stuck on (the task's own page), and tell 统筹 (its conversation), or the team
+    // page where no 统筹 seat is read.
+    actions: [{ label: "看卡住的原文", href: taskHref(now.task.id), primary: true }, leaderHref ? { label: "提醒统筹", href: leaderHref } : { label: "去团队页改派", href: queueHref }],
   } : now.task && running && replyingTo !== null ? {
     // Answering a message while a Task is in hand: the card says what it is doing right now, as the header does, and keeps the Task as a fact.
     kind: "message", label: "现在在回消息", summary: replyingPhrase(replyingTo),
-    facts: [lastSign, { label: "手上的任务", value: now.task.title || "任务标题没读到" }], round: roundView,
+    facts: [lastSign, { label: "手上的任务", value: (shownTaskTitle(now.task.title) || "任务标题没读到") }], round: roundView,
   } : now.task ? {
-    kind: "task", label: `现在在做${headerFacts.dispatch ? ` · ${headerFacts.dispatch}` : ""}`, taskTitle: now.task.title || "任务标题没读到", taskHref: taskHref(now.task.id),
+    kind: "task", label: `现在在做${headerFacts.dispatch ? ` · ${headerFacts.dispatch}` : ""}`, taskTitle: (shownTaskTitle(now.task.title) || "任务标题没读到"), taskHref: taskHref(now.task.id),
     step: stepIndex, tone: ownTone ?? "blue",
     stepNote: nowStep?.kind === "none" ? "任务已取消，不再标步骤" : nowStep?.kind === "unread" ? (timing.isLoading || taskFacts.isLoading ? "正在读任务走到哪一步…" : "没读到任务走到哪一步") : null,
     facts: [{ label: "已做", value: elapsedMs !== null ? spanText(elapsedMs) : "没读到" }, lastSign,
@@ -573,19 +631,19 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     kind: "message", label: "现在在回消息", summary: replyingPhrase(replyingTo), facts: [lastSign], round: roundView,
   } : chipKind === "idle" ? {
     kind: "idle", summary: sinceProgress !== null ? `闲着，${spanText(sinceProgress)}没有新的活` : "闲着，没有在做的活",
-    last: latestResult ? { title: latestResult.taskTitle || "任务标题没读到", href: taskHref(latestResult.taskId), at: latestResult.submittedAt } : null, note: now.questions,
+    last: latestResult ? { title: (shownTaskTitle(latestResult.taskTitle) || "任务标题没读到"), href: taskHref(latestResult.taskId), at: latestResult.submittedAt } : null, note: now.questions,
     facts: [...(sinceProgress !== null ? [lastSign] : []), { label: "手上", value: next.items.length > 0 ? `${next.items.length} 项排着` : "没有排着的活" }],
   } : { kind: "unknown", summary: now.summary ?? statusLabel };
 
   // 手上的活: the Task in hand first, then its line in order; assignments nothing has ordered are counted apart (统筹 has to place them).
   const ordered = next.items.filter(item => item.order !== null);
   const handRows: HandRow[] = [
-    ...(now.task ? [{ key: `now:${now.task.id}`, order: 1, title: now.task.title || "任务标题没读到", href: taskHref(now.task.id), now: true,
+    ...(now.task ? [{ key: `now:${now.task.id}`, order: 1, title: (shownTaskTitle(now.task.title) || "任务标题没读到"), href: taskHref(now.task.id), now: true,
       caption: stuck ? `卡住 · ${spanText(elapsedMs)}` : `正在做${elapsedMs !== null ? ` · ${spanText(elapsedMs)}` : ""}` }] : []),
-    ...ordered.map((item, index) => ({ key: item.key, order: (now.task ? 2 : 1) + index, title: item.title || "任务标题没读到", href: taskHref(item.taskId),
+    ...ordered.map((item, index) => ({ key: item.key, order: (now.task ? 2 : 1) + index, title: shownTaskTitle(item.title) || "任务标题没读到", href: taskHref(item.taskId),
       caption: `${index === 0 ? "下一件 · " : ""}${item.caption}`, flag: item.flag ? { tone: item.flag.tone, label: item.flag.label } : null })),
   ];
-  const unorderedRows: HandRow[] = next.items.filter(item => item.order === null).map(item => ({ key: item.key, order: null, title: item.title || "任务标题没读到",
+  const unorderedRows: HandRow[] = next.items.filter(item => item.order === null).map(item => ({ key: item.key, order: null, title: shownTaskTitle(item.title) || "任务标题没读到",
     href: taskHref(item.taskId), caption: item.caption, flag: item.flag ? { tone: item.flag.tone, label: item.flag.label } : null }));
   const handsCard = <HandsCard rows={handRows} unordered={unorderedRows} empty={handRows.length || unorderedRows.length ? null : next.empty ?? "手上没有活"}
     note={next.note} teamHref={queueHref} onRetry={line.status === "failed" ? () => void lineRead.refetch() : undefined} compactList={!wideLayout} />;
@@ -593,11 +651,12 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // 最近做完: the latest three deliveries with what became of each; 看全部 opens everything it delivered.
   const weekAgo = nowAt - 7 * 86_400_000;
   const doneRows: DoneRow[] = [...current.results].sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt)).slice(0, 3).map(result => ({
-    key: `${result.taskId}:${result.submittedAt}`, tag: doneTag(result), title: result.taskTitle || "任务标题没读到", at: result.submittedAt,
+    key: `${result.taskId}:${result.submittedAt}`, tag: doneTag(result), title: shownTaskTitle(result.taskTitle) || "任务标题没读到", at: result.submittedAt,
     href: taskHref(result.taskId), linkLabel: "看交付" }));
   const doneCard = <DoneCard rows={doneRows} weekCount={current.results.filter(result => Date.parse(result.submittedAt) >= weekAgo).length} onShowAll={showLibrary} />;
 
-  // 花了多少: the team page's definitions (shared/spendPresentation.ts), the money an estimate from public unit prices.
+  // 花了多少: the team page's definitions (shared/spendPresentation.ts). No money: the agent-page drawing says 没接账单，暂不能折算, and the team
+  // spend drawing counts usage without converting it (reports/spend-1215/notes.md), so no estimate from public unit prices is shown.
   const usageRow = selfId && usage.data ? usage.data.sessions.find(item => item.sessionId === selfId) ?? null : null;
   const nativeWindow = observation.progress?.usage && observation.progress.usage.modelContextWindow
     ? (observation.progress.usage.last.inputTokens ?? 0) / observation.progress.usage.modelContextWindow * 100 : null;
@@ -609,9 +668,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       : !usage.data ? { status: "loading" }
         : (() => {
           const spend = agentSpend(usage.data, selfId);
-          const usd = spend.todayDay && priceModel ? estimateUsd(String(priceModel), spend.todayDay) : null;
           return { status: "ready", today: spend.today, team: spend.team, share: spend.share, rank: spend.rank, reread: spend.reread, week: spend.week.map(day => day.use),
-            money: { usd, note: !spend.todayDay ? "今天没有记录" : !priceModel ? "没读到它用的模型，暂不能估算" : `没有 ${modelLabel(String(priceModel), modelCatalog)} 的公开单价，暂不能估算` },
+            money: { usd: null, note: "没接账单，暂不能折算" },
             context: { percent: ringPercent, tone: ringTone,
               text: usageRow?.context.configured ? "到线会换新会话" : contextPercent(usageRow?.context) === null && nativeWindow !== null ? "按模型上限算" : "没设换新会话的线" } };
         })();
@@ -623,7 +681,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
     { key: "send", label: "发消息", state: reach ? (reach.send.ok ? "ok" : "off") : "off", text: reach?.send.text ?? "正在读能不能发…" },
     { key: "steer", label: "插话", state: reach ? (reach.steer.ok ? "ok" : "off") : "off", text: reach?.steer.text ?? "正在读能不能插话…" },
     { key: "stop", label: "停止这一轮", state: reach ? (reach.stop.ok ? "ok" : "off") : "off", text: reach?.stop.text ?? "会中断当前命令；已做的改动不会撤回" },
-    { key: "close", label: session.kind === "owned" ? "关闭它" : "归档它", state: "danger", text: `在右上角 ··· 里；${closeConsequence}` },
+    closedSeat ? { key: "close", label: "已关闭", state: "off", text: "它已经关闭：不再接新活，也不会处理新消息" }
+      : { key: "close", label: session.kind === "owned" ? "关闭它" : "归档它", state: "danger", text: `在右上角 ··· 里；${closeConsequence}` },
   ];
 
   // 运行环境与诊断: one line folded at the foot of the rail; opened, it holds the layers (what it runs on and may use, the queue, records).
@@ -700,8 +759,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
         <TabsTrigger value="talk">对话</TabsTrigger><TabsTrigger value="hands">手上{handsCount > 0 && <span className="ml-1 text-muted-foreground">{handsCount}</span>}</TabsTrigger><TabsTrigger value="done">做完{current.results.length > 0 && <span className="ml-1 text-muted-foreground">{current.results.length}</span>}</TabsTrigger><TabsTrigger value="spend">花费</TabsTrigger>
       </TabsList>
       {/* The conversation stays mounted under the other tabs, so its draft and its place are kept. The page scrolls as one (the 390 drawing);
-          the conversation takes a screen's height once its tab reaches the top. */}
-      <TabsContent value="talk" forceMount tabIndex={-1} className="flex h-[calc(100dvh-8rem)] min-h-[440px] flex-none flex-col data-[state=inactive]:hidden">{timelineView}</TabsContent>
+          the conversation takes the rest of the first screen (set where it is measured, above). */}
+      <TabsContent value="talk" forceMount tabIndex={-1} data-talk-panel="" className="flex h-[calc(100dvh-8rem)] min-h-[440px] flex-none flex-col data-[state=inactive]:hidden">{timelineView}</TabsContent>
       <TabsContent value="hands" tabIndex={-1}>{handsCard}</TabsContent>
       <TabsContent value="done" tabIndex={-1}>{doneCard}</TabsContent>
       <TabsContent value="spend" tabIndex={-1} className="flex flex-col gap-3">{spendCard}<ActionsCard rows={actionRows} /></TabsContent>

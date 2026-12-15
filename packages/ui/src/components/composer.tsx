@@ -214,7 +214,7 @@ export function Composer({
       return;
     }
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); return; }
-    if (event.key === "Escape" && running && onStop && !value) { event.preventDefault(); onStop(); }
+    // Escape in the text field never reaches the agent's round: stopping is the 停止这一轮 control's alone.
   }
 
   const skills = items.filter(entry => entry.type === "command" && entry.item.kind === "skill");
@@ -366,7 +366,7 @@ export function Composer({
           )}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
           <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
-          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮（Esc）" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
+          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
               <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
             </button>}
           {actions ? <div data-composer-actions="" className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1.5">{actions}</div> : splitSend && onQueue ? (

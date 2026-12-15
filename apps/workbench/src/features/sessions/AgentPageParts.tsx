@@ -23,7 +23,7 @@ export function StepStrip({ marks, className }: { marks: readonly StripMark[]; c
   if (!marks.length) return null;
   return <span aria-hidden="true" data-step-strip="" className={cn("inline-flex shrink-0 items-end gap-[3px]", className)}>
     {marks.map((mark, index) => <span key={index} className={cn("h-3.5 w-2 rounded-sm",
-      mark === "failed" ? "bg-destructive" : mark === "running" ? "bg-primary" : mark === "done" ? "bg-line-strong" : "bg-field")} />)}
+      mark === "failed" ? "bg-destructive" : mark === "running" ? "bg-primary" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
   </span>;
 }
 
@@ -209,7 +209,7 @@ export interface DoneRow { key: string; tag: { label: string; tone: StatusTone }
 /** 最近做完: the last deliveries, newest first, each with what became of it and a way to the delivery. */
 export function DoneCard({ rows, weekCount, onShowAll }: { rows: DoneRow[]; weekCount: number; onShowAll?: (() => void) | undefined }) {
   return <section aria-label="最近做完" className={panelCard} data-done-card="">
-    {heading(<Icon name="check" size={12} />, "最近做完", rows.length ? `近 7 天 ${weekCount} 项` : undefined)}
+    {heading(<Icon name="check" size={12} />, "最近做完", !rows.length ? undefined : weekCount ? `近 7 天 ${weekCount} 项` : "7 天内没有，下面是更早的")}
     {rows.length ? <ul className="m-0 flex list-none flex-col gap-2.5 p-0">{rows.slice(0, 3).map(row => <li key={row.key} className="flex min-w-0 items-start gap-2.5">
       <span className="mt-px shrink-0"><StatusTag tone={row.tag.tone} label={row.tag.label} /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -255,7 +255,7 @@ export function SpendCard({ view, tone }: { view: SpendView; tone: LitTone }) {
           <p className="text-caption leading-(--leading-tight) text-muted-foreground">{view.context.percent === null ? "对话长度没读到" : `对话用了 ${Math.round(view.context.percent)}%`}<br />{view.context.text}</p>
         </div>}
       </div>
-      <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]" data-spend-money="" title={`${modelPriceSource.label}，读于 ${modelPriceSource.readOn}；不是账单`}>
+      <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]" data-spend-money="" title={view.money?.usd != null ? `${modelPriceSource.label}，读于 ${modelPriceSource.readOn}；不是账单` : undefined}>
         {view.money?.usd !== null && view.money?.usd !== undefined ? <>金额 <b className="font-semibold text-foreground">约 {usdText(view.money.usd)}</b> · 估算：按公开单价折算，不是账单</> : `金额：${view.money?.note ?? "暂不能估算"}`}
       </p>
       {view.week && view.week.length > 0 && <div className="flex min-w-0 items-end gap-2.5">

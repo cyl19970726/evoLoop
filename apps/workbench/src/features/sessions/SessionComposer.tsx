@@ -26,7 +26,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
-import { composerPlan, contextUseText, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
+import { composerPlan, contextUseText, executionReading, mentionCandidates, mentionedAgents, messageOutlook, messageWithSkill, queueOnlyHint, receiptPhase, receiptText, sentResultText, type SentResult } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -41,6 +41,7 @@ import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import { grantBlockText } from "./queuedMessagePresentation";
 import type { ComposerSummary } from "./agentPagePresentation";
+import { shownTaskTitle } from "../../shared/taskTitle";
 
 type Agent = ComposerAgent & { target: SessionTarget };
 
@@ -200,7 +201,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       ...(mayStop && running ? {} : { unavailable: !owned ? "这个智能体不是受管会话" : !running ? "现在没有进行中的一轮" : stopNote ?? "现在不能停止这一轮" }) },
     { id: "withdraw", name: "撤回排队消息", description: "撤回最后一条还没处理的消息", slug: "/withdraw", kind: "command" as const,
       ...(queuedLast && !context.blocked ? {} : { unavailable: context.blocked ? "项目里还有结果未确认的操作，核对后才能撤回" : "没有排队的消息" }) },
-    { id: "task", name: "关联当前任务", description: snapshot.currentWork?.title, slug: "/task", kind: "command" as const,
+    { id: "task", name: "关联当前任务", description: shownTaskTitle(snapshot.currentWork?.title) ?? undefined, slug: "/task", kind: "command" as const,
       ...(snapshot.currentWork && !taskAttached ? {} : { unavailable: snapshot.currentWork ? "已关联当前任务" : "这个智能体现在没有当前任务" }) },
   ];
   const commandStatus = !owned || !roleId ? "这个智能体没有可读取的职责，所以没有技能可列。"
@@ -209,7 +210,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     : (skills.data?.skills ?? []).some(item => item.selected) ? undefined
     : "这个职责现在没有可用的技能（运行时没有给它选用任何技能）。";
   const attachments: ComposerAttachment[] = [
-    ...(snapshot.currentWork && taskAttached && session.kind === "owned" ? [{ id: "task", label: `关联任务 · ${snapshot.currentWork.title}`, kind: "task" as const }] : []),
+    ...(snapshot.currentWork && taskAttached && session.kind === "owned" ? [{ id: "task", label: `关联任务 · ${shownTaskTitle(snapshot.currentWork.title)}`, kind: "task" as const }] : []),
     ...(skill ? [{ id: "skill", label: `技能 · ${skill.name}`, kind: "skill" as const }] : []),
   ];
 
@@ -298,7 +299,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
   // The drawing's 36px icon button; whether the Task is linked is the chip 关联任务 · … beside the label, so the button itself has no pressed fill.
   const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!canWriteSession || context.blocked || sending || direct.pending}
-    title={taskAttached ? `已关联任务「${linkable.title}」，再按一次取消关联` : `关联当前任务「${linkable.title}」`}
+    title={taskAttached ? `已关联任务「${shownTaskTitle(linkable.title)}」，再按一次取消关联` : `关联当前任务「${shownTaskTitle(linkable.title)}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => setTaskAttached(value => !value)} /> : null;
   const usage = contextUseText(progress?.usage);
   // The two ways out of the box (b411de20): 排队发送 first, 插入当前这一轮 beside it only while a round runs; when inserting is not possible the button
@@ -334,6 +335,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {whyText && <span className="min-w-0 flex-1 basis-[220px] text-caption text-muted-foreground [overflow-wrap:anywhere]" title={plan.steerDetail ?? undefined} data-send-why="">{whyText}</span>}
     {pair ? <span role="group" aria-label="发送方式" className="inline-flex shrink-0 items-center gap-2">
       <Button variant="secondary" disabled={!steerOk || !typing || busyNow} title={steerOk ? undefined : steerCause ?? "现在不能插入"}
+        // Not allowed at all (not just an empty box): a dashed outline and muted text, so it never reads as a button that works.
+        className={cn(!steerOk && "disabled:cursor-not-allowed disabled:border-dashed disabled:border-line-strong disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-100")}
         onClick={() => void deliver("steer", value)} data-send-insert="" data-send-way="">插入当前这一轮</Button>
       {sendButton}
     </span> : sendButton}
@@ -343,10 +346,10 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const steerDescriptionId = useId();
   const shortWindow = useMediaQuery("(max-height: 959px)");
   const steerDetail = plan.steerNote && outlook.below.includes(plan.steerNote) ? plan.steerDetail : null;
-  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : []), ...(running && mayStop ? ["Esc 停止"] : [])];
+  const hints = [...facts, ...(usage ? [usage] : []), ...(plan.hint ? [plan.hint === queueOnlyHint ? "Enter 排队" : plan.hint] : [])];
   // What the page's 你能对它做什么 says, from the same plan as the buttons.
   const reach: ComposerSummary = {
-    send: { ok: !plan.disabledReason, text: plan.disabledReason ?? (session.kind === "external" ? "保存下来，等人工转交" : running ? "排到这一轮之后，不打断它" : plan.enter === "start" ? "发出后马上开始新的一轮" : "存下后按顺序处理") },
+    send: { ok: !plan.disabledReason, text: plan.disabledReason ?? (session.kind === "external" ? "保存下来，等人工转交" : running ? "排到这一轮之后，不打断它" : plan.enter === "start" ? "发出后马上开始新的一轮" : outlook.queueNote) },
     steer: { ok: steerOk, text: steerOk ? "插进这一轮，它这一轮里就能看到" : !running ? "它在做事时才用得上" : steerCause ?? "现在不能插话" },
     stop: { ok: mayStop && running, text: mayStop && running ? "会中断当前命令；已做的改动不会撤回" : !running ? "现在没有在做的一轮" : stopNote ?? "现在不能从这里停" },
   };
@@ -357,7 +360,9 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // a state that was not read is neutral and says the message is kept.
   const execution = session.kind === "owned" ? session.capabilities.ordinaryExecution ?? null : null;
   const grantBlocked = queued.some(entry => grantBlockText(entry.blockedReason) !== null);
-  const queueTone: "blocked" | "unknown" | "normal" = grantBlocked || execution?.state === "blocked" ? "blocked" : execution?.state === "unknown" ? "unknown" : "normal";
+  // Busy is not blocked (executionReading): a message behind another piece of work is an ordinary queue, never red.
+  const reading = executionReading(execution);
+  const queueTone: "blocked" | "unknown" | "normal" = grantBlocked || reading.state === "blocked" ? "blocked" : reading.state === "unknown" ? "unknown" : "normal";
   // 插入这一轮 beside each queued message, only while a round runs on an agent of ours. Why it cannot be pressed is said once, under the list.
   const insertRow = running && session.kind === "owned";
   const insertWhy = !insertRow || inserting ? null : context.blocked ? null : !steerOk ? `现在插不了：${steerCause ?? "这一轮现在收不了插话"}，消息只能等这一轮结束。`
@@ -371,7 +376,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       {queueTone === "blocked" ? "会话受阻，需恢复" : queueTone === "unknown" ? "没读清它什么时候处理" : running ? "前面还有一轮在处理" : "消息已入队"}</h2>
     <p className="text-caption text-text-secondary [overflow-wrap:anywhere]">
       {queueTone === "blocked" ? grantBlocked ? "缺少消息授权：补上之前这些消息不会送达。请把消息详情交给运营值守，由值守补上授权后恢复。已发送的消息不用再发。"
-        : "上一轮的结果还在核对。请把消息详情交给运营值守，由值守核对后恢复。已发送的消息不用再发。"
+        : `${reading.cause ? `${reading.cause}。` : "它现在处理不了。"}消息都存着，不会丢；请把消息详情交给运营值守，由值守恢复。已发送的消息不用再发。`
         : queueTone === "unknown" ? "消息已经存下，不会丢；读清以后这里会更新。"
           : outlook.queueNote ? `你的 ${queued.length} 条消息已入队。${outlook.queueNote}。`
             : running ? `你的 ${queued.length} 条消息已入队，等这一轮结束后才会轮到。` : `你的 ${queued.length} 条消息已入队。`}

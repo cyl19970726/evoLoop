@@ -454,8 +454,8 @@ export function QueuedMessages({ items, note = "排在这一轮之后", visibleC
 }
 
 export interface TurnSummaryProps {
-  /** What this turn produced, for example 改了 3 个文件. */
-  produced: string;
+  /** What this turn produced, for example 改了 3 个文件. Left out where the round's steps line already says it. */
+  produced?: string | undefined;
   delivered?: React.ReactNode;
   /** Who moves next, for example 下一步等你验收. */
   next?: string | undefined;
@@ -467,8 +467,8 @@ export function TurnSummary({ produced, delivered, next, className }: TurnSummar
   return (
     <p className={cn("m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2.5 text-label text-text-secondary", className)}>
       <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-      <span>本轮：{produced}</span>
-      {delivered && <span>· {delivered}</span>}
+      {produced && <span>本轮：{produced}</span>}
+      {delivered && <span>{produced ? "· " : ""}{delivered}</span>}
       {next && <span className="font-medium text-foreground">· {next}</span>}
     </p>
   );

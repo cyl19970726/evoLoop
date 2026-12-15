@@ -275,13 +275,18 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     // composer's own 即时输入 (with its receipt). With text in the box it waits, and says why once under the list.
     const queueArea = page.getByRole("region", { name: "排队消息" });
     const insertOne = queueArea.getByRole("button", { name: "把第 1 条消息插进这一轮" });
+    // The queue card's states, each saved with EVOLOOP_AGENT_SCREENSHOT_DIR for the acceptance check (no seat had a queue in the real data).
+    const queueShot = (name: string) => shots ? page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-${name}-${viewport.width}.png`) }) : Promise.resolve();
+    await queueShot("1-ready");
     await box.fill("有字时先不插");
     await queueArea.locator("[data-queued-insert-why]").getByText("先把输入框里的字发出或清空，再插这一条。").waitFor();
     assert.equal(await insertOne.isDisabled(), true, `${viewport.width}: a typed draft is never mixed with the queued text`);
+    await queueShot("2-typing");
     await box.fill("");
     await page.waitForFunction(() => !document.querySelector("[data-queued-insert-why]"));
     const insertBefore = { direct: directInputs.length, cancels: posted("session.message.cancel").length };
     await insertOne.click();
+    await queueShot("3-inserting");
     for (let i = 0; i < 100 && directInputs.length === insertBefore.direct; i++) await page.waitForTimeout(50);
     assert.equal(posted("session.message.cancel").length, insertBefore.cancels + 1, "withdrawn first, once");
     assert.match(String(posted("session.message.cancel").at(-1)!.reason), /插进了当前这一轮/);
@@ -309,10 +314,11 @@ test("the composer sends, adds, queues, stops, lists skills and agents, and says
     steer = false;
     await page.locator("[data-agent-menu]").click(); await page.getByRole("menuitem", { name: /^重新读取/ }).click();
     // Said once, in the destination line above the box; the key (Enter 排队) is among the hints under it.
-    await page.locator("[data-destination]").getByText(/只能排在这一轮之后/).waitFor({ timeout: 8000 });
+    await page.locator("[data-destination]").getByText(/这条消息排在这一轮之后/).waitFor({ timeout: 8000 });
     // The queued message's 插入这一轮 is greyed with the reason, said once in plain words.
     await page.getByRole("region", { name: "排队消息" }).locator("[data-queued-insert-why]").getByText(/^现在插不了：.*消息只能等这一轮结束。$/).waitFor();
     assert.equal(await page.getByRole("button", { name: "把第 1 条消息插进这一轮" }).isDisabled(), true);
+    if (shots) await page.locator(".session-composer-host").filter({ visible: true }).first().screenshot({ path: join(shots, `queue-4-no-steer-${viewport.width}.png`) });
     assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 排队", { exact: true }).count(), 1);
     await box.fill("没法补充时排队");
     await page.getByRole("button", { name: "排队发送", exact: true }).waitFor();   // the one way left while 插入 cannot be used
