@@ -4,7 +4,6 @@ import { z } from "zod";
 import { workflowCommands } from "./workflow.js";
 import { runtimeCommands } from "./runtime.js";
 import { teamCommands } from "./team.js";
-import { flowCommands } from "./flow.js";
 import { roleCommands } from "./roles.js";
 import { scheduleCommands } from "./scheduling.js";
 import { discussionCommands } from "./discussions.js";
@@ -70,8 +69,7 @@ export type { TaskTimingInput, TaskTimingView, TaskTimingCommand, TaskTimingSeri
 export const documentBasisSchema = z.strictObject({ documentId: idSchema, revisionId: idSchema });
 export type DocumentBasis = z.infer<typeof documentBasisSchema>;
 const basisSchema = z.array(documentBasisSchema).min(1).max(20);
-import { taskKindSchema } from "./task-kind.js";
-export { taskKindSchema };
+export const taskKindSchema = z.enum(["implementation", "research", "validation", "defect", "documentation", "operation"]);
 /** A Task's method: the project skill (`.agents/skills/<name>/SKILL.md`) that says how this kind of work is done and accepted. `new` marks a kind not done before. */
 export const taskMethodSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export const NEW_TASK_METHOD = "new";
@@ -102,7 +100,6 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...runtimeCommands,
   ...roleCommands,
   ...teamCommands,
-  ...flowCommands,
   ...residentCommands,
   ...sessionMessageCommands,
   ...sessionAssignmentCommands,
@@ -123,8 +120,13 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...evaluationCommands,
   ...taskAttentionCommands,
 ]);
-export type Command = z.infer<typeof commandSchema>;
-export type CommandInput = z.input<typeof commandSchema>;
+/**
+ * `flow.configure` is a command like any other, but its schema lives in ./flow.ts and is not in `commandSchema`: the
+ * workbench validates every command with that one schema in its first load, and it never writes a Flow. The service
+ * and the CLI parse it with `flowCommandSchema`.
+ */
+export type Command = z.infer<typeof commandSchema> | import("./flow.js").FlowCommand;
+export type CommandInput = z.input<typeof commandSchema> | import("./flow.js").FlowCommandInput;
 export type LeaderWorkRequestType = "work.plan.set" | "work.dependencies.set" | "work.review.set";
 export interface Project { id: string; title: string; createdAt: string }
 export interface Document {

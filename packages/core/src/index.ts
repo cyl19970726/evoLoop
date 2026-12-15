@@ -30,6 +30,7 @@ import type { SessionMessageCommand } from "@evoloop/contracts/session-messages"
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
 import { applyFlow } from "./flow.js";
+import { flowCommandSchema, isFlowCommand } from "@evoloop/contracts/flow";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
@@ -241,7 +242,7 @@ export class WorkflowService {
 
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
     confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<CommandResult> {
-    const parsed = commandSchema.safeParse(input);
+    const parsed = isFlowCommand(input) ? flowCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
     authorizeCommand(principal, command);
