@@ -3,12 +3,45 @@
 // A brief is a document of the kind `brief` whose title carries its day ("每日简报 2026-11-23"); nothing here writes or invents one.
 import type { IconName, Tone } from "@evoloop/ui";
 import { dayKeyOf, dayNumberOf, shortDate } from "../../shared/dayTime";
-import { plainLine } from "../../shared/readerText";
+import { readerName } from "../../shared/readerNames";
+import { plainLine, todayText } from "../../shared/readerText";
+import { phaseStatus } from "../../shared/taskStatus";
 import { waitingAnchor } from "../../shared/routes";
 
 const dayMs = 86_400_000;
 
 export { dayKeyOf, dayNumberOf, shortDate, shortWhen } from "../../shared/dayTime";
+
+const readerTerms: Readonly<Record<string, string>> = {
+  Leader: readerName("Leader"),
+  User: readerName("User · 独立体验"),
+  PR: "合并请求",
+  "PR merge": "合入",
+  "PR merge 不进去": "合并请求无法合入",
+  CI: "自动检查",
+  Task: "任务",
+  Skill: "技能",
+  protocol_error: "协议错误",
+  unknown: phaseStatus.unknown.label,
+};
+const readerTermsPattern = String.raw`PR(?:\s+merge(?:\s+不进去)?|\s*#\d+)?|Leader(?!\s+总览)|User|CI|Task|Skill|protocol_error|unknown`;
+// Match prose terms outside file names and paths. Fold spaces next to the Chinese replacement.
+const readerTerm = new RegExp(
+  String.raw`(?<![\w./-])(?:(?<=\p{Script=Han})\s+)?(${readerTermsPattern})(?![\w/-]|\.[\w])(?:\s+(?=\p{Script=Han}))?`,
+  "gu",
+);
+
+/** Display only. The caller keeps the Task or observation link to its full original text. */
+export function todayReaderText(value: string | null | undefined): string {
+  return todayText(value)
+    .replace(/(?:\bCodex\s+)?会话\s*第\s*\d+\s*行/gu, "会话记录")
+    .replace(/^#\d+\s+(?=(?:发布|合入)后)/u, "")
+    .replace(/([（(])#\d+\s*(?=(?:补登记|后续)[）)])/gu, "$1")
+    .replace(/(?<=原)\s*#\d+(?=\s*(?:已|仍|尚|的|[；。]))/gu, "改动")
+    .replace(readerTerm,
+      (_, term: string) => readerTerms[term.replace(/\s+/gu, " ").replace(/\s*#\d+$/u, "")] ?? term)
+    .replace(/\s+(?=[，。！？；])/gu, "").trim();
+}
 
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 /** 周六 for a day key; "" when the key is not a date. */
