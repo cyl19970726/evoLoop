@@ -100,7 +100,8 @@ test("a finished turn closes with what it produced; a delivery and who moves nex
   const entries = [tool("a", { turnId: "t1" }), tool("b", { turnId: "t1", state: "failed" }), tool("c", { turnId: "t2" }), tool("d", { turnId: "t3" }), tool("e", { turnId: "t4" })];
   const result = { taskId: "task-1", taskTitle: "新版任务页", submittedAt: "2026-11-10T09:00:00.000Z" } as SessionResult;
   const lines = turnSummaries(entries, [turn("t1", "failed"), turn("t2", "completed", "task-1"), turn("t3", "running"), turn("t4", "completed")], [result], new Set(["t4"]));
-  assert.deepEqual(lines.get("b"), { produced: "执行了 2 个指令，1 项失败或中断", next: "这一轮失败，等你核对" });
+  // A turn that did not end well carries its way forward: which kind of ending it was and the first step that failed.
+  assert.deepEqual(lines.get("b"), { produced: "执行了 2 个指令，1 项失败或中断", ended: "failed", failedStep: "b", next: "这一轮失败，等你核对" });
   assert.deepEqual(lines.get("c"), { produced: "执行了 1 个指令", delivered: "交付了「新版任务页」", next: "下一步等验收者核对交付与使用" });
   assert.equal(lines.has("d"), false, "a running turn has no summary yet");
   assert.deepEqual(lines.get("e"), { produced: "执行了 1 个指令", next: "下一步等你回答" });
@@ -191,9 +192,10 @@ test("idle: Enter starts a turn where the runtime allows it, Cmd/Ctrl+Enter save
   assert.deepEqual([external.enter, external.placeholder], ["post", "写给外部智能体，保存后需人工转交…"]);
 });
 
-test("nothing is sent without the right to write, during an unconfirmed operation or when saving is closed", () => {
+test("nothing is sent without the right to write or when saving is closed; an unconfirmed operation no longer locks the box", () => {
   assert.equal(composerPlan(facts({ canWrite: false })).disabledReason, "当前身份只有读取权限，不能发消息。");
-  assert.match(composerPlan(facts({ blocked: true })).disabledReason ?? "", /结果未确认的操作/);
+  // The words are written and kept as a bubble that waits; the send goes out once the unknown result is settled (SessionComposer).
+  assert.equal(composerPlan(facts({ blocked: true })).disabledReason, null);
   assert.equal(composerPlan(facts({ canSave: false, saveReason: "当前身份只有读取权限。" })).disabledReason, "当前身份只有读取权限。");
   assert.equal(composerPlan(facts({ canSave: false, direct: capability("start") })).enter, "start", "the runtime may still start a turn when saving is closed");
   assert.equal(composerPlan(facts({ canSave: false, direct: capability("start") })).modEnter, null);

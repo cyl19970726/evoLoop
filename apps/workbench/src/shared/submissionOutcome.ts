@@ -7,7 +7,9 @@ import { describeError, describeFailure } from "./errorPresentation";
  * Chinese (shared/errorPresentation.ts); `detail` is the service's original answer when the message replaced it, for
  * an expandable 诊断信息.
  */
-export interface SubmissionOutcome { applied: boolean; message: string; detail?: string | null; failed: boolean; stale: boolean; unconfirmed: boolean }
+export interface SubmissionOutcome { applied: boolean; message: string; detail?: string | null; failed: boolean; stale: boolean; unconfirmed: boolean;
+  /** The service's code for a refusal, when it sent one (the agent page tells each kind of refusal apart by it). */
+  code?: string | null }
 
 export function resultOutcome(result: CommandResult): SubmissionOutcome {
   if (result.status !== "rejected")

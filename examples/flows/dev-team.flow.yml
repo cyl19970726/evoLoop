@@ -19,4 +19,6 @@ spec:
       required: true
   onNotUsed: author
   escalate:
-    notStarted: 30m
+    notStarted: 30m          # 交付后 30 分钟验收或架构还没开工
+    sameConditionFailed: 2   # 同一条判据被打回第二次
+    roundTrips: 3            # 作者和检查人来回三轮还没收敛
