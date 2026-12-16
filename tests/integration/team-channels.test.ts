@@ -24,7 +24,8 @@ test("an applied team.yml with channels and notices decides that project's grant
   const mine = compositions.filter(c => c.projectId === p.projectId);
   assert.equal(mine.length, 1);
   assert.equal(mine[0]!.sessions.size, 5);
-  assert.deepEqual(compositionReport(mine), [{ projectId: p.projectId, messages: "team", notices: "team", roleActors: "team" }]);
+  // Every seat here shares one Role and none is primary, so its queue actor stays with the private file.
+  assert.deepEqual(compositionReport(mine), [{ projectId: p.projectId, messages: "team", notices: "team", roleActors: { [p.roleId]: "private" } }]);
 
   const dir = await mkdtemp(join(tmpdir(), "team-channels-"));
   const file = join(dir, "integrations.json");

@@ -32,7 +32,8 @@ export const flowSpecSchema = z.strictObject({
   onNotUsed: z.literal("author").default("author"),
   /**
    * When the Leader is told, once per case, as an immediate notice: a check not started in time; the same numbered
-   * acceptance condition failed this many times on one Task revision; this many Deliveries of one Task sent back.
+   * acceptance condition (same number and wording) failed this many times across the whole Task, every revision and
+   * Delivery counted, since rework changes the revision; this many Deliveries of one Task sent back.
    */
   escalate: z.strictObject({
     notStarted: flowDurationSchema.optional(),

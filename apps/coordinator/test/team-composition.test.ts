@@ -41,11 +41,14 @@ test("a team with channels and notices replaces its project's private grants, ta
   assert.deepEqual(out.directInputs.grants.map(g => [g.senderActorId, g.canSteer, g.canStart]), [["owner", true, false], ["lead", true, false]]);
   assert.deepEqual(out.leaderResultNotices.targets, [{ projectId: P, sessionId: session(1), receiverRoleId: role(1), receiverActorId: "lead",
     senderActorId: "notice-bot", level: "immediate" }]);
-  // check and check-2 share a Role, so that Role names no single actor.
-  assert.deepEqual(out.residentQueue.roleActors.filter(r => r.projectId === P).map(r => r.actorId).sort(), ["dev", "lead"]);
+  // check and check-2 share a Role and neither is primary: the team decides only lead and dev; the private entry of a
+  // Role the team does not decide stays.
+  assert.deepEqual(out.residentQueue.roleActors.filter(r => r.projectId === P).map(r => `${r.roleId}=${r.actorId}`).sort(),
+    [`${role(1)}=lead`, `${role(2)}=dev`, `${role(9)}=old`]);
   assert.ok(out.residentQueue.roleActors.some(r => r.projectId === Q));
   assert.deepEqual([...out.teamTaskChannels.get(P)!].sort(), ["check\ndev", "dev\ncheck", "dev\nlead", "lead\ndev"]);
-  assert.deepEqual(compositionReport([composition]), [{ projectId: P, messages: "team", notices: "team", roleActors: "team" }]);
+  assert.deepEqual(compositionReport([composition]), [{ projectId: P, messages: "team", notices: "team",
+    roleActors: { [role(1)]: "team", [role(2)]: "team", [role(3)]: "private" } }]);
 });
 
 test("a member without a live Session gets no grant, and a team without channels or notices changes nothing", () => {
@@ -64,4 +67,25 @@ test("team.yml refuses a channel to an unbound member and notices sent by the re
   assert.throws(() => teamSchema.parse({ members, routes: [], channels: [{ from: ["owner"], to: "b" }] }), /bound to a Session/);
   assert.throws(() => teamSchema.parse({ members, routes: [], channels: [{ between: ["a", "zz"], within: "task" }] }), /registered member/);
   assert.throws(() => teamSchema.parse({ members, routes: [], notices: { to: "a", sender: "a" } }), /another identity/);
+});
+
+test("a Role three members share keeps its private queue actor unless the team marks one primary", () => {
+  const shared = [
+    { name: "leader", roleId: role(1), actorId: "lead", sessionId: session(1) },
+    { name: "impl", roleId: role(2), actorId: "dev-impl", sessionId: session(2) },
+    { name: "impl-hard", roleId: role(2), actorId: "dev-impl-hard", sessionId: session(3) },
+    { name: "check", roleId: role(2), actorId: "dev-check", sessionId: session(4) },
+  ];
+  const base = () => ({ residentQueue: { roleActors: [{ projectId: P, roleId: role(2), actorId: "dev-impl" }] }, flowCheckSenders: [] });
+  const compose = (members: typeof shared) => {
+    const t = { projectId: P, team: teamSchema.parse({ members, routes: [], notices: { to: "leader", sender: "notice-bot" } }), sessions };
+    return { out: composeTeams(base(), [t]), report: compositionReport([t])[0]! };
+  };
+  const kept = compose(shared);
+  assert.deepEqual(kept.out.residentQueue.roleActors.filter(r => r.roleId === role(2)), [{ projectId: P, roleId: role(2), actorId: "dev-impl" }]);
+  assert.equal(kept.report.roleActors[role(2)], "private");
+  const primary = compose(shared.map(m => m.name === "impl-hard" ? { ...m, primary: true } : m));
+  assert.deepEqual(primary.out.residentQueue.roleActors.filter(r => r.roleId === role(2)).map(r => r.actorId), ["dev-impl-hard"]);
+  assert.equal(primary.report.roleActors[role(2)], "team");
+  assert.throws(() => teamSchema.parse({ members: shared.map(m => m.roleId === role(2) ? { ...m, primary: true } : m), routes: [] }), /one primary/);
 });
