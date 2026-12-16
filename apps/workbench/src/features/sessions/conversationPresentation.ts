@@ -137,9 +137,19 @@ export function toolStepState(entry: Pick<WorkspaceTool, "state" | "freshness" |
   return time ? `${state} · ${time}` : state;
 }
 
-export function toolDuration(durationMs: number | null): string | undefined {
-  return durationMs && durationMs > 0 ? `${durationMs / 1000} 秒` : undefined;
+/** "12.345 秒" is not how a person says it: 0.4 秒, 1.2 秒, 38 秒, 4 分 12 秒, 1 小时 5 分. */
+export function plainDuration(durationMs: number | null | undefined): string | undefined {
+  if (durationMs === null || durationMs === undefined || !(durationMs > 0)) return undefined;
+  const seconds = durationMs / 1000;
+  if (seconds < 10) return `${Math.round(seconds * 10) / 10} 秒`;
+  if (seconds < 60) return `${Math.round(seconds)} 秒`;
+  const minutes = Math.floor(seconds / 60), rest = Math.round(seconds - minutes * 60);
+  if (minutes < 60) return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
+  const hours = Math.floor(minutes / 60), left = minutes - hours * 60;
+  return left ? `${hours} 小时 ${left} 分` : `${hours} 小时`;
 }
+
+export const toolDuration = (durationMs: number | null): string | undefined => plainDuration(durationMs);
 
 /** Codex commonly supplies a bold Markdown heading on its own line. Preserve text with no explicit heading as prose. */
 export function reasoningTextParts(source: string): { title: string | null; body: string } {

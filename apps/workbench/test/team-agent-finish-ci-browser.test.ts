@@ -140,15 +140,16 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const messageClear = await clear(messageLine);
     assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
 
-    // The round in progress: what it said first, then its activity card (opened above), with every step in the record's order.
+    // The round in progress keeps the record's order (list item 32): a file read, then what it said, then the next read and the change still running.
     const order = await timeline.evaluate((el: HTMLElement) => {
-      const said = el.querySelector('[data-workspace-entry="answer-active"]'), card = el.querySelector('[data-workspace-entry="tool-read-1"]')?.closest(".workspace-tools");
-      return said && card ? !!(said.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+      const nodes = ["tool-read-1", "answer-active", "tool-read-2", "tool-change"].map(id => el.querySelector(`[data-workspace-entry="${id}"]`));
+      return nodes.every(Boolean) && nodes.slice(1).every((node, index) => !!(nodes[index]!.compareDocumentPosition(node!) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
-    assert.equal(order, true, "the reply so far stands above the round's card");
+    assert.equal(order, true, "the steps and the words stand in the order they happened");
     const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-read-1"]') });
-    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
-    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1", "tool-read-2", "tool-change"]);
+    const later = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-change"]') });
+    assert.deepEqual(await later.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-2", "tool-change"]);
+    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1"]);
     // A step's duration and 详情 show on hover; the state mark stays.
     const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");

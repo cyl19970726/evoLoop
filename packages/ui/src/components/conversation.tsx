@@ -103,6 +103,15 @@ export interface ToolStep {
   verb?: string | undefined;
   /** In the card: the path or command the step worked on, as the record gives it. */
   target?: string | undefined;
+  /** In the card: the step ran this many times in a row and is shown once (×18). */
+  count?: number | undefined;
+  /** In the card: what an edit added and removed, green and red, before the time. */
+  delta?: { added: number; removed: number } | undefined;
+  /** In the card: a thought between the steps: one quiet line, no state mark at its end. */
+  thought?: boolean | undefined;
+  /** In the card: the row itself opens and closes the step's detail (a click, Enter or Space on it); `expanded` says whether it is open. */
+  onToggle?: (() => void) | undefined;
+  expanded?: boolean | undefined;
 }
 
 export interface ToolSummaryProps {
@@ -168,21 +177,40 @@ function CardRow({ step }: { step: ToolStep }) {
   const quiet = !step.detail;
   const stateMeta = visual.state === "unknown" || visual.state === "stale";
   const quietMeta = quiet && !stateMeta && !failed;
+  // The row is a control when it has a detail to open: a click anywhere on it (not on a link or button inside, not while text is selected) opens it; the words
+  // of the step are the keyboard's way in (Enter or Space), so the button inside the row (详情) is not nested in another button.
+  const toggle = step.onToggle;
+  const mouse = toggle ? {
+    onClick: (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("button,a,summary,pre") === null && window.getSelection()?.isCollapsed !== false) toggle();
+    },
+  } : {};
+  const key = toggle ? {
+    role: "button" as const, tabIndex: 0, "aria-expanded": step.expanded ?? false,
+    onKeyDown: (event: React.KeyboardEvent<HTMLSpanElement>) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+    },
+  } : {};
   return (
     <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
-      <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
+      <div {...mouse} className={cn("flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5", toggle && "cursor-pointer", step.thought && "min-h-9 py-1")}>
         {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
         <span className="sr-only">{visual.label}：</span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+        <span {...key} className={cn("flex min-w-0 flex-1 items-baseline gap-2.5", toggle && "rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]")}>
           <span className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption",
             running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
           {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
         </span>
+        {step.count && step.count > 1 && <span data-step-count="" className="shrink-0 rounded-sm bg-muted px-1.5 text-caption tabular-nums text-text-secondary">×{step.count}</span>}
+        {step.delta && <span data-step-delta="" className="shrink-0 text-caption tabular-nums"><span className="text-done">+{step.delta.added}</span> <span className="text-destructive">−{step.delta.removed}</span></span>}
         {step.meta && <span data-step-meta={quietMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quietMeta && quietStep)}>{step.meta}</span>}
         {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
-        <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
-          <Icon name={markIcon[visual.icon]} size={16} spin={running} />
-        </span>
+        {step.thought ? (toggle && <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", step.expanded && "rotate-90")} />) : (
+          <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
+            <Icon name={markIcon[visual.icon]} size={16} spin={running} />
+          </span>
+        )}
       </div>
       {step.detail && <div className="min-w-0 px-3 pb-3">{step.detail}</div>}
     </li>

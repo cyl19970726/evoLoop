@@ -41,16 +41,18 @@ test("conversation previews, reasoning and image groups respect detail permissio
         const command = card.locator('[data-workspace-entry="steps-command"]');
         const commandPreview = command.locator("[data-step-target]");
         const getStep = (id: string) => card.locator(`[data-workspace-entry="steps-${id}"]`);
-        const reasoning = page.getByRole("article", { name: "思考过程" });
-        const reasoningToggle = reasoning.getByRole("button", { name: "思考过程 · 3 条", exact: true });
+        // A thought is one line among the steps (or on its own before the first step); one nobody can read has no line.
+        const thoughts = page.locator("[data-thought], [data-thought-row]");
         const single = page.getByRole("article", { name: "看了图片", exact: true });
         const images = page.getByRole("article", { name: "看了 5 张图片", exact: true });
 
-        assert.equal(await card.getByRole("button", { name: "还有 15 步未显示 · 全部显示" }).count(), 1);
+        // The same command run again and again is one row with its count, so the long list is short (list item 25).
+        assert.ok(await card.locator("[data-step-repeat]").count() >= 1, "repeated steps are merged into one row");
         assert.match(await command.innerText(), /执行命令.*退出码 7/s);
         assert.doesNotMatch(await command.innerText(), /\b0 秒/);
-        assert.equal(await reasoningToggle.getAttribute("aria-expanded"), "false");
-        assert.equal(await reasoning.getByText("这里是来源提供的推理摘要。").count(), 0);
+        // The records give three reasoning items in a row; they are one thought, one line. Its unreadable part takes no room of its own.
+        assert.equal(await thoughts.count(), 1, "one line for the thoughts in a row");
+        assert.equal(await page.getByText("这里是来源提供的推理摘要。", { exact: true }).count(), 0);
         assert.equal(await page.locator("[data-image-views]").count(), 2);
         assert.equal(await page.getByText("来源没有提供可公开的正文。", { exact: true }).count(), 0);
         assert.equal(detailReads, 0);
@@ -70,25 +72,24 @@ test("conversation previews, reasoning and image groups respect detail permissio
           // Click the preview itself: the row opens and reads the original once.
           await commandPreview.click();
           const detail = command.getByRole("region", { name: "执行命令详情" });
-          // The step's content is three views (错误 / 全部输出 / 它运行的命令): the command is its own tab, the output the default.
-          await detail.getByRole("tab", { name: "它运行的命令" }).click();
-          await detail.getByText(/^\/bin\/zsh -lc /).waitFor();
-          await detail.getByRole("tab", { name: "全部输出" }).click();
-          await detail.getByText(/输出开头.*输出结尾/s).first().waitFor();
+          // The command is written once at the top of the detail, the output follows (list item 26).
+          await detail.locator("[data-command-line]").getByText(/\/bin\/zsh -lc /).waitFor();
+          await detail.getByText(/输出结尾/s).first().waitFor();
           const output = detail.locator("pre").first();
           assert.doesNotMatch(await output.innerText(), /输出中段证据/);
-          await detail.getByRole("button", { name: "展开全部输出" }).click();
+          assert.match(await output.innerText(), /输出结尾/, "a long output opens at its end");
+          await detail.getByRole("button", { name: /展开$/ }).click();
           assert.match(await output.innerText(), /输出中段证据/);
           assert.equal(detailReads, 1);
           if (shots) await detail.screenshot({ path: resolve(shots, `tool-detail-${width}.png`) });
           await command.getByRole("button", { name: "收起工具详情：执行命令" }).click();
           assert.equal(await detail.count(), 0);
 
-          await reasoningToggle.click();
-          await reasoning.getByText("这里是来源提供的推理摘要。", { exact: true }).waitFor();
-          assert.equal(await reasoning.locator('[data-reasoning-item="steps-reasoning-title"]').innerText(), "只返回标题");
-          assert.equal(await reasoning.getByText(/来源未提供可读摘要。/).count(), 1);
-          assert.match(await reasoning.innerText(), /推理 token 106/);
+          await thoughts.first().getByRole("button").first().click();
+          await page.getByText("这里是来源提供的推理摘要。", { exact: true }).waitFor();
+          assert.match((await thoughts.allInnerTexts()).join("\n"), /只返回标题/);
+          assert.equal(await page.getByText(/来源未提供可读摘要。/).count(), 0);
+          assert.doesNotMatch((await thoughts.allInnerTexts()).join("\n"), /推理 token|回合 /, "no wording meant for programmers");
 
           const imageButton = images.getByRole("button");
           assert.match(await imageButton.innerText(), /看了 5 张图片.*fixture-compare-1.png.*fixture-compare-2.png/s);
@@ -102,7 +103,7 @@ test("conversation previews, reasoning and image groups respect detail permissio
           assert.equal(imageRecords.length, 6);
           assert.doesNotMatch(JSON.stringify(imageRecords), /[\\/][^"]+\.png/);
           if (shots) {
-            await reasoning.screenshot({ path: resolve(shots, `reasoning-${width}.png`) });
+            await thoughts.first().screenshot({ path: resolve(shots, `reasoning-${width}.png`) });
             await images.screenshot({ path: resolve(shots, `images-${width}.png`) });
           }
         } else {
