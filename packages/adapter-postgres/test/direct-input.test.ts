@@ -19,7 +19,7 @@ const pool=new pg.Pool({connectionString:url,options:`-c search_path=${schema}`}
 const store=new PgDirectInputs(pool);
 const projectId=randomUUID(),sessionId=randomUUID(),otherSessionId=randomUUID(),httpSessionId=randomUUID(),
   recoverySessionId=randomUUID(),noticeSessionId=randomUUID(),raceSessionId=randomUUID(),
-  contentionSessionId=randomUUID(),queueSessionId=randomUUID(),changedSessionId=randomUUID(),orderSessionId=randomUUID(),firstSessionId=randomUUID(),roleId=randomUUID();
+  contentionSessionId=randomUUID(),queueSessionId=randomUUID(),changedSessionId=randomUUID(),orderSessionId=randomUUID(),firstSessionId=randomUUID(),interjectSessionId=randomUUID(),idleInterjectSessionId=randomUUID(),roleId=randomUUID();
 const grant=(id=sessionId,maxTurns=2)=>({projectId,sessionId:id,senderActorId:"user",receiverRoleId:roleId,
   receiverActorId:"agent",cwd:"/tmp/direct-test",maxTurns,enabled:true,canSteer:true,canStart:true});
 const input=(expectedTurnId:string|null=null)=>({inputId:randomUUID(),operationId:randomUUID(),content:"Additional authorized detail",expectedTurnId});
@@ -32,7 +32,7 @@ const assertQueued=async(pending:Promise<{record:{state:string;queuedMessageId?:
 before(async()=>{
   await migrate(url!,schema);
   await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Direct test',now())",[projectId]);
-  for(const id of [sessionId,otherSessionId,httpSessionId,recoverySessionId,noticeSessionId,raceSessionId,contentionSessionId,queueSessionId,changedSessionId,orderSessionId,firstSessionId])await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,
+  for(const id of [sessionId,otherSessionId,httpSessionId,recoverySessionId,noticeSessionId,raceSessionId,contentionSessionId,queueSessionId,changedSessionId,orderSessionId,firstSessionId,interjectSessionId,idleInterjectSessionId])await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,
     authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,
     created_at,updated_at) VALUES($1,$2,$3,'/tmp/direct-test','project','danger-full-access','never',
     'ready',1,$4,$5,$6,'agent',now(),now())`,[projectId,id,roleId,`thread-${id}`,`native-${id}`,randomUUID()]);
@@ -646,4 +646,100 @@ test("defect 52eb5ecf: an idle start is recorded as message.started only — nev
   await pool.query("ALTER TABLE session_message DISABLE TRIGGER USER");
   await pool.query("UPDATE session_message SET state='replied' WHERE project_id=$1 AND message_id=$2",[projectId,id]);
   await pool.query("ALTER TABLE session_message ENABLE TRIGGER USER");
+});
+
+// Item 19: one step to put a queued message into the running Turn.
+const queuedMessage=async(sessionId:string,content="Please also check the logs",sender="user")=>{
+  const id=randomUUID(),operationId=randomUUID();
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,$5,$6,'queued',1,now(),now())`,[projectId,id,operationId,sessionId,sender,content]);
+  return {id,operationId,content};
+};
+const interjection=(message:{id:string;content:string},turn:string|null)=>({inputId:randomUUID(),operationId:randomUUID(),content:message.content,expectedTurnId:turn,fromMessageId:message.id});
+const stateOf=async(id:string)=>(await pool.query("SELECT state,blocked_reason,version FROM session_message WHERE project_id=$1 AND message_id=$2",[projectId,id])).rows[0];
+const pendingIds=async()=>{
+  const ids:string[]=[];
+  for(let offset=0;;offset+=100){const page=await new PgSessionMessages(pool as never,projectId).listPendingSessionMessages(100,offset);ids.push(...page.map(m=>m.id));if(page.length<100)return ids;}
+};
+
+test("interjection: an accepted steer takes the queued message out of the queue in the same step, and nothing sends it twice",async()=>{
+  await running(interjectSessionId,"turn-interject");
+  const queued=await queuedMessage(interjectSessionId);
+  assert.equal((await pendingIds()).includes(queued.id),false,"a running Turn holds the line");
+  const command=interjection(queued,"turn-interject");
+  const reserved=await store.reserve(projectId,interjectSessionId,"user",command,grant(interjectSessionId,5),"");
+  assert.equal(reserved.record.mode,"steer");
+  assert.equal(reserved.record.state,"attempted");
+  assert.equal(reserved.record.fromMessageId,queued.id);
+  assert.equal((await stateOf(queued.id)).state,"queued","still queued until the steer is acknowledged");
+  // The Turn ends while the steer's answer is still unknown (a crash, a lost receipt): the queue must not start the message as a new Turn.
+  await pool.query("UPDATE session_message_processing SET state='completed',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'",[projectId,interjectSessionId]);
+  assert.equal((await pendingIds()).includes(queued.id),false,"the queue does not offer it while the steer is undecided: a crash here cannot send it a second time");
+  const accepted=await store.accept(projectId,command.inputId,"turn-interject","item-1");
+  assert.equal(accepted.state,"accepted");
+  const after=await stateOf(queued.id);
+  assert.equal(after.state,"cancelled");
+  assert.match(after.blocked_reason,/^INTERJECTED: /);
+  assert.ok(after.blocked_reason.includes(command.inputId),"the message says which input carried it");
+  assert.equal((await pendingIds()).includes(queued.id),false);
+  assert.equal((await store.accept(projectId,command.inputId,"turn-interject","item-1")).state,"accepted","a repeat changes nothing");
+  assert.equal((await stateOf(queued.id)).state,"cancelled");
+});
+
+test("interjection: a refused steer leaves the queued message in its place and saves no second message",async()=>{
+  await running(interjectSessionId,"turn-i2");
+  const queued=await queuedMessage(interjectSessionId,"Stay in line");
+  const stale=interjection(queued,"turn-i2-before");
+  await assert.rejects(store.reserve(projectId,interjectSessionId,"user",stale,grant(interjectSessionId,5),""),(error:{code?:string})=>error.code==="INTERJECT_REFUSED");
+  assert.equal(await messageCount(stale.inputId,stale.operationId),0,"the refused input did not become a second message");
+  assert.equal((await stateOf(queued.id)).state,"queued");
+  // A steer that reached the store but was refused by the native side: the input is rejected, the message stays.
+  const command=interjection(queued,"turn-i2");
+  const reserved=await store.reserve(projectId,interjectSessionId,"user",command,grant(interjectSessionId,5),"");
+  assert.equal(reserved.record.state,"attempted");
+  const rejected=await store.reject(projectId,command.inputId,"turn is not steerable");
+  assert.equal(rejected.state,"rejected");
+  assert.equal(rejected.queuedMessageId??null,null);
+  assert.equal((await stateOf(queued.id)).state,"queued");
+  await pool.query("UPDATE session_message_processing SET state='completed',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'",[projectId,interjectSessionId]);
+  assert.ok((await pendingIds()).includes(queued.id),"a rejected interjection gives the message its place back (the Session is idle again, so the line moves)");
+});
+
+test("interjection: a message that is gone, already sent, someone else's, in another Session or reworded is refused before anything is reserved",async()=>{
+  const code=(error:{code?:string})=>error.code==="INTERJECT_SOURCE_INVALID";
+  const reserve=(command:ReturnType<typeof interjection>)=>store.reserve(projectId,interjectSessionId,"user",command,grant(interjectSessionId,5),"");
+  const mine=await queuedMessage(interjectSessionId,"mine");
+  await assert.rejects(reserve({...interjection(mine,"turn-interject"),fromMessageId:randomUUID()}),code);
+  await assert.rejects(reserve({...interjection(mine,"turn-interject"),content:"reworded"}),code);
+  const theirs=await queuedMessage(interjectSessionId,"theirs","somebody-else");
+  await assert.rejects(reserve(interjection(theirs,"turn-interject")),code);
+  const elsewhere=await queuedMessage(otherSessionId,"other session");
+  await assert.rejects(reserve(interjection(elsewhere,"turn-interject")),code);
+  const sent=await queuedMessage(interjectSessionId,"already sent");
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2",[projectId,sent.id]);
+  await assert.rejects(reserve(interjection(sent,"turn-interject")),code);
+  assert.equal((await pool.query("SELECT count(*)::integer AS n FROM session_direct_input WHERE project_id=$1 AND from_message_id IN ($2,$3,$4,$5)",
+    [projectId,mine.id,theirs.id,elsewhere.id,sent.id])).rows[0].n,0,"nothing was reserved");
+});
+
+test("interjection: one message has one live interjection; an idle Session refuses with a reason and keeps the message",async()=>{
+  await running(interjectSessionId,"turn-i3");
+  const queued=await queuedMessage(interjectSessionId,"only once");
+  const first=interjection(queued,"turn-i3");
+  await store.reserve(projectId,interjectSessionId,"user",first,grant(interjectSessionId,5),"");
+  await assert.rejects(pool.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,actor_id,content,mode,source_kind,source_id,expected_turn_id,from_message_id,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'user',$5,'steer','message',$6,'turn-live',$7,'attempted',1,now(),now())`,
+    [projectId,interjectSessionId,randomUUID(),randomUUID(),queued.content,randomUUID(),queued.id]),/session_direct_input_one_live_interjection/,"the database itself allows one live interjection per message");
+  await store.reject(projectId,first.inputId,"native refused");
+  const second=interjection(queued,"turn-i3");
+  assert.equal((await store.reserve(projectId,interjectSessionId,"user",second,grant(interjectSessionId,5),"")).record.state,"attempted","after a rejection the message can be tried again");
+  // Replays of the same intent are the same receipt; a changed link is a conflict.
+  const replay=await store.reserve(projectId,interjectSessionId,"user",second,grant(interjectSessionId,5),"");
+  assert.equal(replay.created,false);
+  await assert.rejects(store.reserve(projectId,interjectSessionId,"user",{...second,fromMessageId:undefined},grant(interjectSessionId,5),""),(error:{code?:string})=>error.code==="INPUT_ID_CONFLICT");
+  // No Turn is running: nothing to interject into.
+  const idle=await queuedMessage(idleInterjectSessionId,"nothing running");
+  await assert.rejects(store.reserve(projectId,idleInterjectSessionId,"user",interjection(idle,null),grant(idleInterjectSessionId,5),hash),(error:{code?:string})=>error.code==="INTERJECT_NOT_RUNNING");
+  assert.equal((await stateOf(idle.id)).state,"queued");
+  assert.equal((await pool.query("SELECT count(*)::integer AS n FROM session_message_processing WHERE project_id=$1 AND session_id=$2",[projectId,idleInterjectSessionId])).rows[0].n,0,"no start was reserved");
 });

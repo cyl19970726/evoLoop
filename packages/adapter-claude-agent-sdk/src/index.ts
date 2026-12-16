@@ -3,13 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { query, type Options, type Query, type SDKAssistantMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { NativeWorkspacePage, NativeWorkspaceReadOptions } from "@evoloop/contracts/session-timeline";
+import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate, WorkspaceState } from "@evoloop/contracts/session-timeline";
 import type { RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
   RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeSkillPlan, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
-import { readLedgerWorkspace } from "./workspace.js";
+import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
 import { signalGroup, spawnClaudeProcess } from "./process.js";
@@ -98,6 +98,8 @@ export interface ClaudeAgentSdkAdapterOptions {
 
 interface LiveTurn {
   projectId: string; nativeSessionId: string; turnId: string;
+  /** The binding this Turn was started for; live workspace updates name its Session and Thread. */
+  binding: RuntimeBinding;
   controller: AbortController;
   query: Query | null;
   child: ChildProcess | null;
@@ -118,6 +120,8 @@ interface LiveTurn {
   previousCumulative: number | null;
   previousThinking: number | null;
   settled: boolean;
+  /** Tool calls seen in this Turn and not yet answered, by call ID, so the result can complete the step the live stream showed running. */
+  openTools: Map<string, RuntimeHistoryItem>;
   release: () => void;
   done: Promise<void>;
 }
@@ -221,6 +225,27 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   isReady(): boolean { return this.ready && !this.closed; }
   onDisconnect(listener: (reason: string) => void): () => void { this.disconnects.add(listener); return () => this.disconnects.delete(listener); }
   onEvent(_listener: (event: RuntimeEvent) => void): () => void { return () => undefined; }
+  private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
+  /**
+   * Live steps of a running Turn: each assistant message's text, thinking and tool calls as they are observed, a tool call completed by its result,
+   * and the Turn's start and end. These are the entries the ledger holds a moment later; no reply is streamed character by character.
+   */
+  onWorkspaceUpdate(listener: (event: WorkspaceRuntimeUpdate) => void): () => void {
+    this.workspaceUpdates.add(listener); return () => this.workspaceUpdates.delete(listener);
+  }
+  private emitWorkspace(binding: RuntimeBinding, live: LiveTurn, update: { kind: "entry"; entry: WorkspaceEntry } | { kind: "turn"; turn: import("@evoloop/contracts/session-timeline").WorkspaceTurn }): void {
+    if (!this.workspaceUpdates.size) return;
+    const event = { projectId: binding.projectId, sessionId: binding.sessionId, threadId: binding.nativeThreadId, turnId: live.turnId,
+      observedAt: this.now(), ...update } as WorkspaceRuntimeUpdate;
+    for (const listener of this.workspaceUpdates) try { listener(event); } catch { /* an observer cannot break the Turn */ }
+  }
+  /** One observed item as a live entry; the Turn's own input text is not needed for anything but the user message, which is not emitted. */
+  private liveEntry(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, state: WorkspaceState): WorkspaceEntry {
+    const entry = entryOfItem(binding, { turnId: live.turnId, input: "", operationId: live.turnId, startedAt: this.now() }, item, 0, state, this.now());
+    entry.freshness = "live";
+    entry.order = { kind: "live-item", key: entry.id, position: null, generation: null };
+    return entry;
+  }
   /** bypassPermissions never asks; there is no approval stream to subscribe to. */
   onApprovalRequest(_listener: (request: RuntimeApprovalRequest) => void | Promise<void>): () => void { return () => undefined; }
 
@@ -518,9 +543,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (this.live.size >= (this.options.maxConcurrentTurns ?? 4)) throw new RuntimeLocalBusyError("turn/start", "concurrent Turn limit reached");
     let release!: () => void;
     const released = new Promise<void>(resolveRelease => { release = resolveRelease; });
-    const live: LiveTurn = { projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
+    const live: LiveTurn = { binding, projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
       controller: new AbortController(), query: null, child: null, sent: false, blocked: false, onSent: null,
-      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false,
+      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(),
       context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null }, observed: false,
       release, done: Promise.resolve() };
     // Registered before any await so a concurrent read never mistakes this start for an orphan.
@@ -629,6 +654,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
             if (live.blocked) return false;
             if (!live.sent) {
               live.sent = true;
+              this.emitWorkspace(binding, live, { kind: "turn", turn: { id: live.turnId, state: "running", startedAt: this.now(), completedAt: null, origin: null,
+                order: { kind: "turn-boundary", key: `boundary:${binding.nativeThreadId}:${live.turnId}:start`, position: null, generation: null } } });
               void this.ledger.append(live.projectId, live.nativeSessionId, { kind: "turn.sent", at: this.now(), turnId: live.turnId }).catch(() => undefined);
               live.onSent?.();
             }
@@ -671,7 +698,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     try {
       for await (const message of live.query!) {
         if (message.type === "system" && message.subtype === "init") await this.observeCapabilities(live, message);
-        else if (message.type === "assistant" && message.parent_tool_use_id === null) await this.observeAssistant(live, message);
+        else if (message.type === "assistant" && message.parent_tool_use_id === null) await this.observeAssistant(live, message, binding);
+        else if (message.type === "user" && message.parent_tool_use_id === null) this.observeToolResults(binding, live, message);
         // A subagent's own messages carry the model it answered with; only its model is kept, never its content.
         else if (message.type === "assistant") { const child = safeModel((message as { message?: { model?: unknown } }).message?.model); if (child) live.subagentModels.add(child); }
         else if (message.type === "result" && !live.settled && live.sent && this.answers(live, message)) {
@@ -743,7 +771,22 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     } catch { /* a missing observation reads as not observed; it never changes the Turn outcome */ }
   }
 
-  private async observeAssistant(live: LiveTurn, message: SDKAssistantMessage): Promise<void> {
+  /** A tool result completes the step the live stream showed running (failed when the result is an error). Nothing of its content is kept. */
+  private observeToolResults(binding: RuntimeBinding, live: LiveTurn, message: { message?: { content?: unknown } }): void {
+    const content: unknown[] = Array.isArray(message.message?.content) ? message.message.content as unknown[] : [];
+    for (const block of content) {
+      const value = block as { type?: unknown; tool_use_id?: unknown; is_error?: unknown };
+      if (value.type !== "tool_result" || !nonempty(value.tool_use_id)) continue;
+      const item = live.openTools.get(value.tool_use_id);
+      if (!item) continue;
+      live.openTools.delete(value.tool_use_id);
+      const entry = this.liveEntry(binding, live, item, "completed");
+      if (value.is_error === true && entry.kind === "tool") entry.state = "failed";
+      this.emitWorkspace(binding, live, { kind: "entry", entry });
+    }
+  }
+
+  private async observeAssistant(live: LiveTurn, message: SDKAssistantMessage, binding?: RuntimeBinding): Promise<void> {
     if (typeof message.error === "string") { live.assistantError = message.error; return; } // synthetic API-error text is not recorded
     // The exact model the API answered with, from the native message itself (an alias such as "opus" in the configuration is resolved here).
     const answered = safeModel(message.message?.model);
@@ -764,6 +807,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     for (const item of items) {
       try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
+      if (binding) {
+        if (item.type === "toolCall") live.openTools.set(item.id, item);
+        this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed") });
+      }
     }
   }
 
@@ -790,6 +837,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         item: { id: answer.id, type: "agentMessage", text: answer.text, phase: "final_answer" } });
     await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "turn.settled", at: this.now(), turnId: live.turnId, ...settlement });
     live.settled = true;
+    this.emitWorkspace(live.binding, live, { kind: "turn", turn: { id: live.turnId, state: settlement.status, startedAt: null, completedAt: settlement.completedAtUtc,
+      origin: null, order: { kind: "turn-boundary", key: `boundary:${live.binding.nativeThreadId}:${live.turnId}:complete`, position: null, generation: null },
+      ...(settlement.error ? { failure: { category: settlement.error.category, summary: settlement.error.summary, message: null,
+        httpStatus: settlement.error.httpStatus, providerCode: settlement.error.providerCode } } : {}) } });
   }
 
   /** Stop request only; the final ledger status is authoritative. */

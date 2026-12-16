@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
+import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import type { ObservationMetadata, ObservationSource, SessionTarget } from "@evoloop/contracts/session-work";
 import type { SessionProfileRecord } from "@evoloop/contracts/session-assignments";
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
@@ -213,10 +214,12 @@ export class PgSessionObservation implements SessionObservationReader {
     const current = work.rows[0];
     const unavailable = (reason: string) => ({ available: false, reason });
     const sendEligible = row.kind === "owned" ? row.runtime?.state === "ready" : !row.historical;
+    // An owned Session that is not ready says why (needs waking first, starting, closing, closed, unknown); only an ended or revoked external link says "revoked".
+    const ownedBlock = row.kind === "owned" ? sessionSendBlock(row.runtime?.state, !!row.runtime?.native_thread_id) : null;
     const send = sendEligible ? row.kind === "owned"
       ? { available: true, reason: "可保存排队；执行仍需精确授权、剩余额度和当前完整执行配置。", mode: "owned-conversation" as const }
       : { available: true, reason: "仅可保存人工转交；不证明已经送达或被读取。", mode: "manual-handoff" as const }
-      : { ...unavailable("会话已关闭或接入已撤销。"), mode: "unavailable" as const };
+      : { ...unavailable(ownedBlock ? ownedBlock.reason : "外部会话接入已结束或已撤销，不能再转交消息。"), reasonCode: ownedBlock ? ownedBlock.code : "LINK_ENDED", mode: "unavailable" as const };
     const canOpen = !!row.can_open && !!row.external_ref && !row.historical;
     return { key: row.key, target, aliases: row.aliases.map((id: string) => row.kind === "owned" ? { kind: "owned", sessionId: id } : { kind: "external", linkId: id }),
       title: profile?.displayName ?? clip(row.title, 240), profile, identity: selectedIdentity(row), kind: row.kind, roles,
