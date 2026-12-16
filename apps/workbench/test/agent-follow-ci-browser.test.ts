@@ -98,13 +98,19 @@ test("the agent page's conversation stays where the reader left it: no pull to t
     assert.ok(spot, "a paragraph of the conversation is in sight");
     await page.mouse.move(spot.x, spot.y);
     await page.waitForTimeout(1300);   // still for more than a second
-    // More of the round arrives below the end (as a tool's output would), then the fixture's live round is read again and the conversation redrawn.
-    await list.evaluate((el: HTMLElement) => { const more = document.createElement("div"); more.style.height = "300px"; more.style.flex = "none"; more.dataset.followTestMore = ""; el.append(more); });
-    assert.ok(await left(list) >= 290, "the new content put the end out of sight");
+    // More of the round arrives below the end (as a tool's output would); the next redraw (the running round's clock redraws the conversation every
+    // second, the live round is read again every couple of seconds) takes the list to it. That can come at any moment after, even before a second
+    // read from here, so how far the end went is measured in the same step that adds the content, before the page can draw again.
+    const added = await list.evaluate((el: HTMLElement) => {
+      const more = document.createElement("div"); more.style.height = "300px"; more.style.flex = "none"; more.dataset.followTestMore = ""; el.append(more);
+      return el.scrollHeight - el.scrollTop - el.clientHeight;
+    });
+    assert.ok(added >= 290, `the new content put the end out of sight (left ${added}px)`);
     await page.waitForFunction(() => {
       const el = document.querySelector<HTMLElement>(".workspace-timeline-scroll");
       return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 4;
     }, undefined, { timeout: 5000 }).catch(() => undefined);
+    assert.equal(await list.locator("[data-follow-test-more]").count(), 1, "the new content is still in the list");
     assert.ok(await left(list) < 4, `the list followed to the newest (left ${await left(list)}px)`);
     assert.deepEqual(errors, []);
   });
