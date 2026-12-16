@@ -1,0 +1,17 @@
+# Synthetic project ID. A group assistant raises a defect for the developer; the delivery goes to an independent
+# user check, which must use it, and back to the asking group's assistant to answer the group.
+apiVersion: evoloop/v1
+kind: Flow
+projectId: 10000000-0000-4000-8000-000000000401
+name: group-request
+expectedVersion: 0
+reason: 群里提的问题交开发，独立体验核对后回群
+spec:
+  title: 群内问题交开发
+  for:
+    taskKind: [defect]
+  checks:
+    - { id: user-check, to: [user-check], required: true }
+  onNotUsed: author
+  escalate:
+    notStarted: 2h

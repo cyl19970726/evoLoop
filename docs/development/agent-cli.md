@@ -162,6 +162,25 @@ evoloop flow show --project "$PROJECT"
 
 不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
 
+### 用一个目录组成团队
+
+一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。
+
+```sh
+evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP"]
+evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
+```
+
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。
+4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
+5. 空项目要分几轮，中间几步故意不在 YAML 里：
+   - 第一轮：没有 `firstTaskId` 的职责是项目的第一个职责（Lead），用 `role.bootstrap`，要 `--create-operation` 传 `project.create` 的操作 ID，并在证据里引用 `project:<项目>`。其他职责要引用一个未完成的首个 Task，而 Task 要有负责职责，所以这一轮停在第一个 `role.propose`。
+   - 建首个 Task（负责职责为 Lead，ID 用文件里的 `firstTaskId`），再 `plan`、`apply`：其余职责提出并写好设定，停在 `team.configure`。
+   - 有决定权的人对新职责 `role.decide`；为每个成员开身份、预留 Session（身份和令牌不进 YAML）。
+   - 再一轮写入团队和 Flow。之后再 `plan`，所有项都是“不变”，没有步骤。
+
 ### 交给某个人或某个会话
 
 以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。
