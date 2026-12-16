@@ -120,8 +120,13 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...evaluationCommands,
   ...taskAttentionCommands,
 ]);
-export type Command = z.infer<typeof commandSchema>;
-export type CommandInput = z.input<typeof commandSchema>;
+/**
+ * `flow.configure` is a command like any other, but its schema lives in ./flow.ts and is not in `commandSchema`: the
+ * workbench validates every command with that one schema in its first load, and it never writes a Flow. The service
+ * and the CLI parse it with `flowCommandSchema`.
+ */
+export type Command = z.infer<typeof commandSchema> | import("./flow.js").FlowCommand;
+export type CommandInput = z.input<typeof commandSchema> | import("./flow.js").FlowCommandInput;
 export type LeaderWorkRequestType = "work.plan.set" | "work.dependencies.set" | "work.review.set";
 export interface Project { id: string; title: string; createdAt: string }
 export interface Document {

@@ -1,0 +1,21 @@
+# Synthetic project ID. A group assistant raises a defect or change Task for the TokenToEarn developer.
+# The delivery goes to an independent user check and back to the group assistant, who uses it to answer
+# the group. Version 1 queues both checks at once; either one's failed or unused result returns to the developer.
+apiVersion: evoloop/v1
+kind: Flow
+projectId: 10000000-0000-4000-8000-000000000201
+name: group-request
+expectedVersion: 0
+reason: 群里提的问题交开发，独立用户核对，再回群助手答复
+spec:
+  title: 群内问题交开发
+  for:
+    taskKind: [defect, implementation]
+  checks:
+    - id: user-check
+      to: [user-check]
+    - id: group-reply
+      to: [group-jun]
+  onNotUsed: author
+  escalate:
+    notStarted: 2h

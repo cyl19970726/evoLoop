@@ -7,6 +7,7 @@ import {
   type Command,
   type Principal,
 } from "@evoloop/contracts";
+import { flowCommandSchema } from "@evoloop/contracts/flow";
 import { authorizeCommand, commandPermissionPolicy, commandPolicy } from "../src/index.ts";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
@@ -26,7 +27,8 @@ const principal = (actorId: string, permissions: Principal["permissions"],
 const forbidden = (fn: () => void) => assert.throws(fn, error => error instanceof Error && "code" in error && error.code === "FORBIDDEN");
 
 test("every coordinator Command appears exactly once and unknown commands fail closed", () => {
-  const declared = commandSchema.options.map(option => option.shape.type.value).sort();
+  // flow.configure has its own schema (kept out of the workbench's first load) but is a coordinator Command all the same.
+  const declared = [...commandSchema.options, flowCommandSchema].map(option => option.shape.type.value).sort();
   const mapped = Object.keys(commandPermissionPolicy).sort();
   assert.deepEqual(mapped, declared);
   assert.equal(mapped.length, new Set(mapped).size);
