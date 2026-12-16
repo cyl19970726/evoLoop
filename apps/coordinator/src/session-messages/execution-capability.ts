@@ -1,5 +1,5 @@
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
-import { ordinaryMessageBudget } from "@evoloop/contracts/session-messages";
+import { ordinaryMessageBudget, sessionSendBlock } from "@evoloop/contracts/session-messages";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { OrdinaryMessageExecutionCapability } from "@evoloop/contracts/session-work";
@@ -38,6 +38,11 @@ export function createMessageExecutionReader(deps:MessageExecutionReaderDeps){
         return result("manual","MANUAL_HANDOFF","外部会话需要由宿主手工转交消息。");
       return result("blocked","SESSION_UNAVAILABLE",
         observed.capabilities.send.reason??"外部会话已关闭或接入已撤销，当前不能转交消息。");
+    }
+    if(observed.kind==="owned"&&observed.target.kind==="owned"&&observed.runtimeState!=="ready"){
+      // A Session that is not ready says why: it needs waking first, is starting, closing, closed or unchecked.
+      const block=sessionSendBlock(observed.runtimeState);
+      if(block)return result("blocked",block.code,block.reason);
     }
     if(observed.kind!=="owned"||observed.target.kind!=="owned"||observed.runtimeState!=="ready"||
       !observed.capabilities.send.available||observed.capabilities.send.mode!=="owned-conversation")

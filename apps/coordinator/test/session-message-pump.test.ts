@@ -86,8 +86,9 @@ test('an explicit native pre-turn rejection is terminal rather than an uncertain
 
 test('an ordinary message yields to the shared Session steer lock without closing recovery',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'queued'),lock=new SessionSteerLock();
-  let dispatches=0,starts=0,unknown=0,failed=0;
+  let dispatches=0,starts=0,unknown=0,failed=0;const notes:Array<string|null>=[];
   const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
+    noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason;},
     preflightDispatch:async()=>{},beginDispatch:async()=>{dispatches++;return{operationId:randomUUID()};},
     bindTurn:async()=>{},markUnknown:async()=>{unknown++;},failBeforeStart:async()=>{failed++;}} as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
@@ -99,9 +100,13 @@ test('an ordinary message yields to the shared Session steer lock without closin
   const release=lock.acquire(projectId,target);
   await pump.tick();
   assert.deepEqual([dispatches,starts,unknown,failed],[0,0,0,0]);
+  assert.match(notes[0]??'',/^SESSION_INPUT_BUSY: /,'the wait is recorded with its code (item 16)');
+  await pump.tick();
+  assert.equal(notes.length,1,'the same reason is not written again on the next poll');
   release();
   await pump.tick();
   assert.deepEqual([dispatches,starts,unknown,failed],[1,1,0,0]);
+  assert.equal(notes.at(-1),null,'the reason is lifted once the message goes');
 });
 
 test('an adapter in-flight refusal stays queued and retries the exact operation without failing recovery',async()=>{
@@ -381,6 +386,7 @@ test('admission denial stops scheduling and native qualification before any proc
       preflightDispatch:async()=>{throw new DomainError(reason,'ordinary admission denied');},
       noteBlocked:async(_project:string,_id:string,text:string)=>{blocked=text;},
       beginDispatch:async()=>{dispatched++;throw new Error('must not dispatch');}} as unknown as SessionMessageService;
+    const expectedReason=reason==='MESSAGE_GRANT_MISSING'?'MESSAGE_GRANT_MISSING: ordinary admission denied':/^MESSAGE_BUDGET_EXHAUSTED: /;
     const runtime={isReady:()=>true,registerBinding:async()=>{registered++;},
       qualifyConversationThread:async()=>{qualified++;return{available:true,reason:'safe',fingerprint:'a'.repeat(64)};},
       startConversationTurn:async()=>{throw new Error('must not start');},
@@ -391,7 +397,7 @@ test('admission denial stops scheduling and native qualification before any proc
     assert.equal(scheduled,0,reason);assert.equal(registered,0,reason);
     assert.equal(qualified,0,reason);assert.equal(dispatched,0,reason);
     // A missing grant leads with its code, which is how the queue knows not to wait behind it.
-    assert.equal(blocked,reason==='MESSAGE_GRANT_MISSING'?'MESSAGE_GRANT_MISSING: ordinary admission denied':'ordinary admission denied');
+    if(typeof expectedReason==='string')assert.equal(blocked,expectedReason);else assert.match(blocked,expectedReason);
   }
 });
 
@@ -478,13 +484,13 @@ test('a finished Turn longer than the bounded read still settles, with its reply
 test('drain mode: a queued message does not begin while held, and is neither noted nor dropped; a Turn already begun still settles; released, it begins in order',async()=>{
   const busy=randomUUID(),idle=randomUUID();
   const inFlight=message(randomUUID(),busy,'processing'),queuedFirst=message(randomUUID(),idle,'queued'),queuedSecond=message(randomUUID(),randomUUID(),'queued');
-  let held=true,settled=0,preflights:string[]=[],notes=0,starts=0;
+  let held=true,settled=0,preflights:string[]=[],notes:Array<string|null>=[],starts=0;
   const service={pending:async()=>[inFlight,queuedFirst,queuedSecond],
     session:async(_p:string,id:string)=>session(id),
     processing:async(_p:string,id:string)=>id===inFlight.id?{operationId:randomUUID(),nativeTurnId:'turn-exact',state:'running'}:null,
     settle:async()=>{settled++;},
     preflightDispatch:async(_p:string,id:string)=>{preflights.push(id);},
-    noteBlocked:async()=>{notes++;},
+    noteBlocked:async(_p:string,id:string,reason:string|null)=>{notes.push(reason);for(const m of [queuedFirst,queuedSecond])if(m.id===id)m.blockedReason=reason;},
     beginDispatch:async()=>{starts++;throw new DomainError('SESSION_BUSY','stop here: the start itself is not under test');}} as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},markReadOnlyThread:()=>{},
     qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:'a'.repeat(64)}),startConversationTurn:async()=>{throw new Error('must not start');},
@@ -493,7 +499,9 @@ test('drain mode: a queued message does not begin while held, and is neither not
   const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
     holdNewStarts:async()=>held,canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
   await pump.tick();
-  assert.deepEqual([preflights.length,notes,starts],[0,0,0],'held: no queued message is preflighted, noted as blocked or begun');
+  assert.deepEqual([preflights.length,starts],[0,0],'held: no queued message is preflighted or begun');
+  assert.equal(notes.length,2,'held: each queued message says why it waits (DRAINING), and none is dropped');
+  assert.ok(notes.every(reason=>/^DRAINING: /.test(reason??'')));
   assert.equal(settled,1,'the Turn already begun settles as usual');
   held=false;await pump.tick();
   assert.deepEqual(preflights,[queuedFirst.id,queuedSecond.id],'released: the queued messages are looked at again, first the earlier one');
@@ -732,4 +740,85 @@ test('undated native failure on a notLoaded Thread starts a new grace period aft
   await pump.tick();
   assert.equal(failures,1);
   assert.match(unreadableReason??'',/无法确认/);
+});
+
+// Item 15: a posted message is looked at now, not at the next poll.
+test('a nudge runs a cycle at once, and one that arrives mid-cycle runs one more instead of waiting for the poll',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued');
+  let listings=0,release:()=>void=()=>{};
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const service={pending:async()=>{listings++;if(listings===1)await gate;return [];}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:3_600_000,onError:e=>{throw e;}});
+  void m;
+  const first=pump.nudge();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(listings,1,'the nudge started a cycle without start() or a timer');
+  void pump.nudge();void pump.nudge();
+  release();await first;
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(listings,2,'nudges during a cycle collapse into exactly one more cycle');
+});
+
+// Item 16: the queue says why it cannot move.
+test('while the runtime is not ready the queue head says so once, and a reason owned by someone else is left alone',async()=>{
+  const target=randomUUID();
+  const head=message(randomUUID(),target,'queued'),grantless=message(randomUUID(),randomUUID(),'queued');
+  grantless.blockedReason='MESSAGE_GRANT_MISSING: exact ordinary conversation grant is unavailable';
+  const notes:Array<[string,string|null]>=[];
+  let ready=false;
+  const service={pending:async()=>[head,grantless],
+    noteBlocked:async(_p:string,id:string,reason:string|null)=>{notes.push([id,reason]);if(id===head.id)head.blockedReason=reason;}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>ready,registerBinding:async()=>{},listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  await pump.tick();await pump.tick();
+  assert.equal(notes.length,1,'written once, not on every poll');
+  assert.equal(notes[0]![0],head.id);
+  assert.match(notes[0]![1]!,/^RUNTIME_NOT_READY: /);
+  assert.equal(grantless.blockedReason?.startsWith('MESSAGE_GRANT_MISSING:'),true,'a grant reason is not overwritten');
+});
+
+test('a coordinator that does not hold the write lease records nothing, and the host decides what the wait is called',async()=>{
+  const m=message(randomUUID(),randomUUID(),'queued');
+  const notes:Array<string|null>=[];
+  const service={pending:async()=>[m],noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason;}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>false,registerBinding:async()=>{},listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const make=(waitReason:(ready:boolean)=>{code:string;text:string}|null)=>new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async()=>true,canWrite:()=>false,pollIntervalMs:1000,waitReason,onError:e=>{throw e;}});
+  await make(()=>null).tick();
+  assert.deepEqual(notes,[],'not the writer: another coordinator records');
+  await make(()=>({code:'NATIVE_STARTS_UNAVAILABLE',text:'winding down'})).tick();
+  assert.deepEqual(notes,['NATIVE_STARTS_UNAVAILABLE: winding down']);
+});
+
+test('a message for a Session that is not ready says what it needs, and the reason is lifted when the Session is ready and the message goes',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued');
+  let state:'reserved'|'ready'='reserved';
+  const notes:Array<string|null>=[];let starts=0;
+  const service={pending:async()=>[m],
+    session:async()=>({...session(target),state,...(state==='reserved'?{nativeThreadId:null,nativeSessionId:null}:{})}),
+    processing:async()=>null,preflightDispatch:async()=>{},
+    noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason;},
+    beginDispatch:async()=>{starts++;throw new DomainError('SESSION_BUSY','stop here');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:'a'.repeat(64)}),startConversationTurn:async()=>{throw new Error('must not start');},
+    listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  await pump.tick();await pump.tick();
+  assert.equal(notes.length,1);
+  assert.match(notes[0]!,/^SESSION_NOT_READY: .*唤醒/);
+  state='ready';await pump.tick();
+  assert.equal(notes[1],null,'lifted once the Session is ready');
+  assert.equal(starts,1);
+  assert.match(notes[2]!,/^SESSION_BUSY: 会话正在处理另一项工作/,'a refused admission says its code first, then words');
+});
+
+test('refused admissions are saved with their code first; a missing grant keeps its historic code',async()=>{
+  const {dispatchBlockedReason}=await import('../src/session-messages/pump.ts');
+  assert.equal(dispatchBlockedReason(new DomainError('COMMUNICATION_TASK_REQUIRED','a Task is required')),'MESSAGE_GRANT_MISSING: a Task is required');
+  assert.match(dispatchBlockedReason(new DomainError('MESSAGE_BUDGET_EXHAUSTED','ordinary conversation grant is exhausted')),/^MESSAGE_BUDGET_EXHAUSTED: 此发送人与会话的普通回复额度已用完/);
+  assert.equal(dispatchBlockedReason(new DomainError('PROVIDER_HELD','provider paused')),'PROVIDER_HELD: provider paused');
 });

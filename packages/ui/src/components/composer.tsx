@@ -93,6 +93,8 @@ export interface ComposerProps {
   commands?: ComposerCommand[] | undefined;
   /** One line at the top of the "/" menu about where its skills stand: still loading, none for this role, or unreadable. */
   commandStatus?: string | undefined;
+  /** Under @: the agents are being read, or could not be (shown instead of a menu with nothing in it). */
+  agentStatus?: string | undefined;
   onPickCommand?: ((command: ComposerCommand) => void) | undefined;
   agents?: ComposerAgent[] | undefined;
   onPickAgent?: ((agent: ComposerAgent) => void) | undefined;
@@ -143,7 +145,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
-  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
+  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, agentStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
   onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
@@ -165,11 +167,14 @@ export function Composer({
       ? agents.filter(agent => matchQuery(menu.query, agent.name)).map(item => ({ type: "agent" as const, item }))
       : [];
   // "/" always answers: with matches, with unavailable commands and their reasons, or with a line saying nothing matches.
-  const open = menu !== null && (items.length > 0 || menu.kind === "command");
+  // "@" answers as "/" does: with matches, or with one line saying why there are none (being read, could not be read, no such name).
+  const open = menu !== null;
   const hasItems = items.length > 0;
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
 
   React.useEffect(() => { setActive(0); }, [menu?.kind, menu?.query]);
+  // The chosen row stays in sight when the list is longer than the menu.
+  React.useEffect(() => { if (open && hasItems) document.getElementById(`${listId}-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" }); }, [open, hasItems, activeIndex, listId]);
   React.useLayoutEffect(() => {
     const element = textarea.current;
     if (!element) return;
@@ -295,6 +300,7 @@ export function Composer({
               </>
             ) : (
               <>
+                {!hasItems && <li role="presentation" data-mention-status="" className="px-2.5 py-1.5 text-caption text-muted-foreground">{agentStatus ?? (agents.length ? "没有叫这个名字的智能体；按 Esc 关闭，或继续输入。" : "这个团队里没有别的智能体可以转给。")}</li>}
                 {renderGroup("转给智能体", businessAgents)}
                 {businessAgents.length > 0 && systemAgents.length > 0 && <li role="presentation" className="mx-2.5 my-1 h-px bg-border" />}
                 {renderGroup(null, systemAgents)}

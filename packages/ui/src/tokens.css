@@ -247,6 +247,7 @@
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 250ms;
+  --duration-switch: 220ms; /* 对话 / 并排 / 阅读: the reading column opening, widening or closing (agent-chat ReaderStates 7) */
   /* A figure growing from zero when it first appears, and moving from its last reading to the new one when the data is read again: columns, bars, rings (300 to 500ms) */
   --duration-grow-short: 300ms;
   --duration-grow: 400ms;

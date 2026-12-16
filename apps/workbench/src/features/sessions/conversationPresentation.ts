@@ -137,9 +137,19 @@ export function toolStepState(entry: Pick<WorkspaceTool, "state" | "freshness" |
   return time ? `${state} · ${time}` : state;
 }
 
-export function toolDuration(durationMs: number | null): string | undefined {
-  return durationMs && durationMs > 0 ? `${durationMs / 1000} 秒` : undefined;
+/** "12.345 秒" is not how a person says it: 0.4 秒, 1.2 秒, 38 秒, 4 分 12 秒, 1 小时 5 分. */
+export function plainDuration(durationMs: number | null | undefined): string | undefined {
+  if (durationMs === null || durationMs === undefined || !(durationMs > 0)) return undefined;
+  const seconds = durationMs / 1000;
+  if (seconds < 10) return `${Math.round(seconds * 10) / 10} 秒`;
+  if (seconds < 60) return `${Math.round(seconds)} 秒`;
+  const minutes = Math.floor(seconds / 60), rest = Math.round(seconds - minutes * 60);
+  if (minutes < 60) return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
+  const hours = Math.floor(minutes / 60), left = minutes - hours * 60;
+  return left ? `${hours} 小时 ${left} 分` : `${hours} 小时`;
 }
+
+export const toolDuration = (durationMs: number | null): string | undefined => plainDuration(durationMs);
 
 /** Codex commonly supplies a bold Markdown heading on its own line. Preserve text with no explicit heading as prose. */
 export function reasoningTextParts(source: string): { title: string | null; body: string } {
@@ -211,7 +221,9 @@ export function liveStatusText(currentTool: Pick<WorkspaceTool, "name" | "summar
   const kind = toolKind(currentTool);
   if (kind === "other") return `正在使用 ${toolLabel(currentTool.name)}`;
   if (kind === "command" && currentTool.name !== "Command") return `正在执行 ${currentTool.name}`;
-  return `正在${toolStepText(currentTool)}`;
+  const text = toolStepText(currentTool);
+  // A command's own words (pnpm test:e2e) read after 执行, not glued to 正在.
+  return /^[\u4e00-\u9fff]/.test(text) ? `正在${text}` : `正在执行 ${text}`;
 }
 
 /** A delivery the business-node read found, as the turn summary needs it (Task 13518ac6). */

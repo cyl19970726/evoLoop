@@ -23,7 +23,7 @@ export function StepStrip({ marks, className }: { marks: readonly StripMark[]; c
   if (!marks.length) return null;
   return <span aria-hidden="true" data-step-strip="" className={cn("inline-flex shrink-0 items-end gap-[3px]", className)}>
     {marks.map((mark, index) => <span key={index} className={cn("h-3.5 w-2 rounded-sm",
-      mark === "failed" ? "bg-destructive" : mark === "running" ? "bg-primary" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
+      mark === "failed" ? "bg-destructive" : mark === "running" ? "animate-pulse bg-primary motion-reduce:animate-none" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
   </span>;
 }
 
@@ -37,8 +37,10 @@ function StatusSentence({ chip }: { chip: HeadChip }) {
   return <><span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={chip.statusTone}>{chip.title}</span></>;
 }
 
-export function AgentHeader({ name, look, line, chip, menu, back }: {
+export function AgentHeader({ name, look, line, chip, menu, back, switcher }: {
   name: string; look: AgentLook;
+  /** 对话 / 并排 / 阅读, beside the state and before ···. */
+  switcher?: ReactNode;
   /** This seat's own job, then which duty it belongs to: “独立验收别人的交付，只验不改 · 业务职责「功能开发」5 人之一”. */
   line: string;
   chip: HeadChip;
@@ -50,13 +52,15 @@ export function AgentHeader({ name, look, line, chip, menu, back }: {
     <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={44} />
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
       <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
-      <p className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere] max-compact:line-clamp-2" data-agent-line="">{line}</p>
+      {/* Beside the reading column, a conversation narrower than 640 keeps only the name and the state (ReaderStates 4). */}
+      <p className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere] max-compact:line-clamp-2 @max-[640px]/chat:hidden" data-agent-line="">{line}</p>
     </div>
     {/* The state chip keeps one width class while it changes words, so the header does not jump. */}
     <span className="hidden shrink-0 compact:inline-flex" title={chip.title} data-header-status="">
       <Chip tone={chip.tone} live={chip.live} className="transition-colors duration-200 motion-reduce:transition-none">{chip.label}</Chip>
       {chip.inHeader && <StatusSentence chip={chip} />}
     </span>
+    {switcher}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="更多：重新读取、诊断、关闭这个智能体" icon={<MoreHorizontal aria-hidden="true" strokeWidth={1.8} />} variant="secondary" data-agent-menu="" />
@@ -100,7 +104,7 @@ const factRow = (facts: Array<{ label: string; value: string; note?: string }>) 
 function RoundColumn({ round, after }: { round: { total: number; failed: number; marks: StripMark[]; running: boolean } | null; after: string | null }) {
   return <div className="flex min-w-0 flex-col gap-2 border-border text-small text-text-secondary min-[1280px]:border-l min-[1280px]:pl-4" data-now-round="">
     <p className="flex justify-between gap-3"><span>这一轮</span><b className="font-semibold text-foreground">{round ? `${round.running ? "正在做第 " : "做了 "}${round.total} 步${round.failed ? ` · ${round.failed} 步失败` : ""}` : "还没有步骤"}</b></p>
-    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:flex-1" />}
+    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:max-w-2.5 [&>span]:flex-1" />}
     {after && <p className="flex justify-between gap-3"><span>做完以后</span><b className="text-right font-semibold text-foreground">{after}</b></p>}
   </div>;
 }

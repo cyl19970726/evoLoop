@@ -590,6 +590,11 @@
 - **待定的修订不生效。** 修订被接受之前（candidate 或 deferred），已绑定的 Session 仍按此前接受的文本工作：职责说明通知、每个消息 Turn 的 Role 指针和受管 Run 首包都指向该 Session 生效的修订（`session_effective_role_description`），不指向 Role 的当前修订；从未被接受的 Role（首个提案待定）没有生效修订，消息指针、队列首包和非队列首包都写明尚无生效职责（只保留已固定的 skill 读取），不回退到候选。`role.decide` 对修订作 `defer` 时修订仍待定；作 `reject` 时，曾被接受过的 Role（已记试行开始时间）回到最近一条 trial/active 修订的状态、文本、回看日与合并目标（追加一条新修订，拒绝决定记在其上），不关闭 Role，也不发新的职责说明；从未接受过的首个提案被拒仍关闭为 rejected。
 - **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
 - 只读领域路由仅对当前 trial/active Role 给出承载状态。
+- **职责的运行设定**用 `role.settings.configure`（`roleId`、`expectedVersion`、`spec`、`reason`），由 `role.yml` 顶层的 `skills`、`can`、`runtime` 写出，管理决定权，和 `team.configure`、`flow.configure` 一样经 `manifestCommandSchema` 核对、不进共享 `commandSchema`。它和职责文字分开：改设定不追加职责修订，也不用重新决定。每个 Role 一条追加历史（迁移 180，`role_settings_revision`，视图 `role_settings_current`），`spec: null` 清空，私有文件重新生效。读回 `GET /api/projects/:projectId/role-settings`。
+  - `skills`：业务 skill 名，对应源码检出里的 `.agents/skills/<名>/SKILL.md`，代替私有 `runtime.roleSkills` 的这一条。
+  - `can`：这个职责的成员可以被授予的工程动作类别（`worktree.write`、`git.commit`、`git.push`、`pr.create`、`pr.review`、`pr.merge`、`deployment`）。只收窄不放宽：私有 `residentQueue.actionGrants` 里给某成员的授权，类别不在他所有职责的 `can` 里就不用；具体授权（身份、仓库、工作树）仍只在私有文件。
+  - `runtime.provider`：第一次给这个职责开 Session 时绑定的运行时；已绑定别的运行时，开 Session 被拒（`ROLE_RUNTIME_MISMATCH`）。`runtime.models`：这个职责的 Session 可用的模型，代替私有 `runtime.grants` 里本职责授权的模型列表。
+  - 身份、令牌、工作目录、仓库不进 YAML：开身份仍是单独一步，仍要人点头。协调器和团队清单一起每 5 秒重读，日志写明哪些职责的设定来自 `role.yml`。
 
 **不变量与失败保证。**
 
@@ -611,6 +616,13 @@
 即时输入和验收转交从准入到发送前复查都使用同一任务及固定修订。即时输入转为普通排队消息时，回执与消息保留原依据，领取时复核当前参与关系。
 
 团队成员名用于点名交接。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
+
+**通道和通知写进 `team.yml`。** 团队清单可以再写两项，写了就由它决定这个项目的通路，私有 integrations 里同一项目的对应条目不再生效；没写的项目照旧用私有文件。
+
+- `channels`：谁能直接给谁发消息。`{between: [成员名…], within: task}` 表示这些成员只在共同参与的开放 Task 里互相发（规则二仍要求两边都是参与者，`channels` 再收窄到写出的组合）；`within: project` 表示随时可发（每个方向一条显式授权）。`{from: [成员名或身份…], to: 成员名, steer: true}` 表示这些发送者随时可给该成员的 Session 发消息，`steer` 再允许插入正在跑的 Turn，`start` 允许直接开 Turn。它代替 `sessionMessages.grants` 和 `directInputs.grants`。写了 `channels` 的项目，Flow 检查发送者自动能给每个成员的 Session 发检查项。
+- `notices`：`{to: 成员名, sender: 身份, level: all|immediate}`。结果通知包发给这个成员的 Session，由 `sender` 发出。`immediate` 只送立即级通知，汇总级留给每日汇总。它代替 `leaderResultNotices.targets`。
+- 写了其中任一项，职责到身份的映射（常驻队列的 `residentQueue.roleActors`）也由成员表给出，但只替换团队能定的职责：只有一个成员身份的职责，或几个成员共用、其中一位标了 `primary: true` 的职责。几个身份共用又没标 `primary` 的职责，保留私有文件里的那一条。启动日志逐个职责写明来自 `team.yml` 还是私有文件。
+- `enabled`、轮询间隔、通知包开关这些实例级开关仍在私有文件。协调器每 5 秒重读各项目最新的团队版本；启动和每次来源变化时，日志逐个项目写明消息、通知和职责身份来自 `team.yml` 还是私有文件。成员的 Session 关闭后，指向它的授权随之失效。
 
 | 命令或查询 | 合同 |
 | --- | --- |
@@ -641,6 +653,8 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | `spec.checks[]` | 1 到 10 步，`id` 在 Flow 内唯一；`to` 是 1 到 10 个当前团队成员名，成员须绑定 Session；`required` 默认 `true`，全为 `false` 时拒绝 |
 | `spec.onNotUsed` | 第一版只收 `author` |
 | `spec.escalate.notStarted` | 可选，`5m` 到 `24h` |
+| `spec.escalate.sameConditionFailed` | 可选，2 到 10：同一条编号判据（措辞相同）在一个 Task 上被打回这么多次 |
+| `spec.escalate.roundTrips` | 可选，2 到 10：一个 Task 有这么多个交付被检查人退回 |
 
 | 命令或查询 | 合同 |
 | --- | --- |
@@ -657,9 +671,14 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
 - **没人开工。** 写了 `escalate.notStarted` 的 Flow，检查项排队超过这个时长还没有开始回执、检查人也没记观察，就给 Leader 加一条立即级 `check_not_started`（来源是这一项的消息编号，每项一次）。协调服务每分钟查一次，函数是 `escalate_flow_checks`。
+- **反复打回、来回不收敛（迁移 171）。** 写了 `sameConditionFailed: N` 的，检查人的 `failed` 或 `notUsed` 让同一条编号判据（措辞相同；返工会让 Task 换修订，所以按编号和措辞认，不按修订）在这个 Task 上第 N 次被判失败时，给 Leader 加一条立即级 `condition_failed_repeatedly`。写了 `roundTrips: N` 的，第 N 个被检查人退回的交付出现时，加一条立即级 `rework_not_converging`。两条都在记观察的同一事务里由触发器判断，各只在恰好达到 N 时发一次，来源是这条观察；返工照旧直接回作者，Leader 只收通知。“超出这项任务”和“要人定”不在 Flow 里：照旧是新登记 Task 和决定请求。
 - **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。同一接收身份或同一 Session 两边都配了时 Flow 优先，`automaticAcceptance` 那条不再用，启动和改动时日志各记一行。
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
+
+### 项目目录
+
+一个团队的 `role.yml`、`team.yml`、`flow.yml` 可以放进一个目录一起核对和写入（CLI `project plan`、`project apply`，`apps/cli/src/project-manifest.ts`）。这不是新命令：目录按依赖顺序展开成已有命令，`role.bootstrap`、`role.propose` 或 `role.revise`、`role.settings.configure`、`team.configure`、`flow.configure`，服务对每条照常核对。计划时的检查和服务的检查是同一套规则（Flow 引用用同一个 `flowProblems`），另加文件之间的：成员的职责要在目录或项目里，写了 `channels` 时每个有 Session 的成员要能被找到。一个 `hash` 覆盖文件字节和项目现有版本，计划之后任何一方变了都要重新计划。身份、令牌和 Session 不在目录里，成员引用已存在的 Session。见[用一个目录组成团队](../development/agent-cli.md#用一个目录组成团队)。
 
 ### 同职责容量与职责增减
 
@@ -915,7 +934,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
-| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工） |
+| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛） |
 | 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 
@@ -1312,3 +1331,15 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **端到端合同验收。** 第一条端到端试点至少贯穿：来源入库 → 两个 Session 的相反解释 → PostgreSQL 任务引用固定修订并执行 → 交付后的实际亲用 → 依据效果形成下一任务或职责试行。随后演练文档旧基线写、任务出站成功但丢响应、来源撤回、协调者重启及新 Session 独立消费。每项报告分开记录“原生能力、官方 Skill/模型行为、项目适配、人工操作、尚未观察”。任何实现只能在验证后的边界内向上暴露能力；升级后重新跑相应案例。已验证的是 PostgreSQL 内部事务、同基线竞争与固定依据（[实测报告](../research/design-review-20261020.md)），不能外推到未接入的合同。测试与代码约定见[开发规范](../development/standards.md)。
 - **尚未承诺的保证。** 跨平台恰好一次执行、外部投影立即一致、可靠的通知送达、多个协调进程同时写与自动接管，现在都没有证据可承诺。
 - **通知包送入 Leader 正在进行的一轮。** 现在通知包只在 Leader 空闲时开新的一轮（DEC-045）。
+
+## 对话里的图片、附件、改动、PR 与页面（只加字段）
+
+这些合同只给已有对象加可选字段，旧读取方不受影响；规则与限制见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md)。
+
+- 时间线条目（`WorkspaceEntry`）新增 `media[]`：`mediaId, kind, state(stored|skipped), name, width, height, byteSize, reason`；字节经 `GET …/sessions/:sessionId/media/:mediaId?variant=thumb|original` 读取。
+- 时间线 Turn（`WorkspaceTurn`）新增 `diffSummary`：`filesChanged, added, removed, truncated`；每文件补丁经 `GET …/sessions/:sessionId/turns/:turnId/diff` 读取，不可用时返回 `available:false` 与原因。
+- 时间线记录（`WorkspaceRecord`，`notice`、标签 `Page`）新增 `page`：`id, title, height, createdAt`。
+- 即时输入命令新增 `attachmentIds`（≤ 8）；上传 `POST …/sessions/:sessionId/attachments`。运行时能力 `delivery.imageInput` 为假时，带图片的输入以 `IMAGE_INPUT_UNSUPPORTED` 拒绝。
+- 文件读取 `GET …/sessions/:sessionId/files?path=`，返回 `text|html|image|binary`；工作目录之外一律拒绝并说明原因。
+- PR 状态 `GET …/tasks/:taskId/pull-requests`、`GET …/sessions/:sessionId/pull-requests`、`GET …/pull-requests/:number`。
+- 发布页面 `POST …/sessions/:sessionId/pages`。

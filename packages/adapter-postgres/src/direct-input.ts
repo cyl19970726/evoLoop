@@ -9,6 +9,7 @@ const map = (r: QueryResultRow): DirectInputRecord => ({
   actorId:r.actor_id,content:r.content,mode:r.mode,
   ...(r.context_task_id ? {context:{taskId:r.context_task_id,taskRevisionId:r.context_task_revision_id}} : {}),
   ...(r.sender_origin ? {senderOrigin:r.sender_origin} : {}),
+  ...(r.from_message_id ? {fromMessageId:r.from_message_id} : {}),
   source:{kind:r.source_kind,id:r.source_id,processingId:r.processing_id},
   expectedTurnId:r.expected_turn_id,actualTurnId:r.actual_turn_id,nativeItemId:r.native_item_id,
   state:r.state,reason:r.reason,version:r.version,createdAt:iso(r.created_at),updatedAt:iso(r.updated_at),
@@ -113,7 +114,7 @@ export class PgDirectInputs {
         const old=map(prior.rows[0]);
         if(prior.rows.length!==1||old.inputId!==command.inputId||old.operationId!==command.operationId||
           old.actorId!==actorId||old.sessionId!==sessionId||old.content!==command.content||
-          old.expectedTurnId!==command.expectedTurnId||old.senderOrigin!==origin||
+          old.expectedTurnId!==command.expectedTurnId||old.senderOrigin!==origin||(old.fromMessageId??null)!==(command.fromMessageId??null)||
           old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId)
           throw new DomainError("INPUT_ID_CONFLICT","Original input intent differs; read the saved input");
         return {record:(await this.withQueued([old],client))[0]!,created:false};
@@ -125,6 +126,16 @@ export class PgDirectInputs {
         [projectId,command.inputId,command.operationId]);
       if(taken.rows.length)throw new DomainError("INPUT_ID_IS_MESSAGE",
         "this ID is already an ordinary queued message; read it by its ID instead of inserting the text again");
+      // An interjection carries one queued message of this sender in this Session, with the same words. It is locked here, so the queue cannot
+      // deliver or cancel it while the steer is being decided.
+      if(command.fromMessageId){
+        const source=(await client.query(`SELECT * FROM session_message WHERE project_id=$1 AND message_id=$2 FOR UPDATE`,
+          [projectId,command.fromMessageId])).rows[0];
+        if(!source||source.state!=="queued"||source.target_kind!=="owned"||source.session_id!==sessionId||source.sender_actor_id!==actorId||
+          source.content!==command.content||(source.context_task_id??null)!==(command.context?.taskId??null)||
+          (source.context_task_revision_id??null)!==(command.context?.taskRevisionId??null))
+          throw new DomainError("INTERJECT_SOURCE_INVALID","the queued message is gone, was already sent or cancelled, or its words differ; nothing was sent");
+      }
       const session=(await client.query(`SELECT * FROM runtime_session WHERE project_id=$1 AND session_id=$2 FOR UPDATE`,
         [projectId,sessionId])).rows[0];
       if(!session||session.state!=="ready"||!session.native_thread_id||!session.native_session_id||
@@ -144,19 +155,25 @@ export class PgDirectInputs {
       const turn=active?.native_turn_id??null;
       let mode:"steer"|"start";
       let source:{kind:"run"|"message";id:string;processingId:string|null};
+      // An interjection is never turned into a second queued message: when it cannot go in, the original stays queued in its place.
+      const refuse=(why:string)=>{
+        if(command.fromMessageId)throw new DomainError("INTERJECT_REFUSED",`${why}; the message stays queued in its place`);
+        return this.queueRefused(client,projectId,sessionId,actorId,command,origin,why);
+      };
       if(active){
         // Everything below is refused before any native request: it is saved as one queued message instead of failing the person.
-        if(active.state!=="running"||!turn)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
+        if(active.state!=="running"||!turn)return refuse(
           "NOT_BOUND: the primary Turn is not bound and running yet; saved as a queued ordinary message");
-        if(command.expectedTurnId!==turn)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
+        if(command.expectedTurnId!==turn)return refuse(
           "TURN_CHANGED: the Turn changed before the input was added; saved as a queued ordinary message");
         mode="steer";
         if(!grant.canSteer)throw new DomainError("DIRECT_GRANT_MISSING","Direct steer is not authorized");
         source=runs.length?{kind:"run",id:active.run_id,processingId:null}:
           {kind:"message",id:active.message_id,processingId:active.processing_id};
       }else{
-        if(command.expectedTurnId!==null)return this.queueRefused(client,projectId,sessionId,actorId,command,origin,
+        if(command.expectedTurnId!==null)return refuse(
           "TURN_CHANGED: the Turn ended before the input was added; saved as a queued ordinary message");
+        if(command.fromMessageId)throw new DomainError("INTERJECT_NOT_RUNNING","the Session is not running a Turn, so there is nothing to interject into; the message stays queued and goes by itself");
         // An idle start would begin a new Turn on a held provider and fail the same way, closing the gate again. Refused before
         // anything is reserved; the caller saves the text as a queued message, which goes out with the release.
         if(await this.providerHeld(projectId,sessionId,client))
@@ -180,10 +197,10 @@ export class PgDirectInputs {
           [projectId,source.processingId,command.inputId,sessionId,command.operationId,grant.receiverActorId,fingerprint]);
       }
       const inserted=await client.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,
-        actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,context_task_id,context_task_revision_id,sender_origin,state,version,created_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'attempted',1,now(),now()) RETURNING *`,
+        actor_id,content,mode,source_kind,source_id,processing_id,expected_turn_id,context_task_id,context_task_revision_id,sender_origin,from_message_id,state,version,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'attempted',1,now(),now()) RETURNING *`,
         [projectId,sessionId,command.inputId,command.operationId,actorId,command.content,mode,
-          source.kind,source.id,source.processingId,command.expectedTurnId,command.context?.taskId,command.context?.taskRevisionId,origin]);
+          source.kind,source.id,source.processingId,command.expectedTurnId,command.context?.taskId,command.context?.taskRevisionId,origin,command.fromMessageId??null]);
       return {record:needed(inserted.rows[0]),created:true};
     });
   }
@@ -253,7 +270,12 @@ export class PgDirectInputs {
       if(old.mode==="steer"&&old.expectedTurnId!==turnId)
         throw new DomainError("TURN_CONFLICT","Native steer acknowledged another Turn");
       if(old.mode==="start")await this.finishPrimary(client,old,"running",turnId,null);
-      return this.update(client,old,"accepted",turnId,itemId,null);
+      const accepted=await this.update(client,old,"accepted",turnId,itemId,null);
+      // An interjection delivered the queued message's words: it leaves the queue in the same transaction, whichever path learned of the acceptance.
+      if(old.fromMessageId)await client.query(`UPDATE session_message SET state='cancelled',version=version+1,updated_at=now(),
+        blocked_reason=$3 WHERE project_id=$1 AND message_id=$2 AND state='queued'`,
+        [projectId,old.fromMessageId,`INTERJECTED: 已作为插话送入正在进行的这一轮（输入 ${old.inputId}）`]);
+      return accepted;
     });
   }
   private async advance(projectId:string,inputId:string,from:string,to:DirectInputRecord["state"],

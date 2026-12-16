@@ -2,6 +2,33 @@
 
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
+## 把算出来的结果画成页面（预览与发布）
+
+Agent 可以把一页自己写的 HTML 画进对话：先在本机预览，确认没问题再发布。预览只在 Agent 本机运行，需要本机有 Chrome（用 `EVOLOOP_CHROME` 指定可执行文件，默认是 macOS 的 Google Chrome）；发布走协调服务，需要 Session 权限。
+
+```bash
+evoloop page preview week.html --out week.png --width 720 --theme dark
+evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESSION_UUID --title "本周数字"
+```
+
+发布的页面**默认 7 天后过期**（`--expires-days 1..30` 可改），每个 Session 最多 20 个有效页面；过期或被撤回后，页面内容与链接都清除。需要的话重新发布。
+
+预览返回内容高度、控制台输出、没加载出来的图片、没能打包的本地文件，以及（给了 `--out` 时）截图路径；这些只回给调用的 Agent。发布时 CLI 先把本地图片（同目录下的 png、jpg、gif、webp、svg、woff2）内嵌成 `data:`，再上传；服务端存下页面，并在 Session 的时间线里加一条“它画了这个”（标题与高度）。
+
+**写页面的规范**
+
+| 项 | 要求 |
+| --- | --- |
+| 大小 | 整页（含内嵌的图）≤ 512 KB |
+| 宽度 | 内容宽度由嵌入方决定，约 640–760 px；用自适应布局，不要写死宽度，不要横向滚动 |
+| 高度 | 内容高度 ≤ 1200 px，超出的部分不显示；不要自带滚动条；不要用 `vh` 单位或 `height:100%` 撑满（预览用很矮的窗口量内容高度，撑满的页面会量成窗口高度） |
+| 颜色 | 用页面自带的变量，随明暗主题自动变：`--bg --fg --muted --accent --border --surface --good --warn --bad`；不要写死白底黑字 |
+| 联网 | 页面没有网络：不能引用 http/https 地址，不能 `fetch`；图片要内嵌，样式和脚本写在页面里 |
+| 禁止 | `<iframe>`、`<object>`、`<embed>`、`<base>`、`<form>`、`<meta http-equiv=refresh>` |
+| 数据 | 页面是静态快照：把算好的数字直接写进页面，不要指望它再去读任何接口 |
+
+页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
@@ -35,8 +62,8 @@
 | `residentQueue.roleActors` | Role → 业务身份映射：`{projectId, roleId, actorId}`；`actorId` 必须等于上一行**Role 级**条目的 `cliActorId`；Session 有自己按 `sessionId` 精确的 `materialCli` 条目时，`session prepare` 按那一条判断，不要求等于这里（见下） | **`role_actor`**（没有这一项）、`material_cli_actor_mismatch`（Session 没有自己的精确绑定，Role 级条目与这里不一致） | 每次重读，**不需要重启** |
 | `residentQueue.enabled` | 为 `true`，上一行才被采用 | `role_actor` | 每次重读 |
 | `sessionMessages.enabled` | 启用普通消息。服务根据项目中枢身份和未关闭任务的参与关系核对通路 | 发送时检查 | 每次重读 |
-| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"` | 发送和派发时检查 | 每次重读 |
-| `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill | `role_skill` | 每次重读 |
+| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
+| `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill。职责的 `role.yml` 写了 `skills` 时改由它给出（`runtime.grants` 的模型列表同理由 `runtime.models` 给出） | `role_skill` | 每次重读；`role.yml` 设定 5 秒内生效 |
 
 `role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
 
@@ -102,8 +129,9 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
 
 1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
+   同一份 `role.yml` 可以在顶层再写 `skills`（业务 skill 名）、`can`（工程动作类别）、`runtime`（`provider`、`models`）和 `settingsVersion`（这些设定的当前版本，新写为 0）。写了它们，`role plan` 另返回 `settingsIntent`（`role.settings.configure`），`role apply` 在职责命令之后再提交它；职责文字没改、只改设定时用 `role apply --settings-only`，不追加职责修订。`evoloop role settings --project "$PROJECT"` 读回每个职责的现行设定。身份和令牌不写在这里。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
-3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。要用清单代替私有文件里的消息授权和通知收件人，再写 `channels`（谁能直接发给谁、能不能插话）和 `notices`（通知包发给谁、只送立即级还是全部），示例见 `examples/agency/team.yml`。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 
 ```sh
 evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
@@ -126,13 +154,32 @@ evoloop flow show --project "$PROJECT"
 2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
 3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
 
-写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工，Leader 收到一条立即通知。发件身份在协调器私有配置里按项目写一次：
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
 
 ```json
 { "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }
 ```
 
 不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
+
+### 用一个目录组成团队
+
+一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。
+
+```sh
+evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP"]
+evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
+```
+
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。
+4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
+5. 空项目要分几轮，中间几步故意不在 YAML 里：
+   - 第一轮：没有 `firstTaskId` 的职责是项目的第一个职责（Lead），用 `role.bootstrap`，要 `--create-operation` 传 `project.create` 的操作 ID，并在证据里引用 `project:<项目>`。其他职责要引用一个未完成的首个 Task，而 Task 要有负责职责，所以这一轮停在第一个 `role.propose`。
+   - 建首个 Task（负责职责为 Lead，ID 用文件里的 `firstTaskId`），再 `plan`、`apply`：其余职责提出并写好设定，停在 `team.configure`。
+   - 有决定权的人对新职责 `role.decide`；为每个成员开身份、预留 Session（身份和令牌不进 YAML）。
+   - 再一轮写入团队和 Flow。之后再 `plan`，所有项都是“不变”，没有步骤。
 
 ### 交给某个人或某个会话
 

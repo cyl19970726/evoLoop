@@ -38,7 +38,9 @@ export interface OrdinaryMessageExecutionCapability {
 export interface SessionCapabilities {
   observe: SessionActionCapability;
   /** Persistence capability only; runtime execution is described separately. */
-  send: SessionActionCapability & { mode: "owned-conversation" | "manual-handoff" | "unavailable" };
+  send: SessionActionCapability & { mode: "owned-conversation" | "manual-handoff" | "unavailable";
+    /** Why a Session cannot take a message when `mode` is "unavailable": SESSION_NEEDS_WAKE (wake it first), SESSION_STARTING, SESSION_NO_THREAD, SESSION_CLOSING, SESSION_CLOSED, SESSION_STATE_UNKNOWN or LINK_ENDED (external link ended or revoked). */
+    reasonCode?: string };
   /** Added by the coordinator on snapshots; older responses and directory items may omit it. */
   ordinaryExecution?: OrdinaryMessageExecutionCapability;
   open: SessionActionCapability & { ref: string | null };
