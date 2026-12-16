@@ -112,8 +112,8 @@ function RoundColumn({ round, after }: { round: { total: number; failed: number;
 function NowCardFull({ view }: { view: NowCardView }) {
   const stuck = view.kind === "stuck";
   return <section aria-label="现在在做" data-now-card={view.kind} aria-live="polite"
-    className={cn("agent-now relative grid min-h-[132px] min-w-0 gap-4 rounded-lg border p-4 transition-colors duration-200 motion-reduce:transition-none min-[1280px]:grid-cols-[minmax(0,1fr)_280px]",
-      stuck ? "border-warning bg-warning-soft" : view.kind === "idle" || view.kind === "unknown" ? "border-border bg-raised" : "border-running bg-raised")}>
+    className={cn("agent-now relative grid min-w-0 gap-4 rounded-lg border p-4 transition-colors duration-200 motion-reduce:transition-none min-[1280px]:grid-cols-[minmax(0,1fr)_280px]",
+      stuck ? "min-h-[132px] border-warning bg-warning-soft" : view.kind === "idle" || view.kind === "unknown" ? "border-border bg-raised" : "min-h-[132px] border-running bg-raised")}>
     {view.kind === "task" && <>
       <div className="flex min-w-0 flex-col gap-2">
         <p className="text-caption text-muted-foreground">{view.label}</p>
@@ -175,7 +175,7 @@ function nowLine(view: NowCardView): { text: string; tone: "run" | "warn" | "idl
 }
 
 /**
- * 现在在做, which folds to one line when the conversation is read down (about 40px) and opens again on scrolling back up or a click: the height
+ * 现在在做, which folds to one line once the reader has moved about 40px away from the live end and opens again at the live end, the top, or on a click: the height
  * eases over 200ms (none with reduced motion), and the folded card is out of the tab order.
  */
 export function NowCard({ view, collapsed = false, onExpand }: { view: NowCardView; collapsed?: boolean; onExpand?: (() => void) | undefined }) {

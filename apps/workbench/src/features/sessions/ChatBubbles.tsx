@@ -21,7 +21,7 @@ export function LocalSendBubble({ send, projectId, actions, now }: { send: Local
   const tone = failed ? "failed" as const : going ? "sending" as const : undefined;
   // A check that has run for a while says how long, so the reader sees it is still being looked at.
   const waited = unknown ? Math.max(0, Math.round((now - send.at) / 1000)) : 0;
-  return <article aria-label="我发出的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-local-send={send.state} data-way={send.way}
+  return <article aria-label="我发出的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-local-send={send.state} data-way={send.way}
     data-workspace-entry={send.id} data-round-source="">
     <MessageBubble tone={tone}
       footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1" data-send-state-line="">
@@ -72,10 +72,10 @@ export function QueuedBubble({ id, messageId, text, position, projectId, state, 
     const done = await actions?.edit(messageId, draft);
     if (done) setEditing(false);
   };
-  return <article aria-label="排队中的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-workspace-entry={id} data-round-source="" data-queued-message={messageId}>
+  return <article aria-label="排队中的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-workspace-entry={id} data-round-source="" data-queued-message={messageId}>
     <MessageBubble tone="queued"
       footer={editing ? undefined : <span className="flex w-max max-w-[calc(100vw-48px)] flex-wrap items-center justify-end gap-x-3 gap-y-1" data-queue-line="">
-        <span className="text-text-secondary">{mine === "withdraw" ? "正在撤回…" : mine === "insert" ? "正在插进这一轮…" : mine === "edit" ? "正在改…" : blockedNote ?? `排第 ${position} · ${state.note ?? "等这一轮结束"}`}</span>
+        <span className="text-text-secondary">{mine === "withdraw" ? "正在撤回…" : mine === "insert" ? "正在插进这一轮…" : mine === "edit" ? "正在改…" : blockedNote ?? `排第 ${position}`}</span>
         <Button variant="link" className={action} disabled={locked} onClick={() => { setDraft(text); setEditing(true); }} data-queue-edit="">改</Button>
         {state.canInsert && <Button variant="link" className={action} disabled={locked || !!state.insertBlock} title={state.insertBlock ?? "把它插进正在做的这一轮"} onClick={() => actions?.insert(messageId)} data-queue-insert="">现在就说</Button>}
         <Button variant="link" className={action} disabled={locked} onClick={() => actions?.withdraw(messageId)} data-queue-withdraw="">撤回</Button>
