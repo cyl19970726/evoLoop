@@ -4,9 +4,10 @@
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
@@ -19,14 +20,28 @@ import { mergeAcceptanceRoutes } from "../../apps/coordinator/src/acceptance-rel
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { SessionLinePump } from "../../apps/coordinator/src/session-line/pump.js";
 import { readManifest } from "../../apps/cli/src/team-manifest.js";
+import { projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "../../apps/cli/src/project-manifest.js";
 import { seedSealingWorkerSubmission } from "../../packages/adapter-postgres/test/signed-worker-fixture.js";
 
 export type Seat = { name: string; actorId: string };
+
+async function copyDirectory(from: string, patch: (text: string) => string): Promise<string> {
+  const to = await mkdtemp(join(tmpdir(), "project-dir-"));
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of await readdir(join(from, rel), { withFileTypes: true })) {
+      const path = join(rel, entry.name);
+      if (entry.isDirectory()) { await mkdir(join(to, path)); await walk(path); }
+      else await writeFile(join(to, path), patch(await readFile(join(from, path), "utf8")));
+    }
+  };
+  await walk("");
+  return to;
+}
 export type ConditionResult = { number: number; result: "passed" } | { number: number; result: "failed"; reason: string };
 
 export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
   /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
-  teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown> }) {
+  teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown> } | { directory: URL; leader: string }) {
   const database = process.env.TEST_DATABASE_URL;
   assert.ok(database);
   const schema = "flow_" + randomUUID().replaceAll("-", "").slice(0, 16);
@@ -43,9 +58,16 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   const uow = new PostgresUnitOfWork(pool), hash = (s: string) => createHash("sha256").update(s).digest("hex");
   const businessActors = new Map<string, string>();
   const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
-    sessionLineBusinessActor: async (_: string, sessionId: string) => businessActors.get(sessionId) ?? null };
+    sessionLineBusinessActor: async (_: string, sessionId: string) => businessActors.get(sessionId) ?? null,
+    // The identity file: every seat's identity is a registered project member once its Session exists.
+    memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId) };
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
-  const projectId = randomUUID(), roleId = randomUUID(), roleRevisionId = randomUUID();
+  // A directory is copied with each Role's review date moved inside its trial from today, as a real file would be written.
+  const review = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const dir = "directory" in options ? await readProjectDirectory(await copyDirectory(fileURLToPath(options.directory),
+    text => text.replace(/reviewAtUtc: '[^']*'/g, `reviewAtUtc: '${review}'`))) : null;
+  // A directory's synthetic IDs are used as they are: every test has its own schema.
+  const projectId = dir?.projectId ?? randomUUID(), roleId = randomUUID(), roleRevisionId = randomUUID();
   const principal = (actorId: string, permissions: Principal["permissions"] = ["task", "document", "session"]): Principal =>
     ({ actorId, projectIds: [projectId], permissions, decisions: true });
   const owner = principal("owner", ["task", "document", "session", "management"]);
@@ -65,7 +87,41 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     return result as { code: string; message: string };
   };
 
-  await apply({ type: "project.create", title: "Flow" });
+  const createOperationId = randomUUID();
+  await apply({ type: "project.create", title: "Flow", operationId: createOperationId });
+  const actors: Record<string, Principal> = {}, sessions: Record<string, string> = {};
+  /** A real ready Session of a seat, reserved by the seat's own identity (identities and Sessions are made outside YAML). */
+  const reserveSeat = async (name: string, actor: Principal, seatRole: string, id: string = randomUUID()) => {
+    await apply({ type: "runtime.session.reserve", sessionId: id, roleId: seatRole, cwd: `/tmp/flow-${id}`,
+      authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" }, actor);
+    await runtime.beginSessionCreate(projectId, id);
+    const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(id)))!;
+    await runtime.bindSession(projectId, id, { owner: "evoloop-codex-app-server", projectId, sessionId: id, roleId: seatRole, cwd: saved.cwd,
+      authorizationScope: "project", nativeThreadId: `thread-${id}`, nativeSessionId: `native-${id}`,
+      resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy,
+        executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
+    businessActors.set(id, actor.actorId);
+    actors[name] = actor;
+    sessions[name] = id;
+  };
+  /** What the project has applied, as `project plan` reads it over HTTP. */
+  const appliedState = async (): Promise<AppliedState> => uow.read(projectId, async reader => ({
+    roles: (await reader.listRoles(100)).items, roleSettings: await reader.roleSettings?.current() ?? [],
+    team: await reader.team?.current().then(t => t ? { version: t.version, spec: t.spec } : null) ?? null, flows: await reader.flows?.current() ?? [] }));
+  /** One `project plan` and `project apply` pass: the steps it applied, and the refusal it stopped at, if any. */
+  const applyDirectory = async () => {
+    const state = await appliedState();
+    assert.deepEqual(projectProblems(dir!.files, state), []);
+    const plan = projectPlan(dir!.files, state, { createOperationId });
+    const applied: string[] = [];
+    for (const step of plan.steps) {
+      const result = await run(step.command(randomUUID()) as never, owner);
+      if (result.status !== "applied") return { plan, applied, stopped: { step: `${step.label} ${step.path}`, code: (result as { code: string }).code } };
+      applied.push(`${step.label} ${step.path}`);
+    }
+    return { plan, applied, stopped: null };
+  };
+  if (!("directory" in options)) {
   const seed = await pool.connect();
   try {
     await seed.query("BEGIN");
@@ -76,22 +132,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     await seed.query("COMMIT");
   } finally { seed.release(); }
 
-  const actors: Record<string, Principal> = {}, sessions: Record<string, string> = {};
-  for (const seat of options.seats) {
-    const actor = seat.name === options.leader ? owner : principal(seat.actorId);
-    const id = randomUUID();
-    await apply({ type: "runtime.session.reserve", sessionId: id, roleId, cwd: `/tmp/flow-${id}`,
-      authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" }, actor);
-    await runtime.beginSessionCreate(projectId, id);
-    const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(id)))!;
-    await runtime.bindSession(projectId, id, { owner: "evoloop-codex-app-server", projectId, sessionId: id, roleId, cwd: saved.cwd,
-      authorizationScope: "project", nativeThreadId: `thread-${id}`, nativeSessionId: `native-${id}`,
-      resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy,
-        executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
-    businessActors.set(id, actor.actorId);
-    actors[seat.name] = actor;
-    sessions[seat.name] = id;
-  }
+  for (const seat of options.seats) await reserveSeat(seat.name, seat.name === options.leader ? owner : principal(seat.actorId), roleId);
   // team.configure has its own tests and checks registered signers; write the revision the way it would be stored.
   await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'owner','seed',now())", [projectId,
     { members: options.seats.map(s => ({ name: s.name, roleId, actorId: actors[s.name]!.actorId, sessionId: sessions[s.name] })), routes: [],
@@ -102,6 +143,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   await writeFile(file, options.patchFlow ? options.patchFlow(text) : text);
   const manifest = await readManifest(file, "flow");
   assert.equal((await workflow.execute(owner, manifest.command(randomUUID()))).status, "applied");
+  }
 
   const task = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!;
   const createTask = async (fields: Record<string, unknown> = {}) => {
@@ -137,7 +179,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   };
 
   const messages = new SessionMessageService({ ...deps, grantFor: async (item, session) => ({
-    projectId, sessionId: session.id, senderActorId: item.senderActorId, receiverRoleId: roleId,
+    projectId, sessionId: session.id, senderActorId: item.senderActorId, receiverRoleId: session.roleId,
     receiverActorId: businessActors.get(session.id)!, cwd: session.cwd, maxTurns: 10, enabled: true }) });
   /** Settle every queued message of one Session as a completed turn, as the Session's runtime would. */
   const settleMessages = async (sessionId: string) => {
@@ -195,6 +237,13 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   const sessionMessages = async () => (await pool.query("SELECT session_id,sender_actor_id,context_task_id FROM session_message WHERE project_id=$1 ORDER BY created_at",
     [projectId])).rows as { session_id: string; sender_actor_id: string; context_task_id: string | null }[];
 
+  /** Directory mode: the seats of the directory's team, each reserved by its own identity (the Leader's with decision rights). */
+  const reserveMembers = async () => {
+    const team = (dir!.files.find(f => f.kind === "team")!.manifest.intent as { spec: { members: Array<{ name: string; actorId: string; roleId: string; sessionId?: string }> } }).spec;
+    for (const m of team.members) if (m.sessionId)
+      await reserveSeat(m.name, m.name === options.leader ? principal(m.actorId, ["task", "document", "session", "management"]) : principal(m.actorId), m.roleId, m.sessionId);
+  };
   return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, apply, refuse, task,
-    createTask, firstDelivery, reworkDelivery, tickChecks, queue, observe, closeCommand, notices, sessionMessages, settleMessages, withdrawStale };
+    createTask, firstDelivery, reworkDelivery, tickChecks, queue, observe, closeCommand, notices, sessionMessages, settleMessages, withdrawStale,
+    appliedState, applyDirectory, reserveMembers, createOperationId };
 }
