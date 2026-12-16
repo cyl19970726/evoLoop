@@ -3,7 +3,7 @@ import { hasDecisionAuthority, hasPermission, type Operation, type Principal, ty
 import { createHash } from "node:crypto";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import { leaderNoticePostCommand } from "@evoloop/contracts/leader-notices";
+import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
 import type { WorkflowService } from "@evoloop/core";
 import { canonicalJson } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
@@ -59,7 +59,9 @@ export interface LeaderResultNoticeConfig {
   enabled: boolean;
   /** Notices created from now on travel in packets (private configuration, default off). */
   packets?: boolean;
-  targets: Array<{projectId:string;sessionId:string;receiverRoleId:string;receiverActorId:string;senderActorId:string}>;
+  targets: Array<{projectId:string;sessionId:string;receiverRoleId:string;receiverActorId:string;senderActorId:string;
+    /** `immediate` (team.yml notices.level): digest notices are not sent to this target; they stay for the daily summary. */
+    level?: "all"|"immediate"|undefined}>;
 }
 
 export interface LeaderResultNoticePumpDeps {
@@ -222,7 +224,8 @@ export class LeaderResultNoticePump {
     }
     if(!eligibility.recipient||!service)return;
     const recipient=eligibility.recipient;
-    const { chosen, withdraw } = await this.scanCandidates(projectId);
+    const scanned = await this.scanCandidates(projectId), withdraw = scanned.withdraw;
+    const chosen = target?.level === "immediate" ? scanned.chosen.filter(item => item.level === "immediate") : scanned.chosen;
     // Stale items are withdrawn (recorded, never read) whether or not a packet can be sent now; each batch is judged again in its transaction.
     for(let at=0;at<withdraw.length&&at<5*PACKET_ITEMS;at+=PACKET_ITEMS){
       const packetId=randomUUID();
@@ -423,6 +426,7 @@ export class LeaderResultNoticePump {
   private async process(notice: LeaderResultNotice, config: LeaderResultNoticeConfig,
     principals: Principal[]): Promise<void> {
     if(notice.state!=="pending")return;
+    if(config.targets.find(t=>t.projectId===notice.projectId)?.level==="immediate"&&noticeLevelOf(notice.kind)!=="immediate")return;
     if(notice.kind==="task_attention"){
       const state=await this.deps.store.attentionSourceCurrent(notice.projectId,notice.id);
       if(state!=="current"){

@@ -24,7 +24,9 @@ import { seedSealingWorkerSubmission } from "../../packages/adapter-postgres/tes
 export type Seat = { name: string; actorId: string };
 export type ConditionResult = { number: number; result: "passed" } | { number: number; result: "failed"; reason: string };
 
-export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string }) {
+export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
+  /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
+  teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown> }) {
   const database = process.env.TEST_DATABASE_URL;
   assert.ok(database);
   const schema = "flow_" + randomUUID().replaceAll("-", "").slice(0, 16);
@@ -92,7 +94,8 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   }
   // team.configure has its own tests and checks registered signers; write the revision the way it would be stored.
   await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'owner','seed',now())", [projectId,
-    { members: options.seats.map(s => ({ name: s.name, roleId, actorId: actors[s.name]!.actorId, sessionId: sessions[s.name] })), routes: [] }]);
+    { members: options.seats.map(s => ({ name: s.name, roleId, actorId: actors[s.name]!.actorId, sessionId: sessions[s.name] })), routes: [],
+      ...options.teamExtra?.(seat => actors[seat]!.actorId) }]);
 
   const file = join(scratch, "flow.yml");
   const text = (await readFile(options.flowFile, "utf8")).replace(/^projectId: .*$/m, `projectId: ${projectId}`);
