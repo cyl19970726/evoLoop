@@ -392,7 +392,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
   const urgent = uncheckedMessage || !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
   if (mine && queue && messageId) return <QueuedBubble id={item.id} messageId={messageId} text={body} position={queue.position} projectId={context.projectId} state={queue.state} actions={queue.actions}
     blockedNote={item.kind === "message" && grantBlockText(item.blockedReason) !== null ? "受阻：缺少消息授权" : null} />;
-  if (mine) return <article aria-label="我发出的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
+  if (mine) return <article aria-label="我发出的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
     <MessageBubble quietFooter={!urgent && !receipt?.now} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{inputCheck}{stateTag}{!stateTag && receipt && <span data-receipt="" className="inline-flex items-center gap-1"><Icon name="check" size={12} aria-hidden="true" />{receipt.text}</span>}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
@@ -877,7 +877,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
-    <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_24px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
+    <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
       onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={markUserScroll} onPointerDown={markUserScroll} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
@@ -890,11 +890,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         userScroll.current = false; scrollMemory.current.run = 0; void more();
       }
       follow.current = near; setNearBottom(near);
-      // Folding the 现在 card: 40px down folds it, any scroll up (or the top) opens it. Scrolls the page makes itself do not count.
+      // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       if (!userScroll.current) scrollMemory.current.run = 0;
-      else if (node.scrollTop < 8 || delta < -6) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
-      else if (delta > 0) { scrollMemory.current.run += delta; if (scrollMemory.current.run > 40) onReadingDownRef.current?.(true); }
+      // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
+      else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
+      else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
       readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, near));
       while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
     }}>

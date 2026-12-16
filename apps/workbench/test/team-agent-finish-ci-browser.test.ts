@@ -536,7 +536,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.waitForFunction(() => true); for (let i = 0; i < 100 && !capabilityReads; i++) await page.waitForTimeout(50);
       void above; void starts;
       await host.getByRole("combobox", { name: "消息" }).waitFor();
-      if (off) await page.locator("[data-queued-message]").getByText("它不会自己处理，要有人叫它").waitFor();
+      if (off) await page.locator("[data-queued-message]").getByText(/^排第 1/).waitFor();
       for (const quiet of ["[data-destination]", "[data-composer-meta]", "[data-composer-hints]"])
         assert.equal(await host.locator(quiet).count(), 0, `${name}: ${quiet}: no small line around the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);

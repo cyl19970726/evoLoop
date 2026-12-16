@@ -91,7 +91,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
 
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1100, height: 800 }, { width: 390, height: 844 }]) {
     commands.length = 0; next = { kind: "ok" }; running = false; queuedText = null; failedRound = false;
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
@@ -108,6 +108,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await open();
     const box = page.getByRole("combobox", { name: "消息" });
     await box.waitFor();
+    {
+      // The box is on the first screen, the conversation is not squeezed, and a bubble is as wide as its words (not narrower, not the column).
+      const at = await box.boundingBox(); assert.ok(at && at.y + at.height <= viewport.height, `${viewport.width}: the box is on the first screen`);
+      const log = await page.getByRole("log").boundingBox(); assert.ok(log && log.height >= (viewport.width < 760 ? 120 : 300), `${viewport.width}: the conversation keeps its height (${log?.height})`);
+      const bubble = await page.locator("[aria-label=我发出的消息]").first().evaluate((el: HTMLElement) => { const b = el.firstElementChild as HTMLElement; const t = document.createRange(); t.selectNodeContents(b); return { box: b.getBoundingClientRect().width, text: t.getBoundingClientRect().width, line: b.querySelectorAll("br").length }; });
+      assert.ok(bubble.box < bubble.text + 60, `${viewport.width}: a short message is not wrapped early (${JSON.stringify(bubble)})`);
+    }
 
     // 1. The bubble is there at once, softened; the box is empty and still focused; then it is delivered.
     next = { kind: "ok", delay: 900 };
@@ -205,16 +212,22 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await exits.getByRole("button", { name: "看失败的那一步" }).click();
     await page.waitForFunction(() => document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"));
     await page.waitForFunction(() => !document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"), undefined, { timeout: 4000 });
-    // The 现在在做 card folds to one line while the conversation is read down, and opens again when it is read back up.
+    // The 现在在做 card folds to one line once the reader leaves the live end, and opens again at the live end.
     const log = page.getByRole("log");
     await log.hover();
-    await page.mouse.wheel(0, -1500); await page.waitForTimeout(250);
+    await page.mouse.wheel(0, -99999); await page.waitForTimeout(400);
     assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "open");
     await page.mouse.wheel(0, 150); await page.waitForTimeout(100); await page.mouse.wheel(0, 150);
     await page.locator("[data-now-fold=collapsed]").first().waitFor();
     await page.locator("[data-now-line]").first().waitFor();
     await shot("now-folded");
-    await page.mouse.wheel(0, -300);
+    // Wait for the 200ms fold to settle (the list keeps its reading position while it grows), then stand in the middle of the history.
+    await page.waitForTimeout(500);
+    await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => { n.scrollTop = Math.round((n.scrollHeight - n.clientHeight) / 2); });
+    await page.waitForTimeout(200);
+    await page.mouse.wheel(0, -80); await page.waitForTimeout(150);
+    assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "collapsed", `${viewport.width}: reading back up keeps it folded ${JSON.stringify(await page.locator(".workspace-timeline-scroll").evaluate((n: HTMLElement) => ({ top: n.scrollTop, h: n.scrollHeight, c: n.clientHeight })))}`);
+    await page.mouse.wheel(0, 99999);
     await page.locator("[data-now-fold=open]").first().waitFor();
     await page.getByRole("combobox", { name: "消息" }).fill("");
     await page.waitForTimeout(700);
