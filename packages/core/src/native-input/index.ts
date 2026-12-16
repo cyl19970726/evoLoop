@@ -65,6 +65,9 @@ export class NativeInputService {
     if(!Number.isInteger(limit)||limit<1||limit>100)throw new DomainError('INVALID_PAGE','Limit must be 1..100');
     return this.deps.uow.read(projectId,async r=>r.nativeInputs?.list(projectId,sessionId,limit)??[]);
   }
+  async pendingQuestions(projectId:string,limit=50){
+    return this.deps.uow.read(projectId,async r=>r.nativeInputs?.pendingQuestions?.(projectId,limit)??[]);
+  }
   async pendingResponses(projectId:string,limit=20){
     if(!Number.isInteger(limit)||limit<1||limit>100)throw new DomainError('INVALID_PAGE','Limit must be 1..100');
     return this.deps.uow.read(projectId,async r=>r.nativeInputs?.pendingResponses(projectId,limit)??[]);

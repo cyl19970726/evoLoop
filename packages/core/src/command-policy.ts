@@ -17,6 +17,7 @@ const management = (decision = false): CommandPermissionPolicy => ({ permission:
 export const commandPermissionPolicy = {
   "team.configure": management(true),
   "team.dispatch": management(true),
+  "flow.configure": management(true),
   "task.handoff.respond": task(),
   "task.handoff.approve": task(true),
   "task.handoff.sendBack": task(true),

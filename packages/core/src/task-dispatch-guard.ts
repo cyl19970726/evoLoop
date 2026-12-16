@@ -1,6 +1,7 @@
 import type { ConsumerObservation, Delivery, Principal, RuntimeRunRecord, Task } from "@evoloop/contracts";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
+import { flowRecipients } from "./flow.js";
 
 const blockingRunState = new Set(["requested", "dispatching", "running", "unknown", "completed"]);
 
@@ -132,7 +133,7 @@ export interface ObservationReworkInput {
 }
 
 /**
- * A failed or unused observation from the declared consumer creates one internal rework entry in the original
+ * A failed or unused observation from the declared consumer (or any check recipient of a pinned Task) creates one internal rework entry in the original
  * Session line. It does not alter the Task revision or call the three external dispatch entries.
  */
 export async function appendObservationRework(input: ObservationReworkInput): Promise<SessionLineEntry | null> {
@@ -142,7 +143,9 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
   const deliveries = await tx.listDeliveries(task.id);
   if (deliveries.at(-1)?.id !== delivery.id) return null;
   const proposal = await tx.getTaskProposal(task.id);
-  if (!proposal?.consumer || proposal.consumer !== observation.observer) return null;
+  // The declared consumer, or for a pinned Task any member its Flow queued a check for on this Delivery.
+  if (!proposal?.consumer || proposal.consumer !== observation.observer &&
+      !(await flowRecipients(tx, proposal, delivery.id)).includes(observation.observer)) return null;
   if (!delivery.runId) return null;
   const sourceRun = await tx.getRuntimeRun(delivery.runId);
   if (!sourceRun || sourceRun.projectId !== task.projectId || sourceRun.taskId !== task.id) return null;

@@ -1,5 +1,5 @@
 import type { SessionStallVisibility } from "./session-attention/pump.js";
-import type { DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
+import type { DecisionRequestView, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
@@ -16,6 +16,7 @@ import { sessionPreparationHints } from "@evoloop/contracts/session-preparation"
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
 import { z } from "zod";
 import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection";
@@ -229,6 +230,10 @@ export async function buildServer(options: {
   isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
+  /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
+  decisionRequest?: (projectId: string, principal: Principal, requestId: string) => Promise<DecisionRequestView | null>;
+  /** Called after a command was applied, so a background loop can act on it now instead of at its next poll. Must not throw. */
+  onCommandApplied?: (command: Command, principal: Principal) => void;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
   taskAttentionPool?: Pool;
@@ -349,7 +354,7 @@ export async function buildServer(options: {
     return { principal, capabilities: currentCapabilities(principal) };
   });
   app.post("/api/commands", async (request, reply) => {
-    const command = commandSchema.parse(request.body);
+    const command = isManifestCommand(request.body) ? manifestCommandSchema.parse(request.body) : commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);
@@ -487,11 +492,14 @@ export async function buildServer(options: {
     const result = command.type === "session.message.manualStop"
       ? await options.manualStop!.execute(who(request.principal),command)
       : await options.service.execute(who(request.principal), command, bypassedStaffingChecks);
+    if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
   app.get("/api/projects/:projectId/team", request =>
     options.service.getTeam(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/flows", request =>
+    options.service.getFlows(who(request.principal), params(request.params).projectId!));
   const handoffLimit = z.coerce.number().int().min(1).max(100).default(50);
   app.get("/api/projects/:projectId/handoffs/inbox", request => {
     const { cursor, limit } = z.strictObject({ cursor: idSchema.optional(), limit: handoffLimit }).parse(request.query);
@@ -530,11 +538,22 @@ export async function buildServer(options: {
     const principal = who(request.principal);
     await options.service.getProject(principal, p.projectId);
     const decisions = await options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
+    // A Turn waiting on a question is blocked until it is answered; answering uses session.input.reply, as on the Session's own page.
+    const waiting = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
-      return { ...decisions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
+      return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
     }
-    return decisions;
+    return withQuestions;
+  });
+  if (options.decisionRequest) app.get("/api/projects/:projectId/decision-requests/:requestId", async request => {
+    const p = z.strictObject({ projectId: idSchema, requestId: idSchema }).parse(request.params);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, p.projectId);
+    const found = await options.decisionRequest!(p.projectId, principal, p.requestId);
+    if (!found) throw new DomainError("NOT_FOUND", "Decision request was not found");
+    return found;
   });
   if (options.messageGroups) app.get("/api/projects/:projectId/message-groups", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);

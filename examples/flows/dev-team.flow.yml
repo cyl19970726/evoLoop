@@ -1,0 +1,22 @@
+# Synthetic project ID. A delivery of an implementation or defect Task is checked by one check seat and by
+# architecture at the same time; either one's failed or unused result goes straight back to the author.
+apiVersion: evoloop/v1
+kind: Flow
+projectId: 10000000-0000-4000-8000-000000000101
+name: code-change
+expectedVersion: 0
+reason: 交付后同时排验收和架构，没通过直接回作者
+spec:
+  title: 代码改动
+  for:
+    taskKind: [implementation, defect]
+  checks:
+    - id: check
+      to: [check, check-2]
+      required: true
+    - id: review
+      to: [architecture]
+      required: true
+  onNotUsed: author
+  escalate:
+    notStarted: 30m
