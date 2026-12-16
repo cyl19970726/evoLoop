@@ -1,6 +1,6 @@
 // Task c3a8e5d1, in a real browser over the built workbench: a Session page that throws while rendering shows the page-error state with the message, the route, the build commit,
 // the time and the component stack; the same text is copied by one button; and exactly the agreed fields (no Session text) are posted to the service, whose record the page
-// names by its number. The throw is injected by replacing the Session page's chunk with one whose component throws. The service side (redaction, bounds, read-back) is tested in
+// names by its number. The throw is injected by serving the Session page's chunk with its component replaced by one that throws. The service side (redaction, bounds, read-back) is tested in
 // apps/coordinator/test/client-errors.test.ts and packages/adapter-postgres/test/client-render-error.test.ts. Needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -36,8 +36,11 @@ test("a Session page that throws shows its cause, copies it, and the service is 
   const stored: Array<Record<string, unknown>> = [];
   await page.route(/\/assets\/SessionWorkspace-[^/]+\.js$/, async route => {
     const response = await route.fetch(); const source = await response.text();
-    const replaced = source.replace(/export\s*\{\s*(\w+)\s+as\s+SessionWorkspace\s*,/, `const __broken=()=>{throw new TypeError("注入：会话页渲染时抛出")};export{__broken as SessionWorkspace,`);
-    assert.notEqual(replaced, source, "the Session page's export was found and replaced");
+    // The component itself is made to throw, wherever the chunk hands it out: its export, or the module object another chunk reads it through.
+    const local = /export\s*\{(?:[^}]*?[,\s])?([\w$]+)\s+as\s+SessionWorkspace\b/.exec(source)?.[1];
+    assert.ok(local, "the Session page's export was found");
+    const replaced = source.replace(new RegExp(`(?<![\\w$])function ${local.replace(/\$/g, "\\$")}\\(`), `function ${local}(){throw new TypeError("注入：会话页渲染时抛出")}function __unused_${local}(`);
+    assert.notEqual(replaced, source, "the Session page's component was found and replaced");
     await route.fulfill({ response, body: replaced });
   });
   await page.route(/\/client-errors(\?|$)/, async route => {
