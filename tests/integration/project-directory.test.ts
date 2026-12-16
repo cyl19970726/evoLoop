@@ -64,6 +64,14 @@ test("the dev-team directory sets up an empty project, and one Task goes deliver
   assert.ok(messages.length > 0);
   assert.deepEqual(messages.filter(m => m.sender_actor_id === leader || m.session_id === p.sessions.leader), []);
   assert.ok((await p.notices()).length > 0);
+
+  // Resident-queue actors: the development Role, shared by impl and impl-hard, takes its primary member; the check Role,
+  // shared by check and check-2 without a primary, keeps the private file's entry.
+  const queue = composeTeams({ residentQueue: { roleActors: [{ projectId: p.projectId, roleId: R(2), actorId: "private-dev" },
+    { projectId: p.projectId, roleId: R(3), actorId: "private-check" }] }, flowCheckSenders: [] },
+  (await readTeamCompositions(p.pool)).filter(c => c.projectId === p.projectId)).residentQueue.roleActors;
+  assert.deepEqual(Object.fromEntries(queue.map(r => [r.roleId, r.actorId])),
+    { [R(1)]: "demo-leader", [R(2)]: "demo-dev-impl", [R(3)]: "private-check", [R(4)]: "demo-architecture" });
 });
 
 const ops = new URL("../../examples/teams/tokentoearn-ops/", import.meta.url);
