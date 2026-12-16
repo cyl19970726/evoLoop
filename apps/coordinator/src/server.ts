@@ -16,7 +16,7 @@ import { sessionPreparationHints } from "@evoloop/contracts/session-preparation"
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
-import { flowCommandSchema, isFlowCommand } from "@evoloop/contracts/flow";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
 import { z } from "zod";
 import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection";
@@ -350,7 +350,7 @@ export async function buildServer(options: {
     return { principal, capabilities: currentCapabilities(principal) };
   });
   app.post("/api/commands", async (request, reply) => {
-    const command = isFlowCommand(request.body) ? flowCommandSchema.parse(request.body) : commandSchema.parse(request.body);
+    const command = isManifestCommand(request.body) ? manifestCommandSchema.parse(request.body) : commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);

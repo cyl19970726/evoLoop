@@ -46,12 +46,16 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     });
     app.get("/api/projects/:projectId/acceptance-queue/:deliveryId", async request => {
       const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
+      // A pinned Task's Delivery has one item per Flow check step; without checkId the declared consumer's item ('') or the first step.
+      const {checkId} = z.looseObject({checkId:z.string().max(63).optional()}).parse(request.query ?? {});
       if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
       await workflow.getProject(request.principal, projectId);
-      const entry = await queue.pool.query("SELECT state, version, last_reason FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2",[projectId,deliveryId]);
+      const entry = await queue.pool.query(`SELECT check_id, state, version, last_reason FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2
+        AND ($3::text IS NULL OR check_id=$3) ORDER BY check_id LIMIT 1`,[projectId,deliveryId,checkId ?? null]);
       if (!entry.rowCount) throw new DomainError("NOT_FOUND","Queue entry not found");
-      const changes = await queue.pool.query("SELECT operation_id, action, reason, actor_id FROM delivery_acceptance_change WHERE project_id=$1 AND delivery_id=$2 ORDER BY created_at",[projectId,deliveryId]);
-      return {deliveryId,...entry.rows[0],changes:changes.rows};
+      const {check_id: foundCheck, ...row} = entry.rows[0];
+      const changes = await queue.pool.query("SELECT operation_id, action, reason, actor_id FROM delivery_acceptance_change WHERE project_id=$1 AND delivery_id=$2 AND check_id=$3 ORDER BY created_at",[projectId,deliveryId,foundCheck]);
+      return {deliveryId,...(foundCheck ? {checkId:foundCheck} : {}),...row,changes:changes.rows};
     });
     app.post("/api/projects/:projectId/acceptance-queue/:deliveryId/change", async request => {
       const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);

@@ -4,8 +4,9 @@ import { isAlias, isNode, parseDocument, visit } from "yaml";
 import { z } from "zod";
 import { commandSchema, type Command } from "@evoloop/contracts";
 import { roleProposalSchema } from "@evoloop/contracts/roles";
-import { teamSchema } from "@evoloop/contracts/team";
-import { flowCommandSchema, flowNameSchema, flowSpecSchema } from "@evoloop/contracts/flow";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import { flowNameSchema, flowSpecSchema } from "@evoloop/contracts/flow";
+import { manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { RequestInputError } from "./requests.js";
 
 const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
@@ -59,6 +60,6 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
   // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
   const hash = createHash("sha256").update(bytes).digest("hex");
   const command = (operationId: string): Command =>
-    m.kind === "Flow" ? flowCommandSchema.parse({ ...intent, operationId }) : commandSchema.parse({ ...intent, operationId });
+    m.kind !== "Role" ? manifestCommandSchema.parse({ ...intent, operationId }) : commandSchema.parse({ ...intent, operationId });
   return { projectId, hash, intent, command };
 }

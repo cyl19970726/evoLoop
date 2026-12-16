@@ -27,3 +27,42 @@ export async function applyFlow(tx: Transaction, principal: Principal, c: FlowCo
     effects: [{ kind: c.type, entityId: c.projectId, version }],
   };
 }
+
+/**
+ * The Flow revision that claims a Task kind, and the member its first required check goes to now. Null when no current
+ * Flow claims the kind or nobody listed for that check is bound: the Task then keeps the acceptance it declared.
+ */
+export async function flowPin(tx: Transaction, taskId: string, kind: string) {
+  const flow = (await tx.flows?.current() ?? []).find(f => f.spec?.for.taskKind.some(k => k === kind));
+  const first = flow?.spec?.checks.find(c => c.required);
+  if (!flow || !first) return null;
+  const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion });
+  return consumer ? { flowName: flow.name, flowVersion: flow.version, consumer } : null;
+}
+
+/** The members whose check items are queued for this Delivery of a pinned Task. */
+export async function flowRecipients(tx: Transaction, proposal: { flowName?: string } | null, deliveryId: string) {
+  if (!proposal?.flowName) return [];
+  return (await tx.flows?.checkItems(deliveryId) ?? []).map(item => item.recipient);
+}
+
+/**
+ * Closure of a pinned Task: every required check of the pinned revision has an item on this Delivery, and that item's
+ * recipient's own latest observation of the Delivery is an independent agent `used`.
+ */
+export async function requireFlowChecksUsed(tx: Transaction, proposal: { flowName?: string; flowVersion?: number },
+  delivery: { id: string; taskId: string; submittedByActorId?: string | null }) {
+  const flow = await tx.flows?.get(proposal.flowName!, proposal.flowVersion);
+  if (!flow?.spec) fail("FLOW_UNAVAILABLE", "The pinned Flow revision cannot be read");
+  const items = await tx.flows!.checkItems(delivery.id);
+  const observations = (await tx.listObservations(delivery.taskId)).filter(o => o.deliveryId === delivery.id);
+  const missing: string[] = [];
+  for (const check of flow.spec.checks.filter(c => c.required)) {
+    const item = items.find(i => i.checkId === check.id);
+    const latest = item && observations.filter(o => o.observer === item.recipient && o.actorId === item.recipient).at(-1);
+    if (!item || latest?.result !== "used" || latest.observerKind !== "agent" || !delivery.submittedByActorId ||
+        latest.actorId === delivery.submittedByActorId)
+      missing.push(item ? `${check.id} (${item.recipient})` : check.id);
+  }
+  if (missing.length) fail("FLOW_CHECKS_INCOMPLETE", `Every required check of Flow ${flow.name} v${flow.version} needs independent use of the current Delivery; waiting: ${missing.join(", ")}`);
+}

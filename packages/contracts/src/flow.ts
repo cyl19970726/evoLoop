@@ -45,17 +45,12 @@ export type FlowSpec = z.infer<typeof flowSpecSchema>;
 export type FlowCheck = FlowSpec["checks"][number];
 
 export const flowNameSchema = name;
-/**
- * Append one revision of one named Flow. `spec: null` retires the name; the history stays. Not part of the shared
- * `commandSchema` (so the workbench's first load does not carry it): the service and the CLI pick this schema when
- * `type` is `flow.configure`, through `parseCommand` on the server side.
- */
+/** Append one revision of one named Flow. `spec: null` retires the name; the history stays. See ./manifests.ts. */
 export const flowCommandSchema = z.strictObject({ projectId: id, operationId: id, type: z.literal("flow.configure"), name,
   expectedVersion: z.number().int().nonnegative(), spec: flowSpecSchema.nullable(), reason });
 export type FlowCommand = z.infer<typeof flowCommandSchema>;
 export type FlowCommandInput = z.input<typeof flowCommandSchema>;
-export const isFlowCommand = (input: unknown): boolean =>
-  typeof input === "object" && input !== null && (input as { type?: unknown }).type === "flow.configure";
+
 
 export interface FlowRevision {
   projectId: string; name: string; version: number; spec: FlowSpec | null;
@@ -89,12 +84,19 @@ export function flowProblems(flowName: string, spec: FlowSpec,
   return problems;
 }
 
+/** One check step's queue item on one Delivery and the member picked for it. */
+export interface FlowCheckItem { checkId: string; recipient: string }
+
 export interface FlowReader {
   /** The latest revision of every name, retired ones included (spec null). */
   current(): Promise<FlowRevision[]>;
   get(name: string, version?: number): Promise<FlowRevision | null>;
+  /** The check items queued for a Delivery of a pinned Task (empty for a Task without a pin). */
+  checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
 }
 export interface FlowTransaction extends FlowReader {
   configure(revision: FlowRevision): Promise<void>;
+  /** The member a check step goes to now, by the same rule the queue uses at delivery (null: nobody listed is bound). */
+  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null>;
 }
 export type { TaskKind };

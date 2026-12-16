@@ -29,8 +29,8 @@ export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
-import { applyFlow } from "./flow.js";
-import { flowCommandSchema, isFlowCommand } from "@evoloop/contracts/flow";
+import { applyFlow, flowPin } from "./flow.js";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
 import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
@@ -242,7 +242,7 @@ export class WorkflowService {
 
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
     confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<CommandResult> {
-    const parsed = isFlowCommand(input) ? flowCommandSchema.safeParse(input) : commandSchema.safeParse(input);
+    const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
     authorizeCommand(principal, command);
@@ -615,10 +615,15 @@ export class WorkflowService {
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           throw new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)");
+        // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
+        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery.
+        const pin = decisionOnly || !command.kind || command.consumer !== undefined || command.acceptanceTarget !== undefined
+          ? null : await flowPin(tx, task.id, command.kind);
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
-          stageId: command.stageId ?? null, consumer: command.consumer ?? "", useRequired: !decisionOnly,
+          stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
-          acceptanceTarget: createdTarget,
+          acceptanceTarget: pin ? "named_agent" : createdTarget,
+          ...(pin && { flowName: pin.flowName, flowVersion: pin.flowVersion }),
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
@@ -791,6 +796,9 @@ export class WorkflowService {
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
+            // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
+            ...(priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
+              acceptanceMode === priorProposal.acceptanceMode && { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion }),
             evidence, stopCondition, createdAt: now });
         }
         if (stageChanged && tx.getTaskStage) {

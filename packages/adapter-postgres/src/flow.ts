@@ -1,5 +1,5 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { flowSpecSchema, type FlowRevision, type FlowTransaction } from "@evoloop/contracts/flow";
+import { flowSpecSchema, type FlowCheckItem, type FlowRevision, type FlowTransaction } from "@evoloop/contracts/flow";
 
 function revision(r: QueryResultRow): FlowRevision {
   return { projectId: r.project_id, name: r.name, version: r.version,
@@ -16,6 +16,16 @@ export class PgFlows implements FlowTransaction {
     const { rows: [r] } = await this.client.query(`SELECT * FROM flow_revision WHERE project_id=$1 AND name=$2
       AND ($3::integer IS NULL OR version=$3) ORDER BY version DESC LIMIT 1`, [this.projectId, name, version ?? null]);
     return r ? revision(r) : null;
+  }
+  async checkItems(deliveryId: string): Promise<FlowCheckItem[]> {
+    const { rows } = await this.client.query(`SELECT check_id,recipient FROM delivery_acceptance_queue
+      WHERE project_id=$1 AND delivery_id=$2 AND check_id<>'' ORDER BY check_id`, [this.projectId, deliveryId]);
+    return rows.map(r => ({ checkId: r.check_id, recipient: r.recipient }));
+  }
+  async pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null> {
+    const { rows: [r] } = await this.client.query("SELECT flow_pick_member($1,$2,$3,$4,NULL,NULL,$5) AS actor",
+      [this.projectId, input.taskId, input.checkId, input.names, input.teamVersion]);
+    return r?.actor ?? null;
   }
   async configure(r: FlowRevision) {
     await this.client.query(`INSERT INTO flow_revision(project_id,name,version,spec,team_version,actor_id,reason,at)
