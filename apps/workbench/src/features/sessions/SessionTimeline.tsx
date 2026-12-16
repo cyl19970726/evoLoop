@@ -114,6 +114,8 @@ const linkButton = "text-caption";
  */
 const lineAction = cn(linkButton, "relative after:absolute after:inset-x-0 after:-top-2 after:-bottom-px");
 const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-x-0 after:-inset-y-1");
+// What a resting pointer can be about to press: a control, or anything inside an opened steps card or step detail.
+const pressable = "button, a[href], summary, label, input, textarea, select, [contenteditable=''], [contenteditable='true'], [role=button], [role=tab], [role=link], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [data-activity-card], .workspace-tool-inline";
 /**
  * The quiet line under a reply (the agent's mark, the time, 查看来源), which the drawing does not have: with hover, laid over the gap below the reply and
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
@@ -684,13 +686,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   // scroll that reaches the page during that press (one the page or a tool made just before) never folds the 现在 card and moves the button
   // away between press and release.
   const markUserScroll = () => { userScroll.current = true; window.clearTimeout(userTimer.current); userTimer.current = window.setTimeout(() => { userScroll.current = false; }, 600); };
-  // While the reader's pointer is over the conversation, for a moment after they press or type in it, and while an opened step is being
-  // brought into sight, the page does not take the conversation to its end by itself: what they were about to press stays under the pointer.
-  // New content then only lights 回到最新内容; following resumes with the next change once they have let go.
-  const pointerIn = useRef(false);
-  const pressedAt = useRef(0);
-  const pressed = () => { pressedAt.current = Date.now(); };
-  const held = (node: HTMLElement) => pointerIn.current || Date.now() - pressedAt.current < 1500 || node.dataset.revealing !== undefined;
+  // While the reader is about to press something in the conversation, the page does not take it to its end by itself, so what they reach for
+  // stays under the pointer: the pointer rests on something pressable or inside an opened steps card, or it moved within the last second;
+  // for a moment after they press or type in it; and while an opened step is being brought into sight. A pointer resting on the text or on
+  // blank space does not hold it. Held, new content only lights 回到最新内容; following resumes with the next change once they have let go.
+  const pointerAt = useRef<Element | null>(null);
+  const movedAt = useRef(-Infinity);
+  const pointerXY = useRef({ x: -1, y: -1 });
+  const pressedAt = useRef(-Infinity);
+  const pressed = () => { pressedAt.current = performance.now(); };
+  const held = (node: HTMLElement) => {
+    const now = performance.now(), hit = pointerAt.current?.closest(pressable);
+    const reaching = !!hit && node.contains(hit);
+    return reaching || now - movedAt.current < 1000 || now - pressedAt.current < 1500 || node.dataset.revealing !== undefined;
+  };
   const followToEnd = (node: HTMLElement) => {
     if (held(node)) { setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90); return; }
     node.scrollTop = node.scrollHeight; setNearBottom(true);
@@ -952,7 +961,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
     <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
       onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}
-      onPointerMove={event => { if (event.pointerType === "mouse") pointerIn.current = true; }} onPointerLeave={() => { pointerIn.current = false; }} onScroll={event => {
+      onPointerMove={event => {
+        if (event.pointerType !== "mouse") return;
+        pointerAt.current = event.target as Element;
+        // The browser also reports a move when the content shifts under a resting pointer; only a change of place is the reader moving.
+        if (event.clientX !== pointerXY.current.x || event.clientY !== pointerXY.current.y) { pointerXY.current = { x: event.clientX, y: event.clientY }; movedAt.current = performance.now(); }
+      }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
