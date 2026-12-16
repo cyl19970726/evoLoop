@@ -23,7 +23,7 @@ export function StepStrip({ marks, className }: { marks: readonly StripMark[]; c
   if (!marks.length) return null;
   return <span aria-hidden="true" data-step-strip="" className={cn("inline-flex shrink-0 items-end gap-[3px]", className)}>
     {marks.map((mark, index) => <span key={index} className={cn("h-3.5 w-2 rounded-sm",
-      mark === "failed" ? "bg-destructive" : mark === "running" ? "bg-primary" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
+      mark === "failed" ? "bg-destructive" : mark === "running" ? "animate-pulse bg-primary motion-reduce:animate-none" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
   </span>;
 }
 
@@ -100,7 +100,7 @@ const factRow = (facts: Array<{ label: string; value: string; note?: string }>) 
 function RoundColumn({ round, after }: { round: { total: number; failed: number; marks: StripMark[]; running: boolean } | null; after: string | null }) {
   return <div className="flex min-w-0 flex-col gap-2 border-border text-small text-text-secondary min-[1280px]:border-l min-[1280px]:pl-4" data-now-round="">
     <p className="flex justify-between gap-3"><span>这一轮</span><b className="font-semibold text-foreground">{round ? `${round.running ? "正在做第 " : "做了 "}${round.total} 步${round.failed ? ` · ${round.failed} 步失败` : ""}` : "还没有步骤"}</b></p>
-    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:flex-1" />}
+    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:max-w-2.5 [&>span]:flex-1" />}
     {after && <p className="flex justify-between gap-3"><span>做完以后</span><b className="text-right font-semibold text-foreground">{after}</b></p>}
   </div>;
 }

@@ -17,7 +17,10 @@ test("reasoning separates explicit headings and the elapsed label uses positive 
   assert.deepEqual(reasoningTextParts("Unstructured text\nkeeps its first line."), { title: null, body: "Unstructured text\nkeeps its first line." });
   assert.equal(toolDuration(0), undefined);
   assert.equal(toolDuration(null), undefined);
-  assert.equal(toolDuration(105), "0.105 秒");
+  // Said as a person says it, not as a float of seconds (list item 26): 0.1 秒, 1.5 秒, 38 秒, 4 分 12 秒.
+  assert.equal(toolDuration(105), "0.1 秒");
+  assert.equal(toolDuration(12345), "12 秒");
+  assert.equal(toolDuration(252000), "4 分 12 秒");
 });
 
 test("an agent page opened from another page offers the way back only to that project's page and its reader", () => {
@@ -65,7 +68,7 @@ test("a folded tool group is one line counted by kind, with what is running and 
   assert.equal(toolGroupStatus(entries), "，正在进行，1 项失败或中断");
   assert.equal(toolGroupStatus([tool("x", { state: "running", freshness: "stale" })]), "，上次进行中的一项当前待核对", "an older read is not presented as running");
   assert.equal(toolStepState(tool("y", { state: "running", freshness: "stale" })), "上次进行中，当前待核对");
-  assert.equal(toolStepState(tool("z", { durationMs: 1530 })), "已完成 · 1.53 秒");
+  assert.equal(toolStepState(tool("z", { durationMs: 1530 })), "已完成 · 1.5 秒");
   for (const text of [toolGroupSummary(entries), toolGroupStatus(entries)]) assert.doesNotMatch(text, internal);
 });
 
