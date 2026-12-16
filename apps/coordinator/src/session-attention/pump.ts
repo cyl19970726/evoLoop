@@ -8,7 +8,7 @@ import type { Principal } from "@evoloop/contracts";
 
 const isoTime = (value: unknown) => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 
-export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null }
+export interface AttentionItem { projectId: string; attentionId: string; sessionId: string; cause: string; taskId: string | null; createdAt: string; originalId?: string; startedAt?: string; causeMessageId?: string | null; causeQueueEntryId?: string | null }
 export interface AttentionRecipient { sessionId: string; actorId: string }
 interface AttentionDelivery {
   recipientSessionId: string;
@@ -42,10 +42,12 @@ export interface SessionAttentionDeps {
 }
 
 export const stallReasons: Record<string, string> = {
+  idle_queue: "会话空闲，排队事项超过 5 分钟未开始",
   recovery_blocked: "恢复闸门被挡住", message_unknown: "消息的处理结果待核对",
   queue_overdue: "最早的消息仍在排队", connection_unavailable: "消息仍在排队，当前原生连接不可用",
 };
-export function stallNextStep(messageId: string | null): string {
+export function stallNextStep(messageId: string | null, queueEntryId: string | null = null): string {
+  if (queueEntryId) return `核对队伍项 ${queueEntryId} 的位置${messageId ? `和普通消息 ${messageId} 的入队时间` : ""}，查看该会话下一项是否已开始。`;
   const inspect = messageId ? `用 work message ${messageId} 核对原消息和处理记录` : "查看会话恢复闸门记录的原因";
   return `${inspect}，再核对原生连接和回合；处理结果不明时保留原操作，恢复前先确认占用已解除。`;
 }
@@ -54,7 +56,7 @@ export function attentionText(item: AttentionItem): string {
     return `【Codex 执行连接中断】Session ${item.sessionId} 于 ${item.createdAt} 中断。请从工作台的智能体目录打开该 Session，核对原消息或 Run（${item.originalId}）的原轮次与恢复闸门。`;
   }
   if (item.startedAt) {
-    return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null)}`;
+    return `【会话卡住】会话 ${item.sessionId}：${stallReasons[item.cause]}。开始于 ${item.startedAt}。原因消息：${item.causeMessageId ?? "未关联普通消息"}。${stallNextStep(item.causeMessageId ?? null, item.causeQueueEntryId)}`;
   }
   return `【Session 不可用】Session ${item.sessionId} 连续三次因同一原因（${item.cause}）没能开工（启动前失败或预留被拒）。它在 work board 里标为不可用，向它派活会被拒绝；补齐原因（如绑定业务身份、恢复原生线程）后恢复。最近一次涉及的任务：${item.taskId}。这是系统生成的关注项（${item.attentionId}），同一原因只发一次。`;
 }
@@ -125,6 +127,8 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
   return {
     open: async days => (await pool.query(`WITH items AS (
       SELECT a.project_id,a.attention_id,a.session_id,a.cause,a.task_id,a.created_at,i.started_at,i.cause_message_id,
+        -- Preserve the body of an existing notice when its workbench context changes.
+        CASE WHEN i.cause='idle_queue' THEN i.cause_queue_entry_id END AS cause_queue_entry_id,
         CASE WHEN i.attention_id IS NULL AND a.task_id IS NULL THEN a.event_id END AS original_id,
         CASE
           WHEN i.attention_id IS NOT NULL THEN session_stall_is_current(i)
@@ -144,7 +148,8 @@ export function pgSessionAttentionStore(pool: { query(sql: string, params?: unkn
       sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
       active: r.active === true,
       ...(r.original_id ? { originalId: String(r.original_id) } : {}),
-      ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null } : {}) })),
+      ...(r.started_at ? { startedAt: isoTime(r.started_at), causeMessageId: r.cause_message_id ? String(r.cause_message_id) : null,
+        ...(r.cause_queue_entry_id ? { causeQueueEntryId: String(r.cause_queue_entry_id) } : {}) } : {}) })),
     deliveries: async (projectId, attentionId) => (await pool.query(`SELECT recipient_session_id,recipient_actor_id,state,message_id,operation_id
       FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId])).rows
       .map(r => ({ recipientSessionId: String(r.recipient_session_id), recipientActorId: r.recipient_actor_id ? String(r.recipient_actor_id) : null,
@@ -167,7 +172,7 @@ export interface SessionStallVisibility { sessionIds?: readonly string[] | undef
 export async function listSessionAttention(pool: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, visibility?: SessionStallVisibility) {
   const sessionIds = visibility?.sessionIds?.length ? visibility.sessionIds : null;
-  const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.resolved_at FROM session_attention a
+  const items = (await pool.query(`SELECT a.*,i.started_at,i.cause_message_id,i.cause_queue_entry_id,i.resolved_at FROM session_attention a
     LEFT JOIN session_stall_incident i USING(project_id,attention_id)
     WHERE a.project_id=$1 AND (i.attention_id IS NULL OR ($2 AND ($3::uuid[] IS NULL OR a.session_id=ANY($3))))
     ORDER BY a.created_at DESC LIMIT 100`, [projectId, !!visibility, sessionIds])).rows;
@@ -179,7 +184,8 @@ export async function listSessionAttention(pool: { query(sql: string, params?: u
   const skips = (await pool.query(`SELECT attention_id,reason FROM session_attention_skip
     WHERE project_id=$1 AND attention_id=ANY($2::uuid[])`, [projectId, attentionIds])).rows;
   return { items: items.map(r => ({ attentionId: String(r.attention_id), sessionId: String(r.session_id), cause: String(r.cause), taskId: r.task_id ? String(r.task_id) : null, createdAt: isoTime(r.created_at),
-    ...(r.started_at ? { startedAt: r.started_at, causeMessageId: r.cause_message_id, resolvedAt: r.resolved_at } : {}),
+    ...(r.started_at ? { startedAt: r.started_at, causeMessageId: r.cause_message_id, resolvedAt: r.resolved_at,
+      ...(r.cause_queue_entry_id ? { causeQueueEntryId: String(r.cause_queue_entry_id) } : {}) } : {}),
     ...(!r.started_at && !r.task_id && r.cause === "connection_unavailable" ? { originalId: String(r.event_id) } : {}),
     deliveries: deliveries.filter(d => d.attention_id === r.attention_id).map(d => ({ recipientSessionId: String(d.recipient_session_id), state: String(d.state), messageId: d.state === "posted" && d.message_id ? String(d.message_id) : null, reason: d.reason ? String(d.reason) : null })),
     skipped: skips.find(k => k.attention_id === r.attention_id)?.reason ?? null })) };
@@ -187,13 +193,15 @@ export async function listSessionAttention(pool: { query(sql: string, params?: u
 
 export async function openOwnerSessionAttention(pool: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, sessionIds?: readonly string[]) {
-  const { rows } = await pool.query(`SELECT attention_id,session_id,cause,started_at,cause_message_id FROM session_stall_incident i
+  const { rows } = await pool.query(`SELECT attention_id,session_id,cause,started_at,cause_message_id,cause_queue_entry_id FROM session_stall_incident i
     WHERE project_id=$1 AND session_stall_is_current(i) AND ($2::uuid[] IS NULL OR session_id=ANY($2))
     ORDER BY started_at,attention_id`, [projectId, sessionIds?.length ? sessionIds : null]);
   return rows.map(row => {
     const causeMessageId = row.cause_message_id ? String(row.cause_message_id) : null;
+    const causeQueueEntryId = row.cause_queue_entry_id ? String(row.cause_queue_entry_id) : null;
     return { id: String(row.attention_id), sessionId: String(row.session_id), reason: stallReasons[String(row.cause)]!,
-      startedAt: isoTime(row.started_at), causeMessageId, nextStep: stallNextStep(causeMessageId) };
+      startedAt: isoTime(row.started_at), causeMessageId, nextStep: stallNextStep(causeMessageId, causeQueueEntryId),
+      ...(causeQueueEntryId ? { causeQueueEntryId } : {}) };
   });
 }
 

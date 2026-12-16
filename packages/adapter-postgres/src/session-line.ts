@@ -1,3 +1,4 @@
+import { dispatchableOrdinaryMessage } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { RunDispatch } from "@evoloop/contracts/session-timeline";
@@ -44,9 +45,8 @@ export class PgSessionLine implements SessionLineTransaction {
       AND state IN ('requested','dispatching','running','unknown') LIMIT 1`, [this.projectId, sessionId])).rowCount;
   }
   async hasOlderQueuedMessage(sessionId: string, before: string): Promise<boolean> {
-    return !!(await this.client.query(`SELECT 1 FROM session_message m WHERE m.project_id=$1 AND m.session_id=$2 AND m.target_kind='owned'
-      AND m.state='queued' AND m.blocked_reason IS NULL AND m.created_at<$3
-      AND NOT EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=m.project_id AND e.message_id=m.message_id) LIMIT 1`,
+    return !!(await this.client.query(`SELECT 1 FROM session_message m WHERE m.project_id=$1 AND m.session_id=$2
+      AND ${dispatchableOrdinaryMessage} AND m.created_at<$3 LIMIT 1`,
     [this.projectId, sessionId, before])).rowCount;
   }
   async listSessionLines(): Promise<SessionLine[]> {
