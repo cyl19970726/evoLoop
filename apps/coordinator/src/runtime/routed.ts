@@ -35,7 +35,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   readonly activateExecutionProfile?: NonNullable<ManagedRuntime["activateExecutionProfile"]>;
   readonly inspectExecutionProfileActivation?: NonNullable<ManagedRuntime["inspectExecutionProfileActivation"]>;
   /** Codex mid-Turn input used by direct input; not part of the runner's runtime type. */
-  readonly steerTurn?: (binding: RuntimeBinding, expectedTurnId: string, input: string, inputId: string) => Promise<{ turnId: string; itemId: string | null }>;
+  readonly steerTurn?: (binding: RuntimeBinding, expectedTurnId: string, input: string, inputId: string, extra?: { images?: string[] }) => Promise<{ turnId: string; itemId: string | null }>;
   /** Codex Connector receiver Turns; not part of the runner's runtime type. */
   readonly qualifyConnectorReceiver?: (binding: RuntimeBinding, connectorBindingId: string) => Promise<{ available: boolean; reason: string; fingerprint: string | null }>;
   readonly startConnectorTurn?: (binding: RuntimeBinding, input: string, operationId: string, connectorBindingId: string,
@@ -201,7 +201,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   }
   isReady(): boolean { return this.all().every(child => child.isReady()); }
   onDisconnect(listener: (reason: string) => void) { return this.track(child => child.onDisconnect(listener)); }
-  onEvent(listener: Parameters<ManagedRuntime["onEvent"]>[0]) { return this.track(child => child.onEvent(listener)); }
+  onEvent(listener: Parameters<ManagedRuntime["onEvent"]>[0]) { return this.track(child => child.onEvent?.(listener)); }
   onApprovalRequest(listener: Parameters<ManagedRuntime["onApprovalRequest"]>[0]) { return this.track(child => child.onApprovalRequest(listener)); }
   listChildDiagnostics(): NativeChildDiagnostic[] { return this.all().flatMap(child => child.listChildDiagnostics?.() ?? []); }
   onChildDiagnostic(listener: (diagnostic: NativeChildDiagnostic) => void | Promise<void>) {
