@@ -178,7 +178,8 @@ const refreshTeams = async () => {
   teamSourcesLogged = line;
   if (!report.length) console.info("Team composition: every project uses the private integrations file for grants, notices and Role actors.");
   for (const r of report) console.info(`Team composition for project ${r.projectId}: messages and steering from ${r.messages === "team" ? "team.yml channels" : "the private file"}, ` +
-    `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors from team.yml members.`);
+    `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors ` +
+    Object.entries(r.roleActors).map(([roleId, source]) => `${roleId}: ${source === "team" ? "team.yml" : "private"}`).join(", ") + ".");
 };
 await refreshTeams();
 useTeamCompositions(() => teamSnapshot);

@@ -35,7 +35,7 @@
 | `residentQueue.roleActors` | Role → 业务身份映射：`{projectId, roleId, actorId}`；`actorId` 必须等于上一行**Role 级**条目的 `cliActorId`；Session 有自己按 `sessionId` 精确的 `materialCli` 条目时，`session prepare` 按那一条判断，不要求等于这里（见下） | **`role_actor`**（没有这一项）、`material_cli_actor_mismatch`（Session 没有自己的精确绑定，Role 级条目与这里不一致） | 每次重读，**不需要重启** |
 | `residentQueue.enabled` | 为 `true`，上一行才被采用 | `role_actor` | 每次重读 |
 | `sessionMessages.enabled` | 启用普通消息。服务根据项目中枢身份和未关闭任务的参与关系核对通路 | 发送时检查 | 每次重读 |
-| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`residentQueue.roleActors`、`leaderResultNotices.targets` 在写了 `channels` 或 `notices` 时也由成员表和 `notices` 给出） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
+| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
 | `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill | `role_skill` | 每次重读 |
 
 `role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
