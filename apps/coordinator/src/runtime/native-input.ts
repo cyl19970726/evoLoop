@@ -1,6 +1,7 @@
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal, type RuntimeSessionRecord }
   from "@evoloop/contracts";
 import type { NativeInputEvent, NativeInputRecord } from "@evoloop/contracts/native-input";
+import type { SessionQuestion } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -76,6 +77,18 @@ export class NativeInputBridge {
     if (!record) throw new DomainError("NOT_FOUND", "Native input was not found");
     const reason = await this.replyReason(principal, record);
     if (reason) throw new DomainError("NATIVE_INPUT_UNAVAILABLE", reason);
+  }
+  /** What Turns in this project are waiting on, for the owner who may answer them: one line each in the list of things to decide. */
+  async sessionQuestions(principal: Principal, projectId: string): Promise<SessionQuestion[]> {
+    const items: SessionQuestion[] = [];
+    for (const record of await this.deps.service.pendingQuestions(projectId, 50)) {
+      if (await this.replyReason(principal, record)) continue;
+      const first = record.questions[0];
+      items.push({ id: record.id, title: (first?.header || "会话在等你回答").slice(0, 120), detail: (first?.question ?? "").slice(0, 400),
+        proposedBy: record.source?.actorId ?? "", at: record.createdAt, sessionId: record.sessionId, turnId: record.turnId, version: record.version,
+        questions: record.questions.map(q => ({ id: q.id, header: q.header, question: q.question, options: q.options, isOther: q.isOther })) });
+    }
+    return items;
   }
   async views(principal: Principal, projectId: string, sessionId: string): Promise<NativeInputView[]> {
     return Promise.all((await this.deps.service.list(projectId, sessionId, 20)).map(record => this.view(principal, record)));

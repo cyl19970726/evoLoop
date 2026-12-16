@@ -1,6 +1,7 @@
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import type { Pool } from "pg";
-import type { DecisionItem, DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { ClosedDecision, DecisionItem, DecisionRequestView, DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import { DELIVERY_SELECT, deliveryOf } from "./decision-delivery.js";
 
 const iso = (v: Date | string): string => v instanceof Date ? v.toISOString() : v;
 
@@ -33,15 +34,49 @@ export async function readDecisionsForMe(pool: Pool, projectId: string, principa
     ORDER BY e.created_at,e.event_id`, [projectId, actorId]);
   for (const q of questions.rows) items.push({ kind: "task_question", id: q.event_id, title: q.title, detail: "Task 讨论里有一个问题指名问你，还没有回答", proposedBy: q.actor_id,
     at: iso(q.created_at), taskId: q.task_id, discussionId: q.discussion_id, eventId: q.event_id });
-  const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND $3=ANY(recipient_subjects) AND state='open' ORDER BY created_at,request_id`,
-    [projectId, actorId, hasDecisionAuthority(principal, projectId, "task") ? principal.decisionSubject ?? null : null]);
+  const subject = hasDecisionAuthority(principal, projectId, "task") ? principal.decisionSubject ?? null : null;
+  // A request whose time has run out no longer waits: it is settled by its default (the delivery pump closes it a moment later).
+  const requests = await pool.query(`SELECT * FROM decision_request WHERE project_id=$1 AND requested_from=$2 AND $3=ANY(recipient_subjects) AND state='open'
+      AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at,request_id`, [projectId, actorId, subject]);
   for (const r of requests.rows) items.push({ kind: "decision_request", id: r.request_id, title: r.subject, detail: r.question, proposedBy: r.requested_by, at: iso(r.created_at),
-    taskId: r.task_id, options: r.options, version: r.version, readerBrief: r.reader_brief });
+    taskId: r.task_id, options: r.options, version: r.version, readerBrief: r.reader_brief,
+    sessionId: r.session_id, turnId: r.anchor_turn_id, expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer, category: r.category });
   items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   const pending = hasDecisionAuthority(principal, projectId, "task") ? (await pool.query(
     `SELECT request_id,task_id,requested_from,version,created_at FROM decision_request
      WHERE project_id=$1 AND state='pending_recipient' ORDER BY created_at,request_id`, [projectId])).rows : [];
-  return { items, observedAt: new Date().toISOString(), ...(pending.length ? { pendingMethodReviews: pending.map(row => ({
+  const closed = await pool.query(`SELECT r.*,${DELIVERY_SELECT} FROM decision_request r
+    LEFT JOIN decision_request_delivery d ON d.project_id=r.project_id AND d.request_id=r.request_id
+    WHERE r.project_id=$1 AND r.requested_from=$2 AND $3=ANY(r.recipient_subjects)
+      AND ((r.state='answered' AND r.answered_at>now()-interval '24 hours') OR (r.state='expired' AND r.expired_at>now()-interval '24 hours'))
+    ORDER BY COALESCE(r.answered_at,r.expired_at) DESC,r.request_id`, [projectId, actorId, subject]);
+  const recentlyAnswered: ClosedDecision[] = [], recentlyExpired: ClosedDecision[] = [];
+  for (const r of closed.rows) (r.state === "answered" ? recentlyAnswered : recentlyExpired).push(closedOf(r));
+  return { items, observedAt: new Date().toISOString(), ...(recentlyAnswered.length ? { recentlyAnswered } : {}), ...(recentlyExpired.length ? { recentlyExpired } : {}),
+    ...(pending.length ? { pendingMethodReviews: pending.map(row => ({
     id: row.request_id, taskId: row.task_id, requestedFrom: row.requested_from, version: row.version, at: iso(row.created_at),
   })) } : {}) };
+}
+
+const closedOf = (r: Record<string, any>): ClosedDecision => ({ id: r.request_id, title: r.subject, question: r.question, state: r.state, proposedBy: r.requested_by, taskId: r.task_id,
+  sessionId: r.session_id, turnId: r.anchor_turn_id, answer: r.state === "answered" ? r.answer : r.default_answer, reason: r.answer_reason ?? null, answeredBy: r.answered_by ?? null,
+  at: iso(r.state === "answered" ? r.answered_at : r.expired_at), expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer ?? null,
+  expiryNote: r.expiry_note ?? null, category: r.category ?? null, delivery: deliveryOf(r) });
+
+/**
+ * One request with what became of its answer. Readable by whoever the request names (asker, recipient) and by a Task decision authority;
+ * `null` for anyone else, so the caller answers 404 without confirming the request exists.
+ */
+export async function readDecisionRequest(pool: Pool, projectId: string, principal: Principal, requestId: string): Promise<DecisionRequestView | null> {
+  const r = (await pool.query(`SELECT r.*,${DELIVERY_SELECT} FROM decision_request r
+    LEFT JOIN decision_request_delivery d ON d.project_id=r.project_id AND d.request_id=r.request_id
+    WHERE r.project_id=$1 AND r.request_id=$2`, [projectId, requestId])).rows[0];
+  if (!r) return null;
+  const mine = r.requested_by === principal.actorId || r.requested_from === principal.actorId;
+  if (!mine && !hasDecisionAuthority(principal, projectId, "task")) return null;
+  return { projectId: r.project_id, id: r.request_id, requestedBy: r.requested_by, requestedFrom: r.requested_from, taskId: r.task_id, subject: r.subject, question: r.question,
+    options: r.options, readerBrief: r.reader_brief, state: r.state, answer: r.answer, answerReason: r.answer_reason, answeredBy: r.answered_by, answeredAt: r.answered_at ? iso(r.answered_at) : null,
+    withdrawnReason: r.withdrawn_reason, version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), sessionId: r.session_id, turnId: r.anchor_turn_id,
+    expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer, category: r.category, expiredAt: r.expired_at ? iso(r.expired_at) : null, expiryNote: r.expiry_note,
+    delivery: deliveryOf(r) };
 }

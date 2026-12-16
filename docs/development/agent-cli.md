@@ -111,6 +111,29 @@ evoloop team apply "$TEAM_FILE" --project "$PROJECT" --hash "$TEAM_HASH"
 evoloop team show --project "$PROJECT"
 ```
 
+### 用 YAML 写流转
+
+Flow 写一种工作交付后排给谁检查、没通过回给谁、多久没人开工找统筹。步骤里写团队成员名，所以先 `team apply`，再写 Flow。示例在 `examples/flows/`，格式和校验规则见[流转合同](../architecture/contracts.md#流转-flow)。
+
+```sh
+node apps/cli/dist/main.js flow plan examples/flows/dev-team.flow.yml
+evoloop flow plan "$FLOW_FILE" --project "$PROJECT"
+evoloop flow apply "$FLOW_FILE" --project "$PROJECT" --hash "$FLOW_HASH"
+evoloop flow show --project "$PROJECT"
+```
+
+1. 不带 `--project` 的 `flow plan` 只做本地校验，和 role、team 同一套：一个普通 YAML 文档，拒绝重名键、锚点、别名、标签和未知字段，返回 `flow.configure` 意图和原文件的 `hash`。
+2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
+3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
+
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工，Leader 收到一条立即通知。发件身份在协调器私有配置里按项目写一次：
+
+```json
+{ "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }
+```
+
+不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
+
 ### 交给某个人或某个会话
 
 以下命令使用已配置的 `EVOLOOP_PROJECT`。调度人先从 `team show` 取当前版本和确切名称，从 `task "$TASK"` 取 Task 版本。交给另一职责时，先为对方登记范围清晰的 Task，在正文中写回原案引用、允许使用的材料、交付证据和验收人。原案仍由原负责人跟进。
@@ -587,7 +610,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ## 待我决定
 
-需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权）答复。
+需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
@@ -618,6 +641,6 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 每个项目内，一个接收身份对应一个会话。协调器用绑定的 CLI 向本服务核验具名智能体及其本项目 Task 权限。发件身份须有本项目 Session 权限、目标会话范围和普通消息授权，安排业务会话或统筹接力还需 Task 决定权。协调器每两秒检查待派队列。具名直送、业务会话和统筹接力都在开始领取时重核固定交付及有效前置标记。前置作废后，原消息等重新标记。接力回执带回另一消息编号时，协调器保留预留编号，按原操作核对实际消息的发件人、会话、任务和修订。核对期间暂停领取；关联成功后，按实际消息编号检查前置和当前发件资格。
 
-用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。流转排的检查项一个交付有几项，正文另加 `checkId` 指定哪一项，查记录用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY?checkId=CHECK`。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
 
 在任务的「交付与使用」查看逐次耗时。排队从交付登记计到原生开始回执或本人阅读，已证实从未启动的预留排除在外。签收计到符合当次身份和独立性约定的验收者首次亲自登记 `used`。历史代述保留原始观察，交付继续等待具名验收者。具名独立验收者本人以智能体身份签署的有效 used 或 failed 会让该交付退出待派队列。缺少开始或签收回执时，对应时长显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

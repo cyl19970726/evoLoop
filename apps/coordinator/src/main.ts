@@ -96,7 +96,8 @@ import type { DynamicToolCall } from "@evoloop/adapter-codex-app-server";
 import { RuntimeNotSentError, type RuntimeBinding, type RuntimeSessionRecord, type RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { loopIntentId } from "./orchestration/runner.js";
 import { pgLeaderPacketPorts } from "./leader-results/packet-ports.js";
-import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
+import { readDecisionRequest, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
+import { DecisionDeliveryPump } from "./decision-delivery/pump.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
@@ -132,6 +133,8 @@ import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
+import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
+import { escalateFlowChecks, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
@@ -746,7 +749,22 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
   senderAuthorized: async (projectId, actorId, sessionId) => (await currentIdentity()).some(p =>
     p.actorId===actorId && mayAccessSession(p,projectId,sessionId)),
   usability: sessionUsability });
-const acceptanceRoutes = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).automaticAcceptance;
+// Routes from team members' Sessions (kind: Flow) plus the old private automaticAcceptance routes; the Flow wins where both
+// name a recipient or Session, logged once per change.
+let flowRouteLog = "";
+const acceptanceRoutes = async () => {
+  const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy: current.automaticAcceptance,
+    senders: current.flowCheckSenders,
+    leaderSenders: (current.leaderResultNotices?.targets ?? []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })) });
+  const log = JSON.stringify([merged.overridden, merged.unsent]);
+  if (log !== flowRouteLog) {
+    flowRouteLog = log;
+    for (const projectId of merged.overridden) console.log(`Flow routes replace automaticAcceptance for project ${projectId} where both name a recipient or Session.`);
+    for (const projectId of merged.unsent) console.error(`Flow check routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
+  }
+  return merged.routes;
+};
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
   principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
@@ -768,10 +786,14 @@ async function acceptanceMessageAdmission(projectId: string, messageId: string) 
     reason => messageService.noteBlocked(projectId,messageId,reason));
 }
 let acceptanceTickBusy=false;
+let flowEscalatedAt=0; // Flow check items not started in time become Leader notices, checked once a minute.
 const acceptanceTimer=setInterval(()=>{
   if(acceptanceTickBusy||!lease.canWrite())return;
   acceptanceTickBusy=true;
-  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance)])
+  const escalate = Date.now() - flowEscalatedAt >= 60_000;
+  if (escalate) flowEscalatedAt = Date.now();
+  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
+    ...(escalate ? [escalateFlowChecks(pool)] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});
@@ -1069,6 +1091,20 @@ const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentio
   },
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
   onError: () => console.error("Session attention delivery failed; the item stays and is tried again next round.") });
+// An answered or expired decision request tells the Session that raised it (a queued system message from the notice sender); see decision-delivery/pump.ts.
+const decisionDeliveryPump = new DecisionDeliveryPump({ pool: pool as never, canWrite: lease.canWrite,
+  fallbackSession: async projectId => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    if (!target) return null;
+    const ready = await pool.query("SELECT 1 FROM runtime_session WHERE project_id=$1 AND session_id=$2 AND state='ready'", [projectId, target.sessionId]);
+    return ready.rows[0] ? target.sessionId : null;
+  },
+  post: async (projectId, sessionId, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
+  onError: () => console.error("Decision delivery failed; the request stays and is tried again next round.") });
 const ordinarySealPump = new OrdinaryRunSealPump({
   canWrite: lease.canWrite,
   listProjects: () => ordinarySubmissions.listUnsettledProjects(),
@@ -1179,6 +1215,8 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
     return projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId);
   },
   decisionsForMe: (projectId, principal, canDecide) => readDecisionsForMe(pool, projectId, principal, canDecide),
+  decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
+  onCommandApplied: command => { if (command.type === "decision.request.answer") decisionDeliveryPump.nudge(); },
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
     packet: async (projectId, packetId) => {
@@ -1350,7 +1388,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop();
-    messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); trialReviewPump.stop(); ordinarySealPump.stop(); await managed?.stop();
+    messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); decisionDeliveryPump.stop(); trialReviewPump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); sessionTimeline.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
@@ -1361,7 +1399,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); trialReviewPump.start(); messagePump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); trialReviewPump.start(); messagePump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,
