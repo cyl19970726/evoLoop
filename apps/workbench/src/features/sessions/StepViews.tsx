@@ -4,7 +4,8 @@
 import { useState, type ReactNode } from "react";
 import { Brain, Code2 } from "lucide-react";
 import type { WorkspaceReasoning, WorkspaceTool } from "@evoloop/contracts/session-timeline";
-import { Button, CollapsibleRow, Segmented, SegmentedItem, cn } from "@evoloop/ui";
+import { Button, CollapsibleRow, Icon, Segmented, SegmentedItem, cn } from "@evoloop/ui";
+import { textKey, useReader } from "../../shared/ui/readerContext";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { readingProse } from "../../shared/ui/readingProse";
 import { isFailedEntry, toolKind } from "./conversationPresentation";
@@ -47,9 +48,12 @@ const TAIL_LINES = 40;
 const TAIL_CHARS = 1200;
 
 /** What a step printed, in the views a person looks for: what went wrong, everything it printed, and (when the command is not shown above) the command. */
-export function ToolDetailTabs({ detail, failed, withCommand = true, onAsk }: {
+export function ToolDetailTabs({ detail, failed, withCommand = true, onAsk, title }: {
   detail: NonNullable<WorkspaceTool["detail"]>; failed: boolean; withCommand?: boolean; onAsk?: ((text: string) => void) | undefined;
+  /** What the step was (its command), for the tab a whole output opens as in the reading column. */
+  title?: string | undefined;
 }) {
+  const reader = useReader();
   const output = detail.output ?? "";
   // The service's own error text when it gave one, else the end of the output (where a failing command says why).
   const errorText = detail.error?.trim() || (failed ? output.trim().split("\n").slice(-30).join("\n") : "");
@@ -80,6 +84,9 @@ export function ToolDetailTabs({ detail, failed, withCommand = true, onAsk }: {
       <span className="flex items-center gap-1">
         <Button variant="ghost" size="compact" aria-pressed={wrap} onClick={() => setWrap(value => !value)} data-detail-wrap="">{wrap ? "不换行" : "自动换行"}</Button>
         <Button variant="ghost" size="compact" onClick={() => void copy()} data-detail-copy="">{copied ? "已复制" : "复制"}</Button>
+        {reader && current.id === "output" && <Button variant="ghost" size="compact" data-detail-reader=""
+          onClick={() => reader.open({ kind: "output", key: textKey("output", current.text), title: `${(title ?? "").split("\n")[0]!.slice(0, 80) || "这一步"} 的全部输出`, text: current.text })}>
+          <Icon name="panel-right" size={14} />在右边开全部</Button>}
         {current.id === "error" && onAsk && <Button variant="secondary" size="compact" onClick={() => onAsk(`这一步出错了：\n\n${current.text.slice(0, 3000)}\n\n请看一下是什么原因，该怎么办。`)} data-detail-ask="">把这段错误发给它</Button>}
       </span>
     </div>
@@ -106,7 +113,7 @@ function CommandDetail({ entry, detail, onAsk }: { entry: WorkspaceTool; detail:
       {detail.input ? <code className="min-w-0 whitespace-pre-wrap font-mono text-caption text-foreground [overflow-wrap:anywhere]" data-command-line=""><span className="text-muted-foreground">$ </span>{detail.input}</code> : <span />}
       <Chips entry={entry} />
     </div>
-    <ToolDetailTabs detail={detail} failed={isFailedEntry(entry)} withCommand={false} onAsk={onAsk} />
+    <ToolDetailTabs detail={detail} failed={isFailedEntry(entry)} withCommand={false} onAsk={onAsk} title={detail.input ?? entry.summary} />
   </div>;
 }
 
@@ -188,7 +195,12 @@ function FileRow({ file }: { file: FileChange }) {
 
 function ChangeDetail({ entry, detail, files, onAsk }: { entry: WorkspaceTool; detail: NonNullable<WorkspaceTool["detail"]>; files: FileChange[]; onAsk?: ((text: string) => void) | undefined }) {
   const truncated = extrasOf(entry).filesTruncated;
+  const reader = useReader();
+  const diffs = files.filter((file): file is FileChange & { diff: string } => !!file.diff).map(file => ({ path: file.path, diff: file.diff }));
   return <div className="flex min-w-0 flex-col gap-2" data-change-detail="">
+    {reader && diffs.length > 0 && <Button variant="ghost" size="compact" className="self-end" data-change-reader=""
+      onClick={() => reader.open({ kind: "diff", key: textKey("diff", diffs.map(file => file.path + file.diff).join("\n")), title: `改动 · ${diffs.length} 个文件`, files: diffs })}>
+      <Icon name="panel-right" size={14} />在右边看改动</Button>}
     <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{files.map(file => <li key={file.path} className="min-w-0"><FileRow file={file} /></li>)}</ul>
     {truncated && <p className="text-caption text-muted-foreground">文件太多，只列了前面一部分。</p>}
     {(detail.error || isFailedEntry(entry)) && <ToolDetailTabs detail={detail} failed={isFailedEntry(entry)} withCommand={false} onAsk={onAsk} />}

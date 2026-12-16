@@ -2,6 +2,8 @@
 // is a sandbox="" iframe (no scripts, no forms, its own origin) with a Content-Security-Policy that allows no request, so it cannot go online,
 // as the Mermaid diagrams are shown (MarkdownBody). Its height can be dragged; 放大 opens it in a dialog.
 import { useId, useState } from "react";
+import { textKey, useReader } from "./readerContext";
+import { pageTitle } from "./markdownContent";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Icon, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 
 const csp = "default-src 'none'; script-src 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'";
@@ -10,9 +12,7 @@ export function pageDocument(source: string): string {
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width">${source}`;
 }
 
-export function pageTitle(source: string): string {
-  return /<title[^>]*>([^<]{1,80})<\/title>/i.exec(source)?.[1]?.trim() || /<h1[^>]*>([^<]{1,80})<\/h1>/i.exec(source)?.[1]?.trim() || "网页";
-}
+export { pageTitle } from "./markdownContent";
 
 export function HtmlPage({ source }: { source: string }) {
   const [view, setView] = useState<"preview" | "source">("preview");
@@ -20,6 +20,10 @@ export function HtmlPage({ source }: { source: string }) {
   const panel = useId();
   const title = pageTitle(source);
   const doc = pageDocument(source);
+  // Beside a conversation with a reading column the page opens there (在旁边打开), which is also how it is seen large: no 放大 of its own.
+  const reader = useReader();
+  const key = textKey("html", source);
+  const showing = reader?.showing(key) ?? false;
   return <figure className="markdown-page my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-raised" data-html-page="">
     <figcaption className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2">
       <Icon name="code" size={14} className="shrink-0 text-primary" />
@@ -29,7 +33,10 @@ export function HtmlPage({ source }: { source: string }) {
         <SegmentedItem role="tab" aria-controls={panel} selected={view === "preview"} className="px-2.5 text-label" onClick={() => setView("preview")}>预览</SegmentedItem>
         <SegmentedItem role="tab" aria-controls={panel} selected={view === "source"} className="px-2.5 text-label" onClick={() => setView("source")}>源码</SegmentedItem>
       </Segmented>
-      <Button variant="link" className="text-label" onClick={() => setBig(true)}>放大<Icon name="arrow-up" size={12} className="rotate-45" /></Button>
+      {reader ? showing
+        ? <span className="inline-flex items-center gap-1 text-label text-done" data-page-showing=""><Icon name="check" size={13} />在右边开着</span>
+        : <Button variant="link" className="text-label" onClick={() => reader.open({ kind: "html", key, title, source })} data-page-open="">在旁边打开<Icon name="chevron-right" size={13} /></Button>
+        : <Button variant="link" className="text-label" onClick={() => setBig(true)}>放大<Icon name="arrow-up" size={12} className="rotate-45" /></Button>}
     </figcaption>
     <div id={panel} role="tabpanel" aria-label={view === "preview" ? "预览" : "源码"}>
       {view === "preview"

@@ -51,6 +51,11 @@ const unsafeDiagram = /\b(?:click|href|callback|linkStyle|classDef)\b|%%\{|<[A-Z
 export type MarkdownPart = { kind: "html"; value: string } | { kind: "diagram"; value: string } | { kind: "page"; value: string };
 /** The largest ```html block shown as a page (对话与确认, ChatDone); a larger one stays code. */
 export const maxHtmlPage = 200_000;
+
+/** The name of a ```html page: its <title>, else its first <h1>, else 网页. */
+export function pageTitle(source: string): string {
+  return /<title[^>]*>([^<]{1,80})<\/title>/i.exec(source)?.[1]?.trim() || /<h1[^>]*>([^<]{1,80})<\/h1>/i.exec(source)?.[1]?.trim() || "网页";
+}
 const fileExtension = /\.(csv|tsv|png|jpe?g|gif|webp|svg|pdf|html?|md|txt|json|ya?ml|zip|xlsx?|docx?|pptx?)(?=[?#]|$)/i;
 /** A link to a file, in a reply: a small card with its type, its name and the link's own title as its one line (对话与确认, ChatDone). */
 const fileCard = "file-card mx-0.5 my-0.5 inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-raised px-2.5 py-1 align-middle text-small font-medium text-foreground no-underline hover:border-line-strong hover:no-underline before:rounded-sm before:bg-field before:px-1 before:text-caption before:font-semibold before:text-text-secondary before:content-[attr(data-ext)] after:text-caption after:font-normal after:text-muted-foreground after:content-[attr(data-note)]";

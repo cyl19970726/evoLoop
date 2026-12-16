@@ -28,6 +28,7 @@ import { sessionClient } from "../../shared/sessionClient";
 import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
+import { withQuote, type ReaderQuote } from "./readerModel";
 import { composerPlan, executionReading, mentionCandidates, mentionedAgents, messageMaxLength, messageOutlook, messageWithSkill, overLimit, pasteKeptApart, pasteLabel, reachState, withPastes } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
@@ -81,7 +82,7 @@ export const noQueueState: QueueState = { canInsert: false, insertBlock: null, a
 /** What the timeline lends the composer: where to put a sentence the page wrote for the reader (a failed round's 问它为什么, a copied error). */
 export interface ComposerHandle { fill(text: string, options?: { replace?: boolean }): void }
 
-export function SessionComposer({ context, snapshot, entries, activeTurn, live, progress, routing, sends, sendActions, queueActions, onQueueState, handle, onApplied, stopOpen: stopOpenProp, onStopOpenChange, stopped, onReach, onMessageDetail }: {
+export function SessionComposer({ context, snapshot, entries, activeTurn, live, progress, routing, sends, sendActions, queueActions, onQueueState, handle, onApplied, stopOpen: stopOpenProp, onStopOpenChange, stopped, onReach, onMessageDetail, quote = null, onQuoteClear }: {
   context: MutationContext; snapshot: SessionSnapshot; entries: WorkspaceEntry[]; activeTurn: WorkspaceTurn | undefined; live: boolean;
   progress: NativeProgressView | null; routing: ComposerRouting; onApplied(): void;
   /** The reader's own just-sent messages, drawn by the timeline. */
@@ -98,6 +99,9 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   onReach?: ((summary: ComposerSummary) => void) | undefined;
   /** Opens a message's details. */
   onMessageDetail?: ((messageId: string) => void) | undefined;
+  /** Words chosen in the reading column with 引用着问它: drawn above the box and sent on top of the next message, then cleared. */
+  quote?: ReaderQuote | null | undefined;
+  onQuoteClear?: (() => void) | undefined;
 }) {
   const { session } = snapshot;
   const { projectId, principal } = context;
@@ -172,13 +176,15 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     });
     return () => window.cancelAnimationFrame(frame);
   }, [session.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A quote put above the box (引用着问它) hands it the caret, ready to say what to do with it.
+  useEffect(() => { if (quote) window.requestAnimationFrame(() => textarea()?.focus({ preventScroll: true })); }, [quote]); // eslint-disable-line react-hooks/exhaustive-deps
   handle.current = { fill: (text, options) => { if (options?.replace) { change(text); window.requestAnimationFrame(() => textarea()?.focus({ preventScroll: true })); } else putBack(text); } };
 
   // The @ copies of a 即时输入 go out once the runtime has received it, whichever way that is found out.
   const afterDirect = useRef<{ content: string; agents: Agent[]; sendId: string } | null>(null);
   const directSend = useRef<string | null>(null);
   const directTyped = useRef<string | undefined>(undefined);
-  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, taskContext, draft: messageWithSkill(value.trim(), skill),
+  const direct = useDirectInput({ projectId, sessionId: owned ?? "", actorId: principal.actorId, active: !!owned, taskContext, draft: messageWithSkill(withQuote(value.trim(), quote), skill),
     onAccepted: receipt => {
       const sendId = directSend.current; directSend.current = null;
       if (sendId) sends.patch(sendId, receipt.queuedMessageId ? { state: "delivered", way: "queue", messageId: receipt.queuedMessageId, converted: directFailure(receipt.reason, "steer").reason } : { state: "delivered" });
@@ -329,16 +335,18 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   /** Enter or the send key: the bubble is drawn, the box is emptied, and the send goes on in the background. */
   function deliver(action: "start" | "steer" | "post", text: string) {
     if (!text.trim()) return "skipped" as const;
-    const content = messageWithSkill(withPastes(text, pastes), skill);
+    const quoted = withQuote(withPastes(text, pastes), quote);
+    const content = messageWithSkill(quoted, skill);
     const tooLong = overLimit(content);
     if (tooLong) { setOutcome({ failed: true, text: `这条有 ${content.length.toLocaleString("zh-CN")} 字，比上限多 ${tooLong.toLocaleString("zh-CN")} 字：没有发出，也没有被截断。删掉一部分，或拆成两条再发。` }); return "skipped" as const; }
     const copies = mentionedAgents(text, picked);
-    const item: LocalSend = { id: sendKey(), text: withPastes(text, pastes), typed: text, content, way: action === "post" ? "queue" : action, state: "sending", at: Date.now(),
+    const item: LocalSend = { id: sendKey(), text: quoted, typed: text, content, way: action === "post" ? "queue" : action, state: "sending", at: Date.now(),
       skill, picked: picked.map(agent => ({ id: agent.id, name: agent.name })), taskAttached };
     sends.add(item);
     // The words stay in the saved draft until they are delivered: a reload before that brings them back.
     writeDraft();
     clearBox();
+    if (quote) onQuoteClear?.();
     // The box keeps the focus: pressing the send key with the mouse must not take the caret away.
     window.requestAnimationFrame(() => textarea()?.focus({ preventScroll: true }));
     launch(item, copies, taskContext);
@@ -574,6 +582,15 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {(plan.disabledReason || routing.held !== null) && <p data-destination="" role="note"
       className="flex items-start gap-2 rounded-md border border-border bg-raised px-3 py-2 text-small text-text-secondary [overflow-wrap:anywhere]">
       <Icon name="warning" size={16} className="mt-0.5 shrink-0 text-muted-foreground" />{outlook.above}</p>}
+    {quote && <div role="group" aria-label="引用" data-composer-quote=""
+      className="flex items-start gap-2.5 rounded-lg border border-border border-l-[3px] border-l-primary bg-raised py-2 pl-3 pr-1.5 animate-in fade-in-0 slide-in-from-bottom-1 duration-(--duration-fast) motion-reduce:animate-none">
+      <Icon name="message" size={15} className="mt-0.5 shrink-0 text-primary" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-caption text-text-secondary">引用自 {quote.source}</span>
+        <span className="line-clamp-2 text-small text-foreground [overflow-wrap:anywhere]">{quote.text}</span>
+      </span>
+      <IconButton label="去掉引用" icon={<Icon name="x" size={15} />} compact onClick={() => onQuoteClear?.()} />
+    </div>}
     <Composer
       value={value}
       onChange={change}

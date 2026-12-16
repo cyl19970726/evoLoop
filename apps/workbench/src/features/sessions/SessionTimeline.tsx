@@ -60,6 +60,9 @@ import { foldAtBlock } from "./longText";
 import { SourceLimitations } from "./SourceLimitations";
 import type { NativeProgressView } from "./NativeSessionPanel";
 import { shownTaskTitle } from "../../shared/taskTitle";
+import { textKey } from "../../shared/ui/readerContext";
+import { ReplyGiven } from "./ReaderCards";
+import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
@@ -305,6 +308,7 @@ function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: {
     <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${fullTime(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
       <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      <ReplyGiven body={reply.body} projectId={projectId} />
       {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
         {reply.at && <ShortTime at={reply.at} className="text-muted-foreground" />}
         {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={lineAction} onClick={onFull}>读取完整回复</Button></>}
@@ -443,6 +447,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, (item.kind !== "message" || process) && "text-small text-text-secondary", process && "opacity-90")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
+      {assistant && body && <ReplyGiven body={body} projectId={context.projectId} />}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
         {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size={urgent ? "small" : "line"} />}{time}{stale}{stateTag}</span>}
@@ -557,7 +562,7 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
@@ -570,6 +575,11 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   onReadingDown?(down: boolean): void;
   /** Pinned above the composer, outside the scrolling conversation: the agent's open decision request (对话与确认, ChatAsk). */
   pinned?: ReactNode;
+  /** What it gave in this conversation (documents, pages, long outputs; newest first) and how many replies it wrote, for the reading column. */
+  onGiven?(given: { items: GivenItem[]; replies: number }): void;
+  /** Words chosen in the reading column for the next message (引用着问它), and taking them away. */
+  quote?: ReaderQuote | null;
+  onQuoteClear?(): void;
   children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
@@ -591,6 +601,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const rounds = useMemo(() => buildRounds(settledEntries, timeline.pending, timeline.turns, { messages: facts.messages, me: context.principal.actorId }),
     [settledEntries, timeline.pending, timeline.turns, facts.messages, context.principal.actorId]);
   const items = useMemo(() => roundEntries(rounds), [rounds]);
+  // 它给过你的东西: the documents and pages its replies hold and the outputs long enough for a tab of their own, newest first.
+  const given = useMemo(() => givenIn(items, context.projectId), [items, context.projectId]);
+  const givenKey = `${given.replies}|${given.items.map(entry => entry.item.key).join(",")}`;
+  const givenSink = useRef(onGiven);
+  givenSink.current = onGiven;
+  useEffect(() => { givenSink.current?.(given); }, [givenKey]); // eslint-disable-line react-hooks/exhaustive-deps -- the key says when it changed
   // The reader's own sends are drawn here from Enter on; the composer fills these in.
   const sendsScope = `${context.projectId}\0${context.principal.actorId}\0${snapshot.session.key}`;
   const localSends = useLocalSends(sendsScope);
@@ -968,7 +984,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}
       sends={localSends} sendActions={sendActions} queueActions={queueActions} onQueueState={setQueueState} handle={composerHandle}
       stopOpen={stopOpen} onStopOpenChange={setStopOpen} stopped={{ stopping: () => setStopAsked(activeTurn?.id ?? null), requested: !!activeTurn && stopAsked === activeTurn.id }}
-      onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} />
+      onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} quote={quote} onQuoteClear={onQuoteClear} />
     <Dialog open={inspector !== null && !timeline.denied} onOpenChange={open => { if (!open) setInspector(null); }}>
       <DialogContent className="workspace-inspector max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto" aria-describedby="workspace-inspector-description" onCloseAutoFocus={event => { const trigger = inspectorTrigger.current; if (trigger?.isConnected && trigger.getClientRects().length) { event.preventDefault(); trigger.focus({ preventScroll: true }); } inspectorTrigger.current = null; }}>
         <DialogTitle>活动详情</DialogTitle>
@@ -977,4 +993,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       </DialogContent>
     </Dialog>
   </section>;
+}
+
+function givenIn(items: readonly WorkspaceEntry[], projectId: string): { items: GivenItem[]; replies: number } {
+  const found: GivenItem[] = [];
+  let replies = 0;
+  for (const item of items) {
+    const at = item.occurredAt ?? "";
+    if (item.kind === "message" && item.role === "assistant") {
+      replies++;
+      if (item.body) for (const artifact of replyArtifacts(item.body, projectId)) found.push({ item: artifact, at, kind: artifact.kind });
+    } else if (item.kind === "tool" && item.detail?.output && item.detail.output.split("\n").length >= longOutputLines) {
+      const text = item.detail.output;
+      found.push({ item: { kind: "output", key: textKey("output", text), title: `${(item.detail.input ?? item.summary).split("\n")[0]!.slice(0, 80)} 的全部输出`, text }, at, kind: "output" });
+    }
+  }
+  return { items: newestFirst(found), replies };
 }

@@ -1,7 +1,7 @@
 // Built-app regression for 对话与确认 step 1 on the agent page (drawing boards ChatAsk, ChatDone, PhoneChat): the agent's own open request is
 // pinned above the composer as the same card 今天 shows, with 等你 at the top of the right column; a click opens 5 seconds to undo and nothing is
 // sent inside them; done, the card is one line; a request answered elsewhere first says so without an error; a reply's ```html block is a
-// sandboxed page with 预览 / 源码 and 放大, and a link to a file is a small card. Over the screenshot fixture with FIXTURE_CHAT_ASK=1, where the
+// sandboxed page with 预览 / 源码 that opens in the reading column, and a link to a file is a small card. Over the screenshot fixture with FIXTURE_CHAT_ASK=1, where the
 // member 功能开发会话 (dev-impl) is displayed as the agent 前端实现.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
@@ -107,7 +107,7 @@ test("对话与确认：智能体问你的事钉在输入框上面，5 秒内可
     assert.deepEqual(errors, []);
   });
 
-  await t.test("a reply's page is shown sandboxed with 预览 / 源码 and 放大; a file is a small card", async () => {
+  await t.test("a reply's page is shown sandboxed with 预览 / 源码 and opens beside the conversation; a file is a small card", async () => {
     const { page, context, errors } = await open();
     t.after(() => context.close());
     const figure = page.locator("[data-html-page]").first();
@@ -121,11 +121,15 @@ test("对话与确认：智能体问你的事钉在输入框上面，5 秒内可
     assert.match(await figure.locator("pre").innerText(), /<table><tr><th>标题<\/th>/);
     assert.equal(await figure.locator("iframe").count(), 0);
     await figure.getByRole("tab", { name: "预览" }).click();
-    await figure.getByRole("button", { name: /放大/ }).click();
-    const dialog = page.getByRole("dialog", { name: "列设置预览" });
-    await dialog.locator("iframe[sandbox='']").waitFor();
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "detached" });
+    // On the agent page the page is seen large in the reading column beside the conversation (canvas row 6), which replaces 放大.
+    await figure.getByRole("button", { name: /在旁边打开/ }).click();
+    const opened = page.locator("[data-reader-page]");
+    await opened.waitFor();
+    assert.equal(await opened.getAttribute("sandbox"), "allow-popups allow-popups-to-escape-sandbox", "no scripts, no forms; its links open outside");
+    assert.match(await opened.getAttribute("srcdoc") ?? "", /script-src 'none'; connect-src 'none'[\s\S]*<base target="_blank">/);
+    assert.ok(await figure.locator("[data-page-showing]").isVisible(), "the reply says it is open on the right");
+    await page.locator("[data-reader-close]").click();
+    await opened.waitFor({ state: "detached" });
     const file = page.locator("a.file-card").first();
     assert.equal(await file.getAttribute("data-ext"), "PNG");
     assert.equal(await file.getAttribute("data-note"), "改前改后两张截图");

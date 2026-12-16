@@ -2,11 +2,12 @@
 // 完整阅读): markdown-it with raw HTML and images off and links checked against an allow-list (markdownContent.ts);
 // Mermaid is drawn by the library in strict mode and shown as a static SVG inside a sandboxed iframe with its own CSP.
 // Type and spacing come from readingProse, on design tokens only.
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { cn } from "@evoloop/ui";
 import { useRefAnswers } from "../refLinks";
 import { markdownRefKeys, maxDiagramLength, splitMarkdown } from "./markdownContent";
 import { onCodeClick } from "./codeBlock";
+import { documentKey, documentLink, useReader } from "./readerContext";
 import { readingProse } from "./readingProse";
 
 // A ```html block in a reply (对话与确认, ChatDone): loaded only where a reply has one.
@@ -71,7 +72,18 @@ export function MarkdownBody({ source, identity, omitLeadingTitle, projectId, cl
   const parts = useMemo(() => splitMarkdown(source, { omitLeadingTitle, projectId, topHeading, linkify, readableIds, ...(formatText && { formatText }), ...(htmlPages && { htmlPages }), ...(refLinks && answered.replaceAll("|", "") ? { refs } : {}) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `refs` reads the store; `answered` says when its answers changed
     [source, omitLeadingTitle, projectId, topHeading, linkify, refLinks, readableIds, answered, formatText, htmlPages]);
-  return <div onClick={onCodeClick} className={cn("markdown-body min-w-0 [overflow-wrap:anywhere] [&>:first-child>:first-child]:mt-0", readingProse, className)}>
+  // Beside a conversation with a reading column, a link to a document of this project opens it there (a modified click still follows the link).
+  const reader = useReader();
+  const click = (event: MouseEvent<HTMLDivElement>) => {
+    onCodeClick(event);
+    if (!reader || !projectId || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+    const link = documentLink(anchor?.getAttribute("href"), projectId);
+    if (!anchor || !link) return;
+    event.preventDefault();
+    reader.open({ kind: "document", key: documentKey(link.documentId, link.revisionId), title: anchor.textContent?.trim() || "文档", ...link });
+  };
+  return <div onClick={click} className={cn("markdown-body min-w-0 [overflow-wrap:anywhere] [&>:first-child>:first-child]:mt-0", readingProse, className)}>
     {parts.map((part, index) => part.kind === "diagram"
       ? <Diagram key={`${identity}:${index}`} source={part.value} id={`${identity}-${index}`} />
       : part.kind === "page"

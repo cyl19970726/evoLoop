@@ -5,7 +5,8 @@
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
 import { usePinnedDecisions } from "./PinnedDecisions";
 import { holdCauseLabel } from "../../shared/providerHoldPresentation";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { BellDot, CircleCheck, Coins, Info, ListTodo, MessageCircle } from "lucide-react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { RuntimeRunRecord, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
@@ -71,6 +72,10 @@ import { clearSessionTimelineReads } from "./useSessionTimeline";
 import { shownTaskTitle } from "../../shared/taskTitle";
 import { isLeaderSession } from "./arrangementModel";
 import { sessionHref } from "./SessionNavigation";
+import { ReaderContext, type ReaderDoor } from "../../shared/ui/readerContext";
+import { useSidebarFold } from "../../shared/ui/sidebarFold";
+import { ReaderFrame, ReaderPane, ReaderSwitch, RailStrip, type RailMark } from "./ReaderPane";
+import { closeTab, closedReader, openItem, readSavedWidth, saveWidth, withMode, type GivenItem, type ReaderMode, type ReaderQuote, type ReaderState } from "./readerModel";
 
 /** `tab` in the address: activity and queue open 动态 in the right column, results opens 资料库. */
 type Tab = "activity" | "queue" | "results";
@@ -406,6 +411,30 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   }, [sessionKey, wideLayout, phoneTab, hasSnapshot]);
   // What this agent asked the reader and is waiting for (对话与确认): pinned above the composer, and 等你 at the top of the rail.
   const asks = usePinnedDecisions(context, ownedId, active);
+  // The reading column beside the conversation (canvas row 6). It starts closed on every agent and opens only from what the reader presses.
+  const [reader, setReader] = useState<ReaderState>(closedReader);
+  const [readerSaved, setReaderSaved] = useState<number | null>(readSavedWidth);
+  const [given, setGiven] = useState<{ items: GivenItem[]; replies: number }>({ items: [], replies: 0 });
+  const [quote, setQuote] = useState<ReaderQuote | null>(null);
+  const [repliesAtRead, setRepliesAtRead] = useState(0);
+  const [chatNarrow, setChatNarrow] = useState(false);
+  // Opened by hand in a narrow conversation, the 现在 card stays open until the conversation widens again.
+  const [narrowNowOpen, setNarrowNowOpen] = useState(false);
+  useEffect(() => { if (!chatNarrow) setNarrowNowOpen(false); }, [chatNarrow]);
+  const floatAt = useRef<string | null>(null);
+  useEffect(() => { setReader(closedReader); setQuote(null); }, [sessionKey]);
+  const reading = active && reader.mode !== "chat";
+  const roomyReading = useMediaQuery("(min-width: 1600px)");
+  // While reading, the info rail folds to its strip (wide) and, below 1600, the left sidebar to its icons; both come back when it closes.
+  const claimFold = panel?.claimFold;
+  useEffect(() => reading && wideLayout && claimFold ? claimFold() : undefined, [reading, wideLayout, claimFold]);
+  useSidebarFold(reading && wideLayout && !roomyReading);
+  const readerMode = useCallback((mode: ReaderMode) => setReader(state => withMode(state, mode)), []);
+  useEffect(() => { if (reader.mode === "read") setRepliesAtRead(given.replies); }, [reader.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const door = useMemo<ReaderDoor>(() => ({
+    open: item => setReader(state => openItem(state, item)),
+    showing: key => reader.mode !== "chat" && reader.active === key,
+  }), [reader.mode, reader.active]);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
     {snapshotRead.isError ? <Notice tone="error" title="智能体暂不可读取" action={<Button size="compact" onClick={() => void snapshotRead.refetch()}>重试</Button>}>{errorText(snapshotRead.error)}。</Notice>
@@ -723,7 +752,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
 
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded}>
+    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded}
+    onGiven={setGiven} quote={quote} onQuoteClear={() => setQuote(null)}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
@@ -733,24 +763,54 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   // The rail (340px, as the drawing): the four cards, the group this seat serves when it serves one, then the diagnostics line. Below 1100px
   // the cards move into the page's tabs and the drawer keeps only the diagnostics.
   const railCards = <>
-    {asks.waiting && <SectionBoundary label="等你">{asks.waiting}</SectionBoundary>}
-    <SectionBoundary label="手上的活">{handsCard}</SectionBoundary>
-    <SectionBoundary label="最近做完">{doneCard}</SectionBoundary>
-    <SectionBoundary label="花了多少">{spendCard}</SectionBoundary>
+    {asks.waiting && <div data-rail-card="asks" className="scroll-mt-12"><SectionBoundary label="等你">{asks.waiting}</SectionBoundary></div>}
+    <div data-rail-card="hands" className="scroll-mt-12"><SectionBoundary label="手上的活">{handsCard}</SectionBoundary></div>
+    <div data-rail-card="done" className="scroll-mt-12"><SectionBoundary label="最近做完">{doneCard}</SectionBoundary></div>
+    <div data-rail-card="spend" className="scroll-mt-12"><SectionBoundary label="花了多少">{spendCard}</SectionBoundary></div>
     <SectionBoundary label="你能对它做什么"><ActionsCard rows={actionRows} /></SectionBoundary>
   </>;
   const rail = <ContextPanelContent defaultWidth={340}>
     <div className="agent-rail session-panel flex min-w-0 flex-col gap-3">
       {wideLayout && railCards}
       {ownedSessionId && <SectionBoundary label="这个群"><GroupSessionRail context={context} sessionId={ownedSessionId} /></SectionBoundary>}
-      <SectionBoundary label="运行环境与诊断">{diagnostics}</SectionBoundary>
+      <div data-rail-card="diagnostics" className="scroll-mt-12"><SectionBoundary label="运行环境与诊断">{diagnostics}</SectionBoundary></div>
     </div>
   </ContextPanelContent>;
   const handsCount = handRows.length + unorderedRows.length;
   const spendFigure = spendView.status === "ready" && spendView.today !== null && spendView.today !== undefined ? `${amountText(spendView.today)}` : spendView.status === "loading" ? "读取中" : "没有记录";
-  return <div ref={pageRef} data-ui="" className={cn("session-workspace agent-page mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2", !wideLayout && "overflow-y-auto")}>
+  // The info rail's strip while reading (ReaderStates 2): each card's icon and number; a press floats the rail out on that card.
+  const spendShare = spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `${Math.max(1, Math.round(spendView.share))}%` : null;
+  const railMarks: RailMark[] = [
+    ...(asks.count > 0 ? [{ key: "asks", label: "等你", icon: <BellDot aria-hidden="true" />, count: String(asks.count), tone: "waiting" as const }] : []),
+    { key: "hands", label: "手上的活", icon: <ListTodo aria-hidden="true" />, count: String(handsCount) },
+    { key: "done", label: "最近做完", icon: <CircleCheck aria-hidden="true" />, count: String(current.results.length), tone: "done" },
+    { key: "spend", label: "花了多少", icon: <Coins aria-hidden="true" />, count: spendShare, tone: "spend" },
+    { key: "diagnostics", label: "运行环境与诊断", icon: <Info aria-hidden="true" />, count: null },
+  ];
+  const pickRail = (key: string) => {
+    if (panel?.floating && floatAt.current === key) { panel.setFloating(false); floatAt.current = null; return; }
+    floatAt.current = key;
+    panel?.setFloating(true);
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => document.querySelector(`[data-panel-floating] [data-rail-card="${key}"]`)
+      ?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })));
+  };
+  const newReplies = reader.mode === "read" ? Math.max(0, given.replies - repliesAtRead) : 0;
+  const pane = <>
+    <ReaderPane projectId={projectId} state={reader} given={given.items} narrow={!wideLayout}
+      onMode={readerMode} onActivate={key => setReader(state => ({ ...state, active: key }))} onClose={key => setReader(state => closeTab(state, key))}
+      onOpen={item => setReader(state => openItem(state, item))}
+      onQuote={next => { setQuote(next); setReader(state => withMode(state, wideLayout ? "split" : "chat")); }} />
+    {/* Reading alone, the conversation is one press away (ReaderStates 7): 对它说… at the column's foot, with the replies it wrote since. */}
+    {reader.mode === "read" && wideLayout && <Button variant="secondary" size="compact" onClick={() => readerMode("split")} data-reader-talk=""
+      className="absolute bottom-5 right-16 z-20 shadow-(--shadow-popover) animate-in fade-in-0 slide-in-from-bottom-2 duration-(--duration-base) motion-reduce:animate-none">
+      <MessageCircle aria-hidden="true" />对它说…{newReplies > 0 && <span className="ml-0.5 rounded-full bg-primary px-1.5 text-caption tabular-nums text-primary-foreground" data-reader-new={newReplies}>{newReplies}</span>}</Button>}
+  </>;
+  const strip = <RailStrip marks={railMarks} picked={panel?.floating ? floatAt.current : null} onPick={pickRail} />;
+  const switcher = active ? <ReaderSwitch mode={reader.mode} onMode={readerMode} narrow={!wideLayout} /> : null;
+  const chat = <div ref={pageRef} data-ui="" className={cn("session-workspace agent-page mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2", !wideLayout && "overflow-y-auto",
+    reading && wideLayout && "max-w-none compact:px-5")}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} menu={menu} />
+    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} menu={menu} switcher={switcher} />
     <div className="flex min-w-0 shrink-0 flex-col gap-2.5 pt-3">
       <AgentStateLine chip={headChip} />
       {/* Which group it serves and what waits on the group's owner (canvas board GroupAgent); nothing for a session that serves none. */}
@@ -760,7 +820,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {failedRun && <Notice tone="waiting">最近一次运行{failedRun.state === "failed" ? "失败了" : failedRun.state === "interrupted" ? "被中断了" : "结果没读到"}；{recentRunHref ? <>先<a className="text-primary hover:underline" href={recentRunHref}>看看这次运行</a>和手上的任务，再决定下一步。</> : "这次运行没有关联到任务，请重新读取后在任务里看运行记录。"}</Notice>}
       {(session.runtimeState === "unknown" || session.runtimeState === "closed" || recoveryRead.status === "failed") && session.kind === "owned" &&
         <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
-      <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded} onExpand={() => setNowFolded(false)} /></SectionBoundary>
+      <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded || (reading && chatNarrow && !narrowNowOpen)} onExpand={() => { setNowFolded(false); setNarrowNowOpen(true); }} /></SectionBoundary>
       {!wideLayout && <PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
         spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : "" }}
         onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} />}
@@ -794,6 +854,10 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       </DialogContent>
     </Dialog>
   </div>;
+  return <ReaderContext.Provider value={door}>
+    <ReaderFrame state={active ? reader : closedReader} narrow={!wideLayout} phone={!compactUp} chat={chat} pane={pane} strip={strip}
+      savedWidth={readerSaved} onWidth={width => { setReaderSaved(width); saveWidth(width); }} onMode={readerMode} onChatNarrow={setChatNarrow} />
+  </ReaderContext.Provider>;
 }
 
 /** The project's execution queue as it concerns this agent (#270's panel), with the runs and agents it names. */
