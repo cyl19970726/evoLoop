@@ -148,14 +148,36 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
   const expected = await migrationNames();
   assert.deepEqual(expected.slice(0, before.length + 1), [...before, "154_session_stall_attention"]);
-  await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), expected);
-  await migrate(databaseUrl, f.schema);
-  assert.deepEqual(await ledger(), expected);
-  await f.pump().tick();
-  assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
-  assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
-  assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
+  await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",
+    direction: "up", count: 1, log: () => {} });
+  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  const checkReceipt = async () => {
+    assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
+    assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
+  };
+  const checkOriginal = async () => {
+    await f.pump().tick();
+    await checkReceipt();
+    assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
+  };
+  await checkReceipt();
+
+  // The idle-queue pump reads columns introduced in 158. Exercise it at the
+  // first compatible checkpoint, after verifying the original receipt at 154.
+  const idleQueueIndex = expected.indexOf("158_session_idle_queue_attention");
+  if (idleQueueIndex !== -1) {
+    const checkpoint = expected.slice(0, idleQueueIndex + 1);
+    await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",
+      direction: "up", count: checkpoint.length - before.length - 1, log: () => {} });
+    assert.deepEqual(await ledger(), checkpoint);
+  }
+  await checkOriginal();
+
+  for (let pass = 0; pass < 2; pass++) {
+    await migrate(databaseUrl, f.schema);
+    assert.deepEqual(await ledger(), expected);
+    await checkOriginal();
+  }
 });
 
 test("a resolved stall reconciles an accepted message without sending again", async t => {

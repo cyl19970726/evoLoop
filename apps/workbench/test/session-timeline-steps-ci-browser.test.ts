@@ -70,9 +70,12 @@ test("conversation previews, reasoning and image groups respect detail permissio
           // Click the preview itself: the row opens and reads the original once.
           await commandPreview.click();
           const detail = command.getByRole("region", { name: "执行命令详情" });
+          // The step's content is three views (错误 / 全部输出 / 它运行的命令): the command is its own tab, the output the default.
+          await detail.getByRole("tab", { name: "它运行的命令" }).click();
           await detail.getByText(/^\/bin\/zsh -lc /).waitFor();
+          await detail.getByRole("tab", { name: "全部输出" }).click();
           await detail.getByText(/输出开头.*输出结尾/s).first().waitFor();
-          const output = detail.locator("pre").nth(1);
+          const output = detail.locator("pre").first();
           assert.doesNotMatch(await output.innerText(), /输出中段证据/);
           await detail.getByRole("button", { name: "展开全部输出" }).click();
           assert.match(await output.innerText(), /输出中段证据/);

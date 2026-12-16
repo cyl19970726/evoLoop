@@ -1,7 +1,9 @@
+import { sessionDispatchHead } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
+import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
 import { taskAttentionNoticeCurrent } from "./task-attention.js";
 
@@ -59,9 +61,9 @@ const manualStopPreflight = (r: QueryResultRow): SessionMessageManualStopPreflig
 });
 // Use the same line priority for a candidate and for the earlier messages that could hold it back.
 function hasSessionLinePriority(message: "m" | "older"): string {
-  return `(NOT EXISTS (SELECT 1 FROM session_line_entry e
-      WHERE e.project_id=${message}.project_id AND e.session_id=${message}.session_id
-        AND e.state IN ('queued','starting') AND e.appended_at<${message}.created_at)
+  const head = sessionDispatchHead(`${message}.project_id`, `${message}.session_id`);
+  return `(NOT EXISTS (SELECT 1 FROM (${head}) head
+      WHERE head.state='starting' OR head.appended_at<=${message}.created_at)
     OR EXISTS (SELECT 1 FROM session_line_entry own
       WHERE own.project_id=${message}.project_id AND own.session_id=${message}.session_id AND own.message_id=${message}.message_id))`;
 }
@@ -166,8 +168,12 @@ export class PgSessionMessages implements SessionMessageTransaction {
       AND m.state IN ('queued','processing','unknown')
       -- A message a Run stop superseded waits for its sender (cancel or confirm); it is not delivered and does not hold the line.
       AND (m.superseded_at IS NULL OR m.superseded_confirmed_at IS NOT NULL OR m.state<>'queued')
-      -- Fair with the Session line: a line entry appended before this message goes first (its own confirmation request is exempt).
+      -- Fair with the Session line: compare only to its actual head, with the entry winning ties.
+      -- Its own confirmation request is exempt.
       AND (m.state<>'queued' OR ${hasSessionLinePriority("m")})
+      -- A message whose interjection is being sent or not yet known must not also be delivered as a new Turn; a refused interjection lets it go on.
+      AND (m.state<>'queued' OR NOT EXISTS(SELECT 1 FROM session_direct_input di WHERE di.project_id=m.project_id
+        AND di.from_message_id=m.message_id AND di.state IN ('attempted','unknown')))
       AND (m.state<>'queued' OR (NOT EXISTS(SELECT 1 FROM session_message_processing busy
           WHERE busy.project_id=m.project_id AND busy.session_id=m.session_id AND busy.state IN ('dispatching','running','unknown'))
         AND NOT EXISTS(SELECT 1 FROM session_message older WHERE older.project_id=m.project_id
@@ -227,7 +233,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       // Serialize posting with close after the command's earlier ready read.
       const session=await this.client.query('SELECT state FROM runtime_session WHERE project_id=$1 AND session_id=$2 FOR UPDATE',
         [this.projectId,v.target.sessionId]);
-      if(session.rows[0]?.state!=='ready')throw new DomainError('SESSION_NOT_READY','owned recipient must be a ready Session');
+      if(session.rows[0]?.state!=='ready')throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.rows[0]?.state)?.reason??'owned recipient must be a ready Session');
     }
     // The ordinary entry never reuses the ID of a direct input that was not refused: that input is already inserted, started or
     // of unknown outcome, and a message under the same ID would send the same text a second time.
