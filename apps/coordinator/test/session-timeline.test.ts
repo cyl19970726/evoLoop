@@ -9,7 +9,7 @@ import { DomainError } from '@evoloop/contracts/ports';
 import type { UnitOfWork } from '@evoloop/contracts/ports';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import type { RuntimeRunner } from '../src/runtime/runner.js';
-import { publicEntry, SessionTimelineService } from '../src/session-timeline/index.js';
+import { messageEntry, publicEntry, SessionTimelineService } from '../src/session-timeline/index.js';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const project=id(1),sessionId=id(2),key=`owned:${sessionId}`,thread='native-thread',now='2026-11-01T00:00:00.000Z';
@@ -882,4 +882,148 @@ test('a Run turn carries how the line took it in; a Run no entry names says so w
     const second=await bare.service.page(reader,project,key,{limit:1,cursor:first.nextCursor!,messagesCursor:first.messagesCursor!});
     assert.equal(second.turns.find(turn=>turn.id==='turn-run')?.origin?.dispatch,null);
   }finally{noDispatch=false;bare.service.close()}
+});
+
+// Item 18: "replied" and "finished without a reply" are told apart; item 16/17: the wait has a code.
+test('a saved message says whether it was replied to, finished without a reply, failed, withdrawn or said into the running Turn',()=>{
+  const base=pg(1,'queued','sender');
+  assert.equal(messageEntry({...base,state:'replied'}).outcome,'replied');
+  assert.equal(messageEntry({...base,state:'completed_without_reply'}).outcome,'completed_without_reply');
+  assert.equal(messageEntry({...base,state:'replied'}).state,'completed','state alone cannot tell them apart');
+  assert.equal(messageEntry({...base,state:'completed_without_reply'}).state,'completed');
+  assert.equal(messageEntry({...base,state:'cancelled'}).outcome,'cancelled');
+  assert.equal(messageEntry({...base,state:'cancelled',blockedReason:'INTERJECTED: 已作为插话送入正在进行的这一轮（输入 x）'}).outcome,'interjected');
+  assert.equal(messageEntry({...base,state:'queued'}).outcome,undefined,'a pending message has no outcome yet');
+  const failed=messageEntry({...base,state:'failed'},'turn-1',{state:'failed',failureCategory:'quota_exhausted',failure:'provider quota used up'} as SessionMessageProcessing);
+  assert.equal(failed.outcome,'failed');
+  assert.equal(failed.failureReason,'quota_exhausted：provider quota used up');
+});
+
+test('a queued message carries its waiting reason and the code that leads it',()=>{
+  const waiting=messageEntry({...pg(2,'queued','sender'),blockedReason:'RUNTIME_NOT_READY: 会话运行器尚未就绪，就绪后自动按顺序送达。'});
+  assert.equal(waiting.blockedCode,'RUNTIME_NOT_READY');
+  assert.match(waiting.blockedReason??'',/尚未就绪/);
+  assert.equal(messageEntry({...pg(3,'queued','sender'),blockedReason:'DAILY_BUDGET_EXHAUSTED：今日普通结果通知已暂停'}).blockedCode,'DAILY_BUDGET_EXHAUSTED');
+  assert.equal(messageEntry({...pg(4,'queued','sender'),blockedReason:'free text without a code'}).blockedCode,null);
+  assert.equal('blockedCode' in messageEntry(pg(5,'queued','sender')),false);
+});
+
+// Item 21: counts are public to a session reader, the diff itself is original tool evidence; item 23: the live end of a command's output is shown like the preview.
+test('file counts, search terms and the live output tail reach a Session reader; the unified diff does not leave the detail read',()=>{
+  const withFiles:WorkspaceEntry={...tool,nativeKind:'fileChange',name:'File change',summary:'Changed a.ts',
+    files:[{path:'src/a.ts',kind:'update',added:3,removed:1,diff:'@@ -1 +1,3 @@\n+secret diff body',diffTruncated:false}],
+    changeTotals:{files:1,added:3,removed:1},outputTail:'building…\nok',outputTruncated:true,
+    search:{action:'search',query:'node 24 release date'}};
+  const shown=publicEntry(withFiles,reader,project,sessionId);
+  if(shown.kind!=='tool')assert.fail('tool expected');
+  assert.deepEqual(shown.files,[{path:'src/a.ts',kind:'update',added:3,removed:1}]);
+  assert.equal(shown.changeTotals?.added,3);
+  assert.equal(shown.outputTail,'building…\nok');
+  assert.equal(shown.outputTruncated,true);
+  assert.equal(shown.search?.query,'node 24 release date');
+  assert.equal(JSON.stringify(shown).includes('secret diff body'),false);
+  const outsider=publicEntry(withFiles,member,project,sessionId);
+  if(outsider.kind!=='tool')assert.fail('tool expected');
+  assert.equal(outsider.outputTail,undefined,'a project member without Session permission sees no output');
+  assert.equal(outsider.preview,undefined);
+  assert.equal(JSON.stringify(outsider).includes('secret diff body'),false);
+});
+
+// Owner-approved 2026-12-15 ("同意，只给能看详情的人"): search terms and live output are shown only to a reader who may open this step's detail.
+test('search terms and the live output tail go only to a reader who may open the step detail; Session permission scoped to other Sessions sees neither',()=>{
+  const searched:WorkspaceEntry={...tool,id:`native:${thread}:turn-run:search-1`,nativeItemId:'search-1',nativeKind:'webSearch',name:'Web search',
+    summary:'Web search: node 24 release date',preview:'node 24 release date',detailAvailable:false,detail:undefined as never,
+    search:{action:'search',query:'node 24 release date'},outputTail:'building…',outputTruncated:false};
+  const full=publicEntry(searched,reader,project,sessionId);
+  if(full.kind!=='tool')assert.fail('tool expected');
+  assert.equal(full.summary,'Web search: node 24 release date');
+  assert.equal(full.search?.query,'node 24 release date');
+  assert.equal(full.outputTail,'building…');
+  const scopedOut:Principal={actorId:'scoped',projectIds:[project],permissions:['session'],sessionIds:[id(999)]};
+  for(const lesser of [scopedOut,member]){
+    const hidden=publicEntry(searched,lesser,project,sessionId);
+    if(hidden.kind!=='tool')assert.fail('tool expected');
+    assert.equal(hidden.summary,'Web search');
+    assert.equal(hidden.search,undefined);
+    assert.equal(hidden.outputTail,undefined);
+    assert.equal(hidden.preview,undefined);
+    assert.equal(JSON.stringify(hidden).includes('node 24'),false,'no term of the search leaves through any field');
+  }
+});
+
+test('a running command keeps the redacted end of its output; reasoning text grows into a readable step',async()=>{
+  const h=harness();
+  const initial=await h.service.updates(reader,project,key);
+  const command:WorkspaceEntry={...tool,id:`native:${thread}:turn-live:cmd-1`,turnId:'turn-live',nativeItemId:'cmd-1',state:'running',detail:undefined as never};
+  const {detail:_detail,preview:_preview,...bare}=command as unknown as Record<string,unknown>;
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'entry',entry:bare as unknown as WorkspaceEntry});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'line one\nTOKEN=abc'});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'123 and sk-live1234567890abcdef\n'});
+  const first=await h.service.updates(reader,project,key,initial.cursor);
+  const step=first.entries.find(entry=>entry.nativeItemId==='cmd-1');
+  if(step?.kind!=='tool')assert.fail('tool expected');
+  assert.match(step.outputTail??'',/line one/);
+  assert.equal((step.outputTail??'').includes('abc123'),false,'a secret split across two chunks is still removed');
+  assert.equal((step.outputTail??'').includes('sk-live1234567890abcdef'),false);
+  assert.equal(step.state,'running');
+  const reasoning:WorkspaceEntry={id:`native:${thread}:turn-live:think-1`,kind:'reasoning',turnId:'turn-live',nativeItemId:'think-1',nativeKind:'reasoning',
+    author:{kind:'session',id:sessionId,label:'Agent'},origin:null,occurredAt:null,observedAt:now,freshness:'live',truncated:false,
+    source:'none',readable:false,body:'',state:'running',unavailableReason:null};
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'entry',entry:reasoning});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'reasoning-delta',itemId:'think-1',delta:'先读',source:'summary'});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'reasoning-delta',itemId:'think-1',delta:'任务',source:'summary'});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'reasoning-delta',itemId:'think-1',delta:'raw words',source:'raw'});
+  const second=await h.service.updates(reader,project,key,first.cursor);
+  const thought=second.entries.find(entry=>entry.nativeItemId==='think-1');
+  if(thought?.kind!=='reasoning')assert.fail('reasoning expected');
+  assert.equal(thought.body,'先读任务','summary text accumulates; raw text is not mixed in after a summary began');
+  assert.equal(thought.readable,true);
+  assert.equal(thought.source,'summary');
+  h.service.close();
+});
+
+// Item 24: a failed Turn's reason is carried to the reader as the adapter gave it.
+test('a failed Turn keeps its reason through the live and page projections',async()=>{
+  const h=harness();
+  const initial=await h.service.updates(reader,project,key);
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-bad',observedAt:now,kind:'turn',turn:{id:'turn-bad',state:'failed',startedAt:null,completedAt:now,origin:null,
+    order:{kind:'turn-boundary',key:`boundary:${thread}:turn-bad:complete`,position:null,generation:null},
+    failure:{category:'quota_exhausted',summary:'Model provider quota or balance exhausted',message:'You exceeded your current quota',httpStatus:429,providerCode:'insufficient_quota'}}});
+  const live=await h.service.updates(reader,project,key,initial.cursor);
+  assert.equal(live.turns[0]?.failure?.category,'quota_exhausted');
+  assert.equal(live.turns[0]?.failure?.message,'You exceeded your current quota');
+  h.service.close();
+});
+
+// Requirement 12 through item 21: the files one Turn changed, with counts and diffs, for a reader who may open the step detail.
+test('a Turn’s changes sum the files over its file-change steps and over pages; diffs are original evidence', async()=>{
+  const h=harness();
+  const step=(n:number,files:NonNullable<Extract<WorkspaceEntry,{kind:'tool'}>['files']>,turnId='turn-run'):WorkspaceEntry=>({...tool,id:`native:${thread}:${turnId}:fc-${n}`,
+    turnId,nativeItemId:`fc-${n}`,nativeKind:'fileChange',name:'File change',summary:'Changed',files,
+    changeTotals:{files:files.length,added:files.reduce((a,f)=>a+f.added,0),removed:files.reduce((a,f)=>a+f.removed,0)}});
+  const entries=[
+    step(1,[{path:'a.ts',kind:'update',added:2,removed:1,diff:'@@ -1 +1,2 @@\n+x'}]),
+    step(2,[{path:'a.ts',kind:'update',added:1,removed:0,diff:'@@ -9 +9 @@\n+y'},{path:'b.ts',kind:'add',added:3,removed:0,diff:'+1\n+2\n+3'}]),
+    step(3,[{path:'elsewhere.ts',kind:'add',added:99,removed:0}],'other-turn'),
+    {...tool,id:`native:${thread}:turn-run:cmd`,nativeItemId:'cmd'} as WorkspaceEntry,
+  ];
+  const asked:Array<{cursor?:string;detail?:boolean}>=[];
+  h.runner.workspaceHistory=async(_p,_pr,_s,query)=>{
+    asked.push({...(query.cursor?{cursor:query.cursor}:{}),...(query.detail!==undefined?{detail:query.detail}:{})});
+    const second=query.cursor==='2';
+    return {entries:second?entries.slice(2):entries.slice(0,2),turns:[],nextCursor:second?null:'2',observedAt:now,historyMode:'paginated',
+      method:'items',partial:false,limitations:[],unsupportedKinds:[]};
+  };
+  const changes=await h.service.changes(reader,project,key,'turn-run');
+  assert.deepEqual(changes.totals,{files:2,added:6,removed:1});
+  assert.deepEqual(changes.files.map(file=>[file.path,file.added,file.removed]),[['a.ts',3,1],['b.ts',3,0]]);
+  assert.match(changes.files[0]!.diff??'',/\+x[\s\S]*\+y/,'the two patches to one file are both in its diff');
+  assert.equal(changes.scope,'patch-steps');
+  assert.ok(changes.limitations.some(text=>text.includes('命令')),'it says shell commands, pulls and merges are not covered');
+  assert.equal(changes.truncated,false);
+  assert.deepEqual(asked.map(call=>call.detail),[true,true]);
+  await assert.rejects(h.service.changes(member,project,key,'turn-run'),(error:{code?:string})=>error.code==='FORBIDDEN');
+  const scopedOut:Principal={actorId:'scoped',projectIds:[project],permissions:['session'],sessionIds:[id(999)]};
+  await assert.rejects(h.service.changes(scopedOut,project,key,'turn-run'),(error:{code?:string})=>error.code==='FORBIDDEN');
+  h.service.close();
 });

@@ -103,7 +103,7 @@ test('stable blockers do not churn message revisions, observation head or journa
   prior=await snapshot();await pump.tick();changed=await snapshot();
   assert.equal(changed.version,prior.version+1);assert.equal(changed.changes,prior.changes+1);
   assert.equal(BigInt(changed.head),BigInt(prior.head)+1n);
-  assert.equal(changed.blockedReason,'Native Session execution profile verification is unavailable');
+  assert.equal(changed.blockedReason,'EXECUTION_PROFILE_UNVERIFIED: Native Session execution profile verification is unavailable');
   assert.equal(qualifications,beforeGrantQualification);await stable(changed.blockedReason!);
 
   native.qualifyConversationThread=qualify;

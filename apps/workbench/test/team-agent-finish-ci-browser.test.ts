@@ -13,6 +13,15 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+/** Hover and check the pointer is really over it: under load a late layout shift can move the row out from under a pointer that already arrived. */
+async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R> }): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await target.hover();
+    if (await target.evaluate((el: HTMLElement) => el.matches(":hover"))) return;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+}
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -113,7 +122,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const replyLine = reply.locator("[data-reply-footer=quiet]");
     assert.equal(await replyLine.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line is laid over the gap, so the rhythm stays");
     assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
-    await reply.hover();
+    await hoverHeld(reply);
     assert.equal(await settle(page, replyLine, 1), 1, "hovering the reply shows it");
     // Shown, it lies in the 18px gap and ends above the next entry: it never takes a press meant for what follows.
     const clear = (line: Browserless) => line.evaluate((el: HTMLElement) => { const entry = el.closest("[data-workspace-entry]")!;
@@ -156,7 +165,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await page.mouse.move(5, 5);
     await finishTransitions(quiet);
     assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(0));
-    await step.hover();
+    await hoverHeld(step);
     await finishTransitions(quiet);
     const landed = await step.evaluate((el: HTMLElement) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       return `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} hit=${hit?.tagName}.${String(hit?.className).slice(0, 60)} inside=${el.contains(hit)} hover=${el.matches(":hover")}`; });
@@ -535,7 +544,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.waitForFunction(() => true); for (let i = 0; i < 100 && !capabilityReads; i++) await page.waitForTimeout(50);
       void above; void starts;
       await host.getByRole("combobox", { name: "消息" }).waitFor();
-      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("它不会自己处理，要有人叫它").waitFor();
+      if (off) await page.locator("[data-queued-message]").getByText(/^排第 1/).waitFor();
       for (const quiet of ["[data-destination]", "[data-composer-meta]", "[data-composer-hints]"])
         assert.equal(await host.locator(quiet).count(), 0, `${name}: ${quiet}: no small line around the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);

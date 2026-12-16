@@ -119,7 +119,8 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_attention_threshold` / `_revision` | 054 | 项目或阶段的关注门槛，以修订留历史，修订不可变 |
 | `task_attention_follow_up` / `_revision` | 054 | 单个 Task 的检查点：在等谁、决定、已采取的动作、下次检查时间，以修订留历史 |
 | `task_attention_item` / `_event` | 054 | 同一 Task 的同一信号同时只有一条打开的关注项；变化逐条追加为不可变事件。语义见[阶段等待](contracts.md#阶段等待由事实推导) |
-| `decision_request` | 102、126 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`、答复与理由、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `decision_request` | 102、126、170 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`/`expired`、答复与理由（可空）、发起会话与轮次、到期时间与默认答案、卡片标记、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
 | `process_document` | 001、012、017、119 | 见上 |
@@ -163,7 +164,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `session_observation_head` / `_change` | 030 | 每个项目一个计数器和按提交顺序的变化日志，只存元数据，可重建，不是正文的第二份权威 |
 | `pre_turn_review_decision` | 056 | 把复核操作 ID 绑定到原始意图与结果，同一 ID 只读回首次结果。配套的 `runtime_run.pre_turn_proof`、`session_message_processing.pre_turn_proof`（055）是带来源的写者冲突凭证和一次性续接许可，由触发器保护；更早的未知操作没有凭证，不能重放 |
 | `session_compaction` | 058 | 每个原生压缩请求一条持久意图；同一 Session 同时至多一条 `unknown` 或 `accepted`，同一恢复门版本至多一次；触发器保证压缩不打开恢复门 |
-| `session_direct_input` | 059、096 | 不可删除、身份不可改的即时输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。允许 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 排队消息的一行：直启在预占时因可证明未送入的原因（主回合未绑定、已有运行中的 Turn）被拒，文字存成一条排队消息 |
+| `session_direct_input` | 059、096、172 | 不可删除、身份不可改的即时输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。允许 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 排队消息的一行：直启在预占时因可证明未送入的原因（主回合未绑定、已有运行中的 Turn）被拒，文字存成一条排队消息。迁移 171 增加可空的 `from_message_id`（同 Session 的排队消息，只能用于 `steer`，写入后不可改，一条消息至多一个未被拒绝的插话），见 [Session 运行时 · 把已排队的消息插进正在进行的这一轮](session-runtime.md#把已排队的消息插进正在进行的这一轮) |
 | `session_retirement_decision` | 062 | 临时 Session 退役决定，不可变；`closing` 前由触发器核对 |
 | `session_usage_daily` | 081、112 | 每个 `(project_id, session_id, day)` 一行，只累加运行时报告的输入、输出、缓存输入与成本；`cost_reported=false` 表示至少有一笔没报费用，读取时不能把该日成本显示为 0；`day` 是项目配置时区的日历日，不存原生正文。`cost_scope`：迁移 112 之前的行标 `runs_only`（费用只含 Run，token 含全部轮次），之后默认 `all_turns`；历史不重写，因为过去消息 Turn 的费用没有存进库里；这一列可以单独忽略 |
 | `session_start_event` / `session_attention` / `_delivery` / `_skip` | 111 | Session 启动结果序列（预检失败的 Run、被拒的预留、完成的 Run），不可改。连续三个结果同一原因失败（`RECIPIENT_UNBOUND` 与 `BUSINESS_IDENTITY_UNBOUND` 算同因）时产生一条关注项，给 Leader 一条立即级通知，并给需求 Session 各发一条消息；中间有完成的 Run 或别的原因就重新计数，第四个起不重复。没有需求 Session 可投时记下原因，有了并投递后清除 |
@@ -237,6 +238,12 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `runtime_provider_hold` | 085、133 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
 | `ops_alert` | 110、120 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。只由告警泵读写，不被业务流程等待；表可单独丢弃。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
 | `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
+| `session_media` | 173 | 对话里的图片与附件：来源（Agent 看过、回复引用、上传、文件读取）、种类、`stored`/`skipped`、类型、大小、宽高、内容 hash、字节文件的键（缩略图另有键）、没存的原因、所属 Turn 与 Item、被哪条输入使用。`stored` 行必有文件键，`skipped` 行必有原因；字节在媒体根目录下，不在表里。详见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md) |
+| `turn_diffs` / `turn_diff_files` | 173 | 每个 Turn 自己的改动：文件数、增删行数、是否截断与完成；每个文件一行（路径、改动类型、增删行数、补丁，补丁过大时为空并标注） |
+| `published_pages` | 173 | Agent 发布的页面：标题、内容高度、HTML 正文（≤ 512 KB；撤回或过期后清空）、发布者、过期时间（默认 7 天）、撤回时间与撤回者 |
+| `published_page_links` | 173 | 打开页面的链接：只存令牌的哈希，种类（发布者的 / 登录读者按需生成的 15 分钟短链接）与过期时间；页面撤回时全部删除 |
+| `direct_input_attachment` | 173 | 即时输入预留时所带的附件编号；同一输入编号带不同附件重试时据此判冲突 |
+| `pull_request_status` | 174 | 项目里某个 PR 最近一次读到的快照与读取时间、最近一次失败原因；只是缓存，不是合并依据 |
 
 ## 5. Hub 的数据库
 

@@ -2,6 +2,33 @@
 
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
+## 把算出来的结果画成页面（预览与发布）
+
+Agent 可以把一页自己写的 HTML 画进对话：先在本机预览，确认没问题再发布。预览只在 Agent 本机运行，需要本机有 Chrome（用 `EVOLOOP_CHROME` 指定可执行文件，默认是 macOS 的 Google Chrome）；发布走协调服务，需要 Session 权限。
+
+```bash
+evoloop page preview week.html --out week.png --width 720 --theme dark
+evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESSION_UUID --title "本周数字"
+```
+
+发布的页面**默认 7 天后过期**（`--expires-days 1..30` 可改），每个 Session 最多 20 个有效页面；过期或被撤回后，页面内容与链接都清除。需要的话重新发布。
+
+预览返回内容高度、控制台输出、没加载出来的图片、没能打包的本地文件，以及（给了 `--out` 时）截图路径；这些只回给调用的 Agent。发布时 CLI 先把本地图片（同目录下的 png、jpg、gif、webp、svg、woff2）内嵌成 `data:`，再上传；服务端存下页面，并在 Session 的时间线里加一条“它画了这个”（标题与高度）。
+
+**写页面的规范**
+
+| 项 | 要求 |
+| --- | --- |
+| 大小 | 整页（含内嵌的图）≤ 512 KB |
+| 宽度 | 内容宽度由嵌入方决定，约 640–760 px；用自适应布局，不要写死宽度，不要横向滚动 |
+| 高度 | 内容高度 ≤ 1200 px，超出的部分不显示；不要自带滚动条；不要用 `vh` 单位或 `height:100%` 撑满（预览用很矮的窗口量内容高度，撑满的页面会量成窗口高度） |
+| 颜色 | 用页面自带的变量，随明暗主题自动变：`--bg --fg --muted --accent --border --surface --good --warn --bad`；不要写死白底黑字 |
+| 联网 | 页面没有网络：不能引用 http/https 地址，不能 `fetch`；图片要内嵌，样式和脚本写在页面里 |
+| 禁止 | `<iframe>`、`<object>`、`<embed>`、`<base>`、`<form>`、`<meta http-equiv=refresh>` |
+| 数据 | 页面是静态快照：把算好的数字直接写进页面，不要指望它再去读任何接口 |
+
+页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
@@ -630,7 +657,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ## 待我决定
 
-需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权）答复。
+需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 

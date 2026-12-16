@@ -30,7 +30,7 @@ test("the used surface passes when every sent method and notification is present
   const report = checkUsedSurface(schema());
   assert.deepEqual(report.problems, []);
   assert.deepEqual(report.features, { modern: false, workspace: false, compaction: false,
-    midTurnInput: false, executionProfileSwitch: false, capabilityLists: false });
+    midTurnInput: false, executionProfileSwitch: false, capabilityLists: false, imageInput: false });
 });
 
 test("a missing method, notification or newly required parameter is a problem", () => {
@@ -44,7 +44,7 @@ test("a missing method, notification or newly required parameter is a problem", 
 test("optional features are enabled only when all of their methods are present", () => {
   const all = Object.values(FEATURE_METHODS).flat();
   assert.deepEqual(checkUsedSurface(schema({ features: all })).features, { modern: true, workspace: true,
-    compaction: true, midTurnInput: true, executionProfileSwitch: true, capabilityLists: true });
+    compaction: true, midTurnInput: true, executionProfileSwitch: true, capabilityLists: true, imageInput: true });
   const partial = checkUsedSurface(schema({ features: ["thread/compact/start", "turn/steer"] })).features;
   assert.equal(partial.compaction, true);
   assert.equal(partial.midTurnInput, true, "mid-Turn input does not require thread/settings/update");
@@ -71,7 +71,10 @@ test("the reviewed feature table matches each pinned protocol", () => {
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.compaction, false);
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.midTurnInput, true);
   assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.executionProfileSwitch, false);
-  assert.deepEqual(pinnedFeatures("codex-cli 0.170.0"), pinnedFeatures("codex-cli 0.167.0-alpha.3.2"));
+  // Image input is verified only against the generated schema of codex-cli 0.170.0.
+  assert.deepEqual(pinnedFeatures("codex-cli 0.170.0"), { ...pinnedFeatures("codex-cli 0.167.0-alpha.3.2")!, imageInput: true });
+  assert.equal(pinnedFeatures("codex-cli 0.167.0-alpha.3.2")?.imageInput, false);
+  assert.equal(pinnedFeatures("codex-cli 0.166.0-alpha.6")?.imageInput, false);
   assert.equal(pinnedFeatures("codex-cli 9.9.9"), null);
   assert.equal(new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.166.0-alpha.6" }).capabilities().compaction.mode, "owned_request");
   assert.equal(new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.167.0-alpha.3.2" }).capabilities().compaction.mode, "unavailable");

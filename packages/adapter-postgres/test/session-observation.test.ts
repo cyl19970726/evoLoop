@@ -523,3 +523,34 @@ test("current work is the Task a live Run executes, even after its revision chan
     assert.equal((await reader.snapshot(`owned:${sessionId}`))?.currentWork?.id, queuedTask);
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
 });
+
+// Item 17: a Session that is not ready says why it cannot take a message; it is not "closed or revoked".
+test("an owned Session that is not ready says what it needs, by runtime state", async () => {
+  const states = ["reserved", "creating", "closed", "unknown"] as const;
+  const ids = new Map(states.map(state => [state, randomUUID()]));
+  const client = await pool.connect();
+  try {
+    for (const [state, sessionId] of ids)
+      await client.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,model,sandbox,approval_policy,
+        state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+        VALUES($1,$2,$3,'/tmp','fixture',NULL,'danger-full-access','never',$4,1,$5,$5,$6,'lead',$7,$7)`,
+        [projectId, sessionId, roleId, state, state === "reserved" || state === "creating" ? null : `native-${sessionId}`, randomUUID(), now]);
+    const reader = new PgSessionObservation(client, projectId, scope);
+    const expected = { reserved: "SESSION_NEEDS_WAKE", creating: "SESSION_STARTING", closed: "SESSION_CLOSED", unknown: "SESSION_STATE_UNKNOWN" };
+    for (const state of states) {
+      const send = (await reader.snapshot(`owned:${ids.get(state)}`))?.session.capabilities.send;
+      assert.ok(send, state);
+      assert.equal(send.available, false, state);
+      assert.equal(send.mode, "unavailable", state);
+      assert.equal(send.reasonCode, expected[state], state);
+      assert.doesNotMatch(send.reason ?? "", /接入已撤销/, `${state}: not the generic closed-or-revoked text`);
+    }
+    assert.match((await reader.snapshot(`owned:${ids.get("reserved")}`))?.session.capabilities.send.reason ?? "", /唤醒/);
+    const ready = (await reader.snapshot(`owned:${owned}`))?.session.capabilities.send;
+    assert.equal(ready?.available, true);
+    assert.equal(ready?.reasonCode, undefined);
+    const listed = await reader.directory({ limit: 50, membership: "all", search: "" });
+    for (const item of listed.items.filter(candidate => candidate.key === `owned:${ids.get("reserved")}`))
+      assert.equal(item.capabilities.send.reasonCode, "SESSION_NEEDS_WAKE", "the directory says the same as the one-Session read");
+  } finally { client.release(); }
+});
