@@ -23,7 +23,7 @@ import { ShortTime } from "../../shared/ui/ShortTime";
 import { dayLabel, fullTime, shanghaiDay } from "../../shared/shanghaiTime";
 import { StepStrip } from "./AgentPageParts";
 import { RunningTail, StepDetail, ThoughtBody, ThoughtLineView, ThoughtIcon, thoughtWords } from "./StepViews";
-import { clusterTail, flowItems, lonelyThought, plainDuration, runningTail, stepPoint, stepWords, turnExtrasOf } from "./stepFlow";
+import { clusterTail, extrasOf, flowItems, lonelyThought, plainDuration, runningTail, stepPoint, stepWords, turnExtrasOf } from "./stepFlow";
 import { stepStrip, stepsLine, type ComposerSummary, type RoundStats, type StripMark } from "./agentPagePresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
@@ -87,6 +87,9 @@ function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
 function landOnLastReply(node: HTMLElement) {
   const reply = node.querySelector<HTMLElement>("[data-last-reply]");
   if (!reply) { node.scrollTop = node.scrollHeight; return; }
+  // A round running after the last reply is what is happening now (list items 17, 32): open at the end, where its step and output are.
+  const live = node.querySelector(".workspace-tool.running, [data-running-tail]");
+  if (live && reply.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING) { node.scrollTop = node.scrollHeight; return; }
   const box = node.getBoundingClientRect();
   let source: Element | null = reply.previousElementSibling;
   while (source && !source.hasAttribute("data-round-source")) source = source.previousElementSibling;
@@ -186,7 +189,32 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
   const live = stats.running || [...thoughts.values()].some(group => group.some(entry => entry.state === "running" && entry.freshness === "live"));
   const now = useNow(live);
   const groupKey = `${scope}\0${entries[0]!.id}`;
-  const select = (id: string | null) => { setSelectedId(id); if (id) openDetails.set(groupKey, id); else openDetails.delete(groupKey); while (openDetails.size > 20) openDetails.delete(openDetails.keys().next().value!); };
+  const select = (id: string | null, rowId?: string) => {
+    setSelectedId(id); if (id) openDetails.set(groupKey, id); else openDetails.delete(groupKey); while (openDetails.size > 20) openDetails.delete(openDetails.keys().next().value!);
+    if (id) revealing.current = { id: rowId ?? id, until: Date.now() + 2500 };
+  };
+  // An opened step is brought into sight as its detail arrives and grows (list item 9): its bottom above the 回到最新内容 button, never its top out of sight.
+  // It stops after 2.5 seconds or as soon as the reader scrolls themself.
+  const revealing = useRef<{ id: string; until: number } | null>(null);
+  useEffect(() => {
+    const wanted = revealing.current;
+    const row = wanted && holder.current?.querySelector<HTMLElement>(`[data-workspace-entry="${CSS.escape(wanted.id)}"]`);
+    const box = row?.closest<HTMLElement>(".workspace-timeline-scroll");
+    if (!wanted || !row || !box) return;
+    const reveal = () => {
+      if (!revealing.current || Date.now() > revealing.current.until) { observer.disconnect(); return; }
+      const view = box.getBoundingClientRect(), at = row.getBoundingClientRect();
+      const below = at.bottom - (view.bottom - 56), above = view.top + 12 - at.top;
+      if (above > 0) box.scrollTop -= above;
+      else if (below > 0) box.scrollTop += Math.min(below, at.top - view.top - 12);
+    };
+    const stop = () => { revealing.current = null; observer.disconnect(); };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    box.addEventListener("wheel", stop, { once: true, passive: true }); box.addEventListener("touchmove", stop, { once: true, passive: true });
+    reveal();
+    return () => { observer.disconnect(); box.removeEventListener("wheel", stop); box.removeEventListener("touchmove", stop); };
+  }, [selectedId]);
   const toggle = (next: boolean) => {
     const saved = expandedTools.get(scope) ?? new Map<string, boolean>();
     for (const entry of entries) saved.set(entry.id, next);
@@ -213,9 +241,14 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
     const label = mayReadOriginal ? toolLabel(entry.name) : toolKindLabel[category];
     const selected = cluster.entries.some(member => member.id === selectedId);
     const preview = mayReadOriginal ? entry.preview : undefined;
-    const previewLabel = entry.nativeKind === "commandExecution" ? "执行命令" : entry.nativeKind === "fileChange" ? "修改文件" : "调用工具";
+    // A command is its own words (the icon says it is a command, drawing ChatSteps 1), so a narrow row keeps the command, not a label. An edit and a tool
+    // call say what they did in words; a tool call's preview that is only its own internal name is not shown.
+    const command = mayReadOriginal && category === "command" && (preview || entry.nativeKind === "commandExecution") ? (preview ?? stepWords(entry, true).title) : null;
+    const words = stepWords(entry, mayReadOriginal);
     const parts = !mayReadOriginal ? { verb: label, target: null as string | null }
-      : preview ? { verb: previewLabel, target: `· ${preview}` } : stepWords(entry, mayReadOriginal);
+      : command ? { verb: undefined, target: null as string | null }
+      : preview && entry.nativeKind === "fileChange" && !extrasOf(entry).files?.length ? { verb: "改了", target: preview }
+      : preview && preview !== entry.name && category === "other" ? { verb: words.verb, target: words.target ?? preview } : words;
     const kind = toolStepKind(entry);
     const point = stepPoint(entry);
     // The step running now carries its own clock (the time since it began, from the records), and the newest lines it has printed.
@@ -223,19 +256,24 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
     const clock = kind === "running" ? plainDuration(Number.isFinite(began) ? now - began : entry.durationMs) : undefined;
     const tail = kind === "running" && mayReadOriginal ? runningTail(entry) : "";
     const meta = cluster.entries.length > 1 ? clusterTail(cluster) : kind === "running" ? clock ?? "" : kind === "completed" ? point.text : [point.text, kind === "failed" ? "" : toolStepState(entry)].filter(Boolean).join(" · ");
-    const toggleDetail = () => select(selected ? null : entry.id);
+    const toggleDetail = () => select(selected ? null : entry.id, first.id);
+    const failed = isFailedEntry(entry);
     return {
-      id: first.id, text: parts.verb, verb: parts.verb, target: parts.target ?? undefined, count: cluster.entries.length,
+      id: first.id, text: command ?? parts.verb ?? "", verb: parts.verb, target: parts.target ?? undefined, code: !!command, count: cluster.entries.length,
       ...(point.added !== undefined ? { delta: { added: point.added, removed: point.removed ?? 0 } } : {}),
       icon: <Icon name={toolKindIcon[category]} size={16} />,
       // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
       meta,
-      failed: isFailedEntry(entry), state: kind,
+      failed, state: kind,
       running: entry.state === "running" && entry.freshness === "live", pinned: cluster.entries.some(member => pinned.has(member.id)),
       expanded: selected, onToggle: toggleDetail,
-      rowProps: { className: cn("workspace-tool", entry.state), "data-workspace-entry": first.id, "data-turn-id": entry.turnId ?? undefined, ...(cluster.entries.length > 1 ? { "data-step-repeat": String(cluster.entries.length) } : {}) },
-      action: <Button variant="link" className={stepAction} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
-        onClick={toggleDetail}>{selected ? "收起" : "详情"}</Button>,
+      rowProps: { className: cn("workspace-tool", entry.state, failed && "workspace-tool-failed"), "data-workspace-entry": first.id, "data-turn-id": entry.turnId ?? undefined, ...(cluster.entries.length > 1 ? { "data-step-repeat": String(cluster.entries.length) } : {}) },
+      // A failed step says where to look (drawing ChatSteps 1: 看报错): it opens on the error lines.
+      action: failed && !selected
+        ? <Button variant="link" className={cn(stepAction, "text-destructive")} aria-label={`看报错：${label}`} aria-expanded={false} onClick={toggleDetail} data-step-error-link="">看报错</Button>
+        // On a narrow screen the row itself is the control, so 详情 / 收起 give the command their room.
+        : <Button variant="link" className={cn(stepAction, command && !selected && "max-[560px]:hidden")} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
+          onClick={toggleDetail}>{selected ? "收起" : "详情"}</Button>,
       detail: selected ? <div className="workspace-tool-inline flex min-w-0 flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
         <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen inline onAsk={onAsk} />
       </div> : tail ? <RunningTail text={tail} /> : undefined,
@@ -243,7 +281,7 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
   });
   // The card sits in the reply's column, under the text (the drawing's AgentE: 40px in, past the agent's avatar).
   return <div ref={holder} className="min-w-0 scroll-my-3"><ToolSummary
-    className="workspace-tools pl-10"
+    className="workspace-tools pl-10 max-[560px]:pl-0"
     triggerClassName="workspace-tools-toggle"
     open={open}
     onOpenChange={toggle}

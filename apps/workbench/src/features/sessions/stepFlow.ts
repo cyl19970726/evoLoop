@@ -62,6 +62,53 @@ export function plainToolName(name: string): { title: string; server: string | n
   return { title: spaced || name, server };
 }
 
+// The everyday tools in words (list item 28): what the tool's own name says it does to what. A name none of these fit keeps "调用" and its spaced name.
+const toolNouns: Array<[RegExp, string]> = [
+  [/^(work|task|tasks|issue|issues|ticket|tickets|todo)$/, "任务"], [/^(doc|docs|document|documents|page|pages|note|notes)$/, "文档"],
+  [/^(message|messages|msg|chat|reply|replies|mail|email)$/, "消息"], [/^(session|sessions|agent|agents)$/, "智能体"], [/^(file|files|path)$/, "文件"],
+  [/^(pr|prs|pull|pullrequest|pull_request)$/, "拉取请求"], [/^(comment|comments)$/, "评论"], [/^(web|url|site|webpage|browser)$/, "网页"],
+  [/^(schedule|schedules|calendar|event|events)$/, "日程"], [/^(goal|goals|milestone|milestones|stage|stages)$/, "目标"],
+  [/^(knowledge|wiki|memory|memories)$/, "知识"], [/^(repo|repos|repository)$/, "仓库"], [/^(commit|commits)$/, "提交"], [/^(branch|branches)$/, "分支"],
+  [/^(image|images|picture|screenshot)$/, "图片"], [/^(user|users|member|members|person|people)$/, "人"], [/^(decision|decisions|question|questions)$/, "决定"],
+];
+const toolVerbs: Array<[RegExp, string]> = [
+  [/^(show|get|read|view|fetch|open|describe|detail|details|inspect|lookup|look)$/, "查"], [/^(list|ls|all|browse)$/, "列出"],
+  [/^(search|find|query|grep|lookup)$/, "搜"], [/^(create|add|new|make|open_new|register)$/, "新建"], [/^(update|edit|set|patch|change|modify|rename|move)$/, "改"],
+  [/^(send|post|reply|notify|say|tell|publish)$/, "发"], [/^(delete|remove|rm|close|archive|cancel)$/, "删"], [/^(write|save|put|upload)$/, "写入"],
+  [/^(run|exec|execute|start|trigger|invoke)$/, "运行"], [/^(answer|accept|approve|resolve)$/, "回答"],
+];
+/** A tool's name as a plain verb and noun ("work_show" → 查任务, "send_message" → 发消息), or null when the name says nothing this knows. */
+export function toolVerb(name: string): string | null {
+  const { title } = plainToolName(name);
+  const words = title.toLowerCase().split(/\s+/).filter(Boolean);
+  const verb = words.map(word => toolVerbs.find(([pattern]) => pattern.test(word))?.[1]).find(Boolean);
+  const noun = words.map(word => toolNouns.find(([pattern]) => pattern.test(word))?.[1]).find(Boolean);
+  if (verb && noun) return `${verb}${noun}`;
+  if (noun === "网页" && !verb) return "看网页";
+  if (verb === "搜" && !noun) return "搜索";
+  return null;
+}
+
+/** What a tool call was asked, in words: an id-like argument as "任务 #1042" (the noun the tool works on), else its arguments as one line. */
+export function callAsked(name: string, input: string | null | undefined): string | null {
+  const raw = (input ?? "").trim();
+  if (!raw) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  const noun = (toolVerb(name) ?? "").replace(/^(查|列出|搜|新建|改|发|删|写入|运行|回答|看)/, "");
+  const idKey = Object.keys(record).find(key => /^(id|taskId|task_id|number|ref|key|documentId|document_id|messageId|message_id|issue|pr)$/i.test(key));
+  const id = idKey ? record[idKey] : undefined;
+  if ((typeof id === "string" || typeof id === "number") && String(id).trim()) {
+    const text = String(id).trim();
+    const shown = /^\d+$/.test(text) ? `#${text}` : text.length > 16 ? `${text.slice(0, 8)}…` : text;
+    return noun ? `${noun} ${shown}` : shown;
+  }
+  const query = ["query", "q", "keyword", "keywords", "text", "url", "path"].map(key => record[key]).find((value): value is string => typeof value === "string" && !!value.trim());
+  return query ? `「${query.trim().slice(0, 80)}」` : null;
+}
+
 /** One row of the step list: one step, or the same step run several times in a row. */
 export interface StepCluster {
   key: string;
@@ -129,6 +176,8 @@ export function stepWords(entry: WorkspaceTool, mayReadOriginal: boolean): { ver
   }
   if (kind === "other") {
     const { title, server } = plainToolName(entry.name);
+    const plain = toolVerb(entry.name);
+    if (plain) return { verb: plain, target: null, title: `${plain}${server ? `（${server} · ${title}）` : `（${title}）`}` };
     if (entry.name !== title || server) return { verb: "调用", target: title, title: `调用 ${title}${server ? `（${server}）` : ""}` };
   }
   void mayReadOriginal;

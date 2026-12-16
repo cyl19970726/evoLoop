@@ -14,8 +14,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** Hover and check the pointer is really over it: under load a late layout shift can move the row out from under a pointer that already arrived. */
-async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R> }): Promise<void> {
+async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R>; page(): { mouse: { move(x: number, y: number): Promise<void> } } }): Promise<void> {
   for (let attempt = 0; attempt < 6; attempt++) {
+    // A pointer that did not move after the content scrolled under it keeps the old :hover; move away first so the hover is a real move.
+    if (attempt) await target.page().mouse.move(2, 2);
     await target.hover();
     if (await target.evaluate((el: HTMLElement) => el.matches(":hover"))) return;
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -159,7 +161,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const later = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-change"]') });
     assert.deepEqual(await later.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-2", "tool-change"]);
     assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1"]);
-    // A step's duration and 详情 show on hover; the state mark stays.
+    // A step's 详情 shows on hover; its point (time, exit code, ×N) always shows (drawing ChatSteps 1); the state mark stays.
     const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");
     assert.ok(await quiet.count() >= 1, "the step has a quiet part");
@@ -315,7 +317,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       else await page.locator("[data-agent-detail-toggle]").first().waitFor();
       await page.waitForTimeout(260);
       const parts = await quietParts(page);
-      const kinds = path.includes("sessions") ? ["message", "reply", "duration", "detail"] : ["expand"];
+      const kinds = path.includes("sessions") ? ["message", "reply", "detail"] : ["expand"];
       for (const kind of kinds) assert.ok(parts.some((part: { part: string }) => part.part === kind), `${kind} is on the page`);
       const hidden = parts.filter((part: { opacity: number; position: string; part: string }) => part.opacity !== 1 || (part.part === "message" || part.part === "reply") && part.position === "absolute");
       assert.deepEqual(hidden, [], `nothing waits for a hover that cannot come (${path.split("/").at(-1)})`);

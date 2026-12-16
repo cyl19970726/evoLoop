@@ -120,6 +120,22 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
       if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
     };
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `steps-${name}-${viewport.width}.png`) }); };
+    // The whole of an element is inside the conversation's visible area, clear of the 回到最新内容 button (list item 9: an opened step is brought into sight).
+    const inSight = async (selector: string) => {
+      await page.waitForTimeout(500);   // the detail eases open and the list follows it
+      return page.locator(".workspace-timeline-scroll").evaluate((box: HTMLElement, wanted: string) => {
+        const el = document.querySelector(wanted); if (!el) return "missing";
+        const view = box.getBoundingClientRect(), at = el.getBoundingClientRect();
+        return at.top >= view.top - 1 && (at.bottom <= view.bottom - 40 || at.top <= view.top + 24) ? "yes" : `no: ${Math.round(at.top - view.top)}..${Math.round(at.bottom - view.top)} of ${Math.round(view.height)}`;
+      }, selector);
+    };
+    // Readable, not faded: opacity 1 and a colour that stands off the background.
+    const opaque = async (selector: string) => { await page.waitForTimeout(400); return page.locator(selector).first().evaluate((el: HTMLElement) => {
+      let node: HTMLElement | null = el, opacity = 1;
+      const faded: string[] = [];
+      while (node) { const own = Number(getComputedStyle(node).opacity); if (own < 1) faded.push(`${node.tagName}.${String(node.className).slice(0, 50)}=${own}`); opacity *= own; node = node.parentElement; }
+      return faded.length ? faded.join(" | ") : 1;
+    }); };
     await open();
     await page.getByText("展开步骤").first().click();
     await page.waitForTimeout(400);   // the card opens over 200ms
@@ -139,11 +155,18 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     const edit = page.locator("[data-workspace-entry='edit-1']");
     assert.match(await edit.locator("[data-step-delta]").innerText(), /\+128\s+−31/);
     assert.match(await edit.innerText(), /2 个文件/);
-    assert.match(await page.locator("[data-workspace-entry='call-1']").innerText(), /调用\s*work show/);
+    assert.match(await page.locator("[data-workspace-entry='call-1']").innerText(), /查任务/, "a tool call says what it did in words");
     assert.ok(!/evoloop\/work_show/.test(await page.locator("[data-workspace-entry='call-1']").innerText()), "no internal tool name on the row");
     assert.match(await page.locator("[data-workspace-entry='web-1']").innerText(), /搜了\s*「composer draft」/);
     const bad = page.locator("[data-workspace-entry='bad-1']");
     assert.match(await bad.innerText(), /退出码 7 · 1\.2 秒/);
+    // A command row is the command itself (the icon says it is one), so a narrow row keeps it; the row's point always shows, at full strength.
+    assert.match(await repeat.locator("[data-step-target]").innerText(), /^npm run test:unit$/);
+    assert.ok(!/执行命令/.test(await repeat.innerText()), "no 执行命令 label in front of the command");
+    assert.ok((await repeat.locator("[data-step-target]").evaluate((el: HTMLElement) => el.getBoundingClientRect().width)) > 80, "the command keeps its room");
+    assert.equal(await opaque("[data-step-repeat='4'] [data-step-meta]"), 1, "全过 · 共 16 秒 is not faded");
+    // A failed step has a red frame and 看报错.
+    assert.ok(await bad.getByRole("button", { name: /看报错/ }).isVisible(), "看报错 on the failed step");
 
     // 3. The words said on the way are quieter than the conclusion.
     assert.equal(await page.locator("[data-process-words]").count(), 1);
@@ -158,6 +181,8 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     assert.equal(await cmd.locator("[data-exit-chip=ok]").count(), 1);
     assert.ok(await cmd.getByRole("button", { name: /自动换行|不换行/ }).isVisible(), "a wrap switch");
     assert.ok(await cmd.getByRole("button", { name: "复制" }).isVisible());
+    assert.equal(await opaque("[data-command-detail] pre"), 1, "the output is not faded");
+    assert.equal(await inSight("[data-command-detail]"), "yes", "the opened command is in sight");
     await shot("command");
     await repeat.locator("[role=button]").focus();
     await page.keyboard.press("Enter");
@@ -173,6 +198,7 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     const colors = await page.locator("[data-diff] span").evaluateAll(nodes => nodes.map(node => [node.textContent, getComputedStyle(node).backgroundColor]));
     const plus = colors.find(([text]) => String(text).startsWith("+"))?.[1], minus = colors.find(([text]) => String(text).startsWith("-"))?.[1], plain = colors.find(([text]) => String(text).includes("context"))?.[1];
     assert.ok(plus !== minus && plus !== plain && minus !== plain, `green, red and plain lines differ: ${JSON.stringify([plus, minus, plain])}`);
+    assert.equal(await inSight("[data-change-detail]"), "yes", "the opened edit is in sight");
     await shot("edit");
     await edit.locator("[role=button]").click();
 
@@ -180,9 +206,25 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     await page.locator("[data-workspace-entry='call-1'] [role=button]").click();
     const call = page.locator("[data-call-detail]");
     await call.waitFor();
-    assert.match(await call.locator("[data-call-asked]").innerText(), /id：1042/);
+    assert.match(await call.locator("[data-call-title]").innerText(), /^查任务$/);
+    assert.match(await call.locator("[data-call-asked]").innerText(), /^任务 #1042$/);
     assert.match(await call.locator("[data-call-got]").innerText(), /任务列表与筛选/);
+    assert.equal(await call.locator("pre").count(), 0, "the raw data is put away");
+    assert.equal(await inSight("[data-call-detail]"), "yes", "the opened call is in sight");
     await shot("call");
+    await call.getByRole("button", { name: "看原始数据" }).click();
+    await call.locator("pre").first().waitFor();
+    await page.locator("[data-workspace-entry='call-1'] [role=button]").click();
+
+    // 6b. 看报错 opens the failed step on its error lines, in sight.
+    await bad.getByRole("button", { name: /看报错/ }).click();
+    const failure = bad.locator("[data-tool-detail]");
+    await failure.waitFor();
+    assert.equal(await failure.locator("[data-detail-tab=error]").getAttribute("aria-selected"), "true", "the error is the first thing shown");
+    assert.match(await failure.locator("pre").innerText(), /boom: unknown flag/);
+    assert.equal(await inSight("[data-workspace-entry='bad-1'] [data-tool-detail]"), "yes", "the error lines are in sight");
+    await shot("error");
+    await bad.locator("[role=button]").first().click();
 
     // 7. A turn that failed says why, in the words the service recorded.
     assert.match(await page.locator("[data-workspace-entry='final-1']").locator("xpath=following::*[contains(., '额度用完了')][1]").innerText().catch(() => ""), /额度用完了/);
@@ -193,6 +235,9 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     const row = page.locator("[data-workspace-entry='run-1']");
     await row.waitFor();
     assert.match(await row.locator("[data-step-meta]").innerText(), /^\d+(\.\d)? 秒$/);
+    await page.waitForTimeout(400);
+    assert.equal(await inSight("[data-workspace-entry='run-1']"), "yes", "opening the page shows the step running now");
+    assert.equal(await row.locator("[data-step-state=running]").count(), 1, "it turns");
     const tail = await page.locator("[data-running-tail]").innerText();
     assert.deepEqual(tail.trim().split("\n"), ["✓ today page answers a request", "✓ agent page keeps the draft", "○ agent page sends while running"]);
     await shot("running");

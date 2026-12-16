@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkspaceReasoning, WorkspaceTool } from "@evoloop/contracts/session-timeline";
-import { changeCounts, clusterTail, flowItems, plainDuration, plainToolName, runningTail, searchWords, stepClusters, stepPoint, stepWords, thoughtLine } from "../src/features/sessions/stepFlow";
+import { callAsked, changeCounts, clusterTail, flowItems, plainDuration, plainToolName, runningTail, searchWords, stepClusters, stepPoint, stepWords, thoughtLine, toolVerb } from "../src/features/sessions/stepFlow";
 import { fileChangesOf, oneLine, thoughtWords } from "../src/features/sessions/StepViews";
 
 const base = { observedAt: "2026-12-15T10:00:00.000Z", freshness: "persisted" as const, truncated: false, author: { kind: "session" as const, id: "s", label: "Agent" }, origin: null, turnId: "t1" };
@@ -52,7 +52,16 @@ test("a project or MCP tool is named in words, with its server apart", () => {
   assert.deepEqual(plainToolName("mcp__evoloop__list_tasks"), { title: "list tasks", server: "evoloop" });
   assert.deepEqual(plainToolName("Tool"), { title: "Tool", server: null });
   const call = tool("m", { name: "evoloop/work_show", nativeKind: "mcpToolCall", summary: "evoloop/work_show" });
-  assert.deepEqual(stepWords(call, true), { verb: "调用", target: "work show", title: "调用 work show（evoloop）" });
+  assert.deepEqual(stepWords(call, true), { verb: "查任务", target: null, title: "查任务（evoloop · work show）" });
+  const odd = tool("o", { name: "evoloop/frobnicate", nativeKind: "mcpToolCall", summary: "evoloop/frobnicate" });
+  assert.deepEqual(stepWords(odd, true), { verb: "调用", target: "frobnicate", title: "调用 frobnicate（evoloop）" });
+  assert.equal(toolVerb("mcp__slack__send_message"), "发消息");
+  assert.equal(toolVerb("docs/read_document"), "查文档");
+  assert.equal(toolVerb("github/list_pull_requests"), "列出拉取请求");
+  assert.equal(toolVerb("web_search"), "搜网页");
+  assert.equal(callAsked("evoloop/work_show", JSON.stringify({ id: "1042", view: "full" })), "任务 #1042");
+  assert.equal(callAsked("docs/search", JSON.stringify({ query: "composer draft" })), "「composer draft」");
+  assert.equal(callAsked("evoloop/work_show", "not json"), null);
 });
 
 test("the newest lines of a running command, only when the service sent them", () => {

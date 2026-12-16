@@ -221,7 +221,9 @@ export function liveStatusText(currentTool: Pick<WorkspaceTool, "name" | "summar
   const kind = toolKind(currentTool);
   if (kind === "other") return `正在使用 ${toolLabel(currentTool.name)}`;
   if (kind === "command" && currentTool.name !== "Command") return `正在执行 ${currentTool.name}`;
-  return `正在${toolStepText(currentTool)}`;
+  const text = toolStepText(currentTool);
+  // A command's own words (pnpm test:e2e) read after 执行, not glued to 正在.
+  return /^[\u4e00-\u9fff]/.test(text) ? `正在${text}` : `正在执行 ${text}`;
 }
 
 /** A delivery the business-node read found, as the turn summary needs it (Task 13518ac6). */

@@ -48,7 +48,7 @@ test("conversation previews, reasoning and image groups respect detail permissio
 
         // The same command run again and again is one row with its count, so the long list is short (list item 25).
         assert.ok(await card.locator("[data-step-repeat]").count() >= 1, "repeated steps are merged into one row");
-        assert.match(await command.innerText(), /执行命令.*退出码 7/s);
+        assert.match(await command.innerText(), /(evoloop work list|执行命令).*退出码 7/s);
         assert.doesNotMatch(await command.innerText(), /\b0 秒/);
         // The records give three reasoning items in a row; they are one thought, one line. Its unreadable part takes no room of its own.
         assert.equal(await thoughts.count(), 1, "one line for the thoughts in a row");
@@ -58,10 +58,10 @@ test("conversation previews, reasoning and image groups respect detail permissio
         assert.equal(detailReads, 0);
 
         if (permitted) {
-          assert.match(await commandPreview.innerText(), /^· evoloop work list/);
+          assert.match(await commandPreview.innerText(), /^evoloop work list/);
           assert.doesNotMatch(await commandPreview.innerText(), /\/bin\/|\/example\//);
-          assert.match(await getStep("change").innerText(), /修改文件.*3 个文件.*App.tsx.*SessionTimeline.tsx/s);
-          assert.match(await getStep("tool").innerText(), /调用工具.*fixture\/lookup/s);
+          assert.match(await getStep("change").innerText(), /改了.*3 个文件.*App.tsx.*SessionTimeline.tsx/s);
+          assert.match(await getStep("tool").innerText(), /调用\s*lookup/);
           if (width === 390) {
             const measured = await commandPreview.evaluate((el: HTMLElement) => ({ overflow: getComputedStyle(el).textOverflow, outer: el.clientWidth, inner: el.scrollWidth }));
             assert.equal(measured.overflow, "ellipsis");
@@ -127,7 +127,7 @@ test("conversation previews, reasoning and image groups respect detail permissio
           for (const [id, kind] of [["command", "执行命令"], ["change", "修改文件"], ["tool", "调用工具"]] as const) {
             const step = getStep(id);
             await step.getByText(kind, { exact: true }).waitFor();
-            await step.getByRole("button", { name: `查看工具详情：${kind}` }).click();
+            await step.getByRole("button", { name: new RegExp(`^(查看工具详情|看报错)：${kind}$`) }).click();   // a failed step offers 看报错
             const inspector = step.getByRole("region", { name: `${kind}详情` });
             await inspector.getByText(/原始输入与输出未获授权/).waitFor();
             assert.doesNotMatch(await inspector.innerText(), restricted);

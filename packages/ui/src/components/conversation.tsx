@@ -174,9 +174,10 @@ function CardRow({ step }: { step: ToolStep }) {
   const running = visual.state === "running";
   const failed = visual.state === "failed";
   const words = step.verb ?? step.text;
-  const quiet = !step.detail;
+  // Only the 详情 control waits for hover; the row's own point (exit code and time, ×N 全过, +added −removed) is what the row says, so it always shows
+  // (drawing ChatSteps 1). A failed step's 看报错 always shows too.
+  const quiet = !step.detail && !failed;
   const stateMeta = visual.state === "unknown" || visual.state === "stale";
-  const quietMeta = quiet && !stateMeta && !failed;
   // The row is a control when it has a detail to open: a click anywhere on it (not on a link or button inside, not while text is selected) opens it; the words
   // of the step are the keyboard's way in (Enter or Space), so the button inside the row (详情) is not nested in another button.
   const toggle = step.onToggle;
@@ -193,18 +194,18 @@ function CardRow({ step }: { step: ToolStep }) {
     },
   } : {};
   return (
-    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
+    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", failed && "relative bg-danger-soft shadow-[inset_0_0_0_1px_var(--danger)]", running && "relative shadow-[inset_0_0_0_1px_var(--running)]", className)}>
       <div {...mouse} className={cn("flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5", toggle && "cursor-pointer", step.thought && "min-h-9 py-1")}>
         {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
         <span className="sr-only">{visual.label}：</span>
         <span {...key} className={cn("flex min-w-0 flex-1 items-baseline gap-2.5", toggle && "rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]")}>
-          <span className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption",
+          <span {...(!step.verb && step.code ? { "data-step-target": "" } : {})} className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption text-foreground",
             running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
           {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
         </span>
         {step.count && step.count > 1 && <span data-step-count="" className="shrink-0 rounded-sm bg-muted px-1.5 text-caption tabular-nums text-text-secondary">×{step.count}</span>}
         {step.delta && <span data-step-delta="" className="shrink-0 text-caption tabular-nums"><span className="text-done">+{step.delta.added}</span> <span className="text-destructive">−{step.delta.removed}</span></span>}
-        {step.meta && <span data-step-meta={quietMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quietMeta && quietStep)}>{step.meta}</span>}
+        {step.meta && <span data-step-meta="" className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : failed ? "text-destructive" : "text-text-secondary")}>{step.meta}</span>}
         {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
         {step.thought ? (toggle && <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", step.expanded && "rotate-90")} />) : (
           <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>

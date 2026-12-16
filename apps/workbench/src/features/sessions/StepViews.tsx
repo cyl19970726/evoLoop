@@ -2,13 +2,13 @@
 // files it touched with red and green lines, a tool call as what it was asked and what it gave back with the raw data put away. A thought is one
 // line that opens on click (ChatSteps 5). The tool's printed output keeps the three views of list item 3 and gains a wrap switch and a copy (23).
 import { useState, type ReactNode } from "react";
-import { Brain } from "lucide-react";
+import { Brain, Code2 } from "lucide-react";
 import type { WorkspaceReasoning, WorkspaceTool } from "@evoloop/contracts/session-timeline";
 import { Button, CollapsibleRow, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { readingProse } from "../../shared/ui/readingProse";
 import { isFailedEntry, toolKind } from "./conversationPresentation";
-import { extrasOf, plainDuration, plainToolName, searchWords, type ThoughtLine } from "./stepFlow";
+import { callAsked, extrasOf, plainDuration, plainToolName, searchWords, toolVerb, type ThoughtLine } from "./stepFlow";
 
 const lineAction = "text-caption";
 const prose = cn(readingProse, "text-small text-text-secondary");
@@ -84,7 +84,7 @@ export function ToolDetailTabs({ detail, failed, withCommand = true, onAsk }: {
       </span>
     </div>
     {long && !all && <Button variant="link" className={cn(lineAction, "self-start font-mono")} aria-expanded={false} onClick={() => setAll(true)} data-output-before="">{hidden > 0 ? `… 前 ${hidden} 行 · 展开` : "… 前面还有内容 · 展开"}</Button>}
-    <pre key={current.id} className={cn("max-h-[42vh] animate-in fade-in-0 overflow-auto rounded-md bg-muted p-3 font-mono text-caption duration-150 motion-reduce:animate-none",
+    <pre key={current.id} className={cn("max-h-[42vh] animate-in fade-in-0 overflow-auto rounded-md bg-muted p-3 font-mono text-caption text-foreground duration-150 motion-reduce:animate-none",
       wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>{tail}</pre>
     {long && all && <Button variant="link" className={lineAction} aria-expanded onClick={() => setAll(false)}>只看最后几行</Button>}
   </div>;
@@ -214,16 +214,27 @@ export function oneLine(text: string | null | undefined, max = 140): string {
 
 function CallDetail({ entry, detail, onAsk }: { entry: WorkspaceTool; detail: NonNullable<WorkspaceTool["detail"]>; onAsk?: ((text: string) => void) | undefined }) {
   const { title, server } = plainToolName(entry.name);
-  const asked = toolKind(entry) === "web" ? searchWords(entry) ?? oneLine(detail.input) : oneLine(detail.input);
+  const web = toolKind(entry) === "web";
+  const asked = web ? searchWords(entry) ?? oneLine(detail.input) : callAsked(entry.name, detail.input) ?? oneLine(detail.input);
   const got = oneLine(detail.output);
-  return <div className="flex min-w-0 flex-col gap-2" data-call-detail="">
-    <p className="m-0 flex items-baseline gap-2 text-label"><strong className="font-medium text-foreground">{toolKind(entry) === "web" ? "网页搜索" : title}</strong>
-      {server && <span className="font-mono text-caption text-muted-foreground">{server}</span>}</p>
-    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-label">
-      {asked && <><dt className="text-muted-foreground">问的是</dt><dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]" data-call-asked="">{asked}</dd></>}
-      {got && <><dt className="text-muted-foreground">拿到</dt><dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]" data-call-got="">{got}</dd></>}
+  const failed = isFailedEntry(entry);
+  const [raw, setRaw] = useState(false);
+  // Drawing ChatSteps 4: what it did in words, the tool's own name small beside it, whether it worked; then what it was asked and what it got, one line
+  // each; the raw data behind 看原始数据.
+  return <div className="flex min-w-0 flex-col gap-2.5" data-call-detail="">
+    <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-label">
+      <strong className="font-semibold text-foreground" data-call-title="">{web ? "网页搜索" : toolVerb(entry.name) ?? title}</strong>
+      <span className="font-mono text-caption text-muted-foreground">{[server, title].filter(Boolean).join(" · ")}</span>
+      <span className={cn("ml-auto rounded-sm px-1.5 text-caption", failed ? "bg-danger-soft text-destructive" : "bg-done-soft text-done")}>{failed ? "失败" : "成功"}</span>
+    </p>
+    <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-label">
+      {asked && <><dt className="text-text-secondary">问的是</dt><dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]" data-call-asked="">{asked}</dd></>}
+      {got && <><dt className="text-text-secondary">拿到</dt><dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]" data-call-got="">{got}</dd></>}
     </dl>
-    <CollapsibleRow summary={<span className="text-caption text-muted-foreground">原始数据</span>}><ToolDetailTabs detail={detail} failed={isFailedEntry(entry)} onAsk={onAsk} /></CollapsibleRow>
+    <Button variant="secondary" size="compact" className="self-start gap-1.5" aria-expanded={raw} onClick={() => setRaw(value => !value)} data-call-raw="">
+      <Code2 aria-hidden="true" className="size-3.5" />{raw ? "收起原始数据" : "看原始数据"}
+    </Button>
+    {raw && <ToolDetailTabs detail={detail} failed={failed} onAsk={onAsk} />}
   </div>;
 }
 
