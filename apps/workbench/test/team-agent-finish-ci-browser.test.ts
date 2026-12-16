@@ -569,16 +569,25 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     delete process.env.FIXTURE_ACTIVE_ROUND;
     subtest.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
     const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
+    // The runtime's answer is held until the page has been read without it, then let through.
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
     const { page, context, errors } = await open(path, 1440, 900, false, async page => {
-      await page.route(/\/direct-input-capability(?:\?.*)?$/, (route: Browserless) => route.fulfill({ json: {
+      await page.route(/\/direct-input-capability(?:\?.*)?$/, async (route: Browserless) => { await answered; return route.fulfill({ json: {
         available: false, mode: null, expectedTurnId: null, reasonCode: "NATIVE_STEER_UNAVAILABLE", observedAt: new Date(NOW).toISOString(),
-      } }));
+      } }); });
     });
-    subtest.after(() => context.close());
+    subtest.after(() => { answer(); return context.close(); });
     const host = page.locator(".session-composer-host");
-    // Why 插话 cannot be used is the disabled option's tooltip; nothing is written under the box.
+    // Before the runtime answers, 插话 is off and says it is being checked, never that it cannot be used.
     const insert = host.getByRole("radio", { name: "插话" });
     await insert.waitFor();
+    assert.equal(await insert.isDisabled(), true);
+    const checking = "正在核对能否插入当前这一轮";
+    assert.equal(await insert.getAttribute("title"), checking, "no refusal before the runtime has answered");
+    // Why 插话 cannot be used is the disabled option's tooltip, once the answer is in; nothing is written under the box.
+    answer();
+    await page.waitForFunction((text: string) => document.querySelector("[data-send-insert]")?.getAttribute("title") !== text, checking);
     assert.equal(await insert.isDisabled(), true);
     assert.match(await insert.getAttribute("title") ?? "", /^当前运行时不支持插入正在进行的一轮/);
     assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no line under the box");
