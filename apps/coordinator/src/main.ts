@@ -942,6 +942,10 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
   canWrite: () => lease.canWrite() && runner.nativeStartsAvailable(),
+  // Only the lease holder writes a waiting reason; it names the runtime or the winding-down instance, not the message.
+  waitReason: runtimeReady => !lease.canWrite() ? null
+    : !runtimeReady ? { code: "RUNTIME_NOT_READY", text: "会话运行器尚未就绪，就绪后自动按顺序送达。" }
+    : !runner.nativeStartsAvailable() ? { code: "NATIVE_STARTS_UNAVAILABLE", text: "原生会话入口暂不能开始新的轮次（实例正在收尾或入口未就绪），恢复后自动按顺序送达。" } : null,
   pollIntervalMs: integrations.sessionMessages?.pollIntervalMs ?? 2000,
   connectorSource: async message => !!await connectorLinks.getByMessageId(message.projectId,message.id),
   beforePreflight: async message => {
@@ -956,7 +960,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).sessionMessages;
     if (!current?.enabled) {
-      await messageService.noteBlocked(message.projectId, message.id, "普通对话尚未启用，消息保留待处理。");
+      await messageService.noteBlocked(message.projectId, message.id, "SESSION_MESSAGES_DISABLED: 普通对话尚未启用，消息保留待处理。");
       return false;
     }
     const noticeAdmission=await leaderResultNoticePump.messageAdmission(message);
@@ -1235,7 +1239,11 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   },
   decisionsForMe: (projectId, principal, canDecide) => readDecisionsForMe(pool, projectId, principal, canDecide),
   decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
-  onCommandApplied: command => { if (command.type === "decision.request.answer") decisionDeliveryPump.nudge(); },
+  // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
+  onCommandApplied: command => {
+    if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
+    if (command.type === "session.message.post") void messagePump?.nudge();
+  },
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
     packet: async (projectId, packetId) => {
