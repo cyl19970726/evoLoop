@@ -39,7 +39,9 @@ export function HtmlPage({ source }: { source: string }) {
         : <pre className="!my-0 max-h-[360px] overflow-auto whitespace-pre-wrap px-3 py-2 text-caption [overflow-wrap:anywhere]"><code>{source}</code></pre>}
     </div>
     <Dialog open={big} onOpenChange={setBig}>
-      <DialogContent aria-describedby={`${panel}-big`} className={cn("flex h-[88dvh] w-[min(1200px,calc(100vw-32px))] flex-col gap-2")}>
+      {/* Opened, the dialog itself takes the focus, not the page in it (its first focusable thing): focus inside the sandboxed frame would keep
+          Escape and Tab from reaching the dialog. */}
+      <DialogContent aria-describedby={`${panel}-big`} className={cn("flex h-[88dvh] w-[min(1200px,calc(100vw-32px))] flex-col gap-2")} onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription id={`${panel}-big`}>在沙盒里显示，不能联网，也不运行脚本。</DialogDescription>
         <iframe title={`网页预览（放大）：${title}`} sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="block min-h-0 w-full flex-1 rounded-md border border-border bg-white" />

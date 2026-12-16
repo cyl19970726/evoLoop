@@ -114,6 +114,8 @@ const linkButton = "text-caption";
  */
 const lineAction = cn(linkButton, "relative after:absolute after:inset-x-0 after:-top-2 after:-bottom-px");
 const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-x-0 after:-inset-y-1");
+// What a resting pointer can be about to press: a control, or anything inside an opened steps card or step detail.
+const pressable = "button, a[href], summary, label, input, textarea, select, [contenteditable=''], [contenteditable='true'], [role=button], [role=tab], [role=link], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [data-activity-card], .workspace-tool-inline";
 /**
  * The quiet line under a reply (the agent's mark, the time, 查看来源), which the drawing does not have: with hover, laid over the gap below the reply and
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
@@ -206,7 +208,7 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
     const watched = new Set<Element>();
     const reveal = () => {
       const now = revealing.current;
-      if (!now || now.id !== wanted.id || Date.now() > now.until) { observer.disconnect(); return; }
+      if (!now || now.id !== wanted.id || Date.now() > now.until) { observer.disconnect(); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing; return; }
       const row = list.querySelector<HTMLElement>(`[data-workspace-entry="${CSS.escape(wanted.id)}"]`);
       if (!row) return;
       if (!watched.has(row)) { watched.add(row); observer.observe(row); }
@@ -217,16 +219,19 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
     };
     // The reader's own scrolling ends it: the wheel, a touch drag, a scrolling key on the list itself, or a press on its scrollbar. Presses inside
     // the opened step (a file's diff, a tab) do not: what they open is brought into sight too.
-    const stop = () => { if (revealing.current === wanted) revealing.current = null; observer.disconnect(); };
+    const stop = () => { if (revealing.current === wanted) revealing.current = null; observer.disconnect(); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing; };
     const key = (event: KeyboardEvent) => { if (event.target === box && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(event.key)) stop(); };
     const press = (event: PointerEvent) => { if (event.target === box) stop(); };
     // The list grows with the detail; the box changes height when the 现在 card above it folds or unfolds. Either can push the row out.
+    // While it works the conversation does not follow its end (SessionTimeline), so the two never pull the list opposite ways.
+    box.dataset.revealing = wanted.id;
+    const expire = window.setTimeout(stop, Math.max(0, wanted.until - Date.now()));
     observer.observe(list); observer.observe(box);
     box.addEventListener("wheel", stop, { passive: true }); box.addEventListener("touchmove", stop, { passive: true });
     box.addEventListener("keydown", key); box.addEventListener("pointerdown", press);
     reveal();
     return () => {
-      observer.disconnect();
+      observer.disconnect(); window.clearTimeout(expire); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing;
       box.removeEventListener("wheel", stop); box.removeEventListener("touchmove", stop); box.removeEventListener("keydown", key); box.removeEventListener("pointerdown", press);
     };
   }, [selectedId]);
@@ -677,7 +682,28 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const userScroll = useRef(false);
   const onReadingDownRef = useRef(onReadingDown); onReadingDownRef.current = onReadingDown;
   const userTimer = useRef<number | undefined>(undefined);
+  // A press counts as scrolling only on the list's own scroll bar (the list itself is the target): a press on a button inside it is not, so a
+  // scroll that reaches the page during that press (one the page or a tool made just before) never folds the 现在 card and moves the button
+  // away between press and release.
   const markUserScroll = () => { userScroll.current = true; window.clearTimeout(userTimer.current); userTimer.current = window.setTimeout(() => { userScroll.current = false; }, 600); };
+  // While the reader is about to press something in the conversation, the page does not take it to its end by itself, so what they reach for
+  // stays under the pointer: the pointer rests on something pressable or inside an opened steps card, or it moved within the last second;
+  // for a moment after they press or type in it; and while an opened step is being brought into sight. A pointer resting on the text or on
+  // blank space does not hold it. Held, new content only lights 回到最新内容; following resumes with the next change once they have let go.
+  const pointerAt = useRef<Element | null>(null);
+  const movedAt = useRef(-Infinity);
+  const pointerXY = useRef({ x: -1, y: -1 });
+  const pressedAt = useRef(-Infinity);
+  const pressed = () => { pressedAt.current = performance.now(); };
+  const held = (node: HTMLElement) => {
+    const now = performance.now(), hit = pointerAt.current?.closest(pressable);
+    const reaching = !!hit && node.contains(hit);
+    return reaching || now - movedAt.current < 1000 || now - pressedAt.current < 1500 || node.dataset.revealing !== undefined;
+  };
+  const followToEnd = (node: HTMLElement) => {
+    if (held(node)) { setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90); return; }
+    node.scrollTop = node.scrollHeight; setNearBottom(true);
+  };
   useEffect(() => () => window.clearTimeout(userTimer.current), []);
   const scroll = useRef<HTMLDivElement | null>(null);
   const viewportSize = useRef({ width: 0, height: 0 });
@@ -714,7 +740,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
       hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
-      if (follow.current && !anchor.current) { node.scrollTop = node.scrollHeight; setNearBottom(true); }
+      if (follow.current && !anchor.current) followToEnd(node);
+      else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -736,7 +763,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     } else if (anchor.current && !timeline.moreBusy) {
       restorePosition(node, anchor.current);
       anchor.current = null;
-    } else if (!anchor.current && follow.current) node.scrollTop = node.scrollHeight;
+    } else if (!anchor.current && follow.current) followToEnd(node);
+    // Not following: new content stays below, and once it puts the end out of reach 回到最新内容 says so.
+    else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
   }, [items, rows.length, localShown.length, timeline.moreBusy, timeline.turns, timeline.loaded, facts.settled, nodesSettled]);
   // Pressing Enter takes the reader to the end: their own message must be in sight.
   const sentCount = useRef(localSends.sends.length);
@@ -931,25 +960,33 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
     <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
-      onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={markUserScroll} onPointerDown={markUserScroll} onScroll={event => {
+      onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}
+      onPointerMove={event => {
+        if (event.pointerType !== "mouse") return;
+        pointerAt.current = event.target as Element;
+        // The browser also reports a move when the content shifts under a resting pointer; only a change of place is the reader moving.
+        if (event.clientX !== pointerXY.current.x || event.clientY !== pointerXY.current.y) { pointerXY.current = { x: event.clientX, y: event.clientY }; movedAt.current = performance.now(); }
+      }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
-      const near = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+      const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
       // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).
       if (node.scrollTop < 48 && userScroll.current && (timeline.nextCursor || timeline.messagesCursor) && !timeline.moreBusy && !timeline.reconciling) {
         // The move that keeps the reading place after the earlier part arrives is the page's own: it is not the reader scrolling down.
         userScroll.current = false; scrollMemory.current.run = 0; void more();
       }
-      follow.current = near; setNearBottom(near);
+      // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
+      // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
+      follow.current = left < 4; setNearBottom(near);
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       if (!userScroll.current) scrollMemory.current.run = 0;
       // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
       else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
       else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
-      readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, near));
+      readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, follow.current));
       while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
