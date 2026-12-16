@@ -30,6 +30,7 @@ import { FactList, mutedText } from "../../shared/ui/PageParts";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
+import { clearChatDrafts } from "./chatDraft";
 import { useDuties } from "../../shared/duties";
 import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
@@ -89,7 +90,8 @@ function viewFromHash(sessionKey: string) {
     open, informationOpen: values.get("panel") === "information" || values.get("panel") !== "conversation" && open.length > 0,
   } : { filter: "important" as ActivityFilter, open: [] as string[], informationOpen: false };
 }
-export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); }
+// Signing out also takes the words people had written to agents but not sent (kept on this device) with it.
+export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); }
 const wide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
 const shortTime = (value: string | null | undefined) => value ? date(value) : "时间未记录";
 
@@ -337,6 +339,9 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   }, { enabled: active && owned, retry: false });
   const [round, setRound] = useState<RoundStats | null>(null);
   const [reach, setReach] = useState<ComposerSummary | null>(null);
+  // The 现在 card folds to one line while the conversation is read down.
+  const [nowFolded, setNowFolded] = useState(false);
+  useEffect(() => { setNowFolded(false); }, [sessionKey]);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("talk");
   // On a phone the conversation stays mounted under the other tabs (its draft and its reading place are kept: the timeline puts its place back
   // when it shows again). The page itself scrolls on a phone; its offset is put back first, before the timeline measures where it was.
@@ -718,7 +723,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
 
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach}>
+    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
@@ -755,7 +760,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {failedRun && <Notice tone="waiting">最近一次运行{failedRun.state === "failed" ? "失败了" : failedRun.state === "interrupted" ? "被中断了" : "结果没读到"}；{recentRunHref ? <>先<a className="text-primary hover:underline" href={recentRunHref}>看看这次运行</a>和手上的任务，再决定下一步。</> : "这次运行没有关联到任务，请重新读取后在任务里看运行记录。"}</Notice>}
       {(session.runtimeState === "unknown" || session.runtimeState === "closed" || recoveryRead.status === "failed") && session.kind === "owned" &&
         <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
-      <SectionBoundary label="现在在做"><NowCard view={nowView} /></SectionBoundary>
+      <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded} onExpand={() => setNowFolded(false)} /></SectionBoundary>
       {!wideLayout && <PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
         spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : "" }}
         onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} />}

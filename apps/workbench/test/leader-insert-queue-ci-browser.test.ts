@@ -159,7 +159,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
     await box.fill("这一轮之后再看文档");
     await way.getByRole("radio", { name: "排队" }).click();
     await sendKey.click();
-    await page.locator("[data-sent-result=queued]").getByText("已排队").waitFor();
+    await page.locator("[data-sent-result=queued]").getByText("已送达").waitFor();   // the bubble says 已送达 · 排在这一轮之后
     const posts = commands.filter(command => command.type === "session.message.post");
     assert.equal(posts.length, 1); assert.equal(posts[0]!.content, "这一轮之后再看文档");
     assert.equal(directInputs.size, 1, "queueing sends no direct input");
@@ -169,9 +169,9 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
     await way.getByRole("radio", { name: "插话" }).click();
     await sendKey.click();
     const converted = page.locator("[data-sent-result=converted]");
-    await converted.getByText("没有插入，已转排队").waitFor();
+    await converted.getByText("没有插进这一轮，已转成排队").waitFor();
     assert.deepEqual(requests.at(-1)?.context, taskContext());
-    assert.match(await converted.innerText(), /那一轮已经换了/); assert.match(await converted.innerText(), /只有一条/);
+    assert.match(await converted.innerText(), /那一轮已经换了/);
     assert.equal(await box.inputValue(), "", "the saved text is not left in the box to be sent twice");
     assert.equal(commands.filter(command => command.type === "session.message.post").length, 1, "the page sent no second copy; the service saved the one queued message");
     if (shots) await page.screenshot({ path: join(shots, `leader-converted-${viewport.width}.png`) });
@@ -191,12 +191,13 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
     await box.fill("核对原输入依据");
     busyOnce = true;
     await send.click();
-    await page.getByText(/原输入编号已保留/).waitFor();
+    await page.locator("[data-local-send=failed]").waitFor();   // a busy answer: a red bubble with 重发 (the original input id is kept)
     const original = requests.at(-1)!;
     assert.deepEqual(original.context, taskContext());
     await open(leaderId, "统筹");
     await page.locator(".session-composer-host[data-enter=start]").waitFor();
-    assert.equal(await box.inputValue(), "", "private body text is not persisted on reload");
+    // The words not sent yet are kept on this device (the draft), but never in sessionStorage where the input hook keeps its ids.
+    assert.equal(await box.inputValue(), "核对原输入依据", "the unsent words come back after a reload");
     assert.ok(!await page.evaluate(() => JSON.stringify(sessionStorage).includes("核对原输入依据")));
     await box.fill("核对原输入依据");
     await Promise.all([capabilityRead(null), attach.click()]);
@@ -218,7 +219,7 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
       await box.fill(text);
       busyOnce = true;
       await firstSend.click();
-      await page.getByText(/原输入编号已保留/).waitFor();
+      await page.locator("[data-local-send=failed]").waitFor();   // a busy answer: a red bubble with 重发 (the original input id is kept)
       const attempt = requests.at(-1)!;
       assert.deepEqual(attempt.context, taskContext());
       assert.equal(attempt.expectedTurnId, running ? "turn-2" : null);
@@ -228,15 +229,17 @@ test("the Leader's page offers 排队发送 and 插入当前这一轮 while it w
         currentWork.revisionId = id(viewport.width);
         await capabilityRead(currentWork.revisionId);
       }
-      await page.getByRole("button", { name: running ? "发送（插话）" : "发送", exact: true }).click();
-      await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();
+      await page.locator("[data-local-send=failed]").getByRole("button", { name: running ? "仍然插话重发" : "重发", exact: true }).click();
+      await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").last().waitFor();
       assert.deepEqual(requests.at(-1), attempt);
       assert.equal(commands.filter(command => command.type === "session.message.post").length, postsBeforeRetry);
     }
     if (!running) await page.locator(".session-composer-host[data-enter=start]").waitFor();
     await box.fill("办结后的新草稿");
+    const sentBefore = await page.locator("[data-local-send]").count();
     await firstSend.click();
-    await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").waitFor();
+    await page.waitForFunction(count => document.querySelectorAll("[data-local-send]").length > count, sentBefore);
+    await page.locator(running ? "[data-sent-result=inserted]" : "[data-sent-result=started]").last().waitFor();
     assert.deepEqual(requests.at(-1)?.context, taskContext());
     assert.notEqual(requests.at(-1)?.operationId, requests.at(-2)?.operationId);
     // Another agent's page works the same way: the default is to queue behind the turn, inserting is the switch's second way.

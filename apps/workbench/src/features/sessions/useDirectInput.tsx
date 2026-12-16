@@ -2,7 +2,7 @@
 // one (where the runtime declares it can). The original input ID survives a page reload and a lost acknowledgement
 // never starts a new send: an unknown outcome is checked by that ID only. An explicit refusal before anything was
 // reserved leaves an audit receipt instead.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { Button, Notice } from "@evoloop/ui";
 import { ApiError, errorText } from "../../shared/api";
@@ -76,16 +76,25 @@ export interface DirectInput {
   retryMode: "start" | "steer" | null;
   canRestoreDraft: boolean;
   busy: boolean;
-  /** Sends `content` as 即时输入: accepted now, refused (rejected or not sent at all) or unknown until it is checked. */
-  send(content: string): Promise<DirectSendResult>;
+  /**
+   * Sends `content` as 即时输入: accepted now, refused (rejected or not sent at all) or unknown until it is checked. `detached`: the box has been
+   * emptied already (the bubble is on screen), so the text is not compared with the draft; a busy retry of the same text then starts a new input.
+   */
+  send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult>;
+  /** Why the last input was refused, in the runtime's words (for the failed bubble), until the next send. */
+  refusal: string | null;
+  /** The page has looked for the result of an unknown input this many times without settling it; the receipt then asks the person. */
+  checks: number;
   receipt: React.ReactNode;
   /** The accepted input's native Item is recorded: the receipt above now says 已读到, so the "just sent" line for it (已插入当前这一轮 / 已开始新的一轮) is out of date. */
   itemRecorded: boolean;
 }
 
 /** `active` is false for agents the runtime does not manage (external ones): nothing is read or sent. */
-export function useDirectInput({ projectId, sessionId, actorId, active, taskContext, draft, onAccepted }: {
+export function useDirectInput({ projectId, sessionId, actorId, active, taskContext, draft, onAccepted, onRefused }: {
   projectId: string; sessionId: string; actorId: string; active: boolean; draft: string; taskContext?: DirectInputCommand["context"]; onAccepted(receipt: DirectInputReceipt): void;
+  /** An input found refused after it had been unknown (the check settled it): the page marks its bubble. */
+  onRefused?(reason: string | null): void;
 }): DirectInput {
   const client = directInputClient("", projectId, sessionId);
   const storageKey = `direct-input:${projectId}:${sessionId}:${actorId}`;
@@ -113,6 +122,9 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
   const [receipt, setReceipt] = useState<DirectInputReceipt | null>(null);
   const [audit, setAudit] = useState<ExplicitAudit | null>(() => active ? readAudit(storage.get(auditStorageKey)) : null);
   const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [checks, setChecks] = useState(0);
+  const refused = useRef(onRefused); refused.current = onRefused;
   useEffect(() => {
     const saved = active ? readBusyRetry(storageKey) : null;
     setRetry(saved);
@@ -131,6 +143,8 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
       if (value.state === "accepted") { onAccepted(value); return "accepted"; }
       // The text was saved as one queued message: it is on its way, so the draft is cleared like any saved message.
       if (value.queuedMessageId) { onAccepted(value); return "queued"; }
+      setRefusal(value.reason ?? "");
+      refused.current?.(value.reason ?? null);
       return "rejected";
     }
     return "unknown";
@@ -156,8 +170,9 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
     return () => { live = false; clearInterval(timer); };
   }, [projectId, sessionId, active, receipt?.inputId, receipt?.state, receipt?.nativeItemId]);
   const current = capability.isError ? null : capability.data;
-  async function send(content: string): Promise<DirectSendResult> {
-    if (busy || checkingDraft || pendingId || !content.trim() || content.trim() !== draft.trim()) return "skipped";
+  async function send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult> {
+    if (busy || checkingDraft || pendingId || !content.trim() || !options?.detached && content.trim() !== draft.trim()) return "skipped";
+    setRefusal(null); setChecks(0);
     if (!original && (!current?.available || !current.mode)) return "skipped";
     setBusy(true);
     const text = content.trim();
@@ -185,6 +200,7 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
         // Keep both IDs: the next send retries this exact input instead of creating a second intent.
         setAudit(null); setPendingId(null); setReceipt(null);
         setError("这个智能体正在开始另一轮或接收另一条输入，稍后再试；原输入编号已保留，可重试");
+        setRefusal("SESSION_INPUT_BUSY: busy");
         return "rejected";
       }
       // Read the original intent even after a clear HTTP error: the server may have reserved it.
@@ -193,7 +209,7 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
         if (explicitlyUnaccepted(cause) && readError instanceof ApiError && readError.status === 404) {
           const rejected = { inputId, operationId, reason: explicitReason(cause), observedAt: new Date().toISOString() };
           storage.remove(storageKey); storage.remove(operationStorageKey); storage.set(auditStorageKey, JSON.stringify(rejected));
-          setPendingId(null); setAudit(rejected); setError("");
+          setPendingId(null); setAudit(rejected); setError(""); setRefusal(rejected.reason);
           return "rejected";
         }
         setError("发送结果未知；保留原输入 ID，请核对后继续。");
@@ -208,6 +224,12 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
     catch (cause) { setError(`核对发送结果未完成：${errorText(cause)}`); }
     finally { setBusy(false); }
   }
+  // The page looks for the result of an unknown input itself (list item 39): every few seconds, by the original input ID, never by sending again.
+  useEffect(() => {
+    if (!pendingId || !active || busy) return;
+    const timer = window.setTimeout(() => { setChecks(count => count + 1); void reconcile(); }, checks < 3 ? 3000 : 10_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingId, active, busy, checks]);
   const unknown = !!pendingId;
   const view = <>
     {/* Only what needs the person is shown here: an unchecked result, or a refusal. An accepted input (or one turned into a queued message) is told by the composer's single receipt. */}
@@ -237,6 +259,6 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
   </>;
   const retryMode = original ? (original.expectedTurnId === null ? "start" : "steer") : null;
   return { capability: active ? capability.isPending ? undefined : current ?? null : null,
-    pending: unknown, busy: busy || checkingDraft, retryMode, canRestoreDraft: !!candidate, send, receipt: view,
+    pending: unknown, busy: busy || checkingDraft, retryMode, canRestoreDraft: !!candidate, send, receipt: view, refusal, checks,
     itemRecorded: receipt?.state === "accepted" && !!receipt.nativeItemId };
 }
