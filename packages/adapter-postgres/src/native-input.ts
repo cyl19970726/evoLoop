@@ -29,6 +29,12 @@ export class PgNativeInputs implements NativeInputTransaction {
     const r=await this.client.query(`SELECT * FROM session_native_input_request WHERE project_id=$1 AND state='response_saved'
       AND response->>'outcome'='pending' ORDER BY created_at,input_request_id LIMIT $2`,[projectId,limit]);return r.rows.map(record);
   }
+  async pendingQuestions(projectId:string,limit:number):Promise<NativeInputRecord[]>{
+    this.assert(projectId);if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError('input limit must be 1..100');
+    const r=await this.client.query(`SELECT * FROM session_native_input_request WHERE project_id=$1 AND state='pending' AND supported AND is_blocking
+      AND method='item/tool/requestUserInput' ORDER BY created_at,input_request_id LIMIT $2`,[projectId,limit]);
+    return r.rows.map(record);
+  }
   async unlinked(projectId:string,sessionId:string,limit:number):Promise<NativeInputRecord[]>{
     this.assert(projectId);const r=await this.client.query(`SELECT * FROM session_native_input_request WHERE project_id=$1 AND session_id=$2
       AND source IS NULL AND turn_id IS NOT NULL

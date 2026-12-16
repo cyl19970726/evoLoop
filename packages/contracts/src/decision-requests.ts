@@ -19,12 +19,22 @@ export type DecisionReaderBrief = z.infer<typeof decisionReaderBriefSchema>;
  * A structured request for a named identity to decide something (待我决定). A Task writer creates it. The bound recipient answers with current Task decision authority.
  * The requester or a Task decision authority may withdraw it. It is what 待我处理 lists, not a conversation message.
  */
+export const decisionCategories = ["spend", "outbound", "irreversible"] as const;
+export type DecisionCategory = (typeof decisionCategories)[number];
+
 export const decisionRequestCommands = [
   z.strictObject({ ...base, type: z.literal("decision.request.create"), requestId: id, requestedFrom: z.string().trim().min(1).max(240),
     taskId: id.optional(), subject: z.string().trim().min(1).max(240), question: text, options: z.array(z.string().trim().min(1).max(500)).max(10).default([]),
-    readerBrief: decisionReaderBriefSchema.nullable().optional() }),
+    readerBrief: decisionReaderBriefSchema.nullable().optional(),
+    /** The Session that raised the request. Omitted: taken from the caller's single `sessionIds` entry, or from the one Session of this identity that is in the middle of a Turn. */
+    sessionId: id.optional(),
+    /** The native Turn it was raised in, for opening the conversation at that place. Omitted: the Session's running Turn, when there is one. */
+    turnId: text.optional(),
+    /** An ISO date-time with offset (checked by the service, not here, to keep the schema out of the first page load). Both or neither. When the time passes unanswered the request becomes `expired` and the default is applied and delivered. */
+    expiresAt: text.optional(), defaultAnswer: text.optional(),
+    category: z.enum(decisionCategories).optional() }),
   z.strictObject({ ...base, type: z.literal("decision.request.brief.set"), requestId: id, expectedVersion: z.number().int().positive(), readerBrief: decisionReaderBriefSchema }),
-  z.strictObject({ ...base, type: z.literal("decision.request.answer"), requestId: id, expectedVersion: z.number().int().positive(), answer: text, reason: text }),
+  z.strictObject({ ...base, type: z.literal("decision.request.answer"), requestId: id, expectedVersion: z.number().int().positive(), answer: text, reason: text.optional() }),
   z.strictObject({ ...base, type: z.literal("decision.request.withdraw"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
   z.strictObject({ ...base, type: z.literal("decision.request.recipient.resolve"), requestId: id, expectedVersion: z.number().int().positive(), reason: text }),
 ] as const;
@@ -50,12 +60,32 @@ export interface DecisionRequest {
   recipientSubjects: string[] | null;
   requesterSubject: string | null;
   projectId: string; id: string; requestedBy: string; requestedFrom: string; taskId: string | null; subject: string; question: string; options: string[]; readerBrief: DecisionReaderBrief | null;
-  state: "pending_recipient" | "open" | "answered" | "withdrawn"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
+  state: "pending_recipient" | "open" | "answered" | "withdrawn" | "expired"; answer: string | null; answerReason: string | null; answeredBy: string | null; answeredAt: string | null;
   withdrawnReason: string | null; version: number; createdAt: string; updatedAt: string;
+  /** The Session (and native Turn) that raised it. Null: raised by an identity that was not in a Session. */
+  sessionId: string | null; turnId: string | null;
+  expiresAt: string | null; defaultAnswer: string | null; category: DecisionCategory | null;
+  /** Set when the time passed unanswered: when the request was closed and what was applied instead of an answer. */
+  expiredAt: string | null; expiryNote: string | null;
 }
+
+/**
+ * What happened after the request was answered or expired: the Session was told (`deliveredAt`: the message entered its queue) and it
+ * started the Turn that handles the message (`readAt`). `reachedOrigin` is false when the message went to a successor or the Leader
+ * because the raising Session was gone; `targetSessionId` says which one.
+ */
+export interface DecisionDelivery {
+  state: "pending" | "posted" | "blocked" | "skipped"; kind: "answered" | "expired";
+  targetSessionId: string | null; reachedOrigin: boolean | null; messageId: string | null;
+  deliveredAt: string | null; readAt: string | null; reason: string | null;
+}
+/** The request as the single-read interface gives it: its facts and its delivery. */
+export interface DecisionRequestView extends Omit<DecisionRequest, "recipientSubjects" | "requesterSubject"> { delivery: DecisionDelivery | null }
 export interface DecisionRequestTransaction {
   getDecisionRequest(id: string): Promise<DecisionRequest | null>;
   insertDecisionRequest(value: DecisionRequest): Promise<void>;
+  /** Which Session and Turn raised a request from this identity, for a request that did not name them. Null when not exactly one. */
+  resolveRequestOrigin?(actorId: string, sessionId: string | null, turnId: string | null, callerSessionIds: readonly string[] | undefined): Promise<{ sessionId: string; turnId: string | null } | null>;
   updateDecisionRequest(value: DecisionRequest, expectedVersion: number): Promise<void>;
   setDecisionReaderBrief(id: string, brief: DecisionReaderBrief, expectedVersion: number, updatedAt: string): Promise<void>;
   resolveDecisionRecipient(id: string, expectedVersion: number, subjects: string[],
@@ -67,13 +97,33 @@ export type DecisionItem =
   | { kind: "role_proposal"; id: string; title: string; detail: string; proposedBy: string; at: string; roleId: string; version: number }
   | { kind: "stage_proposal"; id: string; title: string; detail: string; proposedBy: string; at: string; stageId: string; version: number }
   | { kind: "task_question"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string; discussionId: string; eventId: string }
-  | { kind: "decision_request"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string | null; options: string[]; version: number; readerBrief?: DecisionReaderBrief | null };
+  | { kind: "decision_request"; id: string; title: string; detail: string; proposedBy: string; at: string; taskId: string | null; options: string[]; version: number; readerBrief?: DecisionReaderBrief | null;
+    sessionId?: string | null; turnId?: string | null; expiresAt?: string | null; defaultAnswer?: string | null; category?: DecisionCategory | null };
+
+/**
+ * A question a Session asked in the middle of a Turn. The Turn waits for it; answer it with `session.input.reply` (inputRequestId = id, expectedVersion = version).
+ * Listed apart from `items` so the kinds the pages already switch on stay as they are; the page orders it before requests that have no deadline.
+ */
+export interface SessionQuestion {
+  id: string; title: string; detail: string; proposedBy: string; at: string; sessionId: string; turnId: string | null; version: number;
+  questions: { id: string; header: string; question: string; options: { label: string; description: string }[] | null; isOther: boolean }[];
+}
+/** A request that closed in the last day: answered by the owner, or expired and settled by its default. Not counted among what waits. */
+export interface ClosedDecision {
+  id: string; title: string; question: string; state: "answered" | "expired"; proposedBy: string; taskId: string | null; sessionId: string | null; turnId: string | null;
+  answer: string | null; reason: string | null; answeredBy: string | null; at: string; expiresAt: string | null; defaultAnswer: string | null; expiryNote: string | null;
+  category: DecisionCategory | null; delivery: DecisionDelivery | null;
+}
 /** Runtime attention displayed alongside the owner's other pending work; it is never counted as a decision. */
 export interface SessionStallAttention {
   id: string; sessionId: string; reason: string; startedAt: string; causeMessageId: string | null; causeQueueEntryId?: string; nextStep: string;
 }
 export interface DecisionsForMe {
   items: DecisionItem[]; observedAt: string;
+  /** Questions Turns are blocked on, for the identity that may answer them. Not counted in `items`. */
+  sessionQuestions?: SessionQuestion[];
+  /** Answered or expired in the last 24 hours, newest first. */
+  recentlyAnswered?: ClosedDecision[]; recentlyExpired?: ClosedDecision[];
   pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
   sessionAttention?: SessionStallAttention[];
 }
