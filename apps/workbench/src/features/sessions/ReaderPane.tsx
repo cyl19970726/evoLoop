@@ -143,8 +143,8 @@ export function RailStrip({ marks, picked, onPick }: { marks: RailMark[]; picked
 }
 
 /** The column itself: its tabs, what the tab on show holds, 它给过你的东西 when none is on show, and the bar a selection brings. */
-export function ReaderPane({ projectId, state, given, narrow, onMode, onActivate, onClose, onOpen, onQuote }: {
-  projectId: string; state: ReaderState; given: GivenItem[]; narrow: boolean;
+export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, onActivate, onClose, onOpen, onQuote }: {
+  projectId: string; state: ReaderState; given: GivenItem[]; narrow: boolean; quoting: boolean;
   onMode(mode: ReaderMode): void; onActivate(key: string): void; onClose(key: string): void; onOpen(item: ReaderItem): void; onQuote(quote: ReaderQuote): void;
 }) {
   const active = state.tabs.find(tab => tab.key === state.active) ?? null;
@@ -152,6 +152,9 @@ export function ReaderPane({ projectId, state, given, narrow, onMode, onActivate
   const tabRow = useRef<HTMLDivElement | null>(null);
   // A tab opened from the conversation is scrolled into the row, so the one on show is always seen.
   useEffect(() => { tabRow.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [state.active]);
+  // The mark on the quoted words goes when the quote does: sent, taken off, or this pane closed.
+  useEffect(() => { if (!quoting) CSS.highlights?.delete(quoteMark); }, [quoting]);
+  useEffect(() => () => { CSS.highlights?.delete(quoteMark); }, []);
   const docHref = active?.kind === "document" ? `/p/${encodeURIComponent(projectId)}/documents/${active.documentId}${active.revisionId ? `?revision=${active.revisionId}` : ""}` : null;
   return <section aria-label="阅读" data-reader="" className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2" data-reader-head="">
@@ -293,8 +296,10 @@ function GivenList({ given, onOpen }: { given: GivenItem[]; onOpen(item: ReaderI
  * Selected words in the column bring a bar above them (ChatReader): 引用着问它 puts them above the composer with where they came from
  * (the tab and the heading they sit under); 复制 copies them. The bar leaves when the selection does.
  */
+const quoteMark = "reader-quote";
+
 function SelectionBar({ root, source, onQuote }: { root: React.RefObject<HTMLDivElement | null>; source: string; onQuote(quote: ReaderQuote): void }) {
-  const [shown, setShown] = useState<{ text: string; top: number; left: number; under: string } | null>(null);
+  const [shown, setShown] = useState<{ text: string; top: number; left: number; under: string; range: Range } | null>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     const read = () => {
@@ -310,7 +315,7 @@ function SelectionBar({ root, source, onQuote }: { root: React.RefObject<HTMLDiv
       // The heading the selection sits under, for 引用自 下单规则 · 撤单和退款.
       const headings = [...box.querySelectorAll<HTMLElement>(".markdown-body [data-source-level]")];
       const under = headings.filter(heading => heading.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)?.textContent?.trim() ?? "";
-      setShown({ text: text.slice(0, 2000), top: Math.max(4, rect.top - frame.top - 44), left: Math.min(Math.max(8, rect.right - frame.left - 200), frame.width - 220), under });
+      setShown({ range: range.cloneRange(), text: text.slice(0, 2000), top: Math.max(4, rect.top - frame.top - 44), left: Math.min(Math.max(8, rect.right - frame.left - 200), frame.width - 220), under });
       setCopied(false);
     };
     const settle = () => window.setTimeout(read, 0);
@@ -318,7 +323,12 @@ function SelectionBar({ root, source, onQuote }: { root: React.RefObject<HTMLDiv
     return () => document.removeEventListener("selectionchange", settle);
   }, [root]);
   if (!shown) return null;
-  const quote = () => { onQuote({ source: [source, shown.under].filter(Boolean).join(" · "), text: shown.text }); window.getSelection()?.removeAllRanges(); setShown(null); };
+  const quote = () => {
+    onQuote({ source: [source, shown.under].filter(Boolean).join(" · "), text: shown.text });
+    // The quoted words stay marked in the text until the quote is sent or taken off (the pane clears the mark then).
+    if (typeof Highlight !== "undefined" && CSS.highlights) CSS.highlights.set(quoteMark, new Highlight(shown.range));
+    window.getSelection()?.removeAllRanges(); setShown(null);
+  };
   const copy = async () => { try { await navigator.clipboard.writeText(shown.text); setCopied(true); } catch { /* still selected */ } };
   return <div role="toolbar" aria-label="选中的文字" data-reader-selection="" style={{ top: shown.top, left: shown.left }}
     className="absolute z-30 flex items-center gap-1 rounded-lg border border-line-strong bg-raised p-1 shadow-(--shadow-popover) animate-in fade-in-0 zoom-in-95 duration-(--duration-fast) motion-reduce:animate-none"

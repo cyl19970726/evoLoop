@@ -102,10 +102,7 @@ export function newestFirst(items: readonly GivenItem[]): GivenItem[] {
 }
 
 /** The words for a size in bytes (38 KB). */
-export function sizeText(text: string): string {
-  const bytes = new TextEncoder().encode(text).length;
-  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+export { sizeText } from "../../shared/ui/readerContext";
 
 /** A quote put above the composer by 引用着问它: where it came from and the words. */
 export interface ReaderQuote { source: string; text: string }

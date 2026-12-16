@@ -7,12 +7,12 @@ import type { WorkspaceReasoning, WorkspaceTool } from "@evoloop/contracts/sessi
 import { Button, CollapsibleRow, Icon, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 import { textKey, useReader } from "../../shared/ui/readerContext";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { readingProse } from "../../shared/ui/readingProse";
+import { bandTables, readingBase } from "../../shared/ui/readingProse";
 import { isFailedEntry, toolKind } from "./conversationPresentation";
 import { callAsked, extrasOf, plainDuration, plainToolName, searchWords, toolVerb, type ThoughtLine } from "./stepFlow";
 
 const lineAction = "text-caption";
-const prose = cn(readingProse, "text-small text-text-secondary");
+const prose = cn(readingBase, bandTables, "text-small text-text-secondary");
 
 /** A thought's one line: the brain, how long it took (when known) and what it was about. */
 export function thoughtWords(thought: ThoughtLine, nowMs: number): string {
@@ -27,7 +27,7 @@ export function thoughtWords(thought: ThoughtLine, nowMs: number): string {
 export function ThoughtBody({ thought, projectId }: { thought: ThoughtLine; projectId: string }) {
   return <div className="flex min-w-0 flex-col gap-2 border-l-2 border-border pl-3" data-thought-body="">
     {thought.entries.filter(entry => entry.readable && entry.body.trim()).map(entry => <div key={entry.id} className={prose}>
-      <MarkdownBody source={entry.body} identity={`workspace-reasoning-${entry.id}`} projectId={projectId} topHeading={4} />
+      <MarkdownBody tables="band" source={entry.body} identity={`workspace-reasoning-${entry.id}`} projectId={projectId} topHeading={4} />
     </div>)}
   </div>;
 }

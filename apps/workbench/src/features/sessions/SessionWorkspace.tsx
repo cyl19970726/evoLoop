@@ -796,7 +796,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   };
   const newReplies = reader.mode === "read" ? Math.max(0, given.replies - repliesAtRead) : 0;
   const pane = <>
-    <ReaderPane projectId={projectId} state={reader} given={given.items} narrow={!wideLayout}
+    <ReaderPane quoting={quote !== null} projectId={projectId} state={reader} given={given.items} narrow={!wideLayout}
       onMode={readerMode} onActivate={key => setReader(state => ({ ...state, active: key }))} onClose={key => setReader(state => closeTab(state, key))}
       onOpen={item => setReader(state => openItem(state, item))}
       onQuote={next => { setQuote(next); setReader(state => withMode(state, wideLayout ? "split" : "chat")); }} />

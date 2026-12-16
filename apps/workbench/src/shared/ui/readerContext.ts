@@ -44,3 +44,9 @@ export function textKey(kind: string, text: string): string {
   for (let index = 0; index < text.length; index++) hash = (hash * 33 + text.charCodeAt(index)) >>> 0;
   return `${kind}:${text.length}:${hash.toString(36)}`;
 }
+
+/** How big a text is, as the reading column and the cards in a reply write it: 507 B, 38 KB, 1.2 MB. */
+export function sizeText(text: string): string {
+  const bytes = new TextEncoder().encode(text).length;
+  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

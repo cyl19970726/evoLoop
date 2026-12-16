@@ -54,7 +54,7 @@ export function DocumentTab({ projectId, item, wide }: { projectId: string; item
         <h2 className="mb-3 text-title font-semibold leading-(--leading-tight)">{title}</h2>
         {failed ? <p className="text-small text-destructive">这份文档没有读回来。<a className="text-primary hover:underline" href={`/p/${encodeURIComponent(projectId)}/documents/${item.documentId}`}>在文档页打开</a></p>
           : html ? <HtmlReport query={original} prepared={report} />
-            : source !== null ? <MarkdownBody source={source} identity={`reader-${item.key}`} projectId={projectId} topHeading={3} omitLeadingTitle={title} linkify refLinks />
+            : source !== null ? <MarkdownBody tables="band" source={source} identity={`reader-${item.key}`} projectId={projectId} topHeading={3} omitLeadingTitle={title} linkify refLinks />
               : <div className="flex flex-col gap-2.5" aria-label="正在读取文档" role="status">{[92, 78, 85, 60].map(width => <span key={width} className="h-3.5 animate-pulse rounded-sm bg-field motion-reduce:animate-none" style={{ width: `${width}%` }} />)}</div>}
       </article>
     </div>

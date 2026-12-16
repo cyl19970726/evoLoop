@@ -27,7 +27,7 @@ import { clusterTail, extrasOf, flowItems, lonelyThought, plainDuration, running
 import { stepStrip, stepsLine, type ComposerSummary, type RoundStats, type StripMark } from "./agentPagePresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { readingProse } from "../../shared/ui/readingProse";
+import { bandTables, readingBase } from "../../shared/ui/readingProse";
 import { sessionClient } from "../../shared/sessionClient";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useProjectQuery } from "../../shared/query";
@@ -107,7 +107,7 @@ function restorePosition(node: HTMLElement, prior: ReadingPosition) {
     (prior.viewportTop ?? node.getBoundingClientRect().top + prior.offset) : prior.top;
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
-const replyProse = cn(readingProse, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
+const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
 /** Small text actions under an entry (详情、消息详情、查看来源): Button variant="link" at caption size. */
 const linkButton = "text-caption";
 /**
@@ -322,7 +322,7 @@ function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: {
   return <article aria-label={title} className="group/entry relative flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
     <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${fullTime(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
-      <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      <AgentMessage className={replyProse}><MarkdownBody tables="band" source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
       <ReplyGiven body={reply.body} projectId={projectId} />
       {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
         {reply.at && <ShortTime at={reply.at} className="text-muted-foreground" />}
@@ -460,7 +460,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
     <div className="min-w-0 flex-1">
       {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{inputCheck}{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
-      {body ? <AgentMessage className={cn(replyProse, (item.kind !== "message" || process) && "text-small text-text-secondary", process && "opacity-90")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      {body ? <AgentMessage className={cn(replyProse, (item.kind !== "message" || process) && "text-small text-text-secondary", process && "opacity-90")}><MarkdownBody tables="band" source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {assistant && body && <ReplyGiven body={body} projectId={context.projectId} />}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
@@ -529,7 +529,7 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
         {value.detail.resources.length > 0 && <ul className="flex flex-col gap-0.5 font-mono text-caption">{value.detail.resources.map(resource => <li key={resource}>{resource}</li>)}</ul>}
       </> : value.detailAvailable && mayReadOriginal ? <Button size="compact" className="self-start" disabled={busy} onClick={() => void read()}>{busy ? "读取中…" : "读取原始输入与输出"}</Button>
         : <p className="text-caption text-muted-foreground">{mayReadOriginal ? toolDetailReason(value.detailReason) : "当前身份可阅读活动摘要；原始输入与输出未获授权。"}</p>}
-    </> : <div className={replyProse}><MarkdownBody source={value.body} identity={`workspace-detail-${value.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>}
+    </> : <div className={replyProse}><MarkdownBody tables="band" source={value.body} identity={`workspace-detail-${value.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>}
     {busy && <p role="status" className="text-caption text-muted-foreground">正在读取完整内容…</p>}
     {error && <Notice tone="error" action={<Button size="compact" disabled={busy} onClick={() => void read()}>重试详情</Button>}>{error}</Notice>}
     {value.truncated && !busy && <p className="text-caption text-muted-foreground">来源内容仍有截断，当前显示不能代表完整原件。</p>}
@@ -565,8 +565,8 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
     {read.isError && <Notice tone="error">重新读取失败：{errorText(read.error)}；下面是上次读回，当前待核对。</Notice>}
     <h3 className="text-label font-semibold">消息详情 · {messageStates[message.state]}</h3>
     <p className="text-caption text-muted-foreground">发送于 {fullTime(message.createdAt)}{message.senderActorId === context.principal.actorId ? " · 由我发送" : ""}{senderClassLabel(message.senderClass) ? ` · 发送者：${senderClassLabel(message.senderClass)}` : ""}</p>
-    <div className={replyProse}><MarkdownBody source={message.content} identity={`message-detail-${message.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>
-    {processing?.response && <><h3 className="text-label font-semibold">回复</h3><div className={replyProse}><MarkdownBody source={processing.response} identity={`message-response-${processing.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div></>}
+    <div className={replyProse}><MarkdownBody tables="band" source={message.content} identity={`message-detail-${message.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>
+    {processing?.response && <><h3 className="text-label font-semibold">回复</h3><div className={replyProse}><MarkdownBody tables="band" source={processing.response} identity={`message-response-${processing.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div></>}
     {failureNotice && <Notice tone={failureNotice.tone}>{failureNotice.text}</Notice>}
     {message.blockedReason && <p className="text-text-secondary">等待原因：{grantBlockText(message.blockedReason) ?? message.blockedReason}</p>}
     {message.readReceipt && <p className="text-text-secondary">已读回执：{message.readReceipt.evidence} · {fullTime(message.readReceipt.at)}</p>}

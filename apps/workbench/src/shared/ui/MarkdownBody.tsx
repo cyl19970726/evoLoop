@@ -8,7 +8,7 @@ import { useRefAnswers } from "../refLinks";
 import { markdownRefKeys, maxDiagramLength, splitMarkdown } from "./markdownContent";
 import { onCodeClick } from "./codeBlock";
 import { documentKey, documentLink, useReader } from "./readerContext";
-import { readingProse } from "./readingProse";
+import { bandTables, readingBase, readingProse } from "./readingProse";
 
 // A ```html block in a reply (对话与确认, ChatDone): loaded only where a reply has one.
 const HtmlPage = lazy(() => import("./HtmlPage").then(module => ({ default: module.HtmlPage })));
@@ -54,7 +54,7 @@ function Diagram({ source, id }: { source: string; id: string }) {
  * `markdown-body` class stays as the hook the document outline and tests find headings by. The page keeps its only
  * h1: the text's headings start at `topHeading` (2 right under the page title, one more under each section heading).
  */
-export function MarkdownBody({ source, identity, omitLeadingTitle, projectId, className, topHeading = 2, linkify = false, refLinks = false, readableIds = false, formatText, htmlPages = false }: {
+export function MarkdownBody({ source, identity, omitLeadingTitle, projectId, className, topHeading = 2, linkify = false, refLinks = false, readableIds = false, formatText, htmlPages = false, tables = "grid" }: {
   source: string; identity: string; omitLeadingTitle?: string; projectId?: string; className?: string; topHeading?: 2 | 3 | 4 | 5;
   /** Chat text: a complete http(s) address becomes a link. Documents keep their written links only. */
   linkify?: boolean;
@@ -65,6 +65,8 @@ export function MarkdownBody({ source, identity, omitLeadingTitle, projectId, cl
   formatText?: (text: string) => string;
   /** An agent's reply: a ```html block is shown as a sandboxed page with 预览 / 源码, and a link to a file as a small card. */
   htmlPages?: boolean;
+  /** "band" on the agent page (its replies and the reading column), as the chat drawings draw a table; "grid" elsewhere. */
+  tables?: "grid" | "band";
 }) {
   const keys = useMemo(() => refLinks ? markdownRefKeys(source, projectId) : [], [refLinks, source, projectId]);
   const refs = useRefAnswers(projectId, keys, refLinks);
@@ -83,7 +85,7 @@ export function MarkdownBody({ source, identity, omitLeadingTitle, projectId, cl
     event.preventDefault();
     reader.open({ kind: "document", key: documentKey(link.documentId, link.revisionId), title: anchor.textContent?.trim() || "文档", ...link });
   };
-  return <div onClick={click} className={cn("markdown-body min-w-0 [overflow-wrap:anywhere] [&>:first-child>:first-child]:mt-0", readingProse, className)}>
+  return <div onClick={click} className={cn("markdown-body min-w-0 [overflow-wrap:anywhere] [&>:first-child>:first-child]:mt-0", tables === "band" ? cn(readingBase, bandTables) : readingProse, className)}>
     {parts.map((part, index) => part.kind === "diagram"
       ? <Diagram key={`${identity}:${index}`} source={part.value} id={`${identity}-${index}`} />
       : part.kind === "page"

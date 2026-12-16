@@ -108,7 +108,8 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     await card.waitFor();
     assert.match(await card.innerText(), /Chell 群下单规则[\s\S]*实例里的文档 · 第 3 版[\s\S]*在旁边打开/);
     assert.equal(await page.locator("[data-reader-column]").count(), 0, "nothing opens by itself");
-    await page.locator("[data-html-page] [data-page-open]").waitFor();   // the page frame is loaded where a reply has one
+    await page.locator("[data-html-page] [data-page-open]").waitFor();   // the reply's page is a card where a reply has one
+    assert.equal(await page.locator("[data-html-page] iframe").count(), 0, "the reply's page is shown only in the reading column");
     await shot("closed");
 
     // 2. The card opens the document beside the conversation and says it is open there.
@@ -135,6 +136,21 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
       assert.ok(box && box.width >= viewport.width - 80, "the column covers the conversation");
       assert.ok(await page.locator("[data-reader-back]").isVisible());
     }
+    // A table is drawn as the chat drawings draw it: the text's full width in one rounded frame, a smaller and quieter head row,
+    // lines across between rows and none between columns.
+    const table = await page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>("[data-reader-document] table")!;
+      const article = table.closest<HTMLElement>(".markdown-body")!;
+      const [th, td] = [table.querySelector("th")!, table.querySelector("tbody td")!].map(cell => getComputedStyle(cell));
+      return { width: table.getBoundingClientRect().width, text: article.getBoundingClientRect().width, radius: parseFloat(getComputedStyle(table).borderTopLeftRadius),
+        head: parseFloat(th!.fontSize), cell: parseFloat(td!.fontSize), headColour: th!.color, cellColour: td!.color,
+        sides: [th!.borderLeftWidth, th!.borderRightWidth, td!.borderLeftWidth, td!.borderRightWidth], across: td!.borderTopWidth };
+    });
+    assert.ok(Math.abs(table.width - table.text) <= 1, `the table takes the text's width (${table.width} of ${table.text})`);
+    assert.ok(table.radius >= 8, `the frame is rounded (${table.radius}px)`);
+    assert.ok(table.head < table.cell && table.headColour !== table.cellColour, `the head row is smaller and quieter (${table.head}px ${table.headColour} / ${table.cell}px ${table.cellColour})`);
+    assert.deepEqual(table.sides, ["0px", "0px", "0px", "0px"], "no line between columns");
+    assert.equal(table.across, "1px", "a line across between rows");
     await shot("document");
 
     // 3. Selected words bring 引用着问它, which puts them above the composer.
@@ -152,12 +168,16 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     assert.match(await quote.innerText(), /引用自 Chell 群下单规则 · 撤单和退款[\s\S]*提交后 10 分钟内可以撤/);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => `${document.activeElement?.tagName}`), "TEXTAREA", await page.evaluate(() => `the box takes the caret: ${document.activeElement?.outerHTML.slice(0, 200)}`));
+    // The quoted words stay marked in the text until the quote is sent or taken off (where the column stays beside the conversation).
+    const marked = () => page.evaluate(() => { const mark = CSS.highlights.get("reader-quote"); return mark ? [...mark].map(range => range.toString()).join("") : ""; });
+    if (viewport.width >= 1100) assert.match(await marked(), /提交后 10 分钟内可以撤/, `the quoted words stay marked at ${viewport.width}`);
     await shot("quote");
     if (viewport.width < 1100) {
       // The quote took the reader back to the conversation; the column is closed but its tab is kept.
       assert.equal(await column.count(), 0);
       await page.getByRole("button", { name: "去掉引用" }).click();
       assert.equal(await quote.count(), 0);
+      assert.equal(await marked(), "", "taking the quote off takes the mark off");
       await card.click();
       await column.waitFor();
       await page.locator("[data-reader-back]").click();
@@ -167,6 +187,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
       continue;
     }
     await page.getByRole("button", { name: "去掉引用" }).click();
+    assert.equal(await marked(), "", "taking the quote off takes the mark off");
 
     // 4. The reply's page opens as a second tab, shown as the page; 源码 shows its lines.
     // Scrolling the conversation folds the 现在 card, which moves the reply: let it settle before pressing.

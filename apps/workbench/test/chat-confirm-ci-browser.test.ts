@@ -1,7 +1,7 @@
 // Built-app regression for 对话与确认 step 1 on the agent page (drawing boards ChatAsk, ChatDone, PhoneChat): the agent's own open request is
 // pinned above the composer as the same card 今天 shows, with 等你 at the top of the right column; a click opens 5 seconds to undo and nothing is
 // sent inside them; done, the card is one line; a request answered elsewhere first says so without an error; a reply's ```html block is a
-// sandboxed page with 预览 / 源码 that opens in the reading column, and a link to a file is a small card. Over the screenshot fixture with FIXTURE_CHAT_ASK=1, where the
+// card that opens the page in the reading column (sandboxed, 页面 / 源码), and a link to a file is a small card. Over the screenshot fixture with FIXTURE_CHAT_ASK=1, where the
 // member 功能开发会话 (dev-impl) is displayed as the agent 前端实现.
 // Needs the built workbench and EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
@@ -107,27 +107,27 @@ test("对话与确认：智能体问你的事钉在输入框上面，5 秒内可
     assert.deepEqual(errors, []);
   });
 
-  await t.test("a reply's page is shown sandboxed with 预览 / 源码 and opens beside the conversation; a file is a small card", async () => {
+  await t.test("a reply's page is a card that opens beside the conversation, shown there sandboxed with 页面 / 源码; a file is a small card", async () => {
     const { page, context, errors } = await open();
     t.after(() => context.close());
+    // On the agent page the page is not drawn in the reply (ChatReader, ReaderStates 6): a card names it and opens it in the reading column.
     const figure = page.locator("[data-html-page]").first();
     await figure.waitFor();
-    assert.match(await figure.innerText(), /列设置预览[\s\S]*在沙盒里显示，不能联网/);
-    const frame = figure.locator("iframe");
-    assert.equal(await frame.getAttribute("sandbox"), "", "no scripts, no forms, its own origin");
-    assert.match(await frame.getAttribute("srcdoc") ?? "", /Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'/);
-    await page.frameLocator("[data-html-page] iframe").first().getByText("任务表格 · 列设置").waitFor();
-    await figure.getByRole("tab", { name: "源码" }).click();
-    assert.match(await figure.locator("pre").innerText(), /<table><tr><th>标题<\/th>/);
-    assert.equal(await figure.locator("iframe").count(), 0);
-    await figure.getByRole("tab", { name: "预览" }).click();
-    // On the agent page the page is seen large in the reading column beside the conversation (canvas row 6), which replaces 放大.
+    assert.match(await figure.innerText(), /列设置预览\s*它生成的报告 · \d+ B\s*在旁边打开/);
+    assert.doesNotMatch(await figure.innerText(), /沙盒|联网/, "no small sentence explains the sandbox");
+    assert.equal(await figure.locator("iframe").count(), 0, "the page is shown only in the reading column");
+    const cardBox = await figure.boundingBox();
+    assert.ok(cardBox && cardBox.height < 80, `the card is one compact row (${cardBox?.height}px)`);
     await figure.getByRole("button", { name: /在旁边打开/ }).click();
     const opened = page.locator("[data-reader-page]");
     await opened.waitFor();
     assert.equal(await opened.getAttribute("sandbox"), "allow-popups allow-popups-to-escape-sandbox", "no scripts, no forms; its links open outside");
-    assert.match(await opened.getAttribute("srcdoc") ?? "", /script-src 'none'; connect-src 'none'[\s\S]*<base target="_blank">/);
+    assert.match(await opened.getAttribute("srcdoc") ?? "", /default-src 'none'; script-src 'none'; connect-src 'none'[\s\S]*<base target="_blank">/);
+    await page.frameLocator("[data-reader-page]").getByText("任务表格 · 列设置").waitFor();
     assert.ok(await figure.locator("[data-page-showing]").isVisible(), "the reply says it is open on the right");
+    assert.match(await figure.innerText(), /在右边开着/);
+    await page.locator("[data-reader-view=source]").click();
+    assert.match(await page.locator("[data-reader] [data-numbered]").innerText(), /<table><tr><th>标题<\/th>/);
     await page.locator("[data-reader-close]").click();
     await opened.waitFor({ state: "detached" });
     const file = page.locator("a.file-card").first();
