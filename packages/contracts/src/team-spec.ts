@@ -7,7 +7,11 @@ const name = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 const actor = z.string().trim().min(1).max(240);
 const reason = z.string().trim().min(1).max(4000);
 const base = { projectId: id, operationId: id };
-const member = z.strictObject({ name, roleId: id, actorId: actor, sessionId: id.optional() });
+/**
+ * `primary`: for a Role several members share, the member whose identity is the Role's resident-queue actor. A Role
+ * with one member identity needs no mark; a shared Role without one keeps the private `residentQueue.roleActors` entry.
+ */
+const member = z.strictObject({ name, roleId: id, actorId: actor, sessionId: id.optional(), primary: z.boolean().optional() });
 const via = z.enum(["direct", "task", "deny"]);
 const route = z.strictObject({ from: name, to: name, via });
 const roleRoute = z.strictObject({ fromRoleId: id, toRoleId: id, via });
@@ -44,6 +48,9 @@ export const teamSchema = z.strictObject({
       ctx.addIssue({ code: "custom", path: ["members"], message: "Duplicate " + key });
   }
   const roles = new Set(members.map(m => m.roleId));
+  const primaries = members.filter(m => m.primary).map(m => m.roleId);
+  if (new Set(primaries).size !== primaries.length)
+    ctx.addIssue({ code: "custom", path: ["members"], message: "Mark at most one primary member per Role" });
   const pairs = new Set<string>();
   roleRoutes?.forEach(({ fromRoleId, toRoleId }, i) => {
     const key = fromRoleId + ":" + toRoleId;

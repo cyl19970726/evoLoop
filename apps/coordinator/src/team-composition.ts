@@ -12,7 +12,8 @@ export interface TeamComposition {
   sessions: ReadonlyMap<string, { cwd: string; roleId: string }>;
 }
 export type CompositionSource = "team" | "private";
-export interface CompositionReport { projectId: string; messages: CompositionSource; notices: CompositionSource; roleActors: CompositionSource }
+/** `roleActors`: per Role of the team's members, where its resident-queue actor comes from. */
+export interface CompositionReport { projectId: string; messages: CompositionSource; notices: CompositionSource; roleActors: Record<string, CompositionSource> }
 
 interface MessageGrant { projectId: string; sessionId: string; senderActorId: string; receiverActorId: string; receiverRoleId: string; cwd: string;
   maxTurns?: number | undefined; enabled: boolean; senderKind: "local" | "hub"; senderClass?: "user" | "service" | undefined }
@@ -29,10 +30,28 @@ export type TaskChannels = ReadonlyMap<string, ReadonlySet<string>>;
 
 const composes = (team: Team) => !!team.channels || !!team.notices;
 
+/**
+ * The Roles whose resident-queue actor the team decides: a Role held by one member identity, or the `primary` member of
+ * a Role several identities share. Any other shared Role is left to the private file.
+ */
+export function teamRoleActors(team: Team): Map<string, string> {
+  const byRole = new Map<string, Set<string>>();
+  for (const m of team.members) byRole.set(m.roleId, (byRole.get(m.roleId) ?? new Set()).add(m.actorId));
+  const decided = new Map<string, string>();
+  for (const [roleId, actors] of byRole) {
+    const primary = team.members.find(m => m.roleId === roleId && m.primary)?.actorId;
+    if (primary) decided.set(roleId, primary);
+    else if (actors.size === 1) decided.set(roleId, [...actors][0]!);
+  }
+  return decided;
+}
+
 /** Which source each project's message grants, notice target and Role actors come from. */
 export function compositionReport(teams: readonly TeamComposition[]): CompositionReport[] {
   return teams.filter(t => composes(t.team)).map(t => ({ projectId: t.projectId,
-    messages: t.team.channels ? "team" : "private", notices: t.team.notices ? "team" : "private", roleActors: "team" }));
+    messages: t.team.channels ? "team" : "private", notices: t.team.notices ? "team" : "private",
+    roleActors: Object.fromEntries([...new Set(t.team.members.map(m => m.roleId))].map(roleId =>
+      [roleId, teamRoleActors(t.team).has(roleId) ? "team" as const : "private" as const])) }));
 }
 
 export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[]): C & { teamTaskChannels: TaskChannels } {
@@ -85,10 +104,10 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
         receiverRoleId: target.roleId, receiverActorId: target.member.actorId, senderActorId: team.notices.sender, level: team.notices.level }] : [])];
     }
     if (roleActors) {
-      const byRole = new Map<string, Set<string>>();
-      for (const m of team.members) byRole.set(m.roleId, (byRole.get(m.roleId) ?? new Set()).add(m.actorId));
-      roleActors = [...roleActors.filter(r => r.projectId !== projectId),
-        ...[...byRole].filter(([, actors]) => actors.size === 1).map(([roleId, actors]) => ({ projectId, roleId, actorId: [...actors][0]! }))];
+      // Only the Roles the team decides are replaced; a shared Role without a primary member keeps its private entry.
+      const decided = teamRoleActors(team);
+      roleActors = [...roleActors.filter(r => r.projectId !== projectId || !decided.has(r.roleId)),
+        ...[...decided].map(([roleId, actorId]) => ({ projectId, roleId, actorId }))];
     }
   }
   return {
