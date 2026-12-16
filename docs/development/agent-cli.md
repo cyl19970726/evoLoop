@@ -11,6 +11,8 @@ evoloop page preview week.html --out week.png --width 720 --theme dark
 evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESSION_UUID --title "本周数字"
 ```
 
+发布的页面**默认 7 天后过期**（`--expires-days 1..30` 可改），每个 Session 最多 20 个有效页面；过期或被撤回后，页面内容与链接都清除。需要的话重新发布。
+
 预览返回内容高度、控制台输出、没加载出来的图片、没能打包的本地文件，以及（给了 `--out` 时）截图路径；这些只回给调用的 Agent。发布时 CLI 先把本地图片（同目录下的 png、jpg、gif、webp、svg、woff2）内嵌成 `data:`，再上传；服务端存下页面，并在 Session 的时间线里加一条“它画了这个”（标题与高度）。
 
 **写页面的规范**

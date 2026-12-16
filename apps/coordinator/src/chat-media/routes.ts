@@ -30,7 +30,7 @@ export function registerChatMediaRoutes(app: FastifyInstance, s: ChatMediaRoutes
       const { projectId, sessionId, mediaId } = session.extend({ mediaId: z.uuid() }).parse(request.params);
       const { variant } = z.strictObject({ variant: z.enum(["thumb", "original"]).default("original") }).parse(request.query);
       const out = await media.bytes(who(request.principal), projectId, sessionId, mediaId, variant);
-      reply.header("x-content-type-options", "nosniff").header("cache-control", "private, max-age=3600");
+      reply.header("x-content-type-options", "nosniff").header("cache-control", "private, no-store");
       if (out.fallback) reply.header(THUMBNAIL_FALLBACK_HEADER, "original");
       if (out.kind === "image") return reply.type(out.mediaType).send(out.bytes);
       return reply.type("application/octet-stream").header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.name)}`).send(out.bytes);
@@ -53,6 +53,14 @@ export function registerChatMediaRoutes(app: FastifyInstance, s: ChatMediaRoutes
     app.post(`${base}/pages`, { bodyLimit: 700 * 1024 }, async (request, reply) => {
       const { projectId, sessionId } = session.parse(request.params);
       return reply.code(201).send(await pages.publish(who(request.principal), projectId, sessionId, request.body));
+    });
+    app.post(`${base}/pages/:pageId/link`, async request => {
+      const { projectId, sessionId, pageId } = session.extend({ pageId: z.uuid() }).parse(request.params);
+      return pages.readerLink(who(request.principal), projectId, sessionId, pageId);
+    });
+    app.delete(`${base}/pages/:pageId`, async request => {
+      const { projectId, sessionId, pageId } = session.extend({ pageId: z.uuid() }).parse(request.params);
+      return pages.withdraw(who(request.principal), projectId, sessionId, pageId);
     });
   }
   if (s.pullRequests) {

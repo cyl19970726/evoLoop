@@ -5,6 +5,10 @@ export const MEDIA_LIMITS = {
   imageBytes: 10 * 1024 * 1024,
   fileBytes: 20 * 1024 * 1024,
   sessionBytes: 256 * 1024 * 1024,
+  /** All media of the instance together. */
+  totalBytes: 8 * 1024 * 1024 * 1024,
+  /** Nothing new is written when the disk holding the media root has less than this free. */
+  minFreeBytes: 2 * 1024 * 1024 * 1024,
   attachmentsPerInput: 8,
   thumbnailEdge: 320,
   textReadBytes: 1024 * 1024,

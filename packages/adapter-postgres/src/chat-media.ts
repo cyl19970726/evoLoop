@@ -69,7 +69,37 @@ export class PgSessionMedia {
   /** Removes every row of a Session and returns the files to delete. */
   async purgeSession(projectId: string, sessionId: string): Promise<string[]> {
     const r = await this.pool.query("DELETE FROM session_media WHERE project_id=$1 AND session_id=$2 RETURNING storage_key, thumb_key", [projectId, sessionId]);
-    return r.rows.flatMap(x => [x.storage_key, x.thumb_key]).filter((k): k is string => !!k);
+    return this.unreferenced(r.rows.flatMap(x => [x.storage_key, x.thumb_key]).filter((k): k is string => !!k));
+  }
+  /** Of these keys, the ones no row refers to any more (rows of other Sessions may share a file with the same content). */
+  async unreferenced(keys: string[]): Promise<string[]> {
+    const unique = [...new Set(keys)];
+    if (!unique.length) return [];
+    const r = await this.pool.query(
+      "SELECT k FROM unnest($1::text[]) AS k WHERE NOT EXISTS (SELECT 1 FROM session_media m WHERE m.storage_key=k OR m.thumb_key=k)", [unique]);
+    return r.rows.map(x => x.k);
+  }
+  /** A stored file with these exact bytes, to point a new row at instead of writing a copy. */
+  async findStoredByHash(projectId: string, hash: string, kind: MediaKind): Promise<{ storageKey: string; thumbKey: string | null; thumbByteSize: number | null } | null> {
+    const r = await this.pool.query(
+      "SELECT storage_key, thumb_key, thumb_byte_size FROM session_media WHERE project_id=$1 AND content_hash=$2 AND kind=$3 AND state='stored' ORDER BY created_at LIMIT 1", [projectId, hash, kind]);
+    return r.rows[0] ? { storageKey: r.rows[0].storage_key, thumbKey: r.rows[0].thumb_key, thumbByteSize: num(r.rows[0].thumb_byte_size) } : null;
+  }
+  /** Bytes on disk for the whole instance (a file shared by several rows counts once). */
+  async totalBytes(): Promise<number> {
+    const r = await this.pool.query(
+      `SELECT coalesce(sum(b),0) AS n FROM (SELECT DISTINCT ON (storage_key) coalesce(byte_size,0)+coalesce(thumb_byte_size,0) AS b FROM session_media WHERE state='stored') x`);
+    return Number(r.rows[0].n);
+  }
+  async projectIds(): Promise<string[]> {
+    return (await this.pool.query("SELECT DISTINCT project_id FROM session_media")).rows.map(x => x.project_id);
+  }
+  async recordInputAttachments(projectId: string, inputId: string, mediaIds: string[]): Promise<void> {
+    if (!mediaIds.length) return;
+    await this.pool.query("INSERT INTO direct_input_attachment (project_id,input_id,media_id) SELECT $1,$2,unnest($3::uuid[]) ON CONFLICT DO NOTHING", [projectId, inputId, mediaIds]);
+  }
+  async inputAttachments(projectId: string, inputId: string): Promise<string[]> {
+    return (await this.pool.query("SELECT media_id FROM direct_input_attachment WHERE project_id=$1 AND input_id=$2 ORDER BY media_id", [projectId, inputId])).rows.map(x => x.media_id);
   }
   /**
    * Retention: stored media of Sessions closed longer than `closedDays` ago, and uploads never used by an input for `unusedDays`, become
@@ -90,7 +120,7 @@ export class PgSessionMedia {
            reason=CASE WHEN d.unused THEN '上传后 '||$2::int||' 天没有被任何输入使用，已清理' ELSE '所属 Session 已关闭超过 '||$1::int||' 天，已超过保留期' END
          FROM due d WHERE m.project_id=d.project_id AND m.media_id=d.media_id RETURNING d.sk, d.tk)
        SELECT sk, tk FROM upd`, [closedDays, unusedDays]);
-    return { keys: r.rows.flatMap(x => [x.sk, x.tk]).filter((k): k is string => !!k), rows: r.rowCount ?? 0 };
+    return { keys: await this.unreferenced(r.rows.flatMap(x => [x.sk, x.tk]).filter((k): k is string => !!k)), rows: r.rowCount ?? 0 };
   }
   /** Keys of stored files, to find files without a row. */
   async storedKeys(projectId: string): Promise<Set<string>> {
@@ -122,6 +152,13 @@ export class PgTurnDiffs {
       await client.query("COMMIT");
     } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
   }
+  /** Turn diffs of Sessions closed longer than `closedDays` ago go (their files with them). The timeline then shows the Turn without a summary. */
+  async expire(closedDays: number): Promise<number> {
+    const r = await this.pool.query(
+      `DELETE FROM turn_diffs d USING runtime_session s WHERE s.project_id=d.project_id AND s.session_id=d.session_id
+         AND s.state='closed' AND s.updated_at < now() - make_interval(days => $1::int)`, [closedDays]);
+    return r.rowCount ?? 0;
+  }
   async markComplete(projectId: string, sessionId: string, turnId: string): Promise<void> {
     await this.pool.query("UPDATE turn_diffs SET complete=true, updated_at=now() WHERE project_id=$1 AND session_id=$2 AND turn_id=$3", [projectId, sessionId, turnId]);
   }
@@ -142,24 +179,73 @@ export class PgTurnDiffs {
   }
 }
 
-export interface PageRow extends PublishedPageRef { projectId: string; sessionId: string; html: string; byteSize: number; actorId: string; turnId: string | null }
-const pageOf = (r: QueryResultRow): PageRow => ({ projectId: r.project_id, id: r.page_id, sessionId: r.session_id, title: r.title, height: r.height,
-  html: r.html, byteSize: r.byte_size, actorId: r.actor_id, turnId: r.turn_id, createdAt: iso(r.created_at) });
+export interface PageRow extends PublishedPageRef { projectId: string; sessionId: string; html: string; byteSize: number; actorId: string; turnId: string | null;
+  expiresAt: string; revokedAt: string | null; state: "available" | "withdrawn" | "expired" }
+const pageOf = (r: QueryResultRow): PageRow => {
+  const expiresAt = iso(r.expires_at);
+  const state = r.revoked_at ? "withdrawn" : Date.parse(expiresAt) <= Date.now() ? "expired" : "available";
+  return { projectId: r.project_id, id: r.page_id, sessionId: r.session_id, title: r.title, height: r.height,
+    html: state === "available" ? r.html : "", byteSize: r.byte_size, actorId: r.actor_id, turnId: r.turn_id, createdAt: iso(r.created_at),
+    expiresAt, revokedAt: r.revoked_at ? iso(r.revoked_at) : null, state };
+};
 export class PgPublishedPages {
   constructor(private readonly pool: Pool) {}
-  async insert(p: { projectId: string; id: string; sessionId: string; title: string; height: number; html: string; byteSize: number; tokenHash: string; actorId: string; turnId: string | null }): Promise<PageRow> {
+  /** Live pages and their bytes: of one Session, and of the whole instance. */
+  async usage(projectId: string, sessionId: string): Promise<{ sessionCount: number; sessionBytes: number; totalBytes: number }> {
     const r = await this.pool.query(
-      `INSERT INTO published_pages (project_id,page_id,session_id,title,height,html,byte_size,token_hash,actor_id,turn_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [p.projectId, p.id, p.sessionId, p.title, p.height, p.html, p.byteSize, p.tokenHash, p.actorId, p.turnId]);
-    return pageOf(r.rows[0]);
+      `SELECT count(*) FILTER (WHERE project_id=$1 AND session_id=$2)::int AS c, coalesce(sum(byte_size) FILTER (WHERE project_id=$1 AND session_id=$2),0)::bigint AS sb,
+              coalesce(sum(byte_size),0)::bigint AS tb FROM published_pages WHERE revoked_at IS NULL AND expires_at > now()`, [projectId, sessionId]);
+    return { sessionCount: r.rows[0].c, sessionBytes: Number(r.rows[0].sb), totalBytes: Number(r.rows[0].tb) };
   }
+  async insert(p: { projectId: string; id: string; sessionId: string; title: string; height: number; html: string; byteSize: number; tokenHash: string; actorId: string;
+    turnId: string | null; expiresAt: string }): Promise<PageRow> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await client.query(
+        `INSERT INTO published_pages (project_id,page_id,session_id,title,height,html,byte_size,actor_id,turn_id,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [p.projectId, p.id, p.sessionId, p.title, p.height, p.html, p.byteSize, p.actorId, p.turnId, p.expiresAt]);
+      await client.query("INSERT INTO published_page_links (token_hash,project_id,page_id,kind,expires_at) VALUES ($1,$2,$3,'author',$4)", [p.tokenHash, p.projectId, p.id, p.expiresAt]);
+      await client.query("COMMIT");
+      return pageOf(r.rows[0]);
+    } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
+  }
+  /** The page a link opens, only while both the link and the page are live. */
   async byTokenHash(tokenHash: string): Promise<PageRow | null> {
-    const r = await this.pool.query("SELECT * FROM published_pages WHERE token_hash=$1", [tokenHash]);
+    const r = await this.pool.query(
+      `SELECT p.* FROM published_page_links l JOIN published_pages p ON p.project_id=l.project_id AND p.page_id=l.page_id
+        WHERE l.token_hash=$1 AND l.expires_at > now() AND p.revoked_at IS NULL AND p.expires_at > now()`, [tokenHash]);
     return r.rows[0] ? pageOf(r.rows[0]) : null;
+  }
+  async get(projectId: string, sessionId: string, pageId: string): Promise<PageRow | null> {
+    const r = await this.pool.query("SELECT * FROM published_pages WHERE project_id=$1 AND session_id=$2 AND page_id=$3", [projectId, sessionId, pageId]);
+    return r.rows[0] ? pageOf(r.rows[0]) : null;
+  }
+  async addReaderLink(projectId: string, pageId: string, tokenHash: string, expiresAt: string): Promise<void> {
+    await this.pool.query("INSERT INTO published_page_links (token_hash,project_id,page_id,kind,expires_at) VALUES ($1,$2,$3,'reader',$4)", [tokenHash, projectId, pageId, expiresAt]);
+  }
+  /** Withdraws a page: its content and every link go at once. False when it was not live. */
+  async revoke(projectId: string, sessionId: string, pageId: string, actorId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await client.query(
+        "UPDATE published_pages SET revoked_at=now(), revoked_by=$4, html='', byte_size=0, content_cleared_at=now() WHERE project_id=$1 AND session_id=$2 AND page_id=$3 AND revoked_at IS NULL",
+        [projectId, sessionId, pageId, actorId]);
+      await client.query("DELETE FROM published_page_links WHERE project_id=$1 AND page_id=$2", [projectId, pageId]);
+      await client.query("COMMIT");
+      return (r.rowCount ?? 0) > 0;
+    } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
   }
   async list(projectId: string, sessionId: string, limit: number): Promise<PageRow[]> {
     const r = await this.pool.query("SELECT * FROM published_pages WHERE project_id=$1 AND session_id=$2 ORDER BY created_at DESC LIMIT $3", [projectId, sessionId, limit]);
     return r.rows.map(pageOf);
+  }
+  /** Expired pages lose their content and links; the rows stay so the timeline can say the page is gone. Expired links are removed too. */
+  async sweep(): Promise<number> {
+    const r = await this.pool.query("UPDATE published_pages SET html='', byte_size=0, content_cleared_at=now() WHERE expires_at <= now() AND content_cleared_at IS NULL AND revoked_at IS NULL");
+    await this.pool.query("DELETE FROM published_page_links WHERE expires_at <= now()");
+    return r.rowCount ?? 0;
   }
 }
 
@@ -168,6 +254,11 @@ export class PgPullRequests {
   async get(projectId: string, number: number): Promise<{ snapshot: PullRequestSnapshot | null; fetchedAt: string; error: string | null } | null> {
     const r = await this.pool.query("SELECT snapshot,fetched_at,error FROM pull_request_status WHERE project_id=$1 AND pr_number=$2", [projectId, number]);
     return r.rows[0] ? { snapshot: r.rows[0].snapshot, fetchedAt: iso(r.rows[0].fetched_at), error: r.rows[0].error } : null;
+  }
+  /** Artifact references of the newest deliveries of the project: the pull requests the service is willing to look up. */
+  async refsForProject(projectId: string): Promise<string[]> {
+    const r = await this.pool.query("SELECT artifact_ref FROM delivery WHERE project_id=$1 ORDER BY created_at DESC LIMIT 2000", [projectId]);
+    return r.rows.map(x => x.artifact_ref);
   }
   /** Artifact references of the deliveries of a Task, newest first. */
   async refsForTask(projectId: string, taskId: string): Promise<string[]> {

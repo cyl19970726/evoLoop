@@ -144,20 +144,29 @@ test("uploads: images by content, files as downloads, and attachments are prepar
   assert.equal(doc.kind, "file");
   assert.equal(doc.mediaType, "application/octet-stream");
   await assert.rejects(f.media.upload(f.principal, f.projectId, f.sessionId, { name: "empty", dataBase64: "AA==".slice(0, 0) + "=" }), e => e instanceof Error);
-  // A runtime without image input refuses clearly and sends nothing.
-  await assert.rejects(f.media.prepareInputs(f.projectId, f.sessionId, [image.id], false, "claude"),
+  // A runtime without image input refuses clearly and sends nothing, and checking writes nothing.
+  await assert.rejects(f.media.checkInputs(f.projectId, f.sessionId, [image.id], false, "claude"),
     e => e instanceof DomainError && e.code === "IMAGE_INPUT_UNSUPPORTED" && e.message.includes("claude"));
-  const ok = await f.media.prepareInputs(f.projectId, f.sessionId, [image.id, doc.id], true, "codex");
+  const checked = await f.media.checkInputs(f.projectId, f.sessionId, [image.id, doc.id], true, "codex");
+  assert.deepEqual([...checked.ids].sort(), [image.id, doc.id].sort());
+  assert.equal(existsSync(join(f.data, f.projectId, "attachments")), false, "checking copies nothing");
+  const ok = await f.media.placeInputs(f.projectId, f.sessionId, checked.ids);
   assert.equal(ok.imagePaths.length, 1);
   assert.equal((await readFile(ok.imagePaths[0]!)).length, 33);
-  const copied = join(f.cwd, ".evoloop", "attachments", doc.id);
+  // The copy lives in the Session's own directory in the media root; nothing is written into the working tree, so `git add -A` finds nothing.
+  const copied = join(f.data, f.projectId, "attachments", f.sessionId, doc.id);
   assert.deepEqual(await readdir(copied), ["notes .._evil.txt"]);
   assert.equal(await readFile(join(copied, "notes .._evil.txt"), "utf8"), "hello");
   assert.ok(ok.note.includes(join(copied, "notes .._evil.txt")));
-  const again = await f.media.prepareInputs(f.projectId, f.sessionId, [doc.id], false, "claude");
-  assert.equal(again.imagePaths.length, 0, "files alone are fine for a runtime without images");
-  await assert.rejects(f.media.prepareInputs(f.projectId, f.sessionId, [randomUUID()], true, "codex"), refused("NOT_FOUND"));
-  await assert.rejects(f.media.prepareInputs(f.projectId, f.otherSession, [image.id], true, "codex"), refused("NOT_FOUND"));
+  assert.deepEqual(await readdir(f.cwd), [], "the working directory is untouched");
+  const again = await f.media.checkInputs(f.projectId, f.sessionId, [doc.id], false, "claude");
+  assert.deepEqual(again.ids, [doc.id], "files alone are fine for a runtime without images");
+  await assert.rejects(f.media.checkInputs(f.projectId, f.sessionId, [randomUUID()], true, "codex"), refused("NOT_FOUND"));
+  await assert.rejects(f.media.checkInputs(f.projectId, f.otherSession, [image.id], true, "codex"), refused("NOT_FOUND"));
+  // What an input named is kept, to tell a retry with other attachments from the original.
+  const inputId = randomUUID();
+  await f.media.recordInput(f.projectId, inputId, [doc.id, image.id]);
+  assert.deepEqual(await f.media.inputAttachmentIds(f.projectId, inputId), [doc.id, image.id].sort());
   await f.media.consumed(f.projectId, ok.ids, randomUUID());
   const used = await f.pool.query("SELECT count(*)::int AS n FROM session_media WHERE consumed_input_id IS NOT NULL");
   assert.equal(used.rows[0].n, 2);
@@ -306,6 +315,14 @@ test("PR status: fresh reads come from the cache, old ones are read again once, 
   assert.equal(missing.snapshot, null);
   assert.match(missing.error!, /没有登记仓库/);
   await assert.rejects(prs.one(f.taskOnly.permissions.length ? { ...f.taskOnly, permissions: [] } : f.taskOnly, f.projectId, 12), refused("FORBIDDEN"));
+  // Only numbers some delivery names can be looked up: any other number never reaches the host and leaves no row.
+  const before = calls;
+  const known = new PullRequestService({ store: Object.assign(new PgPullRequests(f.pool), { refsForProject: async () => ["https://github.com/o/r/pull/12"] }), source, roots: () => ["/repo"], mayReadTask: async () => undefined });
+  await assert.rejects(known.one(f.taskOnly, f.projectId, 777), refused("NOT_FOUND"));
+  await assert.rejects(known.one(f.principal, f.projectId, 12), refused("FORBIDDEN"), "a Session-only reader has no Task permission");
+  assert.equal(calls, before, "no host call for an unknown number");
+  assert.equal((await f.pool.query("SELECT 1 FROM pull_request_status WHERE pr_number=777")).rowCount, 0, "and no row");
+  assert.equal((await known.one(f.taskOnly, f.projectId, 12)).number, 12);
   await assert.rejects(prs.forSession(f.stranger, f.projectId, f.sessionId), refused("FORBIDDEN"));
   const forSession = await prs.forSession(f.principal, f.projectId, f.sessionId);
   assert.deepEqual(forSession.items, []);
@@ -323,9 +340,10 @@ test("published pages: stored, served only by token with the restrictive policy,
   assert.equal(receipt.height, 420);
   assert.match(receipt.path, /^\/p\/[A-Za-z0-9_-]{32}$/);
   assert.equal(receipt.url, `http://127.0.0.1:4319${receipt.path}`);
-  const stored = await f.pool.query("SELECT token_hash, html FROM published_pages");
+  const stored = await f.pool.query("SELECT l.token_hash, p.html, p.expires_at FROM published_page_links l JOIN published_pages p USING (project_id, page_id)");
   assert.equal(stored.rows.length, 1);
   assert.ok(!stored.rows[0].token_hash.includes(receipt.token), "only a hash of the token is kept");
+  assert.ok(Math.abs(Date.parse(stored.rows[0].expires_at) - Date.now() - 7 * 86_400_000) < 60_000, "a page expires after 7 days unless the author asks for fewer");
   const server = buildPagesServer(pages, "https://workbench.example");
   const ok = await server.inject({ method: "GET", url: receipt.path });
   assert.equal(ok.statusCode, 200);
@@ -371,7 +389,7 @@ test("the HTTP routes enforce the same rules and set safe headers", async t => {
     return reply.code(400).send({ code: "BAD", message: String(error) });
   });
   const diffs = new TurnDiffService({ store: new PgTurnDiffs(f.pool), uow: f.uow });
-  registerChatMediaRoutes(app, { media: f.media, diffs });
+  registerChatMediaRoutes(app, { media: f.media, diffs, pages: new PublishedPagesService({ store: new PgPublishedPages(f.pool), canWrite: () => true, pagesBaseUrl: "http://127.0.0.1:4319" }) });
   const base = `/api/projects/${f.projectId}/sessions/${f.sessionId}`;
   const upload = await app.inject({ method: "POST", url: `${base}/attachments`, payload: { name: "a.png", dataBase64: png(40, 30).toString("base64") } });
   assert.equal(upload.statusCode, 201);
@@ -380,6 +398,7 @@ test("the HTTP routes enforce the same rules and set safe headers", async t => {
   assert.equal(image.statusCode, 200);
   assert.equal(image.headers["content-type"], "image/png");
   assert.equal(image.headers["x-content-type-options"], "nosniff");
+  assert.equal(image.headers["cache-control"], "private, no-store", "a withdrawn permission is not outlived by a browser cache");
   const file = await app.inject({ method: "POST", url: `${base}/attachments`, payload: { name: "r é.csv", dataBase64: Buffer.from("a,b").toString("base64") } });
   const download = await app.inject({ method: "GET", url: `${base}/media/${file.json().id}` });
   assert.equal(download.headers["content-type"], "application/octet-stream");
@@ -400,4 +419,135 @@ test("the HTTP routes enforce the same rules and set safe headers", async t => {
   await app.close();
   assert.ok((await stat(f.data)).isDirectory());
   void utimes;
+});
+
+
+test("a reader that does not hold the write lease reads an image file but stores nothing", async t => {
+  const f = await fixture(t);
+  let writer = true;
+  const media = new SessionMediaService({ store: f.store, files: f.files, uow: f.uow, canWrite: () => writer });
+  await writeFile(join(f.cwd, "shot.png"), png(10, 10));
+  writer = false;
+  const out = await media.readFile(f.principal, f.projectId, f.sessionId, "shot.png");
+  assert.equal(out.kind, "binary");
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM session_media")).rows[0].n, 0, "no row");
+  assert.equal(existsSync(join(f.data, f.projectId)), false, "no file");
+  await assert.rejects(media.ingestBytes(f.projectId, f.sessionId, { origin: "file_read", name: "x.png", bytes: png(), turnId: null, itemId: null, sourceKey: "k", actorId: null }), refused("FORBIDDEN"));
+  writer = true;
+  assert.equal((await media.readFile(f.principal, f.projectId, f.sessionId, "shot.png")).kind, "image");
+});
+
+test("the same bytes are stored once, a file goes only with its last row, and a failed insert leaves no file", async t => {
+  const f = await fixture(t);
+  const a = await f.media.upload(f.principal, f.projectId, f.sessionId, { name: "a.png", dataBase64: png(30, 30).toString("base64") });
+  const b = await f.media.upload(f.principal, f.projectId, f.sessionId, { name: "b.png", dataBase64: png(30, 30).toString("base64") });
+  const c = await f.media.upload(f.principal, f.otherSession, f.otherSession === f.sessionId ? f.sessionId : f.otherSession, { name: "c.png", dataBase64: png(30, 30).toString("base64") }).catch(() => null);
+  assert.notEqual(a.id, b.id);
+  const keys = (await f.pool.query("SELECT DISTINCT storage_key FROM session_media WHERE state='stored'")).rows;
+  assert.equal(keys.length, 1, "two rows, one file");
+  assert.equal((await readdir(join(f.data, f.projectId))).length, 1);
+  void c;
+  // Removing one Session's rows keeps the file while another row still needs it; the last one takes it.
+  await f.pool.query("DELETE FROM session_media WHERE media_id=$1", [a.id]);
+  assert.deepEqual(await f.store.unreferenced([keys[0].storage_key]), [], "still referenced by the other row");
+  await f.pool.query("DELETE FROM session_media WHERE media_id=$1", [b.id]);
+  assert.deepEqual(await f.store.unreferenced([keys[0].storage_key]), [keys[0].storage_key]);
+  // A row that cannot be inserted does not leave its file behind.
+  const broken = new SessionMediaService({ store: Object.assign(new PgSessionMedia(f.pool), { insert: async () => { throw new Error("db down"); } }), files: f.files, uow: f.uow, canWrite: () => true });
+  const before = (await readdir(join(f.data, f.projectId))).length;
+  await assert.rejects(broken.upload(f.principal, f.projectId, f.sessionId, { name: "d.png", dataBase64: png(31, 31).toString("base64") }), /db down/);
+  assert.equal((await readdir(join(f.data, f.projectId))).length, before, "no orphan file");
+});
+
+test("a full disk or a full instance refuses new media, and old files no row refers to are swept", async t => {
+  const f = await fixture(t);
+  const low = new SessionMediaService({ store: f.store, files: f.files, uow: f.uow, canWrite: () => true, freeBytes: async () => 1024, limits: { minFreeBytes: 1024 * 1024 } });
+  await assert.rejects(low.upload(f.principal, f.projectId, f.sessionId, { name: "a.png", dataBase64: png().toString("base64") }), refused("MEDIA_DISK_LOW"));
+  const small = new SessionMediaService({ store: f.store, files: f.files, uow: f.uow, canWrite: () => true, freeBytes: async () => 2 ** 40, limits: { totalBytes: 100 } });
+  await small.upload(f.principal, f.projectId, f.sessionId, { name: "one.png", dataBase64: png(5, 5).toString("base64") });
+  await small.upload(f.principal, f.projectId, f.sessionId, { name: "again.png", dataBase64: png(5, 5).toString("base64") });
+  await assert.rejects(small.upload(f.principal, f.projectId, f.sessionId, { name: "two.png", dataBase64: png(6, 6, 60).toString("base64") }), refused("MEDIA_QUOTA"));
+  // An agent's reply that names an image is recorded as refused (with the reason) instead of failing.
+  await writeFile(join(f.cwd, "big.png"), png(7, 7, 80));
+  const row = await small.ingestPath(f.projectId, f.sessionId, { origin: "reply", path: "big.png", cwd: f.cwd, restrictToCwd: true, turnId: "t", itemId: "i" });
+  assert.equal(row.state, "skipped");
+  assert.match(row.reason!, /上限/);
+  // Two uploads that each fit alone but not together: only one is stored (the checks and the write are one step).
+  const race = new SessionMediaService({ store: f.store, files: f.files, uow: f.uow, canWrite: () => true, freeBytes: async () => 2 ** 40, limits: { totalBytes: 33 * 4 + 40 } });
+  const results = await Promise.allSettled([6, 7, 8, 9].map(n => race.upload(f.principal, f.projectId, f.sessionId, { name: `r${n}.png`, dataBase64: png(n, n, 20).toString("base64") })));
+  assert.ok(results.filter(r => r.status === "fulfilled").length <= 3, JSON.stringify(results.map(r => r.status)));
+  const sum = (await f.pool.query("SELECT coalesce(sum(byte_size),0)::int AS n FROM (SELECT DISTINCT ON (storage_key) byte_size FROM session_media WHERE state='stored') x")).rows[0].n;
+  assert.ok(sum <= 33 * 4 + 40 + 40, `stored ${sum}`);
+  // A file in the media directory that no row refers to is removed once it is old enough; a fresh one is kept.
+  const dir = join(f.data, f.projectId);
+  const stale = join(dir, randomUUID()), fresh = join(dir, randomUUID());
+  await writeFile(stale, "x"); await writeFile(fresh, "x");
+  const old = new Date(Date.now() - 2 * 3600 * 1000);
+  await utimes(stale, old, old);
+  await f.media.sweep(90, 7);
+  assert.equal(existsSync(stale), false, "old orphan removed");
+  assert.equal(existsSync(fresh), true, "a file that might still be in flight stays");
+  assert.ok((await readdir(dir)).length >= 2, "files that rows refer to stay");
+});
+
+test("pages: a cap per Session, a way to withdraw, expiry, and a signed-in reader's short link", async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  const store = new PgPublishedPages(f.pool);
+  const pages = new PublishedPagesService({ store, canWrite: () => true, pagesBaseUrl: "http://127.0.0.1:4319", now: () => now });
+  const page = (title: string, extra: Record<string, unknown> = {}) => ({ title, html: `<p>${title}</p>`, height: 50, ...extra });
+  const first = await pages.publish(f.principal, f.projectId, f.sessionId, page("first", { expiresInDays: 1 }));
+  assert.ok(Math.abs(Date.parse(first.expiresAt!) - now - 86_400_000) < 5_000);
+  await assert.rejects(pages.publish(f.principal, f.projectId, f.sessionId, page("x", { expiresInDays: 31 })), e => e instanceof Error);
+  // The author's link opens it; a reader link is made on demand, for a reader of this Session only, and it is short.
+  assert.equal((await buildPagesServer(pages, "https://wb.example").inject({ method: "GET", url: first.path })).statusCode, 200);
+  const link = await pages.readerLink(f.principal, f.projectId, f.sessionId, first.id);
+  assert.match(link.path, /^\/p\/[A-Za-z0-9_-]{32}$/);
+  assert.ok(Date.parse(link.expiresAt) - now <= 15 * 60_000 + 1000);
+  const server = buildPagesServer(pages, "https://wb.example");
+  assert.equal((await server.inject({ method: "GET", url: link.path })).statusCode, 200);
+  await assert.rejects(pages.readerLink(f.stranger, f.projectId, f.sessionId, first.id), refused("FORBIDDEN"));
+  await assert.rejects(pages.readerLink(f.principal, f.projectId, f.sessionId, randomUUID()), refused("NOT_FOUND"));
+  now += 16 * 60_000;
+  await f.pool.query("UPDATE published_page_links SET expires_at = now() - interval '1 second' WHERE kind='reader'");
+  assert.equal((await server.inject({ method: "GET", url: link.path })).statusCode, 404, "the reader link ran out");
+  assert.equal((await server.inject({ method: "GET", url: first.path })).statusCode, 200, "the author link lives as long as the page");
+  // Withdraw: the author or a decision authority, never another reader; content and links go at once.
+  await assert.rejects(pages.withdraw({ ...f.principal, actorId: "someone-else" }, f.projectId, f.sessionId, first.id), refused("FORBIDDEN"));
+  assert.deepEqual(await pages.withdraw(f.principal, f.projectId, f.sessionId, first.id), { withdrawn: true });
+  assert.equal((await server.inject({ method: "GET", url: first.path })).statusCode, 404);
+  assert.deepEqual(await pages.withdraw(f.principal, f.projectId, f.sessionId, first.id), { withdrawn: false });
+  const gone = (await pages.forSession(f.projectId, f.sessionId))[0]!;
+  assert.equal(gone.state, "withdrawn");
+  assert.equal(gone.html, "");
+  await assert.rejects(pages.readerLink(f.principal, f.projectId, f.sessionId, first.id), refused("PAGE_GONE"));
+  // The count cap: 20 live pages per Session; withdrawing one makes room.
+  for (let i = 0; i < 20; i++) await pages.publish(f.principal, f.projectId, f.sessionId, page(`p${i}`));
+  await assert.rejects(pages.publish(f.principal, f.projectId, f.sessionId, page("one too many")), refused("PAGE_QUOTA"));
+  const some = (await pages.forSession(f.projectId, f.sessionId)).find(p => p.state === "available")!;
+  await pages.withdraw(f.principal, f.projectId, f.sessionId, some.id);
+  await pages.publish(f.principal, f.projectId, f.sessionId, page("fits again"));
+  // The byte cap per Session.
+  const big = "x".repeat(500 * 1024);
+  const bytes = new PublishedPagesService({ store, canWrite: () => true, pagesBaseUrl: "http://127.0.0.1:4319" });
+  await f.pool.query("UPDATE published_pages SET revoked_at=now(), revoked_by='t', html='', byte_size=0 WHERE session_id=$1", [f.sessionId]);
+  for (let i = 0; i < 8; i++) await bytes.publish(f.principal, f.projectId, f.sessionId, { title: `b${i}`, html: `<p>${big}</p>`, height: 10 });
+  await assert.rejects(bytes.publish(f.principal, f.projectId, f.sessionId, { title: "b9", html: `<p>${big}</p>`, height: 10 }), refused("PAGE_QUOTA"));
+  // Expired pages lose their content and links in the sweep; the timeline still has the row, marked expired.
+  await f.pool.query("UPDATE published_pages SET expires_at = now() - interval '1 minute' WHERE title='b0'");
+  assert.ok(await pages.sweep() >= 1);
+  const expired = (await pages.forSession(f.projectId, f.sessionId)).find(p => p.title === "b0")!;
+  assert.equal(expired.state, "expired");
+  assert.equal(expired.html, "");
+});
+
+test("closed Sessions lose their turn diffs after the retention period", async t => {
+  const f = await fixture(t);
+  const diffStore = new PgTurnDiffs(f.pool);
+  await diffStore.save(f.projectId, f.sessionId, "turn-1", { filesChanged: 1, added: 1, removed: 0, truncated: false }, [], true);
+  const service = new TurnDiffService({ store: diffStore, uow: f.uow });
+  assert.equal(await service.sweep(90), 0, "an open Session keeps its diffs");
+  await f.pool.query("UPDATE runtime_session SET state='closed', version=version+1, updated_at=now() - interval '100 days' WHERE session_id=$1", [f.sessionId]);
+  assert.equal(await service.sweep(90), 1);
+  assert.equal(await diffStore.get(f.projectId, f.sessionId, "turn-1"), null);
 });

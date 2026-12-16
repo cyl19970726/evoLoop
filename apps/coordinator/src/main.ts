@@ -1171,6 +1171,7 @@ const turnDiffs = new TurnDiffService({ store: new PgTurnDiffs(pool), uow, log: 
 const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), source: new GhPullRequestSource(),
   roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))],
   mayReadTask: (principal, projectId, taskId) => service.getTask(principal, projectId, taskId) });
+const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
 const publishedPages = new PublishedPagesService({ store: new PgPublishedPages(pool), canWrite: lease.canWrite, pagesBaseUrl: process.env.EVOLOOP_PAGES_BASE_URL ?? null, originConfigured: pagesPort !== null });
 const unsubscribeChatMedia = runner ? runner.onRuntimeEvent(event => {
   if (!lease.canWrite()) return;
@@ -1179,6 +1180,8 @@ const unsubscribeChatMedia = runner ? runner.onRuntimeEvent(event => {
 const mediaSweep = setInterval(() => {
   if (!lease.canWrite()) return;
   void sessionMedia.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90"), 7).catch(error => console.warn(`media sweep failed: ${error instanceof Error ? error.message : String(error)}`));
+  void publishedPages.sweep().catch(error => console.warn(`page sweep failed: ${error instanceof Error ? error.message : String(error)}`));
+  void turnDiffs.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90")).catch(error => console.warn(`diff sweep failed: ${error instanceof Error ? error.message : String(error)}`));
 }, 60 * 60 * 1000);
 mediaSweep.unref();
 const sessionTimeline = new SessionTimelineService({uow,observation:sessionWork,
@@ -1193,7 +1196,9 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   holdNewStarts: () => drain.holdNewStarts(),
   senderClass: (principal, projectId, sessionId) => senderClassOf({ projectId, actorId: principal.actorId, origin: principal.origin ?? null, sessionId: sessionId ?? null }),
   currentProjectWriter, currentSessionExecutionAuthority,
-  attachments: { prepare: (projectId, sessionId, ids, supportsImages, label) => sessionMedia.prepareInputs(projectId, sessionId, ids, supportsImages, label),
+  attachments: { check: (projectId, sessionId, ids, supportsImages, label) => sessionMedia.checkInputs(projectId, sessionId, ids, supportsImages, label),
+    place: (projectId, sessionId, ids) => sessionMedia.placeInputs(projectId, sessionId, ids),
+    record: (projectId, inputId, ids) => sessionMedia.recordInput(projectId, inputId, ids), idsOf: (projectId, inputId) => sessionMedia.inputAttachmentIds(projectId, inputId),
     consumed: (projectId, ids, inputId) => sessionMedia.consumed(projectId, ids, inputId) },
   allowedCwd: async (projectId,cwd) => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1279,6 +1284,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   },
   sessionWork, sessionTimeline, ...(directInput ? {directInput} : {}),
   chatMedia: { media: sessionMedia, diffs: turnDiffs, pullRequests, pages: publishedPages },
+  pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
   sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation,
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
@@ -1418,7 +1424,8 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   documents: { uow, blobsForPrincipal },
   knowledge: { repositoryForPrincipal, blobsForPrincipal },
   webRoot: fileURLToPath(new URL("../../workbench/dist/", import.meta.url)) });
-const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.env.EVOLOOP_PAGES_FRAME_ANCESTORS ?? "*") : null;
+// Who may frame a page: the workbench's own origins unless EVOLOOP_PAGES_FRAME_ANCESTORS names others (space-separated origins). Never "*".
+const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.env.EVOLOOP_PAGES_FRAME_ANCESTORS ?? `http://127.0.0.1:${port} http://localhost:${port}`) : null;
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;

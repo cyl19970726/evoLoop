@@ -1,14 +1,30 @@
 import { z } from "zod";
-export const PAGE_LIMITS = { htmlBytes: 512 * 1024, titleChars: 120, maxHeight: 1200 } as const;
+export const PAGE_LIMITS = {
+  htmlBytes: 512 * 1024, titleChars: 120, maxHeight: 1200,
+  /** Live (not withdrawn, not expired) pages and their bytes per Session, and the bytes of all live pages of the instance. */
+  perSession: 20, sessionBytes: 4 * 1024 * 1024, totalBytes: 128 * 1024 * 1024,
+  /** A page expires after `defaultDays` unless the author asks for fewer (never more than `maxDays`). */
+  defaultDays: 7, maxDays: 30,
+  /** A link made for a signed-in reader stays valid this long. */
+  readerLinkMinutes: 15,
+} as const;
 export const publishPageCommand = z.strictObject({
   title: z.string().trim().min(1).max(PAGE_LIMITS.titleChars),
   html: z.string().min(1).max(PAGE_LIMITS.htmlBytes),
   /** Content height the author measured in the preview; clamped for display. */
   height: z.number().int().min(1).max(100_000),
+  /** Days the page stays readable; omitted: `PAGE_LIMITS.defaultDays`. */
+  expiresInDays: z.number().int().min(1).max(PAGE_LIMITS.maxDays).optional(),
 });
 export type PublishPageCommand = z.infer<typeof publishPageCommand>;
 /** What the timeline shows for "it drew this"; the link is the unguessable path on the pages origin. */
-export interface PublishedPageRef { id: string; title: string; height: number; createdAt: string }
+export interface PublishedPageRef {
+  id: string; title: string; height: number; createdAt: string;
+  /** Absent on older records: read it as `available`. A withdrawn or expired page has no content to open. */
+  state?: "available" | "withdrawn" | "expired"; expiresAt?: string | null;
+}
+/** A short-lived link a signed-in reader gets to open one page: `url` is on the page origin and works until `expiresAt`. */
+export interface PublishedPageLink { pageId: string; path: string; url: string | null; expiresAt: string }
 export interface PublishedPageReceipt extends PublishedPageRef { token: string; path: string }
 
 /** Problems that would make a page fail or escape its box; each is a sentence the author can act on. */

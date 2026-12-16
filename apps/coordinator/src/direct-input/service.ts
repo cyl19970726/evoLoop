@@ -11,9 +11,15 @@ import { SessionSteerLock } from "../runtime/session-steer-lock.js";
 
 /** Image files to send as image input with the text (absolute paths of stored attachments). */
 export type TurnExtra={images?:string[]};
-/** Prepares and records the attachments of an input (see chat-media/media.ts). */
+/** The attachments of an input (see chat-media/media.ts): checked before anything is reserved, made ready only just before the send. */
 export interface DirectInputAttachments{
-  prepare(projectId:string,sessionId:string,ids:string[]|undefined,supportsImages:boolean,runtimeLabel:string):Promise<{imagePaths:string[];note:string;ids:string[]}>;
+  /** Writes nothing: they exist, belong to the Session, are stored, and the runtime takes images. */
+  check(projectId:string,sessionId:string,ids:string[]|undefined,supportsImages:boolean,runtimeLabel:string):Promise<{ids:string[]}>;
+  /** Copies files to where the agent reads them; called only once the input is reserved and still authorized. */
+  place(projectId:string,sessionId:string,ids:string[]):Promise<{imagePaths:string[];note:string;ids:string[]}>;
+  /** What the input named when it was reserved, so a retry that names others is a conflict. */
+  record(projectId:string,inputId:string,ids:string[]):Promise<void>;
+  idsOf(projectId:string,inputId:string):Promise<string[]>;
   consumed(projectId:string,ids:string[],inputId:string):Promise<void>;
 }
 type Native = {
@@ -141,6 +147,7 @@ export class DirectInputService {
     const retrying=!!prior&&prior.state==="attempted"&&this.provedUnsent.has(key);
     if(prior){
       this.requireSameIntent(principal,sessionId,command,prior);
+      await this.requireSameAttachments(projectId,command);
       // A later request may reuse the exact intent only after a local admission refusal proved no send.
       if(!retrying)return publicDirectInput(prior);
     }
@@ -152,9 +159,9 @@ export class DirectInputService {
     if(!capabilities)throw new DomainError("NATIVE_CAPABILITY_UNKNOWN","Session runtime capabilities are unavailable");
     if(command.attachmentIds?.length&&!this.deps.attachments)
       throw new DomainError("ATTACHMENTS_UNAVAILABLE","这个实例没有启用附件，带附件的输入没有发送");
-    const prepared=this.deps.attachments?await this.deps.attachments.prepare(projectId,sessionId,command.attachmentIds,
-      capabilities.delivery.imageInput===true,capabilities.provider):{imagePaths:[],note:"",ids:[] as string[]};
-    const extra:TurnExtra=prepared.imagePaths.length?{images:prepared.imagePaths}:{};
+    // Only a check here: nothing is copied before the input is reserved and its authorization confirmed.
+    const checked=this.deps.attachments?await this.deps.attachments.check(projectId,sessionId,command.attachmentIds,
+      capabilities.delivery.imageInput===true,capabilities.provider):{ids:[] as string[]};
     const release=this.lock.acquire(projectId,sessionId);
     let provedBusy=false;
     try{
@@ -169,6 +176,8 @@ export class DirectInputService {
     const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
+    if(reserved.created)await this.deps.attachments?.record(projectId,record.inputId,checked.ids);
+    else await this.requireSameAttachments(projectId,command);
     // Never replay an uncertain native attempt. The only exception is an identical intent the adapter
     // refused before writing; it still carries the same operation ID and has no native attempt.
     if(record.state!=="attempted"||!reserved.created&&!retrying)return publicDirectInput(record);
@@ -185,12 +194,22 @@ export class DirectInputService {
         const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};
         input=`${marker(record.operationId)}\n${senderPreamble(sender)} A reply does not itself record Task delivery or acceptance.\n${input}`;
       }
-      input+=prepared.note;
       // A grant for the other action does not authorize the action already reserved on this input.
       const current=await this.deps.admission(principal,projectId,sessionId,record.context).catch(()=>null);
       const allowed=record.mode==="start"?current?.grant.canStart:current?.grant.canSteer;
       if(!allowed)
         return this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send").then(publicDirectInput);
+      // Reserved and authorized: only now are files copied. A refused or repeated input leaves nothing behind.
+      let prepared:{imagePaths:string[];note:string;ids:string[]}={imagePaths:[],note:"",ids:[]};
+      if(this.deps.attachments&&checked.ids.length){
+        try{prepared=await this.deps.attachments.place(projectId,sessionId,checked.ids);}
+        catch(error){
+          return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
+            `Attachments could not be prepared: ${error instanceof Error?error.message.slice(0,200):"unknown"}`));
+        }
+      }
+      input+=prepared.note;
+      const extra:TurnExtra=prepared.imagePaths.length?{images:prepared.imagePaths}:{};
       if(record.mode==="steer"){
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
@@ -210,6 +229,14 @@ export class DirectInputService {
         provedBusy=true;this.provedUnsent.add(key);
         throw new DomainError("SESSION_INPUT_BUSY","该会话正在开始另一轮或接收另一条输入；稍后用同一输入编号重试");
       }
+      // A queued ordinary message carries text only. An input with attachments is refused instead, so no image or file is dropped without a word.
+      const withAttachments=checked.ids.length>0;
+      const refusedWithAttachments=()=>this.deps.store.reject(projectId,record.inputId,
+        "TURN_CHANGED: the runtime refused the input and it carries attachments, which a queued message cannot; nothing was sent, send it again").then(publicDirectInput);
+      if(error instanceof RuntimeServerError&&error.steerRejection==="non_steerable_turn"&&record.mode==="steer"&&withAttachments)
+        return refusedWithAttachments();
+      if(error instanceof RuntimeServerError&&error.method==="turn/steer"&&record.mode==="steer"&&error.code===-32600&&withAttachments)
+        return refusedWithAttachments();
       if(error instanceof RuntimeServerError&&error.steerRejection==="non_steerable_turn"&&record.mode==="steer")
         return publicDirectInput(await this.deps.store.rejectSteerAndQueue(projectId,record.inputId,
           "Native Turn kind cannot accept input; saved as a queued ordinary message",{provedUnsent:true}));
@@ -316,6 +343,14 @@ export class DirectInputService {
     if(!hasPermission(principal,record.projectId,"session")||!mayAccessSession(principal,record.projectId,record.sessionId)||
       record.actorId!==principal.actorId&&!hasDecisionAuthority(principal,record.projectId,"session"))
       throw new DomainError("FORBIDDEN","Input belongs to another actor");
+  }
+  /** The attachments named now must be the ones the input was reserved with. */
+  private async requireSameAttachments(projectId:string,command:DirectInputCommand){
+    if(!this.deps.attachments)return;
+    const old=await this.deps.attachments.idsOf(projectId,command.inputId);
+    const now=[...new Set((command.attachmentIds??[]).map(id=>id.toLowerCase()))].sort();
+    if(old.length!==now.length||old.some((id,i)=>id!==now[i]))
+      throw new DomainError("INPUT_ID_CONFLICT","Read the original input intent before retrying");
   }
   private requireSameIntent(principal:Principal,sessionId:string,command:DirectInputCommand,old:DirectInputRecord){
     this.requireReader(principal,old);

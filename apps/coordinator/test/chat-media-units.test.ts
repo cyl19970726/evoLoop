@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,4 +129,14 @@ test("a file read stays inside the root even through links, and says why it refu
   // Without a root (an image the agent viewed itself) only absolute paths are accepted.
   assert.equal((await readRegularFile(join(outside, "secret.txt"), null, 100, "refuse")).bytes.toString(), "secret");
   await assert.rejects(readRegularFile("relative.png", null, 100, "refuse"), ReadRefusal);
+});
+
+test("a named pipe or device is refused before it is opened, so a read cannot hang the process", async () => {
+  const root = await mkdtemp(join(tmpdir(), "media-fifo-"));
+  execFileSync("mkfifo", [join(root, "shot.png")]);
+  const within = (ms: number, p: Promise<unknown>) => Promise.race([p.then(() => "done", (e: unknown) => e), new Promise(resolve => setTimeout(() => resolve("HUNG"), ms))]);
+  for (const [path, limitRoot] of [[join(root, "shot.png"), root], ["shot.png", root], [join(root, "shot.png"), null], ["/dev/zero", null]] as const) {
+    const outcome = await within(2000, readRegularFile(path, limitRoot, 100, "refuse"));
+    assert.ok(outcome instanceof ReadRefusal && outcome.code === "NOT_REGULAR", `${path} (${limitRoot ? "root" : "no root"}): ${String(outcome)}`);
+  }
 });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, open, stat } from "node:fs/promises";
+import { chmod, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -38,12 +38,27 @@ const safeName = (name: string) => {
 export interface MediaServiceDeps {
   store: PgSessionMedia; files: MediaFiles; uow: UnitOfWork; canWrite: () => boolean;
   thumbnail?: Thumbnailer; log?: (message: string) => void;
+  /** Free bytes on the disk the media root is on; default: asked of the file system. */
+  freeBytes?: () => Promise<number>;
+  limits?: { totalBytes?: number; minFreeBytes?: number };
 }
 export interface PreparedAttachments { imagePaths: string[]; note: string; ids: string[] }
+/** Attachment copies and files nobody refers to are removed once they are this old. */
+const ATTACHMENT_COPY_MS = 30 * 24 * 3600 * 1000, ORPHAN_MIN_AGE_MS = 3600 * 1000;
 
 export class SessionMediaService {
   private readonly chains = new Map<string, Promise<void>>();
+  private lockTail: Promise<void> = Promise.resolve();
   constructor(private readonly deps: MediaServiceDeps) {}
+
+  /** One write decision at a time: the size checks, the file and the row happen together, so two uploads cannot both pass a check that only one fits. */
+  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const before = this.lockTail;
+    let release!: () => void;
+    this.lockTail = new Promise<void>(resolve => { release = resolve; });
+    await before;
+    try { return await fn(); } finally { release(); }
+  }
 
   private async session(principal: Principal, projectId: string, sessionId: string): Promise<RuntimeSessionRecord> {
     if (!hasPermission(principal, projectId, "session") || !mayAccessSession(principal, projectId, sessionId))
@@ -56,11 +71,12 @@ export class SessionMediaService {
     return session;
   }
 
-  /** Stores bytes (or records why not) for one source. Never throws for a bad source: the row says what happened. */
+  /** Stores bytes (or records why not) for one source. Never throws for a bad source: the row says what happened. A reader that is not the writer cannot store anything. */
   async ingestBytes(projectId: string, sessionId: string, a: {
     origin: MediaOrigin; name: string; bytes: Buffer | null; refusal?: string; turnId: string | null; itemId: string | null;
     sourceKey: string; actorId: string | null; declaredType?: string | undefined; asFile?: boolean;
   }): Promise<MediaRow> {
+    if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "当前实例不是写入方，不能保存图片或附件");
     const id = randomUUID();
     const base = { projectId, id, sessionId, origin: a.origin, name: a.name.slice(0, 200), turnId: a.turnId, itemId: a.itemId, sourceKey: a.sourceKey, actorId: a.actorId };
     const skip = async (kind: "image" | "file", reason: string) => (await this.deps.store.insert({ ...base, kind, state: "skipped", mediaType: null, byteSize: null,
@@ -71,28 +87,48 @@ export class SessionMediaService {
     if (!info && a.origin !== "upload") return skip("image", "这个文件不是图片（按文件头判断），没有保存");
     const limit = kind === "image" ? MEDIA_LIMITS.imageBytes : MEDIA_LIMITS.fileBytes;
     if (a.bytes.length > limit) return skip(kind, `超过 ${Math.round(limit / 1048576)} MB 上限（${a.bytes.length} 字节），没有保存`);
-    const used = await this.deps.store.sessionBytes(projectId, sessionId);
-    if (used + a.bytes.length > MEDIA_LIMITS.sessionBytes) {
-      if (a.origin === "upload") throw new DomainError("MEDIA_QUOTA", "这个 Session 的图片和附件已达 256 MB 上限，先清理再传");
-      return skip(kind, "这个 Session 的图片和附件已达 256 MB 上限，没有保存");
-    }
-    const key = this.deps.files.keyOf(projectId, id);
-    await this.deps.files.put(key, a.bytes);
-    let thumbKey: string | null = null, thumbSize: number | null = null;
-    if (info && Math.max(info.width ?? 0, info.height ?? 0) > MEDIA_LIMITS.thumbnailEdge && this.deps.thumbnail) {
-      const tk = this.deps.files.keyOf(projectId, id, true);
-      try {
-        if (await this.deps.thumbnail(this.deps.files.pathOf(key), this.deps.files.pathOf(tk), MEDIA_LIMITS.thumbnailEdge)) {
-          const s = await stat(this.deps.files.pathOf(tk));
-          if (s.isFile() && s.size > 0) { thumbKey = tk; thumbSize = s.size; await chmod(this.deps.files.pathOf(tk), 0o600); }
+    const bytes = a.bytes;
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    const refuse = (code: string, message: string) => { if (a.origin === "upload") throw new DomainError(code, message); return skip(kind, `${message.replace(/，先清理再传$/, "")}，没有保存`); };
+    return this.exclusive(async () => {
+      const used = await this.deps.store.sessionBytes(projectId, sessionId);
+      if (used + bytes.length > MEDIA_LIMITS.sessionBytes) return refuse("MEDIA_QUOTA", "这个 Session 的图片和附件已达 256 MB 上限，先清理再传");
+      // The same bytes are kept once: a row that finds them already stored points at that file.
+      const same = await this.deps.store.findStoredByHash(projectId, hash, kind);
+      let key: string, thumbKey: string | null = null, thumbSize: number | null = null, wrote = false;
+      if (same) { key = same.storageKey; thumbKey = same.thumbKey; thumbSize = same.thumbByteSize; }
+      else {
+        const totalLimit = this.deps.limits?.totalBytes ?? MEDIA_LIMITS.totalBytes;
+        if (await this.deps.store.totalBytes() + bytes.length > totalLimit)
+          return refuse("MEDIA_QUOTA", `整个实例的图片和附件已达 ${Math.round(totalLimit / 1048576)} MB 上限，先清理再传`);
+        const free = await (this.deps.freeBytes?.() ?? this.deps.files.freeBytes());
+        const floor = this.deps.limits?.minFreeBytes ?? MEDIA_LIMITS.minFreeBytes;
+        if (free - bytes.length < floor) return refuse("MEDIA_DISK_LOW", "磁盘剩余空间不足，暂时不保存图片和附件，先清理磁盘");
+        key = this.deps.files.keyOf(projectId, id);
+        await this.deps.files.put(key, bytes);
+        wrote = true;
+        if (info && Math.max(info.width ?? 0, info.height ?? 0) > MEDIA_LIMITS.thumbnailEdge && this.deps.thumbnail) {
+          const tk = this.deps.files.keyOf(projectId, id, true);
+          try {
+            if (await this.deps.thumbnail(this.deps.files.pathOf(key), this.deps.files.pathOf(tk), MEDIA_LIMITS.thumbnailEdge)) {
+              const st = await stat(this.deps.files.pathOf(tk));
+              if (st.isFile() && st.size > 0) { thumbKey = tk; thumbSize = st.size; await chmod(this.deps.files.pathOf(tk), 0o600); }
+            }
+          } catch { /* no thumbnail: the original is served instead */ }
         }
-      } catch { /* no thumbnail: the original is served instead */ }
-    }
-    const { row, created } = await this.deps.store.insert({ ...base, kind, state: "stored", mediaType: info?.type ?? "application/octet-stream",
-      byteSize: a.bytes.length, width: info?.width ?? null, height: info?.height ?? null,
-      contentHash: createHash("sha256").update(a.bytes).digest("hex"), storageKey: key, thumbKey, thumbByteSize: thumbSize, reason: null });
-    if (!created) await this.deps.files.remove([key, ...(thumbKey ? [thumbKey] : [])]);
-    return row;
+      }
+      try {
+        const { row, created } = await this.deps.store.insert({ ...base, kind, state: "stored", mediaType: info?.type ?? "application/octet-stream",
+          byteSize: bytes.length, width: info?.width ?? null, height: info?.height ?? null, contentHash: hash, storageKey: key, thumbKey, thumbByteSize: thumbSize, reason: null });
+        // The source was already stored by an earlier call: this one's new file is not needed.
+        if (!created && wrote) await this.deps.files.remove([key, ...(thumbKey ? [thumbKey] : [])]);
+        return row;
+      } catch (error) {
+        // No row refers to a file written for this call: it must not stay behind.
+        if (wrote) await this.deps.files.remove([key, ...(thumbKey ? [thumbKey] : [])]);
+        throw error;
+      }
+    });
   }
 
   /** One local file as a medium of a Session. `restrictToCwd` for text the agent wrote; an image it viewed itself is not restricted. */
@@ -199,6 +235,8 @@ export class SessionMediaService {
       const info = sniffImage(read.bytes);
       if (info) {
         if (read.truncated) throw new DomainError("TOO_LARGE", `图片有 ${read.size} 字节，超过 ${MEDIA_LIMITS.imageBytes} 字节上限`);
+        // A coordinator that does not hold the write lease reads only: the image is reported but not stored.
+        if (!this.deps.canWrite()) return { kind: "binary", path, byteSize: read.size, mediaType: info.type };
         const row = await this.ingestBytes(projectId, sessionId, { origin: "file_read", name: basename(read.realPath), bytes: read.bytes, turnId: null, itemId: null,
           sourceKey: `${sourceKeyOf(read.realPath)}:${createHash("sha256").update(read.bytes).digest("hex").slice(0, 16)}`, actorId: principal.actorId });
         if (row.state !== "stored") throw new DomainError("MEDIA_REFUSED", row.reason ?? "没有保存");
@@ -216,12 +254,11 @@ export class SessionMediaService {
   }
 
   /**
-   * Prepares the attachments of one input. Images become image input (the caller passes `imagePaths` to the runtime); other files are
-   * copied into the Session workdir and named in `note`, which the caller appends to the text. Refuses clearly when the runtime has
-   * no image input.
+   * Checks the attachments of one input before anything is reserved or written: they exist, belong to this Session, are stored, and the runtime
+   * takes images. Writes nothing.
    */
-  async prepareInputs(projectId: string, sessionId: string, ids: string[] | undefined, supportsImages: boolean, runtimeLabel: string): Promise<PreparedAttachments> {
-    if (!ids?.length) return { imagePaths: [], note: "", ids: [] };
+  async checkInputs(projectId: string, sessionId: string, ids: string[] | undefined, supportsImages: boolean, runtimeLabel: string): Promise<{ ids: string[] }> {
+    if (!ids?.length) return { ids: [] };
     const unique = [...new Set(ids)];
     const rows = await this.deps.store.getMany(projectId, sessionId, unique);
     if (rows.length !== unique.length) throw new DomainError("NOT_FOUND", "有附件不存在，或不属于这个 Session");
@@ -229,34 +266,54 @@ export class SessionMediaService {
     if (gone) throw new DomainError("MEDIA_NOT_STORED", `附件「${gone.name}」没有保存：${gone.reason ?? "已清理"}`);
     if (!supportsImages && rows.some(r => r.kind === "image"))
       throw new DomainError("IMAGE_INPUT_UNSUPPORTED", `这个 Session 的运行时（${runtimeLabel}）不接受图片输入，带图片的输入没有发送。去掉图片，或换用支持图片的 Session。`);
-    const session = await this.record(projectId, sessionId);
+    return { ids: unique };
+  }
+  /**
+   * Makes the attachments of an input ready to send, after the input was reserved and its authorization checked: images become image input
+   * (the caller passes `imagePaths` to the runtime); other files are copied into this Session's own directory in the media root (not the working
+   * tree) and named in `note`, which the caller appends to the text.
+   */
+  async placeInputs(projectId: string, sessionId: string, ids: string[]): Promise<PreparedAttachments> {
+    if (!ids.length) return { imagePaths: [], note: "", ids: [] };
+    const rows = await this.deps.store.getMany(projectId, sessionId, ids);
+    if (rows.length !== ids.length || rows.some(r => r.state !== "stored" || !r.storageKey))
+      throw new DomainError("MEDIA_NOT_STORED", "有附件在预备发送时已被清理，输入没有发送");
     const imagePaths: string[] = [], lines: string[] = [];
     for (const r of rows) {
       if (r.kind === "image") { imagePaths.push(this.deps.files.pathOf(r.storageKey!)); continue; }
-      const dir = join(session.cwd, ".evoloop", "attachments", r.id);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const target = join(dir, safeName(r.name));
       const bytes = await this.deps.files.read(r.storageKey!, MEDIA_LIMITS.fileBytes);
-      try {
-        const handle = await open(target, "wx", 0o600);
-        try { await handle.writeFile(bytes); } finally { await handle.close(); }
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      const target = await this.deps.files.placeAttachment(projectId, sessionId, r.id, safeName(r.name), bytes);
       lines.push(`[附件 ${r.name} 已放在 ${target}]`);
     }
-    return { imagePaths, note: lines.length ? `\n\n${lines.join("\n")}` : "", ids: unique };
+    return { imagePaths, note: lines.length ? `\n\n${lines.join("\n")}` : "", ids };
   }
+  /** The attachments an input named (kept when it was reserved), to refuse a retry that names others. */
+  async recordInput(projectId: string, inputId: string, ids: string[]): Promise<void> { await this.deps.store.recordInputAttachments(projectId, inputId, ids); }
+  async inputAttachmentIds(projectId: string, inputId: string): Promise<string[]> { return this.deps.store.inputAttachments(projectId, inputId); }
   async consumed(projectId: string, ids: string[], inputId: string): Promise<void> { await this.deps.store.markConsumed(projectId, ids, inputId); }
 
   /** A deleted Session loses all its media at once. */
   async purgeSession(projectId: string, sessionId: string): Promise<number> {
     const keys = await this.deps.store.purgeSession(projectId, sessionId);
     await this.deps.files.remove(keys);
+    await this.deps.files.removeSessionAttachments(projectId, sessionId);
     return keys.length;
   }
-  /** Retention sweep (see the design page): closed Sessions after `closedDays`, unused uploads after `unusedDays`. */
+  /**
+   * Retention sweep (see the design page): closed Sessions after `closedDays`, unused uploads after `unusedDays`; then files no row refers to
+   * (a write that failed half way, a row that was removed) once they are an hour old, and attachment copies untouched for 30 days.
+   */
   async sweep(closedDays: number, unusedDays: number): Promise<number> {
     const { keys, rows } = await this.deps.store.expire(closedDays, unusedDays);
-    const failed = await this.deps.files.remove(keys);
+    let failed = await this.deps.files.remove(keys);
+    for (const projectId of await this.deps.store.projectIds()) {
+      const old = await this.deps.files.keysOlderThan(projectId, ORPHAN_MIN_AGE_MS);
+      if (!old.length) continue;
+      const kept = await this.deps.store.storedKeys(projectId);
+      const orphans = old.filter(k => !kept.has(k));
+      if (orphans.length) { failed += await this.deps.files.remove(orphans); this.deps.log?.(`media sweep removed ${orphans.length} files no row refers to`); }
+    }
+    await this.deps.files.removeOldAttachmentCopies(ATTACHMENT_COPY_MS);
     if (failed) this.deps.log?.(`media sweep could not remove ${failed} files`);
     return rows;
   }

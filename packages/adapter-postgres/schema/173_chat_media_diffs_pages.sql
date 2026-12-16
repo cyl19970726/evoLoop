@@ -20,6 +20,15 @@ CREATE TABLE session_media (
 CREATE UNIQUE INDEX session_media_source ON session_media (project_id, session_id, coalesce(turn_id, ''), coalesce(item_id, ''), source_key) WHERE origin <> 'upload';
 CREATE INDEX session_media_session ON session_media (project_id, session_id, created_at);
 CREATE INDEX session_media_item ON session_media (project_id, session_id, turn_id, item_id) WHERE turn_id IS NOT NULL;
+-- The same bytes are stored once: rows with the same content share a storage key; a file goes only when its last row goes.
+CREATE INDEX session_media_hash ON session_media (project_id, content_hash) WHERE state = 'stored';
+CREATE INDEX session_media_storage ON session_media (storage_key) WHERE storage_key IS NOT NULL;
+-- The attachments an input named when it was reserved, so a retry with other attachments is a conflict and a queued copy can say what it lacks.
+CREATE TABLE direct_input_attachment (
+  project_id uuid NOT NULL, input_id uuid NOT NULL, media_id uuid NOT NULL,
+  PRIMARY KEY (project_id, input_id, media_id),
+  FOREIGN KEY (project_id, media_id) REFERENCES session_media(project_id, media_id) ON DELETE CASCADE
+);
 
 CREATE TABLE turn_diffs (
   project_id uuid NOT NULL, session_id uuid NOT NULL, turn_id text NOT NULL,
@@ -42,9 +51,19 @@ CREATE TABLE turn_diff_files (
 CREATE TABLE published_pages (
   project_id uuid NOT NULL, page_id uuid NOT NULL, session_id uuid NOT NULL,
   title text NOT NULL, height integer NOT NULL CHECK (height > 0), html text NOT NULL, byte_size integer NOT NULL,
-  token_hash text NOT NULL UNIQUE, actor_id text NOT NULL, turn_id text,
+  actor_id text NOT NULL, turn_id text,
   created_at timestamptz NOT NULL DEFAULT now(),
+  -- Every page expires; a withdrawn or expired page keeps its row (the timeline says so) but not its content.
+  expires_at timestamptz NOT NULL, revoked_at timestamptz, revoked_by text, content_cleared_at timestamptz,
   PRIMARY KEY (project_id, page_id),
-  FOREIGN KEY (project_id, session_id) REFERENCES runtime_session(project_id, session_id)
+  FOREIGN KEY (project_id, session_id) REFERENCES runtime_session(project_id, session_id),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
 );
 CREATE INDEX published_pages_session ON published_pages (project_id, session_id, created_at);
+-- Links to open a page: the author's own (valid as long as the page) and short ones made for signed-in readers. Only hashes are kept.
+CREATE TABLE published_page_links (
+  token_hash text PRIMARY KEY, project_id uuid NOT NULL, page_id uuid NOT NULL, kind text NOT NULL CHECK (kind IN ('author','reader')),
+  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (project_id, page_id) REFERENCES published_pages(project_id, page_id) ON DELETE CASCADE
+);
+CREATE INDEX published_page_links_page ON published_page_links (project_id, page_id);

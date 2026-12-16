@@ -61,6 +61,9 @@ export class TurnDiffService {
   private inflight = Promise.resolve();
   constructor(private readonly deps: { store: PgTurnDiffs; uow: UnitOfWork; log?: (message: string) => void; flushMs?: number }) {}
 
+  /** Diffs of Sessions closed longer than `closedDays` ago are removed; the timeline then shows those Turns without a change summary. */
+  async sweep(closedDays: number): Promise<number> { return this.deps.store.expire(closedDays); }
+
   onRuntimeEvent(event: RuntimeEvent): void {
     if (!event.projectId || !event.sessionId) return;
     const projectId = event.projectId, sessionId = event.sessionId;

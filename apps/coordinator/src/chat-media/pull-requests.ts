@@ -59,9 +59,20 @@ export interface PullRequestServiceDeps {
   /** Throws unless the principal may read this Task. */
   mayReadTask: (principal: Principal, projectId: string, taskId: string) => Promise<unknown>;
 }
+/** At most this many `gh` reads run at once, and at most this many wait; a busier moment answers with the last snapshot instead of queueing without end. */
+const MAX_READS = 2, MAX_WAITING = 20;
 export class PullRequestService {
   private readonly inflight = new Map<string, Promise<PullRequestStatus>>();
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
   constructor(private readonly deps: PullRequestServiceDeps) {}
+  private async slot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.running >= MAX_READS) {
+      if (this.waiting.length >= MAX_WAITING) throw new DomainError("PR_STATUS_BUSY", "读 PR 状态的请求太多，稍后再试");
+      await new Promise<void>(resolve => this.waiting.push(resolve));
+    } else this.running++;
+    try { return await fn(); } finally { const next = this.waiting.shift(); if (next) next(); else this.running--; }
+  }
   private now() { return this.deps.now?.() ?? Date.now(); }
 
   /** The status of one PR; a snapshot younger than the freshness window is returned as is, an older one is read again (one read at a time). */
@@ -85,10 +96,12 @@ export class PullRequestService {
       return { number, snapshot: before?.snapshot ?? null, fetchedAt: before?.fetchedAt ?? new Date(this.now()).toISOString(), stale: true, error };
     }
     try {
-      const snapshot = await this.deps.source.read(root, number);
+      const snapshot = await this.slot(() => this.deps.source.read(root, number));
       await this.deps.store.saveSnapshot(projectId, number, snapshot);
       return { number, snapshot, fetchedAt: new Date(this.now()).toISOString(), stale: false, error: null };
     } catch (e) {
+      if (e instanceof DomainError && e.code === "PR_STATUS_BUSY")
+        return { number, snapshot: before?.snapshot ?? null, fetchedAt: before?.fetchedAt ?? new Date(this.now()).toISOString(), stale: true, error: e.message };
       const error = `读取 PR #${number} 失败：${e instanceof Error ? e.message : String(e)}`;
       await this.deps.store.saveError(projectId, number, error);
       const after = await this.deps.store.get(projectId, number);
@@ -109,9 +122,12 @@ export class PullRequestService {
       throw new DomainError("FORBIDDEN", "读取这个 Session 相关的 PR 需要它的 Session 权限");
     return this.view(projectId, await this.deps.store.refsForSession(projectId, sessionId), "这个 Session 做过的任务的交付里没有写明 PR 号（…/pull/N）");
   }
+  /** One pull request by number: only a number some delivery of the project names. Any other number answers NOT_FOUND without asking the host or storing a row. */
   async one(principal: Principal, projectId: string, number: number): Promise<PullRequestStatus> {
-    if (!hasPermission(principal, projectId, "task") && !hasPermission(principal, projectId, "session"))
-      throw new DomainError("FORBIDDEN", "读取 PR 状态需要任务或 Session 权限");
+    if (!hasPermission(principal, projectId, "task"))
+      throw new DomainError("FORBIDDEN", "读取 PR 状态需要任务权限");
+    const known = new Set((await this.deps.store.refsForProject(projectId)).map(pullRequestNumberOf).filter((n): n is number => n !== null));
+    if (!known.has(number)) throw new DomainError("NOT_FOUND", `这个项目的交付里没有写明 PR #${number}`);
     return this.status(projectId, number);
   }
 }

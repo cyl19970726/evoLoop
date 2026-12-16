@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { mkdir, open, rm, lstat } from "node:fs/promises";
+import { mkdir, open, rm, lstat, readdir, statfs } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,5 +40,58 @@ export class MediaFiles {
       try { await rm(this.pathOf(key), { force: true }); } catch { failed++; }
     }
     return failed;
+  }
+  /** Free bytes on the disk that holds the media root (created if needed). */
+  async freeBytes(): Promise<number> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    const s = await statfs(this.root);
+    return Number(s.bavail) * Number(s.bsize);
+  }
+  /** Files of one project that are old enough that an in-flight write cannot be among them. */
+  async keysOlderThan(projectId: string, ms: number): Promise<string[]> {
+    if (!uuid.test(projectId)) throw new Error("invalid media identity");
+    let names: string[];
+    try { names = await readdir(join(this.root, projectId)); } catch { return []; }
+    const out: string[] = [];
+    for (const name of names) {
+      if (!/^[0-9a-f-]{36}(?:\.thumb)?$/i.test(name)) continue;
+      try { const st = await lstat(join(this.root, projectId, name)); if (st.isFile() && Date.now() - st.mtimeMs > ms) out.push(`${projectId}/${name}`); } catch { /* gone meanwhile */ }
+    }
+    return out;
+  }
+  /**
+   * A copy of an attachment under a name the agent can read, in this Session's own directory in the media root (never in its working
+   * tree, where `git add -A` would pick it up). The path is `<root>/<project>/attachments/<session>/<media id>/<name>`.
+   */
+  async placeAttachment(projectId: string, sessionId: string, mediaId: string, name: string, bytes: Uint8Array): Promise<string> {
+    if (!uuid.test(projectId) || !uuid.test(sessionId) || !uuid.test(mediaId)) throw new Error("invalid media identity");
+    await this.dir(projectId);
+    const dir = join(this.root, projectId, "attachments", sessionId, mediaId);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const target = join(dir, name);
+    try {
+      const handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try { await handle.writeFile(bytes); } finally { await handle.close(); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    return target;
+  }
+  async removeSessionAttachments(projectId: string, sessionId: string): Promise<void> {
+    if (!uuid.test(projectId) || !uuid.test(sessionId)) return;
+    await rm(join(this.root, projectId, "attachments", sessionId), { recursive: true, force: true });
+  }
+  /** Attachment copies untouched for `ms`: the Turn that used them is long over. Returns how many Session directories were removed. */
+  async removeOldAttachmentCopies(ms: number): Promise<number> {
+    let removed = 0;
+    let projects: string[];
+    try { projects = await readdir(this.root); } catch { return 0; }
+    for (const project of projects.filter(n => uuid.test(n))) {
+      let sessions: string[];
+      try { sessions = await readdir(join(this.root, project, "attachments")); } catch { continue; }
+      for (const session of sessions.filter(n => uuid.test(n))) {
+        const dir = join(this.root, project, "attachments", session);
+        try { if (Date.now() - (await lstat(dir)).mtimeMs > ms) { await rm(dir, { recursive: true, force: true }); removed++; } } catch { /* gone meanwhile */ }
+      }
+    }
+    return removed;
   }
 }
