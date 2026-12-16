@@ -66,6 +66,8 @@ export interface NativeInputReader {
   get(projectId: string, id: string): Promise<NativeInputRecord | null>;
   list(projectId: string, sessionId: string, limit: number): Promise<NativeInputRecord[]>;
   pendingResponses(projectId: string, limit: number): Promise<NativeInputRecord[]>;
+  /** Questions a Turn is waiting on right now, oldest first (for the owner's list of what waits for a decision). */
+  pendingQuestions?(projectId: string, limit: number): Promise<NativeInputRecord[]>;
   unlinked(projectId: string, sessionId: string, limit: number): Promise<NativeInputRecord[]>;
   findSource(projectId: string, sessionId: string, turnId: string): Promise<NativeInputSource | null>;
   /** Same ambiguity rejection as findSource, in one bounded read for a native page. */

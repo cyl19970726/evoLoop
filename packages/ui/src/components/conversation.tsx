@@ -22,14 +22,22 @@ export interface MessageBubbleProps {
    * Leave it false when the footer says something the reader must see (a failure, a message still queued).
    */
   quietFooter?: boolean | undefined;
+  /**
+   * How the bubble stands (the drawings ChatFlow 3-4 and ChatSend 5, 7): `sending` is the copy shown at once, half see-through until the service has the message;
+   * `queued` is a message that waits its turn, a dashed outline; `failed` is one that did not go out, a red outline. Without it the bubble is a sent message.
+   */
+  tone?: "sending" | "queued" | "failed" | undefined;
   className?: string | undefined;
 }
 
 /** What a person sent (the drawing's .bubble): a bubble on the right (light grey; dark grey in the dark theme, 12-15), 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
-export function MessageBubble({ children, footer, quietFooter = false, className }: MessageBubbleProps) {
+export function MessageBubble({ children, footer, quietFooter = false, tone, className }: MessageBubbleProps) {
   return (
-    <div className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
-      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) bg-user-bubble px-3.5 py-3 text-body leading-(--leading-reading) text-on-user-bubble">{children}</div>
+    <div data-bubble-tone={tone} className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
+      <div className={cn("min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) px-3.5 py-3 text-body leading-(--leading-reading) transition-[opacity,background-color,border-color] duration-150 motion-reduce:transition-none",
+        tone === "queued" ? "border border-dashed border-primary bg-transparent text-foreground"
+          : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
+            : cn("bg-user-bubble text-on-user-bubble", tone === "sending" && "opacity-70"))}>{children}</div>
       {footer && <div data-bubble-footer={quietFooter ? "quiet" : ""} className={cn("flex items-center gap-1.5 text-caption text-muted-foreground", quietFooter && quietLine)}>{footer}</div>}
     </div>
   );
@@ -459,17 +467,20 @@ export interface TurnSummaryProps {
   delivered?: React.ReactNode;
   /** Who moves next, for example 下一步等你验收. */
   next?: string | undefined;
+  /** Ways forward after a turn that did not end well (buttons or links). */
+  actions?: React.ReactNode;
   className?: string | undefined;
 }
 
 /** One line closing a turn: output, delivery, and who is next. */
-export function TurnSummary({ produced, delivered, next, className }: TurnSummaryProps) {
+export function TurnSummary({ produced, delivered, next, actions, className }: TurnSummaryProps) {
   return (
     <p className={cn("m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2.5 text-label text-text-secondary", className)}>
       <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
       {produced && <span>本轮：{produced}</span>}
       {delivered && <span>{produced ? "· " : ""}{delivered}</span>}
-      {next && <span className="font-medium text-foreground">· {next}</span>}
+      {next && <span className="font-medium text-foreground">{produced || delivered ? "· " : ""}{next}</span>}
+      {actions && <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-turn-exits="">{actions}</span>}
     </p>
   );
 }

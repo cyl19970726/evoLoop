@@ -425,11 +425,13 @@
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
 
-**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。
+**对象与状态。** `decision_request`：被请求的身份、可选 `taskId`、至多 10 个选项、版本，以及可选的面向答复人的短稿 `readerBrief`。`readerBrief.question` 是 1–96 字的单行问题，`facts` 最多三条，每条 1–100 字且单行；较早的记录为 null。请求另记发起的会话 `sessionId` 和那一轮 `turnId`（原生轮次编号，页面据此打开对话的那一处）、可选的 `expiresAt` 与 `defaultAnswer`（成对出现，有选项时默认必须是选项之一）、可选的 `category`（`spend`/`outbound`/`irreversible`，页面显示标记）。状态为 `pending_recipient`/`open`/`answered`/`withdrawn`/`expired`；到期后为 `expired`，`expiryNote` 写“按默认：…”。答复的 `reason` 可以不填，存空，读的地方显示“没有写理由”。
 
 **命令与查询。**
 
-- `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。
+- `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求（带 `sessionId`、`turnId`、`expiresAt`、`defaultAnswer`、`category`；已过 `expiresAt` 的不再列入）。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。另有三组不计入件数：`recentlyAnswered`、`recentlyExpired`（最近 24 小时内答复或到期的请求，带答案和 `delivery`），以及 `sessionQuestions`（会话在一轮中间提的选择题，那一轮停着等；只给有权回复的身份，回答用 `session.input.reply`，`inputRequestId` 即其 `id`）。
+- `GET /api/projects/:projectId/decision-requests/:requestId` 读单条请求和它的 `delivery`：`state`（`pending`/`posted`/`blocked`/`skipped`）、`deliveredAt`（系统消息已进入会话的队列）、`readAt`（会话开始处理这条消息的那一轮开始了，取自该消息的处理记录）、`targetSessionId` 和 `reachedOrigin`（为 false 表示原会话已关闭，消息送给了接替它的会话或统筹）、`reason`。只有请求人、被请求人和有 Task 决定权的身份读得到。
+- **答复后送回发起的会话。** 一条请求答复或到期后，协调服务给发起它的会话投一条普通排队的系统消息（发送人是 Leader 通知配置里的 `senderActorId`；内容有请求编号、问题、答案、理由、答复人和时间；到期的写“没等到答复，按默认处理”）。消息编号和操作编号在第一次尝试前固定在 `decision_request_delivery`，重启后用同一个操作重试，所以只投一次。原会话已关闭时投给同职责里最新的就绪会话，没有就投给 Leader 通知配置里的 Leader 会话，并记 `reachedOrigin=false`；发起时没有会话的请求不投（`skipped`，原因 `NO_ORIGIN_SESSION`）。升级前已答复的请求不补投。答复命令成功后立刻叫醒投递，不等下一次轮询。
 - 有本项目 Task 写权限即可发起请求。被点名者须持有本项目可答复的身份凭据（Task 权限，加上人类身份或显式决定权）。答复由被点名者本人提交，带当前版本，选项非空时须从中选择。
 - 持有 Task 权限的发起人可凭当前版本修改开放请求的短稿或撤回请求。服务核对原发起主体，本机凭据和 Hub 账号或服务登记即使同名也分别核验。本项目有 Task 决定权的人可代办，缺少发起主体的旧请求也由其处理。修改短稿只更新短稿、版本和更新时间。
 - 新方法及试行方法在 Task 关闭时产生一次回看。收件资格暂不可核实时，关闭回执照常保存，回看以 `pending_recipient` 记录。另有 Task 决定权的人可依据原收件人的身份延续和当前项目资格，登记核验理由并恢复原回看；已固定主体时仍需匹配原主体。恢复沿用原请求和版本链，资格复核在项目写锁外完成。无需回看的关闭跳过远端资格查询。
@@ -438,7 +440,11 @@
 
 **不变量与失败保证。** 已答复或撤回的请求离开列表；答复保留在 `decision_request` 行里。关联任务的状态不决定该请求是否开放。
 
-**代码位置。** `packages/contracts/src/decision-requests.ts`；迁移 102（`decision_request`）、126（`readerBrief`）。
+**发起会话怎么定。** `decision.request.create` 可以带 `sessionId`（须在调用者的 Session 范围内）和 `turnId`；不带时取调用者唯一的 `sessionIds` 项，再不然取以该身份为接收人、正在跑一轮的那个唯一会话，并取它正在跑的轮次。都得不到时 `sessionId` 为空。
+
+**到期。** 协调服务每两秒检查一次，到期的开放请求置为 `expired`，默认答案生效并投给会话。到期之后再提交答复会被拒（`DECISION_EXPIRED`）：使用者想改主意，就给那个会话发一条普通消息。
+
+**代码位置。** `packages/contracts/src/decision-requests.ts`；`packages/adapter-postgres/src/decision-delivery.ts`；`apps/coordinator/src/decision-delivery/pump.ts`；迁移 102（`decision_request`）、126（`readerBrief`）、170（会话与轮次、到期、标记、投递）。
 
 ### 群名册（message group）
 

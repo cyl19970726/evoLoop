@@ -222,6 +222,10 @@ export interface TurnSummaryLine {
   delivery?: DeliveryFact;
   /** A work turn that ended with no delivery of its Task inside it, said as such. */
   noDelivery?: true;
+  /** The turn did not end well: the line then carries ways forward (让它接着做, 问它为什么, 看失败的那一步). */
+  ended?: "failed" | "interrupted";
+  /** The first step of the turn that failed, for 看失败的那一步. */
+  failedStep?: string;
 }
 
 /**
@@ -262,7 +266,8 @@ export function turnSummaries(entries: readonly WorkspaceEntry[], turns: readonl
       : turn.state === "failed" ? "这一轮失败，等你核对"
         : turn.state === "interrupted" ? "这一轮已中断，等你决定是否继续"
           : delivers ? "下一步等验收者核对交付与使用" : undefined;
-    lines.set(last.id, { produced, ...(delivered ? { delivered } : {}), ...(made ? { delivery: made } : {}), ...(noDelivery ? { noDelivery: true as const } : {}), ...(next ? { next } : {}) });
+    const failedStep = tools.find(isFailedEntry)?.id;
+    lines.set(last.id, { produced, ...(turn.state !== "completed" ? { ended: turn.state as "failed" | "interrupted" } : {}), ...(failedStep ? { failedStep } : {}), ...(delivered ? { delivered } : {}), ...(made ? { delivery: made } : {}), ...(noDelivery ? { noDelivery: true as const } : {}), ...(next ? { next } : {}) });
   }
   return lines;
 }

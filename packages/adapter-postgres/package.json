@@ -29,6 +29,7 @@
     "./instance-drain": "./dist/instance-drain.js",
     "./ops-alerts": "./dist/ops-alerts.js",
     "./session-compaction": "./dist/session-compaction.js",
+    "./decision-delivery": "./dist/decision-delivery.js",
     "./session-attention": "./dist/session-attention.js"
   },
   "dependencies": {
