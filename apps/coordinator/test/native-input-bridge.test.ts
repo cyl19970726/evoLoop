@@ -33,6 +33,7 @@ function setup() {
       return record;
     },
     async get() { return record; }, async list() { return record ? [record] : []; },
+    async pendingQuestions() { return record?.state === "pending" && record.isBlocking && record.supported ? [record] : []; },
     async refreshSources() {}, async invalidateConnections(_project: string, connection: string) {
       if (record && record.connectionId !== connection) await service.closed(projectId, record.id, record.connectionId, "disconnected");
     },
@@ -111,4 +112,18 @@ test("a read-only identity or lost coordinator lease cannot reply", async () => 
   await assert.rejects(() => f.bridge.requireReply({ ...f.principal, permissions: [] }, f.projectId, f.capture.id));
   f.loseLease(); await assert.rejects(() => f.bridge.requireReply(f.principal, f.projectId, f.capture.id));
   assert.equal(f.sends, 0);
+});
+
+test("a question a Turn is blocked on is listed for whoever may answer it, and leaves the list once answered or closed", async () => {
+  const f = setup(); await f.emit({ type: "requested", request: f.capture });
+  const [question] = await f.bridge.sessionQuestions(f.principal, f.projectId);
+  assert.ok(question);
+  assert.deepEqual([question.id, question.sessionId, question.turnId, question.version], [f.capture.id, f.session.id, "turn", 1]);
+  assert.equal(question.title, "选择");
+  assert.equal(question.detail, "使用哪一个？");
+  assert.deepEqual(question.questions[0]?.options?.map(option => option.label), ["A", "B"]);
+  const stranger: Principal = { ...f.principal, actorId: "stranger", decisions: false, permissions: ["task"] };
+  assert.deepEqual(await f.bridge.sessionQuestions(stranger, f.projectId), [], "someone who may not reply is not shown it");
+  f.stopLive();
+  assert.deepEqual(await f.bridge.sessionQuestions(f.principal, f.projectId), [], "a request the runtime no longer holds cannot be answered, so it is not offered");
 });
