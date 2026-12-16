@@ -2,18 +2,17 @@
 // gave in this conversation (a document of the instance, a ```html page of a reply, a step's whole output or its changes) as tabs, and nothing
 // opens by itself. The line between it and the conversation is dragged (snaps at either end), moved by the keyboard and reset by a double click;
 // 对话 / 并排 / 阅读 say the same thing from the header. Selecting words in it gives 引用着问它, which puts them above the composer.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, ListTree, MessageSquareQuote, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, MessageSquareQuote, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { Button, IconButton, Segmented, SegmentedItem, cn } from "@evoloop/ui";
-import type { DocumentDetail, DocumentRevision } from "@evoloop/contracts";
-import { api } from "../../shared/api";
-import { useProjectQuery } from "../../shared/query";
-import { MarkdownBody } from "../../shared/ui/MarkdownBody";
 import { pageDocument } from "../../shared/ui/HtmlPage";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import type { ReaderItem } from "../../shared/ui/readerContext";
-import { HtmlReport, useOriginal, usePreparedHtml } from "../documents";
+import { SubHead, readingWidth } from "./readerParts";
 import { dragOutcome, givenLabel, readerLimits, readerWidth, sizeText, type GivenItem, type ReaderMode, type ReaderQuote, type ReaderState } from "./readerModel";
+
+// The document view brings in the document page's HTML reader; it loads the first time a document is opened here.
+const DocumentTab = lazy(() => import("./ReaderDocument").then(module => ({ default: module.DocumentTab })));
 
 const kindIcon = (kind: ReaderItem["kind"], size = 15) => kind === "document" ? <FileText size={size} aria-hidden="true" />
   : kind === "html" ? <Code2 size={size} aria-hidden="true" /> : kind === "diff" ? <FileDiff size={size} aria-hidden="true" /> : <SquareTerminal size={size} aria-hidden="true" />;
@@ -138,7 +137,7 @@ export function RailStrip({ marks, picked, onPick }: { marks: RailMark[]; picked
       className={cn("flex w-10 flex-col gap-0.5 rounded-md py-1.5 text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground aria-expanded:bg-selected aria-expanded:text-foreground [&_svg]:size-4",
         mark.tone === "waiting" && "text-warning", mark.tone === "done" && "text-done", mark.tone === "spend" && "text-warning")}>
       {mark.icon}
-      {mark.count !== null && <span className="text-caption tabular-nums leading-none">{mark.count}</span>}
+      {mark.count !== null && <span className="text-caption tabular-nums leading-(--leading-tight)">{mark.count}</span>}
     </Button>)}
   </nav>;
 }
@@ -174,7 +173,7 @@ export function ReaderPane({ projectId, state, given, narrow, onMode, onActivate
     </div>
     <div ref={body} className="relative flex min-h-0 flex-1 flex-col" data-reader-body="">
       {active ? <div key={active.key} className="flex min-h-0 flex-1 flex-col animate-in fade-in-0 duration-(--duration-fast) motion-reduce:animate-none">
-        {active.kind === "document" ? <DocumentTab projectId={projectId} item={active} wide={state.mode === "read"} />
+        {active.kind === "document" ? <Suspense fallback={<div className="flex-1" role="status" aria-label="正在读取文档" />}><DocumentTab projectId={projectId} item={active} wide={state.mode === "read"} /></Suspense>
           : active.kind === "html" ? <HtmlTab item={active} />
             : active.kind === "output" ? <OutputTab item={active} wide={state.mode === "read"} />
               : <DiffTab item={active} wide={state.mode === "read"} />}
@@ -182,62 +181,6 @@ export function ReaderPane({ projectId, state, given, narrow, onMode, onActivate
       <SelectionBar root={body} source={active?.title ?? ""} onQuote={onQuote} />
     </div>
   </section>;
-}
-
-const readingWidth = (wide: boolean) => cn("mx-auto w-full", wide ? "max-w-[860px]" : "max-w-[760px]");
-
-function SubHead({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-5 py-2 text-small text-text-secondary" data-reader-subhead="">{children}</div>;
-}
-
-/** A document of the instance: its current (or the linked) version, drawn like the document page, with an outline of its headings. */
-function DocumentTab({ projectId, item, wide }: { projectId: string; item: Extract<ReaderItem, { kind: "document" }>; wide: boolean }) {
-  const detail = useProjectQuery<DocumentDetail>(projectId, ["documents", item.documentId, "detail"], () => api().document(projectId, item.documentId), { enabled: !item.revisionId });
-  const pinned = useProjectQuery<DocumentRevision>(projectId, ["documents", item.documentId, "revision", item.revisionId ?? ""],
-    () => api().documentRevision(projectId, item.documentId, item.revisionId!), { enabled: !!item.revisionId });
-  const revision = item.revisionId ? pinned.data : detail.data?.current;
-  const title = detail.data?.document.title ?? item.title;
-  const html = revision?.format === "html";
-  const original = useOriginal(projectId, item.documentId, revision?.id ?? "", !!revision && (html || revision.body === null));
-  const available = original.data?.status === "available" ? original.data : null;
-  const report = usePreparedHtml(html ? available : null, true);
-  const source = revision && !html ? revision.body ?? available?.body ?? null : null;
-  const failed = item.revisionId ? pinned.isError : detail.isError;
-  const scroller = useRef<HTMLDivElement | null>(null);
-  const [outline, setOutline] = useState<Array<{ id: number; text: string; level: number }>>([]);
-  const [outlineOpen, setOutlineOpen] = useState(false);
-  useEffect(() => {
-    const node = scroller.current;
-    if (!node || !source) { setOutline([]); return; }
-    const frame = window.requestAnimationFrame(() => setOutline([...node.querySelectorAll<HTMLElement>(".markdown-body [data-source-level]")]
-      .filter(heading => Number(heading.dataset.sourceLevel) <= 3).map((heading, id) => ({ id, text: heading.textContent ?? "", level: Number(heading.dataset.sourceLevel) }))));
-    return () => window.cancelAnimationFrame(frame);
-  }, [source]);
-  const jump = (id: number) => {
-    const heading = scroller.current?.querySelectorAll<HTMLElement>(".markdown-body [data-source-level]")[id];
-    heading?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    setOutlineOpen(false);
-  };
-  return <>
-    <SubHead>
-      <FileText size={14} aria-hidden="true" className="text-primary" />
-      <span className="font-medium text-foreground">实例里的文档</span>
-      {revision && <span className="min-w-0 truncate" data-reader-doc-meta="">{revision.author} 写于 <ShortTime at={revision.createdAt} />{revision.revisionNumber ? ` · 第 ${revision.revisionNumber} 版` : ""}</span>}
-      {outline.length > 1 && <Button variant="ghost" size="compact" className="ml-auto" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)} data-reader-outline=""><ListTree aria-hidden="true" />目录</Button>}
-    </SubHead>
-    {outlineOpen && <nav aria-label="目录" className="absolute right-4 top-24 z-20 max-h-[60%] w-64 overflow-y-auto rounded-lg border border-border bg-raised p-1.5 shadow-(--shadow-popover) animate-in fade-in-0 zoom-in-95 duration-(--duration-fast)">
-      {outline.map(entry => <Button key={entry.id} variant="row" className={cn("px-2 py-1.5 text-small", entry.level === 3 && "pl-5")} onClick={() => jump(entry.id)}>{entry.text}</Button>)}
-    </nav>}
-    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-8 py-6" data-reader-scroll="">
-      <article className={readingWidth(wide)} data-reader-document={item.documentId}>
-        <h2 className="mb-3 text-title font-semibold leading-(--leading-tight)">{title}</h2>
-        {failed ? <p className="text-small text-destructive">这份文档没有读回来。<a className="text-primary hover:underline" href={`/p/${encodeURIComponent(projectId)}/documents/${item.documentId}`}>在文档页打开</a></p>
-          : html ? <HtmlReport query={original} prepared={report} />
-            : source !== null ? <MarkdownBody source={source} identity={`reader-${item.key}`} projectId={projectId} topHeading={3} omitLeadingTitle={title} linkify refLinks />
-              : <div className="flex flex-col gap-2.5" aria-label="正在读取文档" role="status">{[92, 78, 85, 60].map(width => <span key={width} className="h-3.5 animate-pulse rounded-sm bg-field motion-reduce:animate-none" style={{ width: `${width}%` }} />)}</div>}
-      </article>
-    </div>
-  </>;
 }
 
 /** A page made in a reply, shown as the page (ReaderStates 1): 页面 / 源码 in 150 ms; its links open in the browser outside, it never navigates itself. */
@@ -268,7 +211,7 @@ function HtmlTab({ item }: { item: Extract<ReaderItem, { kind: "html" }> }) {
 /** Lines with their numbers (a step's output, a page's source). Very long texts are drawn as one block without numbers. */
 function NumberedLines({ lines, wrap }: { lines: readonly string[]; wrap: boolean }) {
   if (lines.length > 4000) return <pre className={cn("px-5 font-mono text-caption text-foreground", wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>{lines.join("\n")}</pre>;
-  return <div role="presentation" className="grid w-max min-w-full grid-cols-[auto_minmax(0,1fr)] font-mono text-caption leading-relaxed" data-numbered="">
+  return <div role="presentation" className="grid w-max min-w-full grid-cols-[auto_minmax(0,1fr)] font-mono text-caption leading-(--leading-body)" data-numbered="">
     {lines.map((line, index) => <div key={index} className="contents">
       <span aria-hidden="true" className="select-none pl-5 pr-4 text-right tabular-nums text-muted-foreground">{index + 1}</span>
       <span className={cn("pr-5 text-foreground", wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre")}>{line || " "}</span>
