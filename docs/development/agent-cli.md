@@ -35,7 +35,7 @@
 | `residentQueue.roleActors` | Role → 业务身份映射：`{projectId, roleId, actorId}`；`actorId` 必须等于上一行**Role 级**条目的 `cliActorId`；Session 有自己按 `sessionId` 精确的 `materialCli` 条目时，`session prepare` 按那一条判断，不要求等于这里（见下） | **`role_actor`**（没有这一项）、`material_cli_actor_mismatch`（Session 没有自己的精确绑定，Role 级条目与这里不一致） | 每次重读，**不需要重启** |
 | `residentQueue.enabled` | 为 `true`，上一行才被采用 | `role_actor` | 每次重读 |
 | `sessionMessages.enabled` | 启用普通消息。服务根据项目中枢身份和未关闭任务的参与关系核对通路 | 发送时检查 | 每次重读 |
-| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"` | 发送和派发时检查 | 每次重读 |
+| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
 | `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill | `role_skill` | 每次重读 |
 
 `role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
@@ -103,7 +103,7 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 
 1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
-3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。要用清单代替私有文件里的消息授权和通知收件人，再写 `channels`（谁能直接发给谁、能不能插话）和 `notices`（通知包发给谁、只送立即级还是全部），示例见 `examples/agency/team.yml`。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 
 ```sh
 evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
@@ -126,7 +126,7 @@ evoloop flow show --project "$PROJECT"
 2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
 3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
 
-写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工，Leader 收到一条立即通知。发件身份在协调器私有配置里按项目写一次：
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
 
 ```json
 { "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }

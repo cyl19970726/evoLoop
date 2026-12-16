@@ -483,3 +483,14 @@ test("a packet message stays within 8 KB however long its items are, names every
   const small=packetContent(randomUUID(),randomUUID(),[{...item(0,false),sourceRef:"s",sourceActorId:"a"}]);
   assert.ok(!/摘要|仅编号/.test(small));
 });
+
+test("a target at level immediate (team.yml notices) leaves digest notices for the daily summary and sends immediate ones", async () => {
+  const digest = fixture();
+  digest.setConfig({ ...config, targets: [{ ...target, level: "immediate" }] });
+  await digest.pump.tick();
+  assert.equal(digest.commands.length, 0); assert.equal(digest.row.state, "pending");
+  const urgent = fixture(notice("rework_not_converging"));
+  urgent.setConfig({ ...config, targets: [{ ...target, level: "immediate" }] });
+  await urgent.pump.tick();
+  assert.equal(urgent.commands.length, 1); assert.equal(urgent.row.state, "linked");
+});

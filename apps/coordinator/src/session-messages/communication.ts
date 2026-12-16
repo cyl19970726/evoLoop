@@ -61,6 +61,8 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
       senderClass: identityClass(config, identities, projectId, sender),
       receiverClass: identityClass(config, identities, projectId, receiver),
       explicitMessageGrant: !!explicit,
+      ...(config.teamTaskChannels?.get(projectId)
+        ? { taskChannel: (from: string, to: string) => !!config.teamTaskChannels?.get(projectId)?.has(from + "\n" + to) } : {}),
       sessionSigner: async id => {
         const target = id === session?.id ? session : await reader.getRuntimeSession(id);
         return target && target.projectId === projectId ? signer(target) : null;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 import { WorkspaceHistoryReader } from '../src/workspace-read.js';
-import { mapWorkspaceEvent, mapWorkspaceItem } from '../src/workspace-map.js';
+import { mapFileChanges, mapWebSearch, mapWorkspaceEvent, mapWorkspaceItem, mapWorkspaceTurn, liveTail } from '../src/workspace-map.js';
 
 const binding:RuntimeBinding={sessionId:'session',roleId:'role',projectId:'project',nativeThreadId:'thread',nativeSessionId:'thread',cwd:'/project',authorizationScope:'scope',owner:'evoloop-codex-app-server'};
 const meta=(mode='paginated')=>({thread:{id:'thread',sessionId:'thread',cwd:'/project',historyMode:mode}});
@@ -274,9 +274,16 @@ test('original detail is advertised only when native tool evidence exists',()=>{
       assert.equal(mapped.detailAvailable,false);
       assert.match(mapped.detailReason??'',/unsupported/);
       assert.equal('detail' in mapped,false);
-      assert.equal(JSON.stringify(mapped).includes('private'),false);
+      // Owner-approved 2026-12-15: a web search keeps its (redacted) terms for readers who may open the detail; the coordinator withholds them
+      // from everyone else (session-timeline tests). No other native text of an unsupported tool kind is carried.
+      assert.equal(JSON.stringify(mapped).includes('private result'),false);
+      if(type==='webSearch')assert.equal(mapped.search?.query,'private query');
+      else assert.equal(JSON.stringify(mapped).includes('private'),false);
     }
   }
+  const keyed=mapWorkspaceItem({id:'s2',type:'webSearch',query:'token sk-live1234567890abcdef for https://example.com/a?key=sk-live1234567890abcdef',status:'completed'},'turn',binding,'now');
+  if(keyed?.kind!=='tool')assert.fail('expected tool');
+  assert.equal(JSON.stringify(keyed).includes('sk-live1234567890abcdef'),false,'a credential in the terms is removed everywhere');
   for(const item of [
     {id:'command',type:'commandExecution',command:'private command'},
     {id:'mcp',type:'mcpToolCall',error:'private error'},
@@ -334,7 +341,13 @@ test('live mapping uses same stable item identity and only public text deltas',(
     assert.equal(largeDelta.delta,'x'.repeat(8191));assert.equal(largeDelta.truncated,true);
     assert.equal(largeDelta.delta.includes('�'),false);
   }else assert.fail('expected public delta');
-  assert.equal(mapWorkspaceEvent('item/commandExecution/outputDelta',{threadId:'thread',turnId:'turn',itemId:'c',delta:'SECRET'},binding,'now'),null);
+  // Owner-approved 2026-12-15: a running command's output is carried as an output delta (the coordinator redacts across chunks, keeps the last 4000
+  // characters and shows it only to a reader who may open the step detail).
+  const out=mapWorkspaceEvent('item/commandExecution/outputDelta',{threadId:'thread',turnId:'turn',itemId:'c',delta:'built ok sk-live1234567890abcdef'},binding,'now');
+  if(out?.kind!=='output-delta')assert.fail('expected an output delta');
+  assert.equal(out.itemId,'c');assert.match(out.delta,/built ok/);
+  // The adapter does not redact a chunk on its own: a credential can be split across two chunks, so the coordinator redacts the joined tail.
+  assert.equal(mapWorkspaceEvent('item/commandExecution/outputDelta',{threadId:'foreign',turnId:'turn',itemId:'c',delta:'x'},binding,'now'),null,'another Thread is never mapped');
   assert.equal(mapWorkspaceEvent('item/agentMessage/delta',{threadId:'foreign',turnId:'turn',itemId:'a',delta:'secret'},binding,'now'),null);
   for(const status of ['active','idle'])
     assert.equal(mapWorkspaceEvent('thread/status/changed',{threadId:'thread',status},binding,'now'),null);
@@ -373,7 +386,9 @@ test('adapter reads on registered owner connection without resuming or starting 
   const completed=publicUpdates.find(x=>x.kind==='entry'&&x.entry?.state==='completed');
   assert.equal(started?.entry?.id,completed?.entry?.id);
   assert.equal(publicUpdates.find(x=>x.kind==='text-delta')?.itemId,'message-1');
-  assert.equal(JSON.stringify(updates).includes('private output'),false);
+  // The adapter's live stream carries a running command's output as deltas (the coordinator redacts and gates them) but never the original detail.
+  assert.ok(publicUpdates.some(x=>x.kind==='output-delta'&&(x as {delta?:string}).delta==='private output'&&x.itemId==='tool-1'),'the output reaches the coordinator as a delta, which redacts, keeps the tail and withholds it from readers without detail access');
+  assert.equal(JSON.stringify(updates).includes('"detail"'),false,'the original detail object never enters the live stream');
   await assert.rejects(()=>adapter.readWorkspaceHistory({...owned,sessionId:'foreign'}),/not registered/);
 });
 
@@ -501,4 +516,70 @@ test('reasoning Items show their summary, else readable native text, else an exp
   assert.equal(started.entry.state,'running');assert.equal(started.entry.unavailableReason,null,'a running Item is not yet unreadable');
   const completed=mapWorkspaceEvent('item/completed',{threadId:binding.nativeThreadId,turnId:'turn',item:{id:'r6',type:'reasoning',summary:['done'],content:[]}},binding,'now');
   assert.ok(completed?.kind==='entry'&&completed.entry.kind==='reasoning'&&completed.entry.body==='done'&&completed.entry.state==='completed');
+});
+
+// Item 21: per-file line counts
+test('a file-change step lists each file with the lines it added and removed, and the totals cover every file',()=>{
+  const update='--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,4 @@\n keep\n-old line\n+new line\n+another\n keep\n@@ -20 +21 @@\n-gone\n+back\n';
+  const mapped=mapFileChanges([
+    {path:'/project/src/a.ts',kind:{type:'update',move_path:null},diff:update},
+    {path:'/project/src/new.ts',kind:{type:'add'},diff:'one\ntwo\nthree\n'},
+    {path:'/project/src/old.ts',kind:{type:'delete'},diff:'x\ny\n'},
+    {path:'/project/src/renamed.ts',kind:{type:'update',move_path:'/project/src/renamed-now.ts'},diff:'@@ -1 +1 @@\n-a\n+b\n'},
+    {path:'/project/.env',kind:{type:'update'},diff:'@@ -1 +1 @@\n-A=1\n+A=2\n'},
+    {path:'/elsewhere/outside.ts',kind:{type:'add'},diff:'z\n'},
+  ],'/project',false);
+  assert.deepEqual(mapped.files.map(file=>[file.path,file.kind,file.added,file.removed]),[
+    ['src/a.ts','update',3,2],['src/new.ts','add',3,0],['src/old.ts','delete',0,2],['src/renamed.ts','update',1,1],[null,'update',1,1],[null,'add',1,0]]);
+  assert.equal(mapped.files[3]!.movedTo,'src/renamed-now.ts');
+  assert.deepEqual(mapped.totals,{files:6,added:9,removed:6});
+  assert.equal(mapped.truncated,false);
+  assert.ok(mapped.files.every(file=>file.diff===undefined),'no diff text without detail');
+});
+
+test('a diff without hunk headers still counts its content lines, and file diffs are cut and flagged; the list is capped and flagged',()=>{
+  const bare=mapFileChanges([{path:'/project/b.ts',kind:{type:'update'},diff:'--- a\n+++ b\n-removed\n+added\n+added too\n'}],'/project',false);
+  assert.deepEqual([bare.files[0]!.added,bare.files[0]!.removed],[2,1]);
+  const big='@@ -1 +1 @@\n'+'+'.padEnd(30_000,'x')+'\n';
+  const detail=mapFileChanges([{path:'/project/big.ts',kind:{type:'update'},diff:big}],'/project',true);
+  assert.equal(detail.files[0]!.diff!.length<=20_000,true);
+  assert.equal(detail.files[0]!.diffTruncated,true);
+  assert.equal(detail.truncated,true);
+  const many=mapFileChanges(Array.from({length:230},(_,i)=>({path:`/project/f${i}.ts`,kind:{type:'add'},diff:'a\nb\n'})),'/project',false);
+  assert.equal(many.files.length,200);
+  assert.equal(many.truncated,true);
+  assert.deepEqual(many.totals,{files:230,added:460,removed:0},'the totals are not cut with the list');
+  const redacted=mapFileChanges([{path:'/project/c.ts',kind:{type:'update'},diff:'@@ -1 +1 @@\n-X=1\n+API_KEY=sk-live1234567890abcdef\n'}],'/project',true);
+  assert.equal(redacted.files[0]!.diff!.includes('sk-live1234567890abcdef'),false);
+});
+
+test('the file-change tool entry carries files and totals, and its preview names the lines',()=>{
+  const item={id:'fc',type:'fileChange',status:'completed',changes:[{path:'/project/a.ts',kind:{type:'update'},diff:'@@ -1 +1,2 @@\n-a\n+b\n+c\n'}]};
+  const entry=mapWorkspaceItem(item,'turn',binding,'now');
+  if(entry?.kind!=='tool')assert.fail('tool expected');
+  assert.deepEqual(entry.files,[{path:'a.ts',kind:'update',added:2,removed:1}]);
+  assert.deepEqual(entry.changeTotals,{files:1,added:2,removed:1});
+  assert.match(entry.preview??'',/1 个文件 · a\.ts · \+2 −1/);
+  const withDetail=mapWorkspaceItem(item,'turn',binding,'now',undefined,true);
+  if(withDetail?.kind!=='tool')assert.fail('tool expected');
+  assert.match(withDetail.files?.[0]?.diff??'',/\+b/);
+});
+
+// Item 24: why a Turn failed
+test('a failed Turn carries its classified reason, the native message without credentials, or says none was reported',()=>{
+  const quota=mapWorkspaceTurn({id:'t1',status:'failed',completedAt:1700000001,
+    error:{message:'429 Too Many Requests: {"error":{"type":"insufficient_quota","message":"You exceeded your current quota, key sk-live1234567890abcdef"}}',codexErrorInfo:'usageLimitExceeded'}});
+  assert.equal(quota?.failure?.category,'quota_exhausted');
+  assert.equal(quota?.failure?.providerCode,'insufficient_quota');
+  assert.equal(quota?.failure?.message?.includes('sk-live1234567890abcdef'),false);
+  assert.match(quota?.failure?.message??'',/exceeded your current quota/);
+  const dropped=mapWorkspaceTurn({id:'t2',status:'failed',error:{message:'stream disconnected before completion',codexErrorInfo:'responseStreamDisconnected'}});
+  assert.equal(dropped?.failure?.category,'connection_lost');
+  const none=mapWorkspaceTurn({id:'t3',status:'failed'});
+  assert.deepEqual([none?.failure?.category,none?.failure?.message],['unreported',null]);
+  assert.equal(mapWorkspaceTurn({id:'t4',status:'completed'})?.failure,undefined);
+  const live=mapWorkspaceEvent('turn/completed',{threadId:'thread',turn:{id:'t5',status:'failed',error:{message:'bad request'}}},binding,'now');
+  if(live?.kind!=='turn')assert.fail('turn update expected');
+  assert.equal(live.turn.failure?.category,'native_failure');
+  assert.equal(live.turn.failure?.message,'bad request');
 });

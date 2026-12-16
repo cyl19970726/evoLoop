@@ -68,7 +68,8 @@ import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli } from "./configuration.js";
+import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useTeamCompositions } from "./configuration.js";
+import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
 import { DomainError } from "@evoloop/contracts/ports";
 import { DrainControl, isInstanceMaintainer } from "./drain/service.js";
@@ -166,6 +167,24 @@ pool.on("error", () => { /* Requests receive explicit unavailable responses; cre
 const lease = await acquireCoordinatorLease(pool);
 // Drain mode: while held, no new Run or message Turn begins (docs/architecture/deployment.md §2).
 const drain = new DrainControl(pool);
+// Applied team.yml files that carry channels or notices replace those projects' grants, notice target and Role actors
+// from the private file (./team-composition.ts). The snapshot refreshes every 5 seconds; each change of source is logged.
+let teamSnapshot: TeamComposition[] = [];
+let teamSourcesLogged = "";
+const refreshTeams = async () => {
+  try { teamSnapshot = await readTeamCompositions(pool); } catch { return; }
+  const report = compositionReport(teamSnapshot);
+  const line = JSON.stringify(report);
+  if (line === teamSourcesLogged) return;
+  teamSourcesLogged = line;
+  if (!report.length) console.info("Team composition: every project uses the private integrations file for grants, notices and Role actors.");
+  for (const r of report) console.info(`Team composition for project ${r.projectId}: messages and steering from ${r.messages === "team" ? "team.yml channels" : "the private file"}, ` +
+    `result notices from ${r.notices === "team" ? "team.yml notices" : "the private file"}, Role actors ` +
+    Object.entries(r.roleActors).map(([roleId, source]) => `${roleId}: ${source === "team" ? "team.yml" : "private"}`).join(", ") + ".");
+};
+await refreshTeams();
+useTeamCompositions(() => teamSnapshot);
+setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
 const currentIdentity = async () => parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
@@ -923,6 +942,10 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
   canWrite: () => lease.canWrite() && runner.nativeStartsAvailable(),
+  // Only the lease holder writes a waiting reason; it names the runtime or the winding-down instance, not the message.
+  waitReason: runtimeReady => !lease.canWrite() ? null
+    : !runtimeReady ? { code: "RUNTIME_NOT_READY", text: "会话运行器尚未就绪，就绪后自动按顺序送达。" }
+    : !runner.nativeStartsAvailable() ? { code: "NATIVE_STARTS_UNAVAILABLE", text: "原生会话入口暂不能开始新的轮次（实例正在收尾或入口未就绪），恢复后自动按顺序送达。" } : null,
   pollIntervalMs: integrations.sessionMessages?.pollIntervalMs ?? 2000,
   connectorSource: async message => !!await connectorLinks.getByMessageId(message.projectId,message.id),
   beforePreflight: async message => {
@@ -937,7 +960,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).sessionMessages;
     if (!current?.enabled) {
-      await messageService.noteBlocked(message.projectId, message.id, "普通对话尚未启用，消息保留待处理。");
+      await messageService.noteBlocked(message.projectId, message.id, "SESSION_MESSAGES_DISABLED: 普通对话尚未启用，消息保留待处理。");
       return false;
     }
     const noticeAdmission=await leaderResultNoticePump.messageAdmission(message);
@@ -1216,7 +1239,11 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   },
   decisionsForMe: (projectId, principal, canDecide) => readDecisionsForMe(pool, projectId, principal, canDecide),
   decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
-  onCommandApplied: command => { if (command.type === "decision.request.answer") decisionDeliveryPump.nudge(); },
+  // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
+  onCommandApplied: command => {
+    if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
+    if (command.type === "session.message.post") void messagePump?.nudge();
+  },
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
     packet: async (projectId, packetId) => {

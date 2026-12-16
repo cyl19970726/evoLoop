@@ -81,7 +81,19 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
     const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
     await fold.locator("[data-state=open]").first().waitFor();
-    if (records) await fold.getByRole("button", { name: "记录、来源与原始标识" }).click();
+    // The page scrolls the opened fold into view (smoothly, a moment after the menu closes): a press made while it still moves can land on
+    // the row above it on a slow machine. Wait until the fold has held its place for three reads.
+    let last = "", held = 0;
+    for (let read = 0; read < 50 && held < 3; read++) {
+      const box = JSON.stringify(await fold.boundingBox());
+      held = box === last ? held + 1 : 0; last = box;
+      await page.waitForTimeout(80);
+    }
+    if (records) {
+      const row = fold.getByRole("button", { name: "记录、来源与原始标识" });
+      await row.click();
+      assert.equal(await row.getAttribute("aria-expanded"), "true", `记录、来源与原始标识 opened (the fold is ${await fold.locator("[data-state]").first().getAttribute("data-state")})`);
+    }
     return fold;
   };
 

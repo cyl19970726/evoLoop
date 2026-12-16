@@ -154,8 +154,9 @@ export function fileChangesOf(entry: WorkspaceTool): FileChange[] {
   const recorded = recordedFiles(entry.detail?.input);
   if (!listed?.length) return recorded;
   const byPath = new Map(recorded.map(file => [file.path, file]));
-  return listed.map(file => ({ path: file.path, kind: file.kind ?? null, movedTo: file.movedTo ?? null, added: file.added ?? null, removed: file.removed ?? null,
-    diff: file.diff ?? byPath.get(file.path)?.diff ?? null }));
+  // A file outside the project folder, or one whose name looks like a secret, comes without a path: it is counted, not named.
+  return listed.map((file, index) => ({ path: file.path ?? `不显示路径的文件 ${index + 1}`, kind: file.kind ?? null, movedTo: file.movedTo ?? null, added: file.added ?? null, removed: file.removed ?? null,
+    diff: file.diff ?? (file.path ? byPath.get(file.path)?.diff : null) ?? null }));
 }
 
 const squares = (added: number, removed: number) => {
