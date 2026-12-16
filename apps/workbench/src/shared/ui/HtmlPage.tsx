@@ -31,7 +31,7 @@ export function HtmlPage({ source }: { source: string }) {
       data-page-open={showing ? undefined : ""} data-showing={showing ? "" : undefined}
       className={cn("group/card flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-foreground no-underline transition-[border-color,background-color,box-shadow] duration-(--duration-fast)",
         showing ? "border-primary bg-accent/40 shadow-[inset_0_0_0_1px_var(--primary)]" : "border-border bg-raised hover:border-line-strong hover:bg-selected")}>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-primary"><Icon name="code" size={16} /></span>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary"><Icon name="code" size={16} /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-small font-semibold">{title}</span>
         <span className="truncate text-caption text-text-secondary">它生成的报告 · {sizeText(source)}</span>

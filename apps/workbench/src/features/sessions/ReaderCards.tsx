@@ -28,7 +28,7 @@ function DocumentCard({ item, projectId }: { item: Extract<ReaderItem, { kind: "
   return <Button variant="row" onClick={() => reader.open({ ...item, title })} aria-label={`${title}：${showing ? "在右边开着" : "在旁边打开"}`} data-given-card={item.documentId} data-showing={showing ? "" : undefined}
     className={cn("group/card flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-foreground transition-[border-color,background-color,box-shadow] duration-(--duration-fast)",
       showing ? "border-primary bg-accent/40 shadow-[inset_0_0_0_1px_var(--primary)]" : "border-border bg-raised hover:border-line-strong hover:bg-selected")}>
-    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-primary"><FileText size={16} aria-hidden="true" /></span>
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary"><FileText size={16} aria-hidden="true" /></span>
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="truncate text-small font-semibold">{title}</span>
       <span className="truncate text-caption text-text-secondary">实例里的文档{number ? ` · 第 ${number} 版` : ""}</span>

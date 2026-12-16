@@ -110,6 +110,19 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     assert.equal(await page.locator("[data-reader-column]").count(), 0, "nothing opens by itself");
     await page.locator("[data-html-page] [data-page-open]").waitFor();   // the reply's page is a card where a reply has one
     assert.equal(await page.locator("[data-html-page] iframe").count(), 0, "the reply's page is shown only in the reading column");
+    // The page's card and the document's card carry their icon on the same rounded block, tinted with the icon's colour as drawn,
+    // so it stays seen on the hovered card's grey.
+    const block = (card: string) => page.evaluate((card: string) => {
+      const style = getComputedStyle(document.querySelector(card)!.querySelector("span")!);
+      return `${style.backgroundColor} ${style.borderTopLeftRadius} ${style.width}`;
+    }, card);
+    assert.equal(await block("[data-html-page] button"), await block("[data-given-card]"), "the same icon block on both cards");
+    await page.locator("[data-html-page] button").hover();
+    await page.waitForTimeout(300);
+    const hovered = await page.evaluate(() => { const card = document.querySelector("[data-html-page] button")!; return [getComputedStyle(card).backgroundColor, getComputedStyle(card.querySelector("span")!).backgroundColor]; });
+    assert.notEqual(hovered[0], hovered[1], `the icon block stands apart from the hovered card (${hovered.join(" / ")})`);
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(300);
     await shot("closed");
 
     // 2. The card opens the document beside the conversation and says it is open there.
