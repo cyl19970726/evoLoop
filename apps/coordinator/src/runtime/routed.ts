@@ -81,11 +81,12 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
           return (current[name] as (...values: unknown[]) => unknown).apply(current, args);
         };
       }
-      for (const name of ["onNativeInput", "onWorkspaceUpdate"] as const) {
-        if (typeof codex[name] !== "function") continue;
-        self[name] = (listener: unknown) => this.track(child => (child[name] as ((value: unknown) => () => void) | undefined)?.call(child, listener), true);
-      }
+      if (typeof codex.onNativeInput === "function")
+        self.onNativeInput = (listener: unknown) => this.track(child => (child.onNativeInput as ((value: unknown) => () => void) | undefined)?.call(child, listener), true);
     }
+    // Live workspace steps come from every runtime that reports them (Codex's connection and each Claude Turn process), not from Codex alone.
+    if ([...children.values()].some(child => typeof child.onWorkspaceUpdate === "function"))
+      self.onWorkspaceUpdate = (listener: unknown) => this.track(child => (child.onWorkspaceUpdate as ((value: unknown) => () => void) | undefined)?.call(child, listener));
   }
 
   /** Providers whose runtime is not ready now; recovery replaces exactly these. */

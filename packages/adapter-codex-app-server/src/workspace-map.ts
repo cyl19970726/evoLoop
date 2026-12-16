@@ -1,5 +1,7 @@
 import { relative, resolve, isAbsolute, sep } from 'node:path';
-import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage } from '@evoloop/contracts/session-timeline';
+import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
+  WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
+import { turnFailure } from './turn-failure.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
 const obj=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -47,6 +49,9 @@ const previewText=(text:string):string=>{
   const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
+/** Credentials that must not reach a page: provider keys, bearer tokens and NAME=value pairs for token/secret/password/API-key names. */
+const redactSecrets=(text:string):string=>text
+  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
 function commandPreview(value:unknown):string{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
@@ -59,10 +64,78 @@ function commandPreview(value:unknown):string{
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
       (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.')));
 }
-function fileChangePreview(changes:unknown):string{
+function fileChangePreview(changes:unknown,totals?:WorkspaceFileChangeTotals):string{
   if(!Array.isArray(changes)||!changes.length)return '';
   const names=changes.flatMap(change=>{const name=displayFileName(obj(change)?.path);return name?[name]:[]}).slice(0,2);
-  return previewText(`${changes.length} 个文件${names.length?` · ${names.join('、')}`:''}`);
+  const lines=totals&&(totals.added||totals.removed)?` · +${totals.added} −${totals.removed}`:'';
+  return previewText(`${changes.length} 个文件${names.length?` · ${names.join('、')}`:''}${lines}`);
+}
+const FILE_LIST_LIMIT=200,FILE_DIFF_BYTES=20_000,TURN_DIFF_BYTES=200_000;
+const lineCount=(text:string):number=>text===''?0:text.split('\n').length-(text.endsWith('\n')?1:0);
+/** Added and removed lines of one file change: all lines for an added or deleted file; `+` and `-` lines of the hunks for an update. */
+function diffCounts(kind:WorkspaceFileChange['kind'],diff:string):{added:number;removed:number}{
+  if(kind==='add')return {added:lineCount(diff),removed:0};
+  if(kind==='delete')return {added:0,removed:lineCount(diff)};
+  const hasHunks=/^@@/m.test(diff);
+  let inHunk=!hasHunks,added=0,removed=0,seen=0;
+  for(const line of diff.split('\n')){
+    seen+=1;
+    if(line.startsWith('@@')){inHunk=true;continue}
+    if(!inHunk)continue;
+    // Without hunk headers the leading "---"/"+++" file lines are headers, not content.
+    if(!hasHunks&&seen<=3&&(line.startsWith('--- ')||line.startsWith('+++ ')))continue;
+    if(line.startsWith('+'))added+=1;else if(line.startsWith('-'))removed+=1;
+  }
+  return {added,removed};
+}
+/**
+ * The files of a `fileChange` Item with their added and removed line counts. The list stops at 200 files and the diffs (only when `detail`) at 20 KB a file
+ * and 200 KB in all; the totals always cover every file, so a cut list still draws a correct summary.
+ */
+export function mapFileChanges(changes:unknown,cwd:string,detail:boolean):{files:WorkspaceFileChange[];truncated:boolean;totals:WorkspaceFileChangeTotals}{
+  const list=Array.isArray(changes)?changes:[];
+  const files:WorkspaceFileChange[]=[];
+  const totals:WorkspaceFileChangeTotals={files:0,added:0,removed:0};
+  let truncated=false,budget=TURN_DIFF_BYTES;
+  for(const raw of list){
+    const change=obj(raw);if(!change)continue;
+    const nativeKind=obj(change.kind),type=str(nativeKind?.type)??str(change.kind);
+    const kind:WorkspaceFileChange['kind']=type==='add'||type==='delete'||type==='update'?type:'unknown';
+    const diff=str(change.diff)??'';
+    const counts=diffCounts(kind,diff);
+    totals.files+=1;totals.added+=counts.added;totals.removed+=counts.removed;
+    if(files.length>=FILE_LIST_LIMIT){truncated=true;continue}
+    const file:WorkspaceFileChange={path:path(change.path,cwd),kind,added:counts.added,removed:counts.removed};
+    const moved=str(nativeKind?.move_path);
+    if(moved)file.movedTo=path(moved,cwd);
+    if(detail&&diff){
+      const cut=clipped(diff,Math.max(0,Math.min(FILE_DIFF_BYTES,budget)));
+      file.diff=redactSecrets(cut.value);file.diffTruncated=cut.truncated;
+      budget-=Buffer.byteLength(cut.value,'utf8');
+      if(cut.truncated)truncated=true;
+    }
+    files.push(file);
+  }
+  return {files,truncated,totals};
+}
+const cleanUrl=(value:unknown):string|null=>{
+  const text=str(value);if(!text)return null;
+  try{const url=new URL(text);return /^https?:$/.test(url.protocol)?clipped(`${url.origin}${url.pathname}`,300).value:null;}catch{return null;}
+};
+/** What a native `webSearch` Item searched or opened; the terms are kept (bounded, credentials removed), a URL loses its query string. */
+export function mapWebSearch(item:Record<string,unknown>):WorkspaceWebSearch{
+  const action=obj(item.action);const type=str(action?.type);
+  const text=(value:unknown,max=300):string|null=>{const raw=str(value)?.replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();return raw?redactSecrets(clipped(raw,max).value):null;};
+  if(type==='openPage')return {action:'open_page',query:text(item.query),url:cleanUrl(action?.url)};
+  if(type==='findInPage')return {action:'find_in_page',query:text(item.query),url:cleanUrl(action?.url),pattern:text(action?.pattern,160)};
+  const queries=Array.isArray(action?.queries)?action!.queries.flatMap(q=>{const t=text(q);return t?[t]:[]}).slice(0,5):[];
+  const query=text(item.query)??text(action?.query)??queries[0]??null;
+  return {action:type==='search'||!type&&query?'search':'other',query,...(queries.length>1?{queries}:{})};
+}
+function webSearchSummary(search:WorkspaceWebSearch):string{
+  if(search.action==='open_page')return `Open page${search.url?` ${search.url}`:''}`;
+  if(search.action==='find_in_page')return `Find${search.pattern?` “${search.pattern}”`:''} in ${search.url??'a page'}`;
+  return search.query?`Web search: ${search.query}`:'Web search';
 }
 function positiveDuration(value:unknown):number|null{
   return typeof value==='number'&&Number.isSafeInteger(value)&&value>0?value:null;
@@ -113,7 +186,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const body=clipped(item.text,4096);return {...b,kind:'plan',label:'Plan',body:body.value,state:'completed',truncated:body.truncated};
   }
   if(['commandExecution','mcpToolCall','dynamicToolCall','fileChange','webSearch','collabAgentToolCall','functionCallOutput'].includes(item.type)){
-    let name='Tool',summary='Tool activity';
+    let name='Tool',summary='Tool activity';let search:WorkspaceWebSearch|undefined;
     if(item.type==='commandExecution'){
       const actions=Array.isArray(item.commandActions)?item.commandActions:[];
       const mapped=actions.slice(0,5).map(a=>{const x=obj(a),target=path(x?.path,binding.cwd);
@@ -131,10 +204,12 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     }else if(item.type==='fileChange'){
       name='File change';const paths=Array.isArray(item.changes)?item.changes.map(c=>path(obj(c)?.path,binding.cwd)).filter(Boolean).slice(0,3):[];
       summary=paths.length?`Changed ${paths.join(', ')}`:'File change';
-    }else if(item.type==='webSearch'){name='Web search';summary='Web search';}
+    }else if(item.type==='webSearch'){name='Web search';search=mapWebSearch(item);summary=webSearchSummary(search);}
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
-    const preview=item.type==='commandExecution'?commandPreview(item.command):item.type==='fileChange'?fileChangePreview(item.changes):
+    const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):null;
+    const preview=item.type==='commandExecution'?commandPreview(item.command):item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
+      item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'
         ? previewText(summary==='Tool'? '':summary) : '';
     const duration=workspaceDuration(item,timings);
@@ -145,7 +220,9 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
-      ...(preview?{preview}:{}),...(detailAvailable&&detail?{detail:original!}:{})};
+      ...(preview?{preview}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
+      ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
+      ...(search?{search}:{})};
   }
   if(item.type==='imageView'){
     const imageName=displayFileName(item.path);
@@ -154,9 +231,32 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
   const labels:Record<string,string>={imageGeneration:'Image generation',subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
   return {...b,kind:'notice',label:labels[item.type]??'Unsupported native item',body:'',state:'unknown'};
 }
+/** Why a Turn failed, from the native `error` of the Turn: classified (quota, authentication, rate limit, connection …), with the native message bounded and stripped of credentials. */
+function turnFailureOf(t:Record<string,unknown>,turnState:WorkspaceState,completedAt:string|null):WorkspaceTurnFailure|undefined{
+  const error=obj(t.error);
+  if(error){
+    const classified=turnFailure(error,completedAt?new Date(completedAt):null);
+    const message=redactSecrets(clipped(error.message,600).value).replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();
+    return {category:classified?.category??'native_failure',summary:classified?.summary??'Native turn failed',message:message||null,
+      httpStatus:classified?.httpStatus??null,providerCode:classified?.providerCode??null};
+  }
+  return turnState==='failed'?{category:'unreported',summary:'The native record gives no reason for this failure.',message:null,httpStatus:null,providerCode:null}:undefined;
+}
 export function mapWorkspaceTurn(value:unknown):WorkspaceTurn|null{
   const t=obj(value);if(typeof t?.id!=='string'||!t.id)return null;
-  return {id:t.id,state:state(t.status),startedAt:iso(t.startedAt,1000),completedAt:iso(t.completedAt,1000),origin:null};
+  const turn:WorkspaceTurn={id:t.id,state:state(t.status),startedAt:iso(t.startedAt,1000),completedAt:iso(t.completedAt,1000),origin:null};
+  const failure=turnFailureOf(t,turn.state,turn.completedAt);
+  if(failure)turn.failure=failure;
+  return turn;
+}
+export const LIVE_TAIL_BYTES=4000;
+/** The last `LIVE_TAIL_BYTES` bytes of a command's output, credentials removed, cut at a character boundary. */
+export function liveTail(text:string):{value:string;truncated:boolean}{
+  const bytes=Buffer.from(redactSecrets(text),'utf8');
+  if(bytes.length<=LIVE_TAIL_BYTES)return {value:bytes.toString('utf8'),truncated:false};
+  let start=bytes.length-LIVE_TAIL_BYTES;
+  while(start<bytes.length&&(bytes[start]!&0xc0)===0x80)start+=1;
+  return {value:bytes.subarray(start).toString('utf8'),truncated:true};
 }
 export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBinding,observedAt:string,generation:string|null=null):WorkspaceRuntimeUpdate|null{
   const p=obj(params);if(!p||p.threadId!==binding.nativeThreadId)return null;
@@ -187,9 +287,23 @@ export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBi
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'text-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
   }
+  if(method==='item/commandExecution/outputDelta'&&turnId&&typeof p.itemId==='string'&&typeof p.delta==='string'){
+    const delta=clipped(p.delta,8192);
+    return {...envelope,kind:'output-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
+  }
+  if((method==='item/reasoning/summaryTextDelta'||method==='item/reasoning/textDelta')&&turnId&&typeof p.itemId==='string'&&typeof p.delta==='string'){
+    const delta=clipped(p.delta,8192);
+    return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:delta.value,
+      source:method==='item/reasoning/summaryTextDelta'?'summary':'raw',truncated:delta.truncated};
+  }
   if((method==='item/started'||method==='item/completed')&&turnId){
     const entry=mapWorkspaceItem(p.item,turnId,binding,observedAt,p.startedAtMs??p.completedAtMs,false,p);
     if(entry){
+      // A live command keeps the end of its output so far; history reads leave it to the original-detail read.
+      const rawItem=obj(p.item);
+      if(entry.kind==='tool'&&rawItem?.type==='commandExecution'&&typeof rawItem.aggregatedOutput==='string'&&rawItem.aggregatedOutput){
+        const tail=liveTail(rawItem.aggregatedOutput);entry.outputTail=tail.value;entry.outputTruncated=tail.truncated;
+      }
       entry.freshness='live';entry.order={kind:'live-item',key:entry.id,position:null,generation};
       if(method==='item/started'&&(entry.kind==='tool'||entry.kind==='plan'||entry.kind==='reasoning'||entry.kind==='message'&&entry.role==='assistant'))entry.state='running';
       // A started reasoning Item has no text yet; only its completion says whether anything is readable.

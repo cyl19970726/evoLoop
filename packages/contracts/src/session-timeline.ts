@@ -66,10 +66,41 @@ export interface WorkspaceMessage extends WorkspaceEntryBase {
   state: WorkspaceState;
   /** Why a saved, still pending message is waiting (for example a missing message grant); absent when nothing blocks it. */
   blockedReason?: string | null;
+  /** Machine-readable lead of `blockedReason` (for example RUNTIME_NOT_READY, SESSION_BUSY, MESSAGE_GRANT_MISSING, DRAINING); null for a free-text reason. */
+  blockedCode?: string | null;
+  /**
+   * What became of a saved message once it ended: `replied`, `completed_without_reply` (the Session finished its Turn and said nothing back),
+   * `failed`, `cancelled`, or `interjected` (a queued message that was said into the running Turn instead; it left the queue by that, not by being withdrawn). `state` says only `completed` for both of the first two. Absent while the message is pending or running.
+   */
+  outcome?: 'replied' | 'completed_without_reply' | 'failed' | 'cancelled' | 'interjected';
+  /** For a failed message: the native failure category and the saved reason, when the processing record holds them. */
+  failureReason?: string | null;
   /** The body and sender come from the unique saved message. Its native Item binding still needs proof. */
   inputBinding?: 'unchecked';
   /** Explicit dispatch marker, retained without exposing the generated input envelope. */
   inputReference?: { kind: 'operation-marker'; source: 'run' | 'message'; operationId: string };
+}
+/** One file of a file-change step (a `fileChange` Item) with the lines it added and removed. */
+export interface WorkspaceFileChange {
+  /** Project-relative path; null when the file lies outside the project folder or its name looks like a secret. */
+  path: string | null;
+  kind: 'add' | 'update' | 'delete' | 'unknown';
+  /** For a rename: the new project-relative path, when it can be shown. */
+  movedTo?: string | null;
+  added: number;
+  removed: number;
+  /** Only with original tool detail: the unified diff, cut at a byte limit. */
+  diff?: string;
+  diffTruncated?: boolean;
+}
+export interface WorkspaceFileChangeTotals { files: number; added: number; removed: number }
+/** What a web-search step searched for or opened. `url` has no query string or fragment. */
+export interface WorkspaceWebSearch {
+  action: 'search' | 'open_page' | 'find_in_page' | 'other';
+  query: string | null;
+  queries?: string[];
+  url?: string | null;
+  pattern?: string | null;
 }
 export interface WorkspaceTool extends WorkspaceEntryBase {
   kind: 'tool';
@@ -83,6 +114,16 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   detailAvailable: boolean;
   detailReason: string | null;
   detail?: { input: string | null; output: string | null; error: string | null; resources: string[] };
+  /** A file-change step: its files with line counts (at most 200; `filesTruncated` says more were changed). Absent for other tools. */
+  files?: WorkspaceFileChange[];
+  filesTruncated?: boolean;
+  /** Totals over every changed file of the step, including those beyond the listed ones. */
+  changeTotals?: WorkspaceFileChangeTotals;
+  /** A web-search step: what was searched or opened. */
+  search?: WorkspaceWebSearch;
+  /** A command that is still running or has just run: the end of its output so far, redacted, for readers who may read this Session's tool previews. */
+  outputTail?: string;
+  outputTruncated?: boolean;
 }
 export interface WorkspaceRecord extends WorkspaceEntryBase {
   kind: 'plan' | 'question' | 'artifact' | 'notice';
@@ -123,6 +164,39 @@ export interface WorkspaceTurnUsage {
   /** False when the numbers cannot be proved for the whole Turn (for example its start was not observed); they are then null. */
   complete?: boolean;
 }
+/** Why a Turn failed or was interrupted, as the native record states it. */
+export interface WorkspaceTurnFailure {
+  /** The classified category (quota_exhausted, authentication_failed, rate_limited, provider_unavailable, provider_rejected, connection_lost, context_window_exceeded, unsupported_model, native_failure) or `unreported`. */
+  category: string;
+  /** One plain sentence for the category. */
+  summary: string;
+  /** The native error message, bounded and with credentials removed; null when the native record has none. */
+  message: string | null;
+  httpStatus: number | null;
+  providerCode: string | null;
+}
+/** The file changes one Turn's own patch steps made, without their diffs: enough to draw a summary line. */
+export interface WorkspaceTurnChanges {
+  files: number;
+  added: number;
+  removed: number;
+  /** True when a step listed fewer files than it changed or a diff was cut. */
+  truncated: boolean;
+  /** False when some of the Turn's steps were not part of this read, so the numbers may be lower than the Turn's. */
+  complete: boolean;
+}
+/** The per-Turn read of file changes (`GET .../turns/:turnId/changes`). */
+export interface SessionTurnChanges {
+  sessionKey: SessionKey;
+  turnId: string;
+  files: WorkspaceFileChange[];
+  totals: WorkspaceFileChangeTotals;
+  truncated: boolean;
+  /** `patch-steps`: only files the agent changed through its own file-change steps in this Turn. Changes made by shell commands, pulls or merges are not seen. */
+  scope: 'patch-steps';
+  limitations: string[];
+  observedAt: string;
+}
 export interface WorkspaceTurn {
   id: string;
   state: WorkspaceState;
@@ -134,6 +208,10 @@ export interface WorkspaceTurn {
   usage?: WorkspaceTurnUsage | null;
   /** What this Turn's own edits changed, when its diff was recorded (read the files from the per-Turn diff API). */
   diffSummary?: TurnDiffSummary;
+  /** Present on a failed Turn (and an interrupted one that reports an error). `unreported` says the native record gave no reason. */
+  failure?: WorkspaceTurnFailure | null;
+  /** Summary of this Turn's own file-change steps; absent when the Turn changed no files or the read did not include its steps. */
+  changes?: WorkspaceTurnChanges | null;
 }
 export interface NativeWorkspacePage {
   entries: WorkspaceEntry[];
@@ -164,6 +242,10 @@ export type WorkspaceRuntimeUpdate = {
   observedAt: string;
 } & ({ kind: 'entry'; entry: WorkspaceEntry } |
   { kind: 'text-delta'; itemId: string; delta: string; truncated?: boolean } |
+  /** More output of a running command. The coordinator keeps only the end of it and removes credentials before any reader sees it. */
+  { kind: 'output-delta'; itemId: string; delta: string; truncated?: boolean } |
+  /** More readable reasoning text: `summary` is the provider's summary text, `raw` the native reasoning text. */
+  { kind: 'reasoning-delta'; itemId: string; delta: string; source: 'summary' | 'raw'; truncated?: boolean } |
   { kind: 'turn'; turn: WorkspaceTurn } |
   { kind: 'reset'; reason: string });
 export interface WorkspaceLiveRead {

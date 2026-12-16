@@ -15,6 +15,11 @@ export const directInputCommand = z.strictObject({
   expectedTurnId: z.string().trim().min(1).max(256).nullable(),
   /** Attachments uploaded to this Session (images go to the runtime as image input; other files into the workdir). */
   attachmentIds: attachmentIds.optional(),
+  /**
+   * Make this steer carry a queued ordinary message of the same sender and Session ("say it now"): the message keeps its place in the queue until the
+   * runtime accepts the steer, which cancels it in the same transaction; a refusal leaves it queued and nothing else is saved. Same text as the message.
+   */
+  fromMessageId: z.uuid().optional(),
 });
 export type DirectInputCommand = z.infer<typeof directInputCommand>;
 export type DirectInputState = "pending" | "attempted" | "accepted" | "rejected" | "unknown";
@@ -27,6 +32,8 @@ export interface DirectInputRecord {
   source: DirectInputSource; expectedTurnId: string | null; actualTurnId: string | null;
   nativeItemId: string | null; state: DirectInputState; reason: string | null;
   version: number; createdAt: string; updatedAt: string;
+  /** The queued ordinary message this steer carries (an interjection); it is cancelled when the steer is accepted. Absent for an ordinary input. */
+  fromMessageId?: string | null;
   /** Set on a refused steer whose text was saved as one queued ordinary message: that message has the same ID as the input. */
   queuedMessageId?: string | null;
 }

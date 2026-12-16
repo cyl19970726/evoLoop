@@ -229,6 +229,11 @@ export class DirectInputService {
         provedBusy=true;this.provedUnsent.add(key);
         throw new DomainError("SESSION_INPUT_BUSY","该会话正在开始另一轮或接收另一条输入；稍后用同一输入编号重试");
       }
+      // An interjection is never queued a second time: the message it carries is still queued, in its place.
+      if(record.fromMessageId&&record.mode==="steer"&&(error instanceof RuntimeServerError&&
+        (error.steerRejection==="non_steerable_turn"||error.method==="turn/steer"&&error.code===-32600)))
+        return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
+          "TURN_CHANGED: the runtime refused the input; the queued message stays in its place"));
       // A queued ordinary message carries text only. An input with attachments is refused instead, so no image or file is dropped without a word.
       const withAttachments=checked.ids.length>0;
       const refusedWithAttachments=()=>this.deps.store.reject(projectId,record.inputId,
@@ -356,7 +361,8 @@ export class DirectInputService {
     this.requireReader(principal,old);
     if(old.actorId!==principal.actorId||old.senderOrigin!==principal.origin||old.sessionId!==sessionId||old.inputId!==command.inputId||
       old.operationId!==command.operationId||old.content!==command.content||old.expectedTurnId!==command.expectedTurnId||
-      old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId)
+      old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId||
+      (old.fromMessageId??null)!==(command.fromMessageId??null))
       throw new DomainError("INPUT_ID_CONFLICT","Read the original input intent before retrying");
   }
 }
