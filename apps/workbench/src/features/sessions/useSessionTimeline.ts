@@ -236,5 +236,7 @@ export function useSessionTimeline(token: string, projectId: string, actorId: st
       && cacheGeneration.current === readCacheGeneration
       ? { ...old, entries: mergeWorkspaceEntries(old.entries, [entry]) } : old),
     refresh: () => setReload(value => value + 1),
-    reread: () => { if (current.current !== scope) return; authorizationEpoch.current++; revoked.current = false; recentReads.delete(scope); setState(empty(scope)); setReload(value => value + 1); } };
+    reread: () => { if (current.current !== scope) return; authorizationEpoch.current++; revoked.current = false; recentReads.delete(scope);
+      // What was read stays on the page while it is read again (a failed read does not empty it); a denied read starts from nothing.
+      setState(old => old.scope === scope && old.loaded && !old.denied ? { ...old, error: "", errorOriginal: null } : empty(scope)); setReload(value => value + 1); } };
 }

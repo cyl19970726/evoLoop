@@ -162,6 +162,16 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     if (extra?.taskAttached !== undefined) setTaskAttached(extra.taskAttached);
     window.requestAnimationFrame(() => { const box = textarea(); if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(box.value.length, box.value.length); } });
   };
+  // Opening the page is being ready to type (list item 24): the box takes the focus once, on a screen with a keyboard, unless the reader already put it somewhere else.
+  useEffect(() => {
+    if (window.innerWidth < 760 || !window.matchMedia("(hover: hover)").matches) return;
+    const frame = window.requestAnimationFrame(() => {
+      const box = textarea();
+      const active = document.activeElement;
+      if (box && !box.disabled && (!active || active === document.body)) box.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [session.key]); // eslint-disable-line react-hooks/exhaustive-deps
   handle.current = { fill: (text, options) => { if (options?.replace) { change(text); window.requestAnimationFrame(() => textarea()?.focus({ preventScroll: true })); } else putBack(text); } };
 
   // The @ copies of a 即时输入 go out once the runtime has received it, whichever way that is found out.
@@ -489,7 +499,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const sendLabel = session.kind === "external" ? "保存" : steering ? "发送（插话）" : pair ? "发送（排队）" : "发送";
   const sendButton = session.kind === "external"
     ? <Button variant="primary" disabled={!sendAction || !typing || busyNow} onClick={() => { if (sendAction) deliver(sendAction, value); }} data-send-primary="">{sendLabel}</Button>
-    : <Button variant="primary" size="icon" aria-label={sendLabel} title={sendLabel} disabled={!sendAction || !typing || busyNow} aria-keyshortcuts="Enter"
+    : <Button variant="primary" size="icon" aria-label={sendLabel} disabled={!sendAction || !typing || busyNow} title={!typing && sendAction && !busyNow ? "先写点什么" : sendLabel} aria-keyshortcuts="Enter"
       className="rounded-full [@media(max-height:859px)]:size-8" onClick={() => { if (sendAction) deliver(sendAction, value); }} data-send-primary="" data-send-way={pair ? way : undefined}>
       <Icon name="arrow-up" size={18} /></Button>;
   const actions = <>
@@ -599,6 +609,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       onRemoveAttachment={id => { if (id === "task") { setTaskAttached(false); latest.current = { ...latest.current, taskAttached: false }; scheduleDraft(); } else if (id === "skill") { setSkill(null); latest.current = { ...latest.current, skill: null }; scheduleDraft(); } else setPastes(old => old.filter(paste => paste.id !== id)); }}
       commands={commands}
       commandStatus={commandStatus}
+      agentStatus={directory.isPending ? "正在读取智能体名单…" : directory.isError ? "没读到智能体名单，过一会儿再试。" : undefined}
       skillScope={session.roles[0]?.title ? `${session.roles[0].title}可用` : undefined}
       onPickCommand={command => {
         if (command.kind === "skill") { setSkill({ id: command.id, name: command.name, slug: command.slug }); latest.current = { ...latest.current, skill: { id: command.id, name: command.name, slug: command.slug } }; scheduleDraft(); }

@@ -103,7 +103,7 @@ test("the agent page draws the activity card, the composer card, one header band
     await groups.nth(0).locator(".workspace-tools-toggle").click();
     await groups.nth(0).locator("[data-activity-card] li.workspace-tool").first().waitFor();
     assert.equal(await groups.nth(0).locator("[data-activity-card] li.workspace-tool").count(), 2);
-    await groups.nth(0).getByRole("button", { name: /查看工具详情/ }).first().click();
+    await groups.nth(0).locator("[data-activity-card] li.workspace-tool [role=button]").first().click();   // the row itself opens it (a narrow command row has no 详情 link)
     await groups.nth(0).locator(".workspace-tool-inline").waitFor();
     // A reply is its avatar and its text: no name line above it; the time is under it.
     const reply = timeline.locator('[data-workspace-entry="answer-2"]');

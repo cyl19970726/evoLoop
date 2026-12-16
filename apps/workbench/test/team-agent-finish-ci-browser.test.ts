@@ -14,8 +14,10 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** Hover and check the pointer is really over it: under load a late layout shift can move the row out from under a pointer that already arrived. */
-async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R> }): Promise<void> {
+async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R>; page(): { mouse: { move(x: number, y: number): Promise<void> } } }): Promise<void> {
   for (let attempt = 0; attempt < 6; attempt++) {
+    // A pointer that did not move after the content scrolled under it keeps the old :hover; move away first so the hover is a real move.
+    if (attempt) await target.page().mouse.move(2, 2);
     await target.hover();
     if (await target.evaluate((el: HTMLElement) => el.matches(":hover"))) return;
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -79,7 +81,19 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
     const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
     await fold.locator("[data-state=open]").first().waitFor();
-    if (records) await fold.getByRole("button", { name: "记录、来源与原始标识" }).click();
+    // The page scrolls the opened fold into view (smoothly, a moment after the menu closes): a press made while it still moves can land on
+    // the row above it on a slow machine. Wait until the fold has held its place for three reads.
+    let last = "", held = 0;
+    for (let read = 0; read < 50 && held < 3; read++) {
+      const box = JSON.stringify(await fold.boundingBox());
+      held = box === last ? held + 1 : 0; last = box;
+      await page.waitForTimeout(80);
+    }
+    if (records) {
+      const row = fold.getByRole("button", { name: "记录、来源与原始标识" });
+      await row.click();
+      assert.equal(await row.getAttribute("aria-expanded"), "true", `记录、来源与原始标识 opened (the fold is ${await fold.locator("[data-state]").first().getAttribute("data-state")})`);
+    }
     return fold;
   };
 
@@ -149,16 +163,17 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const messageClear = await clear(messageLine);
     assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
 
-    // The round in progress: what it said first, then its activity card (opened above), with every step in the record's order.
+    // The round in progress keeps the record's order (list item 32): a file read, then what it said, then the next read and the change still running.
     const order = await timeline.evaluate((el: HTMLElement) => {
-      const said = el.querySelector('[data-workspace-entry="answer-active"]'), card = el.querySelector('[data-workspace-entry="tool-read-1"]')?.closest(".workspace-tools");
-      return said && card ? !!(said.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+      const nodes = ["tool-read-1", "answer-active", "tool-read-2", "tool-change"].map(id => el.querySelector(`[data-workspace-entry="${id}"]`));
+      return nodes.every(Boolean) && nodes.slice(1).every((node, index) => !!(nodes[index]!.compareDocumentPosition(node!) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
-    assert.equal(order, true, "the reply so far stands above the round's card");
+    assert.equal(order, true, "the steps and the words stand in the order they happened");
     const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-read-1"]') });
-    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
-    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1", "tool-read-2", "tool-change"]);
-    // A step's duration and 详情 show on hover; the state mark stays.
+    const later = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-change"]') });
+    assert.deepEqual(await later.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-2", "tool-change"]);
+    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1"]);
+    // A step's 详情 shows on hover; its point (time, exit code, ×N) always shows (drawing ChatSteps 1); the state mark stays.
     const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");
     assert.ok(await quiet.count() >= 1, "the step has a quiet part");
@@ -314,7 +329,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       else await page.locator("[data-agent-detail-toggle]").first().waitFor();
       await page.waitForTimeout(260);
       const parts = await quietParts(page);
-      const kinds = path.includes("sessions") ? ["message", "reply", "duration", "detail"] : ["expand"];
+      const kinds = path.includes("sessions") ? ["message", "reply", "detail"] : ["expand"];
       for (const kind of kinds) assert.ok(parts.some((part: { part: string }) => part.part === kind), `${kind} is on the page`);
       const hidden = parts.filter((part: { opacity: number; position: string; part: string }) => part.opacity !== 1 || (part.part === "message" || part.part === "reply") && part.position === "absolute");
       assert.deepEqual(hidden, [], `nothing waits for a hover that cannot come (${path.split("/").at(-1)})`);
