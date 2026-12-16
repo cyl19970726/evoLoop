@@ -612,6 +612,13 @@
 
 团队成员名用于点名交接。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
 
+**通道和通知写进 `team.yml`。** 团队清单可以再写两项，写了就由它决定这个项目的通路，私有 integrations 里同一项目的对应条目不再生效；没写的项目照旧用私有文件。
+
+- `channels`：谁能直接给谁发消息。`{between: [成员名…], within: task}` 表示这些成员只在共同参与的开放 Task 里互相发（规则二仍要求两边都是参与者，`channels` 再收窄到写出的组合）；`within: project` 表示随时可发（每个方向一条显式授权）。`{from: [成员名或身份…], to: 成员名, steer: true}` 表示这些发送者随时可给该成员的 Session 发消息，`steer` 再允许插入正在跑的 Turn，`start` 允许直接开 Turn。它代替 `sessionMessages.grants` 和 `directInputs.grants`。写了 `channels` 的项目，Flow 检查发送者自动能给每个成员的 Session 发检查项。
+- `notices`：`{to: 成员名, sender: 身份, level: all|immediate}`。结果通知包发给这个成员的 Session，由 `sender` 发出。`immediate` 只送立即级通知，汇总级留给每日汇总。它代替 `leaderResultNotices.targets`。
+- 写了其中任一项，职责到身份的映射（常驻队列的 `residentQueue.roleActors`）也由成员表给出，但只替换团队能定的职责：只有一个成员身份的职责，或几个成员共用、其中一位标了 `primary: true` 的职责。几个身份共用又没标 `primary` 的职责，保留私有文件里的那一条。启动日志逐个职责写明来自 `team.yml` 还是私有文件。
+- `enabled`、轮询间隔、通知包开关这些实例级开关仍在私有文件。协调器每 5 秒重读各项目最新的团队版本；启动和每次来源变化时，日志逐个项目写明消息、通知和职责身份来自 `team.yml` 还是私有文件。成员的 Session 关闭后，指向它的授权随之失效。
+
 | 命令或查询 | 合同 |
 | --- | --- |
 | `team.configure` | 管理决定权。整份替换并追加版本。只绑定试行或启用中的职责。会话须 ready 且签署身份匹配。传当前版本、理由和 `spec: null` 可清空点名目录。合同在 `@evoloop/contracts/team-spec`，经 `manifestCommandSchema` 核对，见下面流转一节 |
@@ -641,6 +648,8 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | `spec.checks[]` | 1 到 10 步，`id` 在 Flow 内唯一；`to` 是 1 到 10 个当前团队成员名，成员须绑定 Session；`required` 默认 `true`，全为 `false` 时拒绝 |
 | `spec.onNotUsed` | 第一版只收 `author` |
 | `spec.escalate.notStarted` | 可选，`5m` 到 `24h` |
+| `spec.escalate.sameConditionFailed` | 可选，2 到 10：同一条编号判据（措辞相同）在一个 Task 上被打回这么多次 |
+| `spec.escalate.roundTrips` | 可选，2 到 10：一个 Task 有这么多个交付被检查人退回 |
 
 | 命令或查询 | 合同 |
 | --- | --- |
@@ -657,6 +666,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
 - **没人开工。** 写了 `escalate.notStarted` 的 Flow，检查项排队超过这个时长还没有开始回执、检查人也没记观察，就给 Leader 加一条立即级 `check_not_started`（来源是这一项的消息编号，每项一次）。协调服务每分钟查一次，函数是 `escalate_flow_checks`。
+- **反复打回、来回不收敛（迁移 171）。** 写了 `sameConditionFailed: N` 的，检查人的 `failed` 或 `notUsed` 让同一条编号判据（措辞相同；返工会让 Task 换修订，所以按编号和措辞认，不按修订）在这个 Task 上第 N 次被判失败时，给 Leader 加一条立即级 `condition_failed_repeatedly`。写了 `roundTrips: N` 的，第 N 个被检查人退回的交付出现时，加一条立即级 `rework_not_converging`。两条都在记观察的同一事务里由触发器判断，各只在恰好达到 N 时发一次，来源是这条观察；返工照旧直接回作者，Leader 只收通知。“超出这项任务”和“要人定”不在 Flow 里：照旧是新登记 Task 和决定请求。
 - **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。同一接收身份或同一 Session 两边都配了时 Flow 优先，`automaticAcceptance` 那条不再用，启动和改动时日志各记一行。
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
@@ -915,7 +925,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
-| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工） |
+| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛） |
 | 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 

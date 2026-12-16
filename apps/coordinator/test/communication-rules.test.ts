@@ -94,3 +94,14 @@ test("an explicitly declared business identity takes precedence over the notice 
   await assert.rejects(authority.ordinaryGrant(reader,{projectId,sender:"lead",action:"message"},target("worker")), /业务会话.*冲突/);
   await assert.rejects(authority.ordinaryGrant(reader,{projectId,sender:"worker",action:"message"},target("lead")), /业务会话.*冲突/);
 });
+
+test("team.yml task channels narrow which participants of a shared Task may message each other", async () => {
+  const {config, authority, reader} = fixture();
+  const send = (from:string, to:string) => authority.ordinaryGrant(reader,{projectId,sender:from,action:"message",taskId:"open"},target(to));
+  (config as {teamTaskChannels?: Map<string, Set<string>>}).teamTaskChannels = new Map([[projectId, new Set(["worker\nreviewer"])]]);
+  assert.equal((await send("worker","reviewer")).receiverActorId,"reviewer");
+  await assert.rejects(send("reviewer","worker"),/规则三/);
+  assert.equal((await send("lead","worker")).receiverActorId,"worker");
+  (config as {teamTaskChannels?: Map<string, Set<string>>}).teamTaskChannels = new Map([["another-project", new Set<string>()]]);
+  assert.equal((await send("reviewer","worker")).receiverActorId,"worker");
+});
