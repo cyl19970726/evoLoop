@@ -191,29 +191,44 @@ function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOrigi
   const groupKey = `${scope}\0${entries[0]!.id}`;
   const select = (id: string | null, rowId?: string) => {
     setSelectedId(id); if (id) openDetails.set(groupKey, id); else openDetails.delete(groupKey); while (openDetails.size > 20) openDetails.delete(openDetails.keys().next().value!);
-    if (id) revealing.current = { id: rowId ?? id, until: Date.now() + 2500 };
+    if (id) revealing.current = { id: rowId ?? id, until: Date.now() + 15_000 };
   };
   // An opened step is brought into sight as its detail arrives and grows (list item 9): its bottom above the 回到最新内容 button, never its top out of sight.
-  // It stops after 2.5 seconds or as soon as the reader scrolls themself.
+  // It keeps doing so while the detail is read and drawn, however long the read takes, and stops as soon as the reader scrolls the list
+  // themself (or after 15 seconds). The row is found again on every change, as it can be drawn anew when its detail arrives.
   const revealing = useRef<{ id: string; until: number } | null>(null);
   useEffect(() => {
     const wanted = revealing.current;
-    const row = wanted && holder.current?.querySelector<HTMLElement>(`[data-workspace-entry="${CSS.escape(wanted.id)}"]`);
-    const box = row?.closest<HTMLElement>(".workspace-timeline-scroll");
-    if (!wanted || !row || !box) return;
+    const list = holder.current;
+    const box = list?.closest<HTMLElement>(".workspace-timeline-scroll");
+    if (!wanted || !list || !box) return;
+    const observer = new ResizeObserver(() => reveal());
+    const watched = new Set<Element>();
     const reveal = () => {
-      if (!revealing.current || Date.now() > revealing.current.until) { observer.disconnect(); return; }
+      const now = revealing.current;
+      if (!now || now.id !== wanted.id || Date.now() > now.until) { observer.disconnect(); return; }
+      const row = list.querySelector<HTMLElement>(`[data-workspace-entry="${CSS.escape(wanted.id)}"]`);
+      if (!row) return;
+      if (!watched.has(row)) { watched.add(row); observer.observe(row); }
       const view = box.getBoundingClientRect(), at = row.getBoundingClientRect();
       const below = at.bottom - (view.bottom - 56), above = view.top + 12 - at.top;
       if (above > 0) box.scrollTop -= above;
       else if (below > 0) box.scrollTop += Math.min(below, at.top - view.top - 12);
     };
-    const stop = () => { revealing.current = null; observer.disconnect(); };
-    const observer = new ResizeObserver(reveal);
-    observer.observe(row);
-    box.addEventListener("wheel", stop, { once: true, passive: true }); box.addEventListener("touchmove", stop, { once: true, passive: true });
+    // The reader's own scrolling ends it: the wheel, a touch drag, a scrolling key on the list itself, or a press on its scrollbar. Presses inside
+    // the opened step (a file's diff, a tab) do not: what they open is brought into sight too.
+    const stop = () => { if (revealing.current === wanted) revealing.current = null; observer.disconnect(); };
+    const key = (event: KeyboardEvent) => { if (event.target === box && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(event.key)) stop(); };
+    const press = (event: PointerEvent) => { if (event.target === box) stop(); };
+    // The list grows with the detail; the box changes height when the 现在 card above it folds or unfolds. Either can push the row out.
+    observer.observe(list); observer.observe(box);
+    box.addEventListener("wheel", stop, { passive: true }); box.addEventListener("touchmove", stop, { passive: true });
+    box.addEventListener("keydown", key); box.addEventListener("pointerdown", press);
     reveal();
-    return () => { observer.disconnect(); box.removeEventListener("wheel", stop); box.removeEventListener("touchmove", stop); };
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("wheel", stop); box.removeEventListener("touchmove", stop); box.removeEventListener("keydown", key); box.removeEventListener("pointerdown", press);
+    };
   }, [selectedId]);
   const toggle = (next: boolean) => {
     const saved = expandedTools.get(scope) ?? new Map<string, boolean>();
