@@ -106,7 +106,7 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
   const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
   t.after(() => browser.close());
 
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1100, height: 800 }, { width: 390, height: 844 }]) {
     running = false;
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
