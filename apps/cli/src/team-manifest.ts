@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { isAlias, isNode, parseDocument, visit } from "yaml";
 import { z } from "zod";
-import { commandSchema } from "@evoloop/contracts";
+import { commandSchema, type Command } from "@evoloop/contracts";
 import { roleProposalSchema } from "@evoloop/contracts/roles";
-import { teamSchema } from "@evoloop/contracts/team";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import { flowNameSchema, flowSpecSchema } from "@evoloop/contracts/flow";
+import { manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { RequestInputError } from "./requests.js";
 
 const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
@@ -12,10 +14,11 @@ const reason = z.string().trim().min(1).max(4000);
 const manifestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: roleProposalSchema, reason: reason.optional() }),
   z.strictObject({ ...base, kind: z.literal("Team"), spec: teamSchema, reason }),
+  z.strictObject({ ...base, kind: z.literal("Flow"), name: flowNameSchema, spec: flowSpecSchema, reason }),
 ]);
 const maxSize = 256 * 1024;
 
-export async function readManifest(path: string, kind: "role" | "team") {
+export async function readManifest(path: string, kind: "role" | "team" | "flow") {
   const file = await open(path, "r");
   let bytes: Buffer;
   try {
@@ -51,10 +54,12 @@ export async function readManifest(path: string, kind: "role" | "team") {
   if (m.kind === "Role" && expectedVersion && !m.reason) throw new RequestInputError("A Role revision needs a reason.");
   const intent = m.kind === "Team"
     ? { type: "team.configure", projectId, expectedVersion, spec: m.spec, reason: m.reason }
+    : m.kind === "Flow" ? { type: "flow.configure", projectId, name: m.name, expectedVersion, spec: m.spec, reason: m.reason }
     : { type: expectedVersion ? "role.revise" : "role.propose", projectId, roleId: m.roleId, proposal: m.spec,
         ...(expectedVersion ? { expectedVersion, reason: m.reason } : {}) };
   // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
   const hash = createHash("sha256").update(bytes).digest("hex");
-  const command = (operationId: string) => commandSchema.parse({ ...intent, operationId });
+  const command = (operationId: string): Command =>
+    m.kind !== "Role" ? manifestCommandSchema.parse({ ...intent, operationId }) : commandSchema.parse({ ...intent, operationId });
   return { projectId, hash, intent, command };
 }

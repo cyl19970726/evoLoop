@@ -1,5 +1,6 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { teamSchema, type TeamTransaction, type TeamRevision, type Handoff } from "@evoloop/contracts/team";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import type { TeamTransaction, TeamRevision, Handoff } from "@evoloop/contracts/team";
 
 // Both leader reads use t for the Task and personal for its latest handoff.
 // An outstanding response survives a dependency block, but never a fresh dispatch or Delivery.

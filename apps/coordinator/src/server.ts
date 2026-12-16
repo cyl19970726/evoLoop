@@ -16,6 +16,7 @@ import { sessionPreparationHints } from "@evoloop/contracts/session-preparation"
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
 import { z } from "zod";
 import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection";
@@ -353,7 +354,7 @@ export async function buildServer(options: {
     return { principal, capabilities: currentCapabilities(principal) };
   });
   app.post("/api/commands", async (request, reply) => {
-    const command = commandSchema.parse(request.body);
+    const command = isManifestCommand(request.body) ? manifestCommandSchema.parse(request.body) : commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);
@@ -497,6 +498,8 @@ export async function buildServer(options: {
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
   app.get("/api/projects/:projectId/team", request =>
     options.service.getTeam(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/flows", request =>
+    options.service.getFlows(who(request.principal), params(request.params).projectId!));
   const handoffLimit = z.coerce.number().int().min(1).max(100).default(50);
   app.get("/api/projects/:projectId/handoffs/inbox", request => {
     const { cursor, limit } = z.strictObject({ cursor: idSchema.optional(), limit: handoffLimit }).parse(request.query);

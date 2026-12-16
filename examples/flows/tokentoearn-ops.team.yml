@@ -1,0 +1,26 @@
+# Synthetic names and IDs. One group assistant per WeChat group, the TokenToEarn developer, and an
+# independent checker who uses the result the way a group member would.
+apiVersion: evoloop/v1
+kind: Team
+projectId: 10000000-0000-4000-8000-000000000201
+expectedVersion: 0
+reason: Name the ops seats so a Flow can route checks to them
+spec:
+  members:
+    - name: leader
+      actorId: demo-ops-leader
+      roleId: 20000000-0000-4000-8000-000000000201
+      sessionId: 30000000-0000-4000-8000-000000000201
+    - name: group-jun
+      actorId: demo-group-jun
+      roleId: 20000000-0000-4000-8000-000000000202
+      sessionId: 30000000-0000-4000-8000-000000000202
+    - name: tte-dev
+      actorId: demo-tte-dev
+      roleId: 20000000-0000-4000-8000-000000000203
+      sessionId: 30000000-0000-4000-8000-000000000203
+    - name: user-check
+      actorId: demo-user-check
+      roleId: 20000000-0000-4000-8000-000000000204
+      sessionId: 30000000-0000-4000-8000-000000000204
+  routes: []

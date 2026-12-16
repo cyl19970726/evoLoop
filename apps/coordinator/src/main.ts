@@ -133,6 +133,8 @@ import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
+import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
+import { escalateFlowChecks, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
@@ -747,7 +749,22 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
   senderAuthorized: async (projectId, actorId, sessionId) => (await currentIdentity()).some(p =>
     p.actorId===actorId && mayAccessSession(p,projectId,sessionId)),
   usability: sessionUsability });
-const acceptanceRoutes = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).automaticAcceptance;
+// Routes from team members' Sessions (kind: Flow) plus the old private automaticAcceptance routes; the Flow wins where both
+// name a recipient or Session, logged once per change.
+let flowRouteLog = "";
+const acceptanceRoutes = async () => {
+  const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy: current.automaticAcceptance,
+    senders: current.flowCheckSenders,
+    leaderSenders: (current.leaderResultNotices?.targets ?? []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })) });
+  const log = JSON.stringify([merged.overridden, merged.unsent]);
+  if (log !== flowRouteLog) {
+    flowRouteLog = log;
+    for (const projectId of merged.overridden) console.log(`Flow routes replace automaticAcceptance for project ${projectId} where both name a recipient or Session.`);
+    for (const projectId of merged.unsent) console.error(`Flow check routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
+  }
+  return merged.routes;
+};
 const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messages:messageService,
   principals:currentIdentity,canWrite:lease.canWrite,
   leaderSession:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets
@@ -769,10 +786,14 @@ async function acceptanceMessageAdmission(projectId: string, messageId: string) 
     reason => messageService.noteBlocked(projectId,messageId,reason));
 }
 let acceptanceTickBusy=false;
+let flowEscalatedAt=0; // Flow check items not started in time become Leader notices, checked once a minute.
 const acceptanceTimer=setInterval(()=>{
   if(acceptanceTickBusy||!lease.canWrite())return;
   acceptanceTickBusy=true;
-  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance)])
+  const escalate = Date.now() - flowEscalatedAt >= 60_000;
+  if (escalate) flowEscalatedAt = Date.now();
+  void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
+    ...(escalate ? [escalateFlowChecks(pool)] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});

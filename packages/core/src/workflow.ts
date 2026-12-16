@@ -23,6 +23,7 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
+import { flowRecipients, requireFlowChecksUsed } from "./flow.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -519,7 +520,9 @@ export async function applyWorkflow({
       const proposal = await tx.getTaskProposal(task.id);
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
-      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer)
+      // A pinned Task is also checked by the members its Flow queued for this Delivery.
+      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer &&
+          !(await flowRecipients(tx, proposal, delivery.id)).includes(c.observer))
         throw new DomainError("CONSUMER_MISMATCH", "observation must come from the declared consumer actor");
       if (proposal?.acceptanceMode === "independent_agent") {
         if (principal.identityKind === "human" || c.observerKind !== "agent" || c.observer !== actorId)
@@ -620,7 +623,14 @@ export async function applyWorkflow({
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)
           throw new DomainError("QUEUE_RUN_MISMATCH", "close requires the current claimed Queue attempt's Delivery");
-        if (proposal?.useRequired || proposal?.acceptanceMode) {
+        if (proposal?.flowName) {
+          // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
+          await requireFlowChecksUsed(tx, proposal, latest);
+          if (queueAcceptance) {
+            const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
+            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+          }
+        } else if (proposal?.useRequired || proposal?.acceptanceMode) {
           const observations = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id &&
             (!proposal.consumer || x.observer === proposal.consumer) &&
             (!queueAcceptance || x.observer === queueAcceptance.consumerId));

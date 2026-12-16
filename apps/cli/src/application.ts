@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { describeRunActual } from "@evoloop/contracts/run-actual";
 import { readFile, writeFile } from "node:fs/promises";
-import { commandSchema, idSchema, migrateLegacyAuthConfig } from "@evoloop/contracts";
+import { commandSchema, idSchema, migrateLegacyAuthConfig, type Command } from "@evoloop/contracts";
 import { orchestrationCommandSchema } from "@evoloop/contracts/orchestration";
 import { ApiClient, CliApiError } from "./client.js";
 import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./materials.js";
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
+import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
@@ -79,7 +82,7 @@ const orchestrationReads: Record<string, { path: string; modes: string[] }> = {
   policy: { path: "policies", modes: [] }, binding: { path: "bindings", modes: [] },
   study: { path: "study-declarations", modes: [] },
 };
-const allCommandSchemas = [...commandSchema.options, ...orchestrationCommandSchema.options];
+const allCommandSchemas = [...commandSchema.options, ...manifestCommandSchema.options, ...orchestrationCommandSchema.options];
 const help = {
   name: "evoLoop Agent CLI", output: "JSON stdout, diagnostic JSON stderr; no automatic POST retries",
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
@@ -130,6 +133,9 @@ const help = {
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
     "team show --project UUID (current revision and exact names)",
+    "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
+    "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
+    "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
@@ -208,6 +214,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const { hash, intent } = await readManifest(args.words[2]!, action);
     return { status: "preview", hash, intent };
   }
+  if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
+    check(args, 3, ["project"]);
+    const { hash, intent } = await readManifest(args.words[2]!, "flow");
+    return { status: "preview", hash, intent, references: "unchecked" };
+  }
   if (!env.EVOLOOP_TOKEN) throw new UsageError("Set EVOLOOP_TOKEN using a private environment; do not pass it as a command argument.");
   const timeoutMs = Number(env.EVOLOOP_TIMEOUT_MS ?? 15000);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new UsageError("EVOLOOP_TIMEOUT_MS must be 1..300000.");
@@ -222,7 +233,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       throw new ReceiptError("INVALID_SESSION", "Cannot bind intent to a server-verified identity.");
     return { actorId: principal.actorId, projectIds: principal.projectIds as string[] };
   };
-  const issue = async (command: ReturnType<typeof commandSchema.parse>) => {
+  const issue = async (command: Command) => {
     const { operationId, projectId } = command;
     return dispatchMutation(client, store, origin, token, { id: operationId, operationId, projectId,
       kind: command.type, path: "/api/commands", body: command, confirmation: "command",
@@ -236,6 +247,29 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "plan") {
+    check(args, 3, ["project"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project()) throw new UsageError("Project mismatch. The file names another project.");
+    const intent = manifest.intent as { name: string; spec: FlowSpec };
+    const team = record(await client.get(`/api/projects/${project()}/team`));
+    const flows = record(await client.get(`/api/projects/${project()}/flows`));
+    const problems = flowProblems(intent.name, intent.spec, (record(team?.spec) as Team | undefined) ?? null,
+      Array.isArray(flows?.items) ? flows.items as FlowRevision[] : []);
+    if (problems.length) throw new RequestInputError("Flow references are invalid: " + problems.map(p => `${p.path}: ${p.message}`).join("; "));
+    return { status: "preview", hash: manifest.hash, intent: manifest.intent, references: "checked", teamVersion: team?.version ?? null };
+  }
+  if ((action === "flow") && args.words[1] === "apply") {
+    check(args, 3, ["project", "operation", "hash"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
+      throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
+    return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "show") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/flows`);
   }
   if (action === "team" && args.words[1] === "show") {
     check(args, 2, ["project"]);
@@ -502,11 +536,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     check(args, args.words[1] === "run" ? 3 : 2);
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
-    const business = commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
+    const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
     if (!business.success && !orchestration?.success) {
       // Name the failing fields and the schema's own message (it carries accepted formats and examples) rather than only pointing at the schema.
       const type = record(source)?.type;
-      const known = typeof type === "string" && commandSchema.options.some(option => option.shape.type.value === type);
+      const known = typeof type === "string" && [...commandSchema.options, ...manifestCommandSchema.options].some(option => option.shape.type.value === type);
       const issues = (known ? business.error : orchestration!.error).issues.slice(0, 3)
         .map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
       throw new UsageError(`Input does not match a business or orchestration command schema; use command schema TYPE. ${issues}`);
