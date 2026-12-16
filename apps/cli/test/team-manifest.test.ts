@@ -85,3 +85,31 @@ test("team apply, named dispatch, reply and inbox use the existing actor-bound r
   assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
   assert.equal((await run(["receipts", "show", sent[1].operationId], env)).data.state, "confirmed");
 });
+
+test("role.yml skills, can and runtime plan as role.settings.configure apart from the Role text", async t => {
+  const root = await mkdtemp(join(tmpdir(), "role-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const http = mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  t.after(() => http.mock.restore());
+  const plan = await run(["role", "plan", example("role")]);
+  assert.equal(plan.code, 0, plan.err);
+  assert.deepEqual(plan.data.settingsIntent, { type: "role.settings.configure", projectId: plan.data.intent.projectId,
+    roleId: plan.data.intent.roleId, expectedVersion: 0, reason: "Set from role.yml",
+    spec: { skills: ["evoloop-workflow"], can: ["worktree.write"], runtime: { provider: "codex", models: ["gpt-5.5"] } } });
+  const role = await readFile(example("role"), "utf8");
+  const file = join(root, "role.yml");
+  const plain = role.slice(0, role.indexOf("# How the Role runs"));
+  await writeFile(file, plain);
+  assert.equal((await run(["role", "plan", file])).data.settingsIntent, undefined);
+  for (const bad of [plain + "settingsVersion: 1\n", plain + "can: [token.read]\n", plain + "runtime: {}\n",
+    plain + "skills: [../escape]\n", plain + "runtime: { identity: someone }\n"]) {
+    await writeFile(file, bad);
+    assert.equal((await run(["role", "plan", file])).code, 2, bad);
+  }
+  await writeFile(file, plain);
+  const noSettings = await run(["role", "plan", file]);
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: plan.data.intent.projectId };
+  const refused = await run(["role", "apply", file, "--hash", noSettings.data.hash, "--settings-only"], env);
+  assert.equal(refused.code, 2);
+  assert.match(refused.err, /no skills, can or runtime/);
+});

@@ -7,6 +7,7 @@ import type { Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { composeTeams, type TeamComposition } from "./team-composition.js";
+import { composeRoles, type RoleComposition } from "./role-composition.js";
 import { credentialGrants, type AuthConfig } from "./auth.js";
 import { MachineCredentialSource } from "./hub/credentials.js";
 import { realPathInsideRoots } from "./hub/roots.js";
@@ -394,14 +395,19 @@ export function hasExactEngineeringActionGrant(grants:EngineeringActionGrant[],p
  * must then be inside one of them, or the configuration is refused as a whole (DEC-048 item 6). The exact-path and realpath rules below stay as they were.
  */
 let teamCompositions: () => readonly TeamComposition[] = () => [];
+let roleCompositions: () => readonly RoleComposition[] = () => [];
 /** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
 export function useTeamCompositions(source: () => readonly TeamComposition[]): void { teamCompositions = source; }
+/** The same for the settings of role.yml (./role-composition.ts). */
+export function useRoleCompositions(source: () => readonly RoleComposition[]): void { roleCompositions = source; }
 
 export async function loadIntegrations(path?: string, options: { allowedRoots?: readonly string[] | null } = {}) {
   let parsed: z.infer<typeof integrationSchema>;
   try { parsed = integrationSchema.parse(path ? JSON.parse(await readFile(path, "utf8")) : {}); }
   catch { throw new Error("Invalid integration configuration: check the external file and schema; values are not logged."); }
-  const configuration = composeTeams(parsed, teamCompositions());
+  const teams = teamCompositions();
+  const configuration = composeRoles(composeTeams(parsed, teams), roleCompositions(),
+    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
   const runtime = configuration.runtime;
   const grants = runtime?.enabled ? runtime.grants : [];
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
