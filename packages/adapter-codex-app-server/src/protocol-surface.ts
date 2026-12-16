@@ -25,6 +25,8 @@ export interface ProtocolFeatures {
   executionProfileSwitch: boolean;
   /** Read-only skill, plugin and MCP server lists for a work directory. */
   capabilityLists: boolean;
+  /** A Turn's `input` accepts `localImage` items. Verified against the generated schema of codex-cli 0.170.0 only. */
+  imageInput: boolean;
 }
 
 export type ProtocolCheck = "exact" | "surface";
@@ -56,21 +58,22 @@ export const FEATURE_METHODS: Readonly<Record<keyof ProtocolFeatures, readonly s
   midTurnInput: ["turn/steer"],
   executionProfileSwitch: ["thread/settings/update"],
   capabilityLists: ["skills/list", "plugin/list", "mcpServerStatus/list"],
+  imageInput: ["localImage"],
 };
 
 const PINNED_FEATURES: Readonly<Record<string, ProtocolFeatures>> = {
   "codex-cli 0.154.0": { modern: false, workspace: false, compaction: false, midTurnInput: false,
-    executionProfileSwitch: false, capabilityLists: false },
+    executionProfileSwitch: false, capabilityLists: false, imageInput: false },
   "codex-cli 0.164.0-alpha.11.1": { modern: true, workspace: false, compaction: false, midTurnInput: false,
-    executionProfileSwitch: false, capabilityLists: false },
+    executionProfileSwitch: false, capabilityLists: false, imageInput: false },
   "codex-cli 0.166.0-alpha.5.1": { modern: true, workspace: true, compaction: false, midTurnInput: false,
-    executionProfileSwitch: false, capabilityLists: true },
+    executionProfileSwitch: false, capabilityLists: true, imageInput: false },
   "codex-cli 0.166.0-alpha.6": { modern: true, workspace: true, compaction: true, midTurnInput: true,
-    executionProfileSwitch: true, capabilityLists: true },
+    executionProfileSwitch: true, capabilityLists: true, imageInput: false },
   "codex-cli 0.167.0-alpha.3.2": { modern: true, workspace: true, compaction: false, midTurnInput: true,
-    executionProfileSwitch: false, capabilityLists: true },
+    executionProfileSwitch: false, capabilityLists: true, imageInput: false },
   "codex-cli 0.170.0": { modern: true, workspace: true, compaction: false, midTurnInput: true,
-    executionProfileSwitch: false, capabilityLists: true },
+    executionProfileSwitch: false, capabilityLists: true, imageInput: true },
 };
 
 /** Reviewed feature table for exact pinning. */
