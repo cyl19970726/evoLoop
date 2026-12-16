@@ -36,6 +36,7 @@ import { registerAllocationRelationRoutes } from "./allocation-relations/routes.
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
+import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
 import { registerConnectorRouteReads, type ConnectorRouteReader, type ConnectorDeliveryReader,
   type ConnectorSourceReader } from "./message-connectors/routes.js";
@@ -145,6 +146,10 @@ export async function buildServer(options: {
   /** Who sent a message, as the receiving Session is told: the page shows the same class (Task bedd0ef3). */
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
+  /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
+  chatMedia?: ChatMediaRoutes;
+  /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
+  pagesOrigin?: string | null;
   connectorRoutes?: ConnectorRouteReader;
   connectorDeliveries?: ConnectorDeliveryReader;
   connectorBlockage?: Parameters<typeof registerConnectorRouteReads>[7];
@@ -256,7 +261,7 @@ export async function buildServer(options: {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "no-referrer");
-    reply.header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    reply.header("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; frame-src 'self' blob:${options.pagesOrigin ? ` ${options.pagesOrigin}` : ""}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`);
     if (!request.url.startsWith("/api/")) return;
     // The version is as public as /health: the commit, the build time and the start time only.
     if (options.milestones && request.method === "GET" && request.url.split("?")[0] === "/api/version") return;
@@ -825,6 +830,7 @@ export async function buildServer(options: {
     ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
+  if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
     options.canActivateConnectorRoute, options.connectorBlockage);

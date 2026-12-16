@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { attachmentIds } from "./session-media.js";
 import { messageTaskContext, type MessageTaskContext, type SessionMessageDispatchGrant } from "./session-messages.js";
 
 export interface DirectInputGrant extends SessionMessageDispatchGrant {
@@ -12,6 +13,8 @@ export const directInputCommand = z.strictObject({
   content: z.string().trim().min(1).max(16000),
   context: messageTaskContext.optional(),
   expectedTurnId: z.string().trim().min(1).max(256).nullable(),
+  /** Attachments uploaded to this Session (images go to the runtime as image input; other files into the workdir). */
+  attachmentIds: attachmentIds.optional(),
   /**
    * Make this steer carry a queued ordinary message of the same sender and Session ("say it now"): the message keeps its place in the queue until the
    * runtime accepts the steer, which cancels it in the same transaction; a refusal leaves it queued and nothing else is saved. Same text as the message.
