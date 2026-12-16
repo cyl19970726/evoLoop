@@ -245,6 +245,21 @@ export const scenes = [
       if (page.viewportSize()?.width === 390) await page.locator(".session-composer-host").filter({ visible: true }).first().evaluate(node => node.scrollIntoView({ block: "end" }));
       await restPointer(page);
     } },
+  // The reading column (canvas row 6, ChatReader): the reply's page opened beside the conversation; the info rail and the sidebar fold to their
+  // strips while it reads. At 390 the column covers the screen with ‹ 对话.
+  { name: "agent-reader", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [1440, 390], env: { FIXTURE_CHAT_ASK: "1" },
+    ready: agentReady,
+    prepare: async page => {
+      if (page.viewportSize()?.width === 390) await page.getByRole("tab", { name: "对话" }).click();
+      const opener = page.locator("[data-html-page] [data-page-open]").filter({ visible: true }).first();
+      await opener.waitFor();
+      await opener.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      await opener.click();
+      await page.locator("[data-reader-page]").waitFor();
+      await page.waitForTimeout(400);
+      await restPointer(page);
+    } },
   { name: "agent-drawer", path: p(`sessions?session=${encodeURIComponent(agentKey("dev"))}`), widths: [], drawer: [1024], ready: agentReady },
   // An idle agent with two Tasks in its Session line: 接下来 in order, the second paused. At 390 the column rises from the bottom.
   { name: "agent-queued", path: p(`sessions?session=${encodeURIComponent(agentKey("docs"))}`), widths: [1440], drawer: [390], ready: text("从这里开始沟通") },

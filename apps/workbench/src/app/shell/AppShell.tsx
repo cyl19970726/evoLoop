@@ -21,6 +21,7 @@ import { emptySessionNavigationState, type SessionNavigationState } from "../../
 import { useBriefParam, useTodayKey } from "../../features/overview/briefReads";
 import { TodayDate } from "../../features/overview/TodayDate";
 import { ContextPanelColumn, ContextPanelProvider } from "../../shared/ui/ContextPanel";
+import { SidebarFoldContext } from "../../shared/ui/sidebarFold";
 import { ContextRailProvider } from "../../shared/ui/ContextRail";
 import { useMediaQuery } from "../../shared/ui/useMediaQuery";
 import { AccountMenu } from "./AccountMenu";
@@ -153,8 +154,20 @@ export function AppShell(props: AppShellProps) {
   const [railChoice, setRailChoice] = React.useState<"shown" | "hidden" | null>(() => {
     try { const saved = localStorage.getItem("evoloop:rail"); return saved === "shown" || saved === "hidden" ? saved : null; } catch { return null; }
   });
-  const railHidden = railChoice ? railChoice === "hidden" : !roomy;
+  // A page reading beside its conversation folds the sidebar for as long as it reads (shared/ui/sidebarFold.ts), unless the sidebar was
+  // once expanded by hand during such a fold: that is kept on this device and the sidebar then stays as chosen.
+  const [readingFolds, setReadingFolds] = React.useState(0);
+  const [keptWhileReading, setKeptWhileReading] = React.useState(() => { try { return localStorage.getItem("evoloop:rail-reading") === "kept"; } catch { return false; } });
+  const sidebarFold = React.useMemo(() => ({ claim: () => { setReadingFolds(count => count + 1); return () => setReadingFolds(count => count - 1); } }), []);
+  const foldedForReading = readingFolds > 0 && !keptWhileReading && roomy;
+  const railHidden = foldedForReading || (railChoice ? railChoice === "hidden" : !roomy);
   const toggleRail = () => {
+    if (foldedForReading) {
+      setKeptWhileReading(true);
+      try { localStorage.setItem("evoloop:rail-reading", "kept"); } catch { /* memory only */ }
+      if (railChoice === "hidden" || (!railChoice && !roomy)) { setRailChoice("shown"); try { localStorage.setItem("evoloop:rail", "shown"); } catch { /* memory only */ } }
+      return;
+    }
     const next = railHidden ? "shown" : "hidden";
     setRailChoice(next);
     try { localStorage.setItem("evoloop:rail", next); } catch { /* memory only */ }
@@ -179,7 +192,7 @@ export function AppShell(props: AppShellProps) {
   const railProps = { route, projectId, projectTitle: props.projectTitle, actor, actorLabel, permissions: principal.permissions, token: props.token, logout: props.logout, waiting: inboxDot,
     providerHolds: props.providerHolds, presentSections: props.presentSections, space: own, sessionState, onSessionState: updateSessionState, onNavigate: afterNavigate, compact };
 
-  return <ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
+  return <SidebarFoldContext.Provider value={sidebarFold}><ContextRailProvider><ContextPanelProvider space={own === "today" ? "overview" : space}>
     {/* On a phone there is no shell to see round the work panel: the page is one ground from the top bar to the tab bar, so a page shorter than
         the screen does not end in a band of the shell colour below its content. */}
     <div className={cn("bg-sunken text-foreground max-compact:bg-background", conversation ? "fixed inset-0 flex flex-col overflow-clip" : "min-h-dvh")}>
@@ -231,7 +244,7 @@ export function AppShell(props: AppShellProps) {
         <AccountMenu route={route} projectId={projectId} projectTitle={props.projectTitle} actor={actorLabel} permissions={principal.permissions} logout={props.logout} trigger={<Button variant="ghost" size="inline" aria-label="我的：账号与设置" className="h-17 flex-col gap-[3px] rounded-none text-tab font-normal text-muted-foreground hover:bg-transparent hover:text-foreground"><Icon name="person" size={22} />我的</Button>} />
       </nav>
     </div>
-  </ContextPanelProvider></ContextRailProvider>;
+  </ContextPanelProvider></ContextRailProvider></SidebarFoldContext.Provider>;
 }
 
 /**

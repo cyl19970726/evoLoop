@@ -98,11 +98,19 @@ interface PanelApi {
   hasContent: boolean;
   /** A page that carries its own open/close switch in its header claims it: the shell then hides its own 收起右栏 / 展开右栏 so there is one switch, not two. Returns the release. */
   claimSwitch(): () => void;
+  /**
+   * A page that reads something beside the conversation folds the column to its own strip while it reads (agent-chat canvas row 6): the
+   * column is not drawn and the reader's open/closed choice is not touched, so it comes back as it was. Returns the release.
+   */
+  claimFold(): () => void;
+  /** While folded: the column floats over the page from its right edge (点一下浮出来，两边不动), or not. */
+  floating: boolean;
+  setFloating(floating: boolean): void;
 }
 interface PanelInternals extends PanelApi {
   state: ShownState; update(next: ShownState): void; inline: boolean;
   target: HTMLElement | null; host(node: HTMLElement | null): void; register(defaultWidth?: number): () => void;
-  providers: number; ownSwitches: number; tabs: PanelObject[]; active: string; setActive(id: string): void; close(id: string): void;
+  providers: number; ownSwitches: number; folds: number; tabs: PanelObject[]; active: string; setActive(id: string): void; close(id: string): void;
 }
 const PanelContext = React.createContext<PanelInternals | null>(null);
 
@@ -190,6 +198,9 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   }, []);
   const [ownSwitches, setOwnSwitches] = React.useState(0);
   const claimSwitch = React.useCallback(() => { setOwnSwitches(count => count + 1); return () => setOwnSwitches(count => count - 1); }, []);
+  const [folds, setFolds] = React.useState(0);
+  const [floating, setFloating] = React.useState(false);
+  const claimFold = React.useCallback(() => { setFolds(count => count + 1); return () => { setFolds(count => count - 1); setFloating(false); }; }, []);
   const [tabs, setTabs] = React.useState<PanelObject[]>([]);
   const [active, setActive] = React.useState<string>("facts");
   const latest = React.useRef({ tabs, active });
@@ -224,6 +235,7 @@ export function ContextPanelProvider({ space, children }: { space: Space; childr
   const value: PanelInternals = {
     open: shown && hasContent, hasContent, state: { open: shown, width }, update: next => { if (next.open !== shown) setShown(next.open); if (next.width !== width) dragTo(next.width); },
     inline, target, host, register, claimSwitch, ownSwitches, providers, tabs, active, setActive,
+    claimFold, folds, floating: folds > 0 && floating, setFloating,
     setOpen: setShown,
     openInPanel: object => { setTabs(current => addObjectTab(current, object)); setActive(object.id); setShown(true); },
     close: id => { setTabs(current => current.filter(tab => tab.id !== id)); if (active === id) setActive("facts"); },
@@ -239,7 +251,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   // Radix would leave focus on <body> when it closes. Hand focus back to what opened it, as the navigation drawer does.
   const opener = React.useRef<HTMLElement | null>(null);
   if (!panel) return null;
-  const { state, update, inline, host, providers, ownSwitches, tabs, active, setActive, close, hasContent } = panel;
+  const { state, update, inline, host, providers, ownSwitches, tabs, active, setActive, close, hasContent, folds, floating, setFloating } = panel;
   const rememberOpener = () => {
     const focused = document.activeElement;
     opener.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
@@ -264,7 +276,7 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
   const quiet = tabs.length === 0;
   const headless = quiet && inline && ownSwitches > 0;
   const closeButton = <>
-    {inline && ownSwitches === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: false })} />}
+    {inline && ownSwitches === 0 && folds === 0 && <IconButton label="收起右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: false })} />}
     {!inline && <IconButton label="关闭右栏" icon={<X size={17} />} compact onClick={() => update({ ...state, open: false })} />}
   </>;
   const body = <div className="flex h-full min-h-0 flex-1 flex-col" data-ui="">
@@ -306,6 +318,11 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
     : "fixed right-1.5 top-[10.5px] z-40 compact:sticky compact:right-auto compact:top-0 compact:z-auto compact:flex compact:h-dvh compact:w-12 compact:shrink-0 compact:justify-center compact:pt-3.5"}>
     <IconButton data-panel-expand="" label="展开右栏" icon={<Icon name="panel-right" size={20} />} onClick={() => update({ ...state, open: true })} />
   </div>;
+  // Folded by a page that reads beside its conversation: the page draws its own strip; asked, the column floats over the page's right
+  // side (200ms in from the right, a shadow, the strip left uncovered) and leaves on Esc, on its close key or on a press outside it.
+  if (folds > 0 && inline && hasContent) return floating
+    ? <FloatingColumn width={state.width} onClose={() => setFloating(false)}>{body}</FloatingColumn>
+    : <><div hidden ref={host} />{null}{null}</>;
   if (!hasContent || !state.open) return <><div hidden ref={host} />{strip}{null}</>;
   const bottom = typeof window !== "undefined" && !window.matchMedia("(min-width: 760px)").matches;
   if (!inline) return <>{null}{strip}<Sheet open onOpenChange={open => update({ ...state, open })}>
@@ -322,5 +339,28 @@ export function ContextPanelColumn({ embedded = false }: { embedded?: boolean } 
       onKeyDown={event => { if (event.key === "ArrowLeft") update({ ...state, width: clampWidth(state.width + 16) }); if (event.key === "ArrowRight") update({ ...state, width: clampWidth(state.width - 16) }); }}
       className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize outline-none focus-visible:bg-primary/30 focus-visible:shadow-[var(--focus-ring)]" />
     {body}
+  </aside>;
+}
+
+function FloatingColumn({ width, onClose, children }: { width: number; onClose(): void; children: React.ReactNode }) {
+  const box = React.useRef<HTMLElement | null>(null);
+  const close = React.useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close.current(); } };
+    // A press on the page's own strip (which opened it) is left to the strip, so pressing its icon again closes it once, not twice.
+    const press = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || box.current?.contains(target) || target.closest("[data-reader-strip], [data-radix-popper-content-wrapper], [role=dialog]")) return;
+      close.current();
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("pointerdown", press);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("pointerdown", press); };
+  }, []);
+  return <aside ref={box} aria-label="右栏" data-panel-floating="" style={{ width }}
+    className="fixed right-12 top-0 z-40 flex h-dvh flex-col border-l border-border bg-background shadow-(--shadow-overlay) animate-in fade-in-0 slide-in-from-right-4 duration-(--duration-base) motion-reduce:animate-none">
+    <div className="absolute right-2 top-2 z-10"><IconButton label="收起信息" icon={<X size={17} />} compact onClick={onClose} /></div>
+    {children}
   </aside>;
 }
