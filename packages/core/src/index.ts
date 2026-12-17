@@ -69,6 +69,7 @@ export { DomainError } from "@evoloop/contracts/ports";
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   /** The coordinator supplies the same project communication policy to public and internal command paths. */
   communicationCheck?: import("./communication.js").CommunicationCheck;
+  reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   decisionRequestRecipients?: readonly Principal[];
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
@@ -371,7 +372,7 @@ export class WorkflowService {
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message.")) {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now);
+      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass);
     }
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);

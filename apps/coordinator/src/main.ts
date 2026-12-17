@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
+import { mergeReviewFacts } from "./merge-review.js";
 import { effectiveRoleRevisionId, postRoleNotices, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
 import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
 import { roleStanding } from "./session-preparation/role-standing.js";
@@ -268,6 +269,10 @@ const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionReco
 const communication = createCommunicationAuthority(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentity);
 const service = new WorkflowService({
   communicationCheck: communication.check,
+  reviewNominatorClass: async (projectId, actorId) => {
+    const {kind} = await senderClassOf({projectId, actorId});
+    return kind === "leader" || kind === "requirements" ? kind : null;
+  },
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
@@ -1393,6 +1398,11 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   runtimeGrants: (projectId, actorId) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
+  mergeReviewFacts: async (projectId, repository, pr) => {
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    const target = config.leaderResultNotices?.targets.find(item => item.projectId === projectId);
+    return mergeReviewFacts(pool, projectId, repository, pr, target?.receiverActorId ?? null);
+  },
   roleStanding: (principal, projectId, roleId, days) => roleStanding({ pool, service }, principal, projectId, roleId, days),
   roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
     roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)

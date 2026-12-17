@@ -41,6 +41,7 @@ export type SessionMessageState = "queued" | "processing" | "replied" | "complet
 /** `bounded_unread` is a system note that the native reply exceeded the bounded read, not reply text. */
 export type SessionMessageResponseKind = "native" | "bounded_unread";
 export interface SessionMessageRecord {
+  reviewNominatorClass?: "leader" | "requirements";
   projectId: string; id: string; operationId: string; target: SessionTarget; senderActorId: string;
   /** Where the sender's principal came from when the message was posted (`Principal.origin`): `hub` only for an identity the Hub signed; absent for this machine's own identities and for every message stored before this field existed. Fixed at posting, never inferred from the actor ID (Task db48f6cd). */
   senderOrigin?: "hub";
@@ -139,7 +140,13 @@ export interface SessionMessageReader {
   mustYieldBusiness(sessionId:string):Promise<boolean>;
   hasActiveSessionMessage(sessionId:string):Promise<boolean>;
 }
+export interface ResumeRefusalReceipt {
+  attempt: number; connectionId: string; requestId: number; inputHash: string;
+}
 export interface SessionMessageTransaction extends SessionMessageReader {
+  /** Fence a negative history observation against a writer settling the original dispatch. */
+  tryLockMessageHistory?(messageId: string): Promise<boolean>;
+  recordResumeRefusal(processing: SessionMessageProcessing, receipt: ResumeRefusalReceipt): Promise<boolean>;
   insertSessionMessage(value: SessionMessageRecord): Promise<void>;
   updateSessionMessage(value: SessionMessageRecord, expectedVersion: number): Promise<void>;
   insertSessionMessageProcessing(value: SessionMessageProcessing): Promise<void>;
