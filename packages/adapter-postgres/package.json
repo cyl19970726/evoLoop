@@ -20,6 +20,7 @@
     "./message-groups": "./dist/message-groups.js",
     "./ordinary-run-submission": "./dist/ordinary-run-submission.js",
     "./direct-input": "./dist/direct-input.js",
+    "./chat-media": "./dist/chat-media.js",
     "./leader-result-notices": "./dist/leader-result-notices.js",
     "./leader-event-records": "./dist/leader-event-records.js",
     "./schedule-dispatch": "./dist/schedule-dispatch.js",
@@ -29,6 +30,7 @@
     "./instance-drain": "./dist/instance-drain.js",
     "./ops-alerts": "./dist/ops-alerts.js",
     "./session-compaction": "./dist/session-compaction.js",
+    "./decision-delivery": "./dist/decision-delivery.js",
     "./session-attention": "./dist/session-attention.js"
   },
   "dependencies": {

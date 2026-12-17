@@ -23,7 +23,7 @@ export function StepStrip({ marks, className }: { marks: readonly StripMark[]; c
   if (!marks.length) return null;
   return <span aria-hidden="true" data-step-strip="" className={cn("inline-flex shrink-0 items-end gap-[3px]", className)}>
     {marks.map((mark, index) => <span key={index} className={cn("h-3.5 w-2 rounded-sm",
-      mark === "failed" ? "bg-destructive" : mark === "running" ? "bg-primary" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
+      mark === "failed" ? "bg-destructive" : mark === "running" ? "animate-pulse bg-primary motion-reduce:animate-none" : mark === "done" ? "bg-primary/45" : "bg-line-strong")} />)}
   </span>;
 }
 
@@ -37,8 +37,10 @@ function StatusSentence({ chip }: { chip: HeadChip }) {
   return <><span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={chip.statusTone}>{chip.title}</span></>;
 }
 
-export function AgentHeader({ name, look, line, chip, menu, back }: {
+export function AgentHeader({ name, look, line, chip, menu, back, switcher }: {
   name: string; look: AgentLook;
+  /** 对话 / 并排 / 阅读, beside the state and before ···. */
+  switcher?: ReactNode;
   /** This seat's own job, then which duty it belongs to: “独立验收别人的交付，只验不改 · 业务职责「功能开发」5 人之一”. */
   line: string;
   chip: HeadChip;
@@ -50,13 +52,15 @@ export function AgentHeader({ name, look, line, chip, menu, back }: {
     <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={44} />
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
       <h1 className="min-w-0 truncate text-heading font-semibold leading-(--leading-tight)" title={name}>{name}</h1>
-      <p className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere] max-compact:line-clamp-2" data-agent-line="">{line}</p>
+      {/* Beside the reading column, a conversation narrower than 640 keeps only the name and the state (ReaderStates 4). */}
+      <p className="min-w-0 text-small text-text-secondary [overflow-wrap:anywhere] max-compact:line-clamp-2 @max-[640px]/chat:hidden" data-agent-line="">{line}</p>
     </div>
     {/* The state chip keeps one width class while it changes words, so the header does not jump. */}
     <span className="hidden shrink-0 compact:inline-flex" title={chip.title} data-header-status="">
       <Chip tone={chip.tone} live={chip.live} className="transition-colors duration-200 motion-reduce:transition-none">{chip.label}</Chip>
       {chip.inHeader && <StatusSentence chip={chip} />}
     </span>
+    {switcher}
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="更多：重新读取、诊断、关闭这个智能体" icon={<MoreHorizontal aria-hidden="true" strokeWidth={1.8} />} variant="secondary" data-agent-menu="" />
@@ -100,7 +104,7 @@ const factRow = (facts: Array<{ label: string; value: string; note?: string }>) 
 function RoundColumn({ round, after }: { round: { total: number; failed: number; marks: StripMark[]; running: boolean } | null; after: string | null }) {
   return <div className="flex min-w-0 flex-col gap-2 border-border text-small text-text-secondary min-[1280px]:border-l min-[1280px]:pl-4" data-now-round="">
     <p className="flex justify-between gap-3"><span>这一轮</span><b className="font-semibold text-foreground">{round ? `${round.running ? "正在做第 " : "做了 "}${round.total} 步${round.failed ? ` · ${round.failed} 步失败` : ""}` : "还没有步骤"}</b></p>
-    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:flex-1" />}
+    {round && round.marks.length > 0 && <StepStrip marks={round.marks} className="h-7 items-end [&>span]:h-full [&>span]:max-w-2.5 [&>span]:flex-1" />}
     {after && <p className="flex justify-between gap-3"><span>做完以后</span><b className="text-right font-semibold text-foreground">{after}</b></p>}
   </div>;
 }
@@ -109,11 +113,11 @@ function RoundColumn({ round, after }: { round: { total: number; failed: number;
  * The card keeps its frame and height while its state changes (in work → stuck → idle); only the colours move, over 200ms, so nothing under
  * it jumps. Stuck is amber and says where it stopped and whom it waits on, with the ways forward.
  */
-export function NowCard({ view }: { view: NowCardView }) {
+function NowCardFull({ view }: { view: NowCardView }) {
   const stuck = view.kind === "stuck";
   return <section aria-label="现在在做" data-now-card={view.kind} aria-live="polite"
-    className={cn("agent-now relative grid min-h-[132px] min-w-0 gap-4 rounded-lg border p-4 transition-colors duration-200 motion-reduce:transition-none min-[1280px]:grid-cols-[minmax(0,1fr)_280px]",
-      stuck ? "border-warning bg-warning-soft" : view.kind === "idle" || view.kind === "unknown" ? "border-border bg-raised" : "border-running bg-raised")}>
+    className={cn("agent-now relative grid min-w-0 gap-4 rounded-lg border p-4 transition-colors duration-200 motion-reduce:transition-none min-[1280px]:grid-cols-[minmax(0,1fr)_280px]",
+      stuck ? "min-h-[132px] border-warning bg-warning-soft" : view.kind === "idle" || view.kind === "unknown" ? "border-border bg-raised" : "min-h-[132px] border-running bg-raised")}>
     {view.kind === "task" && <>
       <div className="flex min-w-0 flex-col gap-2">
         <p className="text-caption text-muted-foreground">{view.label}</p>
@@ -161,6 +165,39 @@ export function NowCard({ view }: { view: NowCardView }) {
       <p className="text-body text-text-secondary">{view.summary}</p>
     </div>}
   </section>;
+}
+
+/** The one line the card folds to while the conversation is read down: what it is on and how the round stands. */
+function nowLine(view: NowCardView): { text: string; tone: "run" | "warn" | "idle"; round: string | null } {
+  const roundText = (round: { total: number; failed: number; running: boolean } | null) => round ? `${round.running ? "正在做第 " : "做了 "}${round.total} 步${round.failed ? ` · ${round.failed} 步失败` : ""}` : null;
+  switch (view.kind) {
+    case "task": return { text: view.taskTitle, tone: "run", round: roundText(view.round) };
+    case "message": return { text: view.summary, tone: "run", round: roundText(view.round) };
+    case "stuck": return { text: `卡住了 · ${view.taskTitle}`, tone: "warn", round: null };
+    default: return { text: view.summary, tone: "idle", round: null };
+  }
+}
+
+/**
+ * 现在在做, which folds to one line once the reader has moved about 40px away from the live end and opens again at the live end, the top, or on a click: the height
+ * eases over 200ms (none with reduced motion), and the folded card is out of the tab order.
+ */
+export function NowCard({ view, collapsed = false, onExpand }: { view: NowCardView; collapsed?: boolean; onExpand?: (() => void) | undefined }) {
+  const line = nowLine(view);
+  return <div data-now-fold={collapsed ? "collapsed" : "open"} className="relative">
+    <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none", collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100")}
+      aria-hidden={collapsed || undefined} {...(collapsed ? { inert: true } : {})}>
+      <div className="min-h-0 overflow-hidden"><NowCardFull view={view} /></div>
+    </div>
+    {collapsed && <Button variant="ghost" onClick={onExpand} aria-label="展开「现在在做」" data-now-line=""
+      className={cn("h-9 w-full min-w-0 justify-start gap-2 rounded-lg border px-3 text-small font-normal animate-in fade-in-0 duration-200 motion-reduce:animate-none",
+        line.tone === "warn" ? "border-warning bg-warning-soft" : line.tone === "run" ? "border-running bg-raised" : "border-border bg-raised")}>
+      <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", line.tone === "warn" ? "bg-warning" : line.tone === "run" ? "bg-running" : "bg-muted-foreground")} />
+      <span className="min-w-0 truncate font-medium text-foreground">{line.text}</span>
+      {line.round && <span className="shrink-0 text-text-secondary">· {line.round}</span>}
+      <Icon name="chevrons-vertical" size={14} className="ml-auto shrink-0 text-muted-foreground" />
+    </Button>}
+  </div>;
 }
 
 // ------------------------------------------------------------------------------------------------------------------- rail cards

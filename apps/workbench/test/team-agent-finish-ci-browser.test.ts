@@ -13,6 +13,17 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+/** Hover and check the pointer is really over it: under load a late layout shift can move the row out from under a pointer that already arrived. */
+async function hoverHeld(target: { hover(): Promise<void>; evaluate<R>(fn: (el: HTMLElement) => R): Promise<R>; page(): { mouse: { move(x: number, y: number): Promise<void> } } }): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    // A pointer that did not move after the content scrolled under it keeps the old :hover; move away first so the hover is a real move.
+    if (attempt) await target.page().mouse.move(2, 2);
+    await target.hover();
+    if (await target.evaluate((el: HTMLElement) => el.matches(":hover"))) return;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+}
+
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -70,7 +81,19 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
     const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
     await fold.locator("[data-state=open]").first().waitFor();
-    if (records) await fold.getByRole("button", { name: "记录、来源与原始标识" }).click();
+    // The page scrolls the opened fold into view (smoothly, a moment after the menu closes): a press made while it still moves can land on
+    // the row above it on a slow machine. Wait until the fold has held its place for three reads.
+    let last = "", held = 0;
+    for (let read = 0; read < 50 && held < 3; read++) {
+      const box = JSON.stringify(await fold.boundingBox());
+      held = box === last ? held + 1 : 0; last = box;
+      await page.waitForTimeout(80);
+    }
+    if (records) {
+      const row = fold.getByRole("button", { name: "记录、来源与原始标识" });
+      await row.click();
+      assert.equal(await row.getAttribute("aria-expanded"), "true", `记录、来源与原始标识 opened (the fold is ${await fold.locator("[data-state]").first().getAttribute("data-state")})`);
+    }
     return fold;
   };
 
@@ -113,7 +136,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const replyLine = reply.locator("[data-reply-footer=quiet]");
     assert.equal(await replyLine.evaluate((el: HTMLElement) => getComputedStyle(el).position), "absolute", "the line is laid over the gap, so the rhythm stays");
     assert.equal(await opacity(replyLine), 0, "at rest it is not shown");
-    await reply.hover();
+    await hoverHeld(reply);
     assert.equal(await settle(page, replyLine, 1), 1, "hovering the reply shows it");
     // Shown, it lies in the 18px gap and ends above the next entry: it never takes a press meant for what follows.
     const clear = (line: Browserless) => line.evaluate((el: HTMLElement) => { const entry = el.closest("[data-workspace-entry]")!;
@@ -140,23 +163,24 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     const messageClear = await clear(messageLine);
     assert.ok(messageClear !== null && messageClear >= 1, `the message's line ends above the next entry (${messageClear}px)`);
 
-    // The round in progress: what it said first, then its activity card (opened above), with every step in the record's order.
+    // The round in progress keeps the record's order (list item 32): a file read, then what it said, then the next read and the change still running.
     const order = await timeline.evaluate((el: HTMLElement) => {
-      const said = el.querySelector('[data-workspace-entry="answer-active"]'), card = el.querySelector('[data-workspace-entry="tool-read-1"]')?.closest(".workspace-tools");
-      return said && card ? !!(said.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+      const nodes = ["tool-read-1", "answer-active", "tool-read-2", "tool-change"].map(id => el.querySelector(`[data-workspace-entry="${id}"]`));
+      return nodes.every(Boolean) && nodes.slice(1).every((node, index) => !!(nodes[index]!.compareDocumentPosition(node!) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
-    assert.equal(order, true, "the reply so far stands above the round's card");
+    assert.equal(order, true, "the steps and the words stand in the order they happened");
     const card = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-read-1"]') });
-    assert.equal(await card.locator(".workspace-tools-toggle").getAttribute("aria-expanded"), "true");
-    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1", "tool-read-2", "tool-change"]);
-    // A step's duration and 详情 show on hover; the state mark stays.
+    const later = timeline.locator(".workspace-tools").filter({ has: page.locator('[data-workspace-entry="tool-change"]') });
+    assert.deepEqual(await later.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-2", "tool-change"]);
+    assert.deepEqual(await card.locator("li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => item.dataset.workspaceEntry)), ["tool-read-1"]);
+    // A step's 详情 shows on hover; its point (time, exit code, ×N) always shows (drawing ChatSteps 1); the state mark stays.
     const step = card.locator('li.workspace-tool[data-workspace-entry="tool-read-1"]');
     const quiet = step.locator("[data-step-meta=quiet], [data-step-action=quiet]");
     assert.ok(await quiet.count() >= 1, "the step has a quiet part");
     await page.mouse.move(5, 5);
     await finishTransitions(quiet);
     assert.deepEqual(await quiet.evaluateAll((items: HTMLElement[]) => items.map(item => Number(getComputedStyle(item).opacity))), Array(await quiet.count()).fill(0));
-    await step.hover();
+    await hoverHeld(step);
     await finishTransitions(quiet);
     const landed = await step.evaluate((el: HTMLElement) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       return `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)} hit=${hit?.tagName}.${String(hit?.className).slice(0, 60)} inside=${el.contains(hit)} hover=${el.matches(":hover")}`; });
@@ -305,7 +329,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       else await page.locator("[data-agent-detail-toggle]").first().waitFor();
       await page.waitForTimeout(260);
       const parts = await quietParts(page);
-      const kinds = path.includes("sessions") ? ["message", "reply", "duration", "detail"] : ["expand"];
+      const kinds = path.includes("sessions") ? ["message", "reply", "detail"] : ["expand"];
       for (const kind of kinds) assert.ok(parts.some((part: { part: string }) => part.part === kind), `${kind} is on the page`);
       const hidden = parts.filter((part: { opacity: number; position: string; part: string }) => part.opacity !== 1 || (part.part === "message" || part.part === "reply") && part.position === "absolute");
       assert.deepEqual(hidden, [], `nothing waits for a hover that cannot come (${path.split("/").at(-1)})`);
@@ -535,7 +559,7 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
       await page.waitForFunction(() => true); for (let i = 0; i < 100 && !capabilityReads; i++) await page.waitForTimeout(50);
       void above; void starts;
       await host.getByRole("combobox", { name: "消息" }).waitFor();
-      if (off) await page.getByRole("region", { name: "排队消息" }).getByText("它不会自己处理，要有人叫它").waitFor();
+      if (off) await page.locator("[data-queued-message]").getByText(/^排第 1/).waitFor();
       for (const quiet of ["[data-destination]", "[data-composer-meta]", "[data-composer-hints]"])
         assert.equal(await host.locator(quiet).count(), 0, `${name}: ${quiet}: no small line around the box while idle`);
       assert.doesNotMatch(await host.innerText(), /按顺序处理|会回复|并回复/, `${name}: no line promises processing`);
@@ -545,16 +569,25 @@ test("智能体页与统筹安排按画稿收尾：页头、对话列、悬停�
     delete process.env.FIXTURE_ACTIVE_ROUND;
     subtest.after(() => { process.env.FIXTURE_ACTIVE_ROUND = "1"; });
     const path = `/p/${projectId}/sessions?session=${encodeURIComponent(agentKey("dev"))}`;
+    // The runtime's answer is held until the page has been read without it, then let through.
+    let answer = () => {};
+    const answered = new Promise<void>(resolve => { answer = resolve; });
     const { page, context, errors } = await open(path, 1440, 900, false, async page => {
-      await page.route(/\/direct-input-capability(?:\?.*)?$/, (route: Browserless) => route.fulfill({ json: {
+      await page.route(/\/direct-input-capability(?:\?.*)?$/, async (route: Browserless) => { await answered; return route.fulfill({ json: {
         available: false, mode: null, expectedTurnId: null, reasonCode: "NATIVE_STEER_UNAVAILABLE", observedAt: new Date(NOW).toISOString(),
-      } }));
+      } }); });
     });
-    subtest.after(() => context.close());
+    subtest.after(() => { answer(); return context.close(); });
     const host = page.locator(".session-composer-host");
-    // Why 插话 cannot be used is the disabled option's tooltip; nothing is written under the box.
+    // Before the runtime answers, 插话 is off and says it is being checked, never that it cannot be used.
     const insert = host.getByRole("radio", { name: "插话" });
     await insert.waitFor();
+    assert.equal(await insert.isDisabled(), true);
+    const checking = "正在核对能否插入当前这一轮";
+    assert.equal(await insert.getAttribute("title"), checking, "no refusal before the runtime has answered");
+    // Why 插话 cannot be used is the disabled option's tooltip, once the answer is in; nothing is written under the box.
+    answer();
+    await page.waitForFunction((text: string) => document.querySelector("[data-send-insert]")?.getAttribute("title") !== text, checking);
     assert.equal(await insert.isDisabled(), true);
     assert.match(await insert.getAttribute("title") ?? "", /^当前运行时不支持插入正在进行的一轮/);
     assert.equal(await host.locator("[data-composer-meta]").count(), 0, "no line under the box");

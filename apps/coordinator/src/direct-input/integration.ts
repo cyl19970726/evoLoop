@@ -15,7 +15,7 @@ import { currentConnectorBusinessActor } from "../message-connectors/business-ac
 import { findDispatchGrant } from "../session-messages/send-authority.js";
 import type { OrdinaryGrantResolver } from "../session-messages/communication.js";
 import type { SenderClass } from "../session-messages/sender.js";
-import { DirectInputService } from "./service.js";
+import { DirectInputService, type DirectInputAttachments } from "./service.js";
 
 type CurrentConfiguration=Awaited<ReturnType<typeof loadIntegrations>>;
 
@@ -96,12 +96,15 @@ export function createDirectInputService(deps:{
   holdNewStarts?():Promise<boolean>;
   /** Who is sending, for the opening line of an idle start. */
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
+  /** Attachments (images and files) an input may carry. */
+  attachments?:DirectInputAttachments;
 }):DirectInputService{
   const {session,admission}=createDirectInputAdmission(deps);
   return new DirectInputService({
     store:new PgDirectInputs(deps.pool),runtime:deps.runtime,canWrite:deps.canWrite,
     ...(deps.lock?{lock:deps.lock}:{}),
     ...(deps.senderClass?{senderClass:deps.senderClass}:{}),
+    ...(deps.attachments?{attachments:deps.attachments}:{}),
     bindingFor:async(projectId,sessionId)=>bindingOf(await session(projectId,sessionId)),
     observeEffort:async(projectId,sessionId,inputId,turn,requested)=>{
       const note=describeTurnEffort(requested,turn);

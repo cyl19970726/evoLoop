@@ -9,14 +9,27 @@ import type { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
 import { senderPreamble, type SenderClass } from "../session-messages/sender.js";
 import { SessionSteerLock } from "../runtime/session-steer-lock.js";
 
+/** Image files to send as image input with the text (absolute paths of stored attachments). */
+export type TurnExtra={images?:string[]};
+/** The attachments of an input (see chat-media/media.ts): checked before anything is reserved, made ready only just before the send. */
+export interface DirectInputAttachments{
+  /** Writes nothing: they exist, belong to the Session, are stored, and the runtime takes images. */
+  check(projectId:string,sessionId:string,ids:string[]|undefined,supportsImages:boolean,runtimeLabel:string):Promise<{ids:string[]}>;
+  /** Copies files to where the agent reads them; called only once the input is reserved and still authorized. */
+  place(projectId:string,sessionId:string,ids:string[]):Promise<{imagePaths:string[];note:string;ids:string[]}>;
+  /** What the input named when it was reserved, so a retry that names others is a conflict. */
+  record(projectId:string,inputId:string,ids:string[]):Promise<void>;
+  idsOf(projectId:string,inputId:string):Promise<string[]>;
+  consumed(projectId:string,ids:string[],inputId:string):Promise<void>;
+}
 type Native = {
   isReady():boolean;
   capabilities?():RuntimeCapabilities;
   capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
   registerBinding(binding:RuntimeBinding):Promise<void>;
   qualifyConversationThread(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
-  startConversationTurn(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
-  steerTurn(binding:RuntimeBinding,expectedTurnId:string,input:string,inputId:string):Promise<{turnId:string;itemId:string|null}>;
+  startConversationTurn(binding:RuntimeBinding,input:string,operationId:string,extra?:TurnExtra):Promise<RuntimeTurn>;
+  steerTurn(binding:RuntimeBinding,expectedTurnId:string,input:string,inputId:string,extra?:TurnExtra):Promise<{turnId:string;itemId:string|null}>;
   listTurns(binding:RuntimeBinding,cursor?:string):Promise<RuntimePage<RuntimeTurn>>;
   listItems(binding:RuntimeBinding,turnId:string,cursor?:string):Promise<RuntimePage<unknown>>;
 };
@@ -49,6 +62,8 @@ export interface DirectInputServiceDeps {
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
   /** Records the requested effort beside the one the Thread reported for the started Turn. Best effort. */
   observeEffort?(projectId:string,sessionId:string,inputId:string,turn:RuntimeTurn,requested:string|null):Promise<void>;
+  /** Attachment handling; without it an input that carries attachment IDs is refused. */
+  attachments?:DirectInputAttachments;
 }
 
 /** The HTTP caller never controls the native binding, source or mode. */
@@ -132,6 +147,7 @@ export class DirectInputService {
     const retrying=!!prior&&prior.state==="attempted"&&this.provedUnsent.has(key);
     if(prior){
       this.requireSameIntent(principal,sessionId,command,prior);
+      await this.requireSameAttachments(projectId,command);
       // A later request may reuse the exact intent only after a local admission refusal proved no send.
       if(!retrying)return publicDirectInput(prior);
     }
@@ -141,6 +157,11 @@ export class DirectInputService {
     await runtime.registerBinding(binding);
     const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
     if(!capabilities)throw new DomainError("NATIVE_CAPABILITY_UNKNOWN","Session runtime capabilities are unavailable");
+    if(command.attachmentIds?.length&&!this.deps.attachments)
+      throw new DomainError("ATTACHMENTS_UNAVAILABLE","这个实例没有启用附件，带附件的输入没有发送");
+    // Only a check here: nothing is copied before the input is reserved and its authorization confirmed.
+    const checked=this.deps.attachments?await this.deps.attachments.check(projectId,sessionId,command.attachmentIds,
+      capabilities.delivery.imageInput===true,capabilities.provider):{ids:[] as string[]};
     const release=this.lock.acquire(projectId,sessionId);
     let provedBusy=false;
     try{
@@ -155,6 +176,8 @@ export class DirectInputService {
     const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
+    if(reserved.created)await this.deps.attachments?.record(projectId,record.inputId,checked.ids);
+    else await this.requireSameAttachments(projectId,command);
     // Never replay an uncertain native attempt. The only exception is an identical intent the adapter
     // refused before writing; it still carries the same operation ID and has no native attempt.
     if(record.state!=="attempted"||!reserved.created&&!retrying)return publicDirectInput(record);
@@ -176,14 +199,27 @@ export class DirectInputService {
       const allowed=record.mode==="start"?current?.grant.canStart:current?.grant.canSteer;
       if(!allowed)
         return this.deps.store.reject(projectId,record.inputId,"Authorization changed before native send").then(publicDirectInput);
+      // Reserved and authorized: only now are files copied. A refused or repeated input leaves nothing behind.
+      let prepared:{imagePaths:string[];note:string;ids:string[]}={imagePaths:[],note:"",ids:[]};
+      if(this.deps.attachments&&checked.ids.length){
+        try{prepared=await this.deps.attachments.place(projectId,sessionId,checked.ids);}
+        catch(error){
+          return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
+            `Attachments could not be prepared: ${error instanceof Error?error.message.slice(0,200):"unknown"}`));
+        }
+      }
+      input+=prepared.note;
+      const extra:TurnExtra=prepared.imagePaths.length?{images:prepared.imagePaths}:{};
       if(record.mode==="steer"){
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
-        const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId);
+        const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId,extra);
+        await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
-      const turn=await runtime.startConversationTurn(binding,input,record.inputId);
+      const turn=await runtime.startConversationTurn(binding,input,record.inputId,extra);
+      await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
       await this.deps.observeEffort?.(projectId,record.sessionId,record.inputId,turn,binding.resumeProfile?.reasoningEffort??null).catch(()=>undefined);
       return accepted;
@@ -193,6 +229,19 @@ export class DirectInputService {
         provedBusy=true;this.provedUnsent.add(key);
         throw new DomainError("SESSION_INPUT_BUSY","该会话正在开始另一轮或接收另一条输入；稍后用同一输入编号重试");
       }
+      // An interjection is never queued a second time: the message it carries is still queued, in its place.
+      if(record.fromMessageId&&record.mode==="steer"&&(error instanceof RuntimeServerError&&
+        (error.steerRejection==="non_steerable_turn"||error.method==="turn/steer"&&error.code===-32600)))
+        return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
+          "TURN_CHANGED: the runtime refused the input; the queued message stays in its place"));
+      // A queued ordinary message carries text only. An input with attachments is refused instead, so no image or file is dropped without a word.
+      const withAttachments=checked.ids.length>0;
+      const refusedWithAttachments=()=>this.deps.store.reject(projectId,record.inputId,
+        "TURN_CHANGED: the runtime refused the input and it carries attachments, which a queued message cannot; nothing was sent, send it again").then(publicDirectInput);
+      if(error instanceof RuntimeServerError&&error.steerRejection==="non_steerable_turn"&&record.mode==="steer"&&withAttachments)
+        return refusedWithAttachments();
+      if(error instanceof RuntimeServerError&&error.method==="turn/steer"&&record.mode==="steer"&&error.code===-32600&&withAttachments)
+        return refusedWithAttachments();
       if(error instanceof RuntimeServerError&&error.steerRejection==="non_steerable_turn"&&record.mode==="steer")
         return publicDirectInput(await this.deps.store.rejectSteerAndQueue(projectId,record.inputId,
           "Native Turn kind cannot accept input; saved as a queued ordinary message",{provedUnsent:true}));
@@ -300,11 +349,20 @@ export class DirectInputService {
       record.actorId!==principal.actorId&&!hasDecisionAuthority(principal,record.projectId,"session"))
       throw new DomainError("FORBIDDEN","Input belongs to another actor");
   }
+  /** The attachments named now must be the ones the input was reserved with. */
+  private async requireSameAttachments(projectId:string,command:DirectInputCommand){
+    if(!this.deps.attachments)return;
+    const old=await this.deps.attachments.idsOf(projectId,command.inputId);
+    const now=[...new Set((command.attachmentIds??[]).map(id=>id.toLowerCase()))].sort();
+    if(old.length!==now.length||old.some((id,i)=>id!==now[i]))
+      throw new DomainError("INPUT_ID_CONFLICT","Read the original input intent before retrying");
+  }
   private requireSameIntent(principal:Principal,sessionId:string,command:DirectInputCommand,old:DirectInputRecord){
     this.requireReader(principal,old);
     if(old.actorId!==principal.actorId||old.senderOrigin!==principal.origin||old.sessionId!==sessionId||old.inputId!==command.inputId||
       old.operationId!==command.operationId||old.content!==command.content||old.expectedTurnId!==command.expectedTurnId||
-      old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId)
+      old.context?.taskId!==command.context?.taskId||old.context?.taskRevisionId!==command.context?.taskRevisionId||
+      (old.fromMessageId??null)!==(command.fromMessageId??null))
       throw new DomainError("INPUT_ID_CONFLICT","Read the original input intent before retrying");
   }
 }

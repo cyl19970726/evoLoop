@@ -3,6 +3,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
+import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
 import { taskAttentionNoticeCurrent } from "./task-attention.js";
 
@@ -191,6 +192,9 @@ export class PgSessionMessages implements SessionMessageTransaction {
       -- Fair with the Session line: compare only to its actual head, with the entry winning ties.
       -- Its own confirmation request is exempt.
       AND (m.state<>'queued' OR ${hasSessionLinePriority("m")})
+      -- A message whose interjection is being sent or not yet known must not also be delivered as a new Turn; a refused interjection lets it go on.
+      AND (m.state<>'queued' OR NOT EXISTS(SELECT 1 FROM session_direct_input di WHERE di.project_id=m.project_id
+        AND di.from_message_id=m.message_id AND di.state IN ('attempted','unknown')))
       AND (m.state<>'queued' OR (NOT EXISTS(SELECT 1 FROM session_message_processing busy
           WHERE busy.project_id=m.project_id AND busy.session_id=m.session_id AND busy.state IN ('dispatching','running','unknown'))
         AND NOT EXISTS(SELECT 1 FROM session_message older WHERE older.project_id=m.project_id
@@ -250,7 +254,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       // Serialize posting with close after the command's earlier ready read.
       const session=await this.client.query('SELECT state FROM runtime_session WHERE project_id=$1 AND session_id=$2 FOR UPDATE',
         [this.projectId,v.target.sessionId]);
-      if(session.rows[0]?.state!=='ready')throw new DomainError('SESSION_NOT_READY','owned recipient must be a ready Session');
+      if(session.rows[0]?.state!=='ready')throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.rows[0]?.state)?.reason??'owned recipient must be a ready Session');
     }
     // The ordinary entry never reuses the ID of a direct input that was not refused: that input is already inserted, started or
     // of unknown outcome, and a message under the same ID would send the same text a second time.

@@ -44,6 +44,13 @@ spec:
     - name: finance
       actorId: demo-finance
       roleId: 20000000-0000-4000-8000-000000000009
+  # Who may message whom directly. Inside a shared Task only, or at any time; `steer` lets the sender interrupt a running turn.
+  channels:
+    - { between: [dev, verify], within: task }
+    - { between: [lead, desk-a, desk-b], within: project }
+    - { from: [lead], to: dev, steer: true }
+  # Result-notice packets go to the lead's Session; `immediate` would hold digest notices for the daily summary.
+  notices: { to: lead, sender: demo-notice, level: all }
   roleRoutes:
     # Both desk instances share one Role. Even an accidental named direct rule cannot widen this.
     - { fromRoleId: 20000000-0000-4000-8000-000000000002, toRoleId: 20000000-0000-4000-8000-000000000002, via: deny }

@@ -17,7 +17,10 @@ test("reasoning separates explicit headings and the elapsed label uses positive 
   assert.deepEqual(reasoningTextParts("Unstructured text\nkeeps its first line."), { title: null, body: "Unstructured text\nkeeps its first line." });
   assert.equal(toolDuration(0), undefined);
   assert.equal(toolDuration(null), undefined);
-  assert.equal(toolDuration(105), "0.105 秒");
+  // Said as a person says it, not as a float of seconds (list item 26): 0.1 秒, 1.5 秒, 38 秒, 4 分 12 秒.
+  assert.equal(toolDuration(105), "0.1 秒");
+  assert.equal(toolDuration(12345), "12 秒");
+  assert.equal(toolDuration(252000), "4 分 12 秒");
 });
 
 test("an agent page opened from another page offers the way back only to that project's page and its reader", () => {
@@ -65,7 +68,7 @@ test("a folded tool group is one line counted by kind, with what is running and 
   assert.equal(toolGroupStatus(entries), "，正在进行，1 项失败或中断");
   assert.equal(toolGroupStatus([tool("x", { state: "running", freshness: "stale" })]), "，上次进行中的一项当前待核对", "an older read is not presented as running");
   assert.equal(toolStepState(tool("y", { state: "running", freshness: "stale" })), "上次进行中，当前待核对");
-  assert.equal(toolStepState(tool("z", { durationMs: 1530 })), "已完成 · 1.53 秒");
+  assert.equal(toolStepState(tool("z", { durationMs: 1530 })), "已完成 · 1.5 秒");
   for (const text of [toolGroupSummary(entries), toolGroupStatus(entries)]) assert.doesNotMatch(text, internal);
 });
 
@@ -100,7 +103,8 @@ test("a finished turn closes with what it produced; a delivery and who moves nex
   const entries = [tool("a", { turnId: "t1" }), tool("b", { turnId: "t1", state: "failed" }), tool("c", { turnId: "t2" }), tool("d", { turnId: "t3" }), tool("e", { turnId: "t4" })];
   const result = { taskId: "task-1", taskTitle: "新版任务页", submittedAt: "2026-11-10T09:00:00.000Z" } as SessionResult;
   const lines = turnSummaries(entries, [turn("t1", "failed"), turn("t2", "completed", "task-1"), turn("t3", "running"), turn("t4", "completed")], [result], new Set(["t4"]));
-  assert.deepEqual(lines.get("b"), { produced: "执行了 2 个指令，1 项失败或中断", next: "这一轮失败，等你核对" });
+  // A turn that did not end well carries its way forward: which kind of ending it was and the first step that failed.
+  assert.deepEqual(lines.get("b"), { produced: "执行了 2 个指令，1 项失败或中断", ended: "failed", failedStep: "b", next: "这一轮失败，等你核对" });
   assert.deepEqual(lines.get("c"), { produced: "执行了 1 个指令", delivered: "交付了「新版任务页」", next: "下一步等验收者核对交付与使用" });
   assert.equal(lines.has("d"), false, "a running turn has no summary yet");
   assert.deepEqual(lines.get("e"), { produced: "执行了 1 个指令", next: "下一步等你回答" });
@@ -191,9 +195,10 @@ test("idle: Enter starts a turn where the runtime allows it, Cmd/Ctrl+Enter save
   assert.deepEqual([external.enter, external.placeholder], ["post", "写给外部智能体，保存后需人工转交…"]);
 });
 
-test("nothing is sent without the right to write, during an unconfirmed operation or when saving is closed", () => {
+test("nothing is sent without the right to write or when saving is closed; an unconfirmed operation no longer locks the box", () => {
   assert.equal(composerPlan(facts({ canWrite: false })).disabledReason, "当前身份只有读取权限，不能发消息。");
-  assert.match(composerPlan(facts({ blocked: true })).disabledReason ?? "", /结果未确认的操作/);
+  // The words are written and kept as a bubble that waits; the send goes out once the unknown result is settled (SessionComposer).
+  assert.equal(composerPlan(facts({ blocked: true })).disabledReason, null);
   assert.equal(composerPlan(facts({ canSave: false, saveReason: "当前身份只有读取权限。" })).disabledReason, "当前身份只有读取权限。");
   assert.equal(composerPlan(facts({ canSave: false, direct: capability("start") })).enter, "start", "the runtime may still start a turn when saving is closed");
   assert.equal(composerPlan(facts({ canSave: false, direct: capability("start") })).modEnter, null);

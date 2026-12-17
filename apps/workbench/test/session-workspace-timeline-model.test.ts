@@ -224,7 +224,7 @@ test("partial turn boundaries retain known times and do not reopen terminal turn
   assert.equal(merged[0]?.completedAt, completed.completedAt);
 });
 
-test("each Turn's reasoning folds into one group at its first entry, in native order, never across Turns", () => {
+test("reasoning stays where the records put it: between steps of one Turn it belongs to the steps' group, never across Turns", () => {
   const r = (item: string, turnId: string): WorkspaceEntry => ({ id: `native:t:${turnId}:${item}`, turnId, nativeItemId: item, nativeKind: "reasoning",
     author: { kind: "session", id: "s", label: "Agent" }, origin: null, occurredAt: null, observedAt: "now", freshness: "persisted", truncated: false,
     kind: "reasoning", source: "summary", readable: true, body: item, unavailableReason: null, state: "completed" });
@@ -232,9 +232,10 @@ test("each Turn's reasoning folds into one group at its first entry, in native o
     author: { kind: "session", id: "s", label: "Agent" }, origin: null, occurredAt: null, observedAt: "now", freshness: "persisted", truncated: false,
     kind: "tool", name: "Command", summary: "Command", state: "completed", durationMs: null, exitCode: null, detailAvailable: false, detailReason: null });
   const groups = workspaceReadingGroups([r("a1", "A"), tool("t1", "A"), r("a2", "A"), tool("t2", "A"), r("b1", "B"), r("a3", "A")]);
-  assert.deepEqual(groups.map(group => group.kind === "reasoning" ? `reasoning:${group.turnId}:${group.entries.map(e => e.nativeItemId).join(",")}`
-    : group.kind === "tools" ? `tools:${group.entries.map(e => e.nativeItemId).join(",")}` : "entry"),
-  ["reasoning:A:a1,a2,a3", "tools:t1,t2", "reasoning:B:b1"]);
+  const word = (group: (typeof groups)[number]) => group.kind === "reasoning" ? `reasoning:${group.turnId}:${group.entries.map(e => e.nativeItemId).join(",")}`
+    : group.kind === "tools" ? `tools:${group.entries.map(e => e.nativeItemId).join(",")}${[...group.thoughts].map(([id, list]) => ` [${list.map(e => e.nativeItemId).join(",")}>${id.split(":").at(-1)}]`).join("")}` : "entry";
+  // a1 comes first (no step before it); a2 sits between t1 and t2 and goes with them; b1 is another Turn's and stands alone; a3 follows it.
+  assert.deepEqual(groups.map(word), ["reasoning:A:a1", "tools:t1,t2 [a2>t2]", "reasoning:B:b1", "reasoning:A:a3"]);
   assert.equal(turnReasoningTokensText(null), "推理 token：原生未报告");
   assert.equal(turnReasoningTokensText({ outputTokens: 1200, reasoningOutputTokens: 300, source: "codex-token-usage" }), "推理 token 300 / 输出 1,200（Codex 用量事件）");
   assert.equal(turnReasoningTokensText({ outputTokens: null, reasoningOutputTokens: null, source: "claude-result" }), "推理 token 原生未报告（Claude 结果用量）");
