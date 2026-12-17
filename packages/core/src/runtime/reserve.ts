@@ -12,6 +12,8 @@ import { sessionRuntimeProvider } from "../roles/runtime.js";
 import { RoleRuleError } from "../roles/index.js";
 import { assertRunReserveAvailable, taskDispatchConflict } from "../task-dispatch-guard.js";
 
+import { KNOWN_REASONING_EFFORTS } from "../session-recovery.js";
+
 type ReserveCommand = Extract<Command, { type: "runtime.session.reserve" | "runtime.session.close" | "runtime.run.reserve" | "runtime.run.interrupt" | "runtime.run.stop" | "runtime.run.abandonReadOnly" | "runtime.handoff.record" }>;
 type Effect = { kind: string; entityId: string; version: number };
 export interface ReserveContext {
@@ -131,6 +133,12 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
     const provider = resolved.provider;
     if (declaredProvider && provider !== declaredProvider)
       throw new DomainError("ROLE_RUNTIME_MISMATCH", `The Role's role.yml names ${declaredProvider}, but the Role is bound to ${provider}`);
+    if(command.reasoningEffort&&(command.sandbox!=="danger-full-access"||command.approvalPolicy!=="never"||!command.model))
+      throw new DomainError("EXECUTION_PROFILE_UNSUPPORTED","Initial effort requires an explicit model and full Session profile");
+    if(command.reasoningEffort&&!KNOWN_REASONING_EFFORTS.has(command.reasoningEffort))
+      throw new DomainError("REASONING_EFFORT_UNKNOWN","Select a supported reasoning effort for the new Session");
+    if(provider!=="codex"&&command.reasoningEffort==="minimal")
+      throw new DomainError("REASONING_EFFORT_UNSUPPORTED","Claude does not support minimal reasoning effort");
     const session: RuntimeSessionRecord = {
       projectId: command.projectId, id: command.sessionId, roleId: command.roleId,
       cwd: command.cwd, authorizationScope: command.authorizationScope,
@@ -145,7 +153,7 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
       const bypass = bypassedStaffingChecks.includes(staffingReadLimitCode) ? "staffing check incomplete; allowed by exception" : "staffing exception";
       detail += `; ${bypass} (${bypassedStaffingChecks.join(", ")}): ${command.staffingException}`;
     }
-    await tx.insertRuntimeSession(session);
+    await tx.insertRuntimeSession(session,command.reasoningEffort);
     await tx.appendRuntimeEvent(event(command.projectId, nextId(), null, session.id, "session.reserved",
       detail,
       null, principal.actorId, now));

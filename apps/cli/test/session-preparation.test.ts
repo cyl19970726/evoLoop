@@ -47,11 +47,12 @@ test("preparation reserves once, waits for native binding, then names and binds 
       return {status:"applied",operationId:command.operationId,entityId:sessionId,version:1};
     }} as ApiClient;
     const store=new ReceiptStore(dir),diagnostic=()=>{};
-    const first=await prepareSession(spec,api,store,"http://localhost:4318","private-token",actor,diagnostic);
+    const first=await prepareSession({...spec,reasoningEffort:"medium"},api,store,"http://localhost:4318","private-token",actor,diagnostic);
     assert.equal(first.status,"waiting_for_native_thread");
     assert.deepEqual(posts.map(value=>value.type),["runtime.session.reserve"]);
     view=snapshot({state:"ready",operationId,roleId,actorId:"lead",cwd:spec.cwd,authorizationScope:spec.authorizationScope,model:spec.model});
-    const second=await prepareSession(spec,api,store,"http://localhost:4318","private-token",actor,diagnostic);
+    assert.equal(posts[0]?.reasoningEffort,"medium");
+    const second=await prepareSession({...spec,reasoningEffort:"medium"},api,store,"http://localhost:4318","private-token",actor,diagnostic);
     assert.equal(second.status,"ready");
     assert.deepEqual(posts.map(value=>value.type),["runtime.session.reserve","session.profile.set","role.bindSession"]);
     const third=await prepareSession({...spec,mode:"reuse",model:undefined,operationId:id(5)},api,store,"http://localhost:4318","private-token",actor,diagnostic);

@@ -8,7 +8,7 @@ import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
-import { PgSessionMessages } from "./session-messages.js";
+import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
@@ -830,7 +830,7 @@ class PgTransaction extends PgReader implements Transaction {
   insertDocumentPayloadRevision(value: DocumentPayloadRevision) { return this.payloads.insertDocumentPayloadRevision(value); }
   registerDocumentBlob(value: RegisteredDocumentBlob) { return this.payloads.registerDocumentBlob(value); }
   insertGitSourceRef(id: string, ref: GitSourceRef, state: "reachable" | "unavailable" | "withdrawn", observedAt: string) { return this.payloads.insertGitSourceRef(id, ref, state, observedAt); }
-  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord) { return this.runtime.insertRuntimeSession(item); }
+  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, reasoningEffort?: string) { return this.runtime.insertRuntimeSession(item,reasoningEffort); }
   updateRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, expectedVersion: number) { return this.runtime.updateRuntimeSession(item, expectedVersion); }
   recordSessionActualModel(sessionId: string, model: string, at: string) { return this.runtime.recordSessionActualModel(sessionId, model, at); }
   insertRuntimeRun(item: import("@evoloop/contracts").RuntimeRunRecord) { return this.runtime.insertRuntimeRun(item); }
@@ -1016,6 +1016,25 @@ class PgTransaction extends PgReader implements Transaction {
 
 export class PostgresUnitOfWork implements UnitOfWork {
   constructor(private readonly pool: pg.Pool, private readonly queueAuthority: QueueAuthority = {}) {}
+  async tryLockMessageDispatch(projectId:string,messageId:string):Promise<(() => Promise<void>) | null>{
+    // This connection owns only the transient fence. A slow native call must not
+    // occupy a project transaction or exhaust the pool needed to persist its result.
+    const client=new pg.Client(this.pool.options);
+    // On connection loss PostgreSQL releases the fence. The ordinary claim,
+    // receipt and version checks still apply to any late result.
+    let connectionError:Error|undefined;
+    client.on('error',(error:Error)=>{connectionError=error;});
+    await client.connect();
+    try{
+      const result=await client.query(`SELECT pg_try_advisory_lock(${messageDispatchKey}) AS acquired`,[projectId,messageId]);
+      if(result.rows[0].acquired)return async()=>{
+        await client.end();
+        if(connectionError)throw connectionError;
+      };
+    }catch(error){await client.end();throw error;}
+    await client.end();
+    return null;
+  }
   async transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let open = false;

@@ -2,12 +2,14 @@ import { localDecisionPrincipal } from "../../apps/coordinator/src/auth.js";
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL.
 import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
+import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 import pg from "pg";
 import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
 import { WorkflowService } from "@evoloop/core";
@@ -419,6 +421,82 @@ test("a machine joins a Hub, stays connected, and serves its projects only throu
     }});
     assert.equal(!!await cachedReply.decisionRecipientProof(projectId, member.actorId), true);
     assert.equal(!!await cachedReply.decisionRecipientProof(projectId, member.actorId), false);
+  });
+
+  await t.test("manual and scheduled review notices recover once after Hub and local recipient eligibility returns", async () => {
+    const member = await register("gate@example.test", "gate");
+    const added = await inject(alice, "POST", `/api/projects/${projectId}/members`, {
+      email: "gate@example.test", permissions: {task: true, document: false, session: false}});
+    assert.equal(added.statusCode, 201, added.body);
+    const memberToken = await personalToken(member, projectId);
+    const path = `/api/projects/${projectId}/decisions-for-me`;
+
+    // Exercise both release entry points against durable refusals and real inboxes.
+    const taskId = randomUUID(), owner = fixtureRoleId("architecture");
+    await seedFixtureRole(pool, projectId, owner);
+    const created = await direct("/api/commands", {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({type: "task.create", projectId, operationId: randomUUID(), taskId, owner,
+        title: "Review notices", content: "Review the candidate\n关闭后下一步：无", acceptance: "Check the gate", consumer: "dev-check",
+        acceptanceTarget: "named_agent", noStageReason: "Isolated gate fixture"})});
+    const createdTask = await created.json();
+    assert.equal(createdTask.status, "applied", JSON.stringify(createdTask));
+    const exercise = async (actor: string, url: () => string, restore: () => Promise<void>,
+      inbox: () => Promise<{id: string}[]>, first: "manual" | "timer") => {
+      const head = sha(actor).slice(0, 40);
+      const other = first === "manual" ? "timer" : "manual";
+      const scan = async (mode: string) => (await promisify(execFile)(process.execPath,
+        ["tests/integration/review-notice-scan.mjs", mode, projectId, taskId, actor, head], {
+          env: {...process.env, EVOLOOP_API_URL: url(), EVOLOOP_TOKEN: requesterToken, EVOLOOP_PROJECT: projectId,
+            EVOLOOP_STATE_DIR: join(directory, "notice-" + actor + "-" + mode)},
+        })).stdout;
+      const operations = async () => (await pool.query(
+        "SELECT operation_id,command_hash,result FROM operation_journal WHERE project_id=$1 AND actor_id=$2 AND command_type=$3 ORDER BY created_at,operation_id",
+        [projectId, "local-requester", "decision.request.create"])).rows;
+      const prior = new Set((await operations()).map(row => row.operation_id));
+      const current = async () => (await operations()).filter(row => !prior.has(row.operation_id));
+      const requests = async () => (await pool.query(
+        "SELECT request_id FROM decision_request WHERE project_id=$1 AND task_id=$2 AND requested_from=$3",
+        [projectId, taskId, actor])).rows;
+      for (const mode of [first, other]) {
+        assert.match(await scan(mode), /INVALID_DECIDER/);
+        assert.deepEqual(await requests(), []);
+      }
+      const refusals = await current();
+      assert.deepEqual(refusals.map(row => row.result.code), ["INVALID_DECIDER", "INVALID_DECIDER"]);
+      await restore();
+      const results = await Promise.all([scan(other), scan(first)]);
+      for (const report of [...results, await scan(first)]) assert.doesNotMatch(report, /提示未确认/);
+      const after = await current();
+      assert.deepEqual(after.filter(row => row.result.status === "rejected"), refusals);
+      const applied = after.filter(row => row.result.status === "applied");
+      assert.equal(applied.length, 1);
+      const id = applied[0]!.result.entityId;
+      assert.deepEqual(await requests(), [{request_id: id}]);
+      assert.equal((await inbox()).filter(item => item.id === id).length, 1);
+      t.diagnostic(`notice recovery ${first}: rejected ${refusals.map(row => row.operation_id)}; applied ${applied[0]!.operation_id}; named inbox ${id}`);
+    };
+    eligibilityConnector = new HubConnector({credentials: credentialSource, coordinatorUrl, fetchImpl: async () => {
+      throw Error("temporary Hub proof outage");
+    }});
+    try {
+      await exercise(member.actorId, () => coordinatorUrl, async () => { eligibilityConnector = undefined; },
+        async () => (await bearer(memberToken, "GET", path)).json().items, "manual");
+    } finally { eligibilityConnector = undefined; }
+
+    const receiver = {...credentials[1]!, actorId: "local-review-recipient", token: randomUUID(), decisions: false};
+    const startLocal = async (decisions: boolean) => {
+      const entries = [...credentials, {...receiver, decisions}];
+      const app = await buildServer({service: workflowFor(entries), credentials: entries,
+        decisionsForMe: (project, actor, decide) => readDecisionsForMe(pool, project, actor, decide)});
+      return {app, url: await app.listen({host: "127.0.0.1", port: 0})};
+    };
+    let local = await startLocal(false);
+    try {
+      await exercise(receiver.actorId, () => local.url, async () => {
+        await local.app.close();
+        local = await startLocal(true);
+      }, async () => (await local.app.inject({url: path, headers: {authorization: "Bearer " + receiver.token}})).json().items, "timer");
+    } finally { await local.app.close(); }
   });
 
   // ---- 3. identities that must not be accepted ----

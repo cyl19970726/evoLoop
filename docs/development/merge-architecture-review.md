@@ -1,0 +1,36 @@
+# 高风险 PR 如何通过架构审核
+
+发布负责人用 `bin/merge-gate` 调用仓库的 `scripts/release/merge-gate.mjs`。在开发实例里，独立验收回答“交付能否使用”，架构审核回答“这个改动能否按当前方案合入”。需要两者的 PR 缺任一项都会被挡住。
+
+## 哪些改动送审
+
+闸门比较 GitHub 返回的目标提交和 PR 提交，通过 Git 读取全部差异路径。重命名前后的路径和被删除的文件都参加判断。规则实现在 `scripts/release/architecture-review.mjs` 的 `riskPaths`。
+
+| 触发项 | 代码覆盖的路径 |
+| --- | --- |
+| 数据库迁移 | `packages/adapter-postgres/{migrations,schema}/`、`apps/hub/migrations/`、`apps/hub/src/migrations.ts` |
+| 发布和合并关卡 | `bin/merge-gate`、`scripts/release/`、`scripts/release-drain.mjs`、`scripts/lib/{release-drain,migration-numbers}.mjs`、`scripts/check-{,open-pr-}migration*.mjs`、`.github/{workflows,actions}/` |
+| 核心命令与持久状态 | `packages/{core,adapter-postgres}/src/` 下的 index、workflow、command-policy、required-lines、resubmission-guard，以及 task、session、decision、delivery、ordinary-run-submission、message-groups、native-input、roles、acceptance、orchestration、queues、runtime、team 文件、目录和以这些词加连字符开头的文件 |
+| 跨模块合同 | `packages/contracts/src/`、各包的 `src/index.ts`、`package.json`、协调器的 main、server 和 merge-review，以及 routes、ports、*-ports、contracts 接口文件 |
+| 连接器 | `packages/connector-*/src/`、协调器的 `message-connectors/` 和 `apps/coordinator/src/hub/connector.ts`、PostgreSQL 的 `src/connector-*` 和 `src/message-connectors.ts` |
+| 授权与恢复 | 协调器或 Hub 的 auth、identity、configuration、project-configuration、协调器 hub 下的 identity、credentials、roots，runtime 下的 recovery-authority、runner、recipient-preflight、session-usability，session-messages、session-line、ordinary-run-submission、direct-input、acceptance-relay 和 scheduling/direct-authorization，以及 `scripts/prepare-unlimited-message-grants.mjs` |
+
+文档、Markdown、CSS/SCSS、独立测试目录及 `*.test.*`、`*.spec.*` 测试文件免于路径触发。仅改页面文案或上述范围外的模块内部实现按原验收流程合入。路径代表生产代码边界，受保护文件内部的修改也会触发审核。在其他路径新增跨模块接口、或涉及表中未能识别的行为时，由统筹或需求点名。
+
+## 怎样点名、签交和回读
+
+统筹或需求用自身项目身份向受管会话发送普通消息，携带业务 Task ID 和固定修订。消息全文写成 `要求架构审核 owner/repo#123`，仓库名小写。闸门从开发实例读取发件时记录的项目身份类别、发件人、消息 ID 和固定 Task 修订。迁移 181 将点名凭据单独保存。发信事务同时写入新消息和凭据，按项目、消息号及原发信操作关联；普通消息保留原有字段。身份轮换后可按原件回读。旧消息若缺少当时的身份记录，需由当前统筹或需求重新点名。点名针对整个 PR，改头、人工指定交付和文档例外均须再次核对。
+
+架构审核会话在其正常审核 Run 的签交字段 `deliveryIntent.technicalEvidence` 中，为每一项结论单列一行。将以下占位符换成真实值，仓库名和完整 40 位提交号均用小写。
+
+```text
+架构审核 owner/repo#123 业务Task完整UUID 完整提交号 通过
+```
+
+另外两种结论为“要改”和“要使用者定”。两者都阻止合并，历史“不通过”同样阻止合并。开发实例从已封存的签交中核对提交者、Run 绑定会话的职责 `b14ec6d9-348a-4737-96c1-42047d023bd8` 在签交时的正式绑定、生效修订及实际交付编号。结论“通过”还要求交付的技术结果为 passed。先前的自然语言报告可作为审核依据，再按上面的格式签交，避免从多 PR 报告中猜测哪一项通过。
+
+闸门对每个点名的 Task 和本次采用其验收的业务 Task 核对。在当前头和可沿用的纯主干更新链上取该 Task 最近签署的结论，同一时间出现相反结论时阻止合并。只合主干时，可沿第一父链逐步追溯，每一步都要证明第二个父提交在主干且提交树等于两父的干净合并。作者增加内容后须重新审核。已进入审核的 PR 持续核对至合入。
+
+在开发实例读取 `GET /api/projects/<projectId>/merge-review?repository=owner%2Frepo&pr=123` 可见点名 Task、审核人、提交、结论及固定交付 ID。`check` 和 `pending --all` 显示缺项。手动执行 `merge --execute` 或定时执行 `sweep --execute` 被架构条件挡住时，闸门给该项目配置的统筹接收身份登记“待架构审核”决定请求。同一项目、仓库、PR、完整头、Task 和具名收件人共用一张请求。若操作账已确认原命令因 `INVALID_DECIDER` 被拒，下一轮扫描用新的操作号重新核收件资格，并保留原拒绝。人工与定时入口按相同次序选择操作号，每轮最多提交一次。已受理、在途或结果未明时，沿原操作号对账。项目事实始终通过只读的 `cli` 查询。部署方单独设置顶层 `reviewNoticeCli`，用绝对路径和固定参数指向具备本项目决定请求创建权限的入口，限定接收人为项目统筹。该入口提交提示，也需要用同一身份读取自己的操作记录（`GET /api/projects/<projectId>/operations/<operationId>`）以核对命令摘要和回执。配置缺失或回执无法核实时，缺项和提示状态随拒绝原因显示。
+
+人工与定时入口在发出合并请求前再次读取具名结论、验收交付、CI、PR 头和目标主干。若结论已变或暂时读不到审核原件，候选等待复核；同头已核实的 Task 和统筹身份仅用于待审提示。定时扫描将原因写回原 Task 的进度文档，并在尚未发出更新或合并请求时继续处理下一项。

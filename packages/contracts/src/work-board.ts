@@ -82,7 +82,7 @@ export interface WorkBoardSnapshot {
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
 
-/** Ordinary message waits identified from queue transitions visible in the selected event window. */
+/** Ordinary message waits identified from retained queue transitions. */
 export interface WorkBoardMessageQueueWait {
   /** Samples with both enqueue and first processing in the window. */
   count: number;
@@ -92,8 +92,14 @@ export interface WorkBoardMessageQueueWait {
     processing: Pick<SchedEvent, "seq" | "at">;
   } | null;
   cancelledBeforeProcessing: number;
-  /** Messages enqueued in the window without a start or cancellation by its end. Null if the event scan was truncated. */
+  /** Messages with a retained enqueue before the cutoff and no start or cancellation before it, including carry-in. Null when unavailable. */
   waitingAtEnd: number | null;
+  /** Longest of the waitingAtEnd samples, measured through the observed cutoff. */
+  longestWaitingAtEnd: {
+    waitSeconds: number;
+    queued: Pick<SchedEvent, "seq" | "at">;
+    cutoffAt: string;
+  } | null;
   /** Leaving the queue with no enqueue visible in this window, including waits that began before it. */
   withoutEnqueueInWindow: { processing: number; cancelled: number };
 }

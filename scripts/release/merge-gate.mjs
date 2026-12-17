@@ -14,10 +14,12 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { cliWrite } from "./merge-cli-write.mjs";
+import { notifyAwaitingReview, assessArchitecture, requestReview, reviewerRole } from "./architecture-review.mjs";
 import { describeOpenPrConflicts, openPrMigrationConflicts } from "../lib/migration-numbers.mjs";
 import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs";
 
-import { automationProblems, cliWrite, finishIntent, mergeWithJournal, releaseState, sweep, withReleaseLock } from "./merge-worker.mjs";
+import { automationProblems, finishIntent, mergeWithJournal, releaseState, sweep, withReleaseLock } from "./merge-worker.mjs";
 
 import { buildLineage } from "./merge-lineage.mjs";
 export { buildLineage };
@@ -268,9 +270,17 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
 
 export function makeAdapters(config, exec = execFileSync) {
   const run = (file, args) => exec(file, args, { encoding: "utf8", maxBuffer: 64 << 20 });
-  const cli = (...args) => JSON.parse(exec(config.cli[0], [...config.cli.slice(1), ...args], {
-    encoding: "utf8", maxBuffer: 64 << 20, env: { ...process.env, EVOLOOP_API_URL: config.apiUrl }
-  }));
+  const boundCli = (argv, name) => (...args) => {
+    if (!Array.isArray(argv) || !isAbsolute(argv[0] ?? "") || argv.some(part => typeof part !== "string"))
+      throw Error("部署配置缺少有效的 " + name);
+    const output = exec(argv[0], [...argv.slice(1), ...args], {
+      encoding: "utf8", maxBuffer: 64 << 20, env: { ...process.env, EVOLOOP_API_URL: config.apiUrl }
+    });
+    return JSON.parse(output.trim().split("\n").at(-1));
+  };
+  const cli = boundCli(config.cli, "cli");
+  const writeNotice = boundCli(config.reviewNoticeCli, "reviewNoticeCli");
+  const writeProgress = boundCli(config.automation?.progressCli, "automation.progressCli");
   const gh = (...args) => run("gh", args);
   const repoArgs = config.repo ? ["--repo", config.repo] : [];
   let slug = config.repo ?? null;
@@ -278,16 +288,23 @@ export function makeAdapters(config, exec = execFileSync) {
   const api = (path, ...extra) => JSON.parse(gh("api", ...extra, `repos/${repo()}/${path}`));
   const fields = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,statusCheckRollup,mergeStateStatus,url,mergeCommit,mergedAt";
   return {
-    write: command => cliWrite(cli, command),
-    architecture(number, head, taskId) {
-      const executable = config.automation?.architectureCheck;
-      if (!executable) return null;
-      if (!isAbsolute(executable)) throw Error("architectureCheck 必须是部署方固定的绝对路径");
-      const request = { projectId: config.project, repo: repo(), pr: number, head, taskId };
-      const proof = JSON.parse(exec(executable, [], { encoding: "utf8", timeout: 30_000, env: { ...process.env, EVOLOOP_API_URL: config.apiUrl }, input: JSON.stringify(request) }));
-      return Object.entries(request).every(([key, value]) => proof?.[key] === value) ? proof : null;
+    prView: number => JSON.parse(gh("pr", "view", String(number), ...repoArgs, "--json", `${fields},baseRefOid`)),
+    prFiles: pr => {
+      // Pinned trees include both names of renames, deletions and every path beyond GitHub's file-list cap.
+      const git = (...args) => run("git", ["-C", repoRoot, ...args]);
+      const diff = () => git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", pr.baseRefOid + "..." + pr.headRefOid, "--");
+      try { return diff().split("\0").filter(Boolean); }
+      catch { git("fetch", "--quiet", config.remote ?? "origin", pr.baseRefOid, pr.headRefOid); return diff().split("\0").filter(Boolean); }
     },
-    prView: number => JSON.parse(gh("pr", "view", String(number), ...repoArgs, "--json", `${fields},files,changedFiles`)),
+    reviewFacts: number => {
+      const repository = repo().toLowerCase();
+      const facts = cli("get", `/api/projects/${config.project}/merge-review?repository=${encodeURIComponent(repository)}&pr=${number}`);
+      if (facts.projectId !== config.project || facts.repository !== repository || facts.pr !== number || facts.roleId !== reviewerRole ||
+          !Array.isArray(facts.nominatedTasks) || !Array.isArray(facts.reviews)) throw Error("开发实例返回的架构审核记录与项目或 PR 不符");
+      return facts;
+    },
+    notifyReview: (pr, taskId, leader) => requestReview(writeNotice, config.project, repo().toLowerCase(), leader, pr, taskId),
+    write: command => cliWrite(writeProgress, command),
     openNumbers: () => gh("api", "--paginate",
       `repos/${repo()}/pulls?state=open&base=${encodeURIComponent(config.baseBranch)}&per_page=100`,
       "--jq", ".[].number").trim().split(/\s+/).filter(Boolean).map(Number),
@@ -319,22 +336,48 @@ function readCandidate(adapter, number) {
   try {
     const pr = adapter.prView(number);
     if (pr.number !== number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error("PR 编号或完整头不符");
-    return {pr, files: checkedPrFiles(pr).map(file => file.path)};
+    return {pr, files: adapter.prFiles ? adapter.prFiles(pr) : checkedPrFiles(pr).map(file => file.path)};
   } catch (error) {
     const reason = `PR #${number} 的详情或文件无法核对：${String(error.message).split("\n")[0]}`;
     return {pr: {number}, result: {verdict: "refuse", warnings: [], reasons: [reason], unreadable: true}};
   }
 }
 
-export async function checkPr({ adapter, number, options = {}, baseBranch = "main", taskIds }) {
+export async function checkPr({ adapter, number, options = {}, baseBranch = "main", taskIds, previousReviewNotice }) {
   const candidate = readCandidate(adapter, number);
   if (candidate.result) return candidate;
   const {pr, files} = candidate;
   const ids = taskIds ?? adapter.taskIds();
   if (options.manual?.taskId && !ids.map(id => id.toLowerCase()).includes(options.manual.taskId.toLowerCase())) throw new Error(`--task ${options.manual.taskId} 不是这个项目的 Task`);
   const tasks = await loadTasks(adapter, pr, ids, options);
-  const lineage = needsLineage({ pr, tasks, options }) ? await buildLineage(adapter, pr.headRefOid) : undefined;
+  let facts, reviewReadError;
+  try { facts = await adapter.reviewFacts(number); }
+  catch (error) { reviewReadError = `无法读取开发实例对 PR #${number} 的架构审核及点名记录：${error.message}`; }
+  const priorReview = facts?.reviews.some(r => r.head !== pr.headRefOid);
+  const lineage = priorReview || needsLineage({ pr, tasks, options })
+    ? await buildLineage(adapter, pr.headRefOid, priorReview ? { maxDepth: Infinity } : undefined)
+    : undefined;
   const result = evaluatePr({ pr, files, tasks, taskIds: ids, options, baseBranch, lineage });
+  const linked = resolveTasks(taskReferences(pr.body), ids);
+  if (linked.length === 1) result.linkedTaskId = linked[0];
+  if (reviewReadError) {
+    result.verdict = "refuse";
+    result.reasons.push(reviewReadError);
+    if (previousReviewNotice?.head === pr.headRefOid) result.awaitingReview = previousReviewNotice;
+    return {pr, files, result};
+  }
+  const review = assessArchitecture({ files, facts, chain:lineage ?? [{sha:pr.headRefOid, safe:false}],
+    acceptedTask:result.accepted?.taskId, linked });
+  // A read outage can hide a new nomination even on a previously low-risk PR.
+  // Keep the last known notification address separate from permission to merge.
+  const noticeTasks = review.tasks ?? (result.accepted ? [result.accepted.taskId] : linked);
+  result.reviewNotice = {head: pr.headRefOid, tasks: noticeTasks.length ? noticeTasks : [null], leader: facts.leaderActorId};
+  if (review.required && (review.noTask || review.missing.length)) {
+    result.verdict = "refuse";
+    result.reasons.push(`缺架构审核通过（${review.reasons.join("、")}）：PR #${number} ${short(pr.headRefOid)}，${review.noTask ? "请关联业务 Task" : "Task " + review.missing.join(", ")}`);
+    result.reasons.push(...review.blockingVerdicts);
+    result.awaitingReview = { tasks:review.noTask ? [null] : review.missing, leader:facts.leaderActorId };
+  }
   // Another OPEN PR with the same migration number cannot both land: refuse before the merge, naming both (the CI check sees this only when it last ran).
   if (typeof adapter.openMigrationState === "function" && files.some(file => /^packages\/adapter-postgres\/(?:migrations|schema)\/\d{3}_/.test(file))) {
     let clash = null, unreadable = null;
@@ -348,9 +391,7 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
     else if (clash.conflicts.length) { result.verdict = "refuse"; result.reasons.push(describeOpenPrConflicts(clash)); result.migrationConflicts = clash.conflicts; }
   }
   if (options.automatic) {
-    const links = resolveTasks(taskReferences(pr.body), ids);
-    if (links.length === 1) result.linkedTaskId = links[0];
-    const extra = await automationProblems(adapter, pr, result);
+    const extra = automationProblems(pr, result);
     if (extra.length) { result.reasons.push(...extra); result.verdict = "refuse"; }
   }
   result.canUpdate = Boolean(result.needsUpdate && result.reasons.length === 1);
@@ -364,7 +405,15 @@ export async function pendingMerges({ adapter, baseBranch = "main", now = Date.n
   const ids = adapter.taskIds();
   const rows = [];
   for (const number of adapter.openNumbers()) {
-    const {pr, result} = await checkPr({adapter, number, baseBranch, taskIds:ids});
+    let checked;
+    try { checked = await checkPr({ adapter, number, baseBranch, taskIds:ids }); }
+    catch (error) {
+      rows.push({ pr:number, title:"", branch:"", head:"",
+        ready:false, needsUpdate:false, updatedSinceAcceptance:false, blockedBy:[error.message], task:null,
+        taskTitle:null, acceptedBy:null, passedAt:null, waitedMs:null });
+      continue;
+    }
+    const { pr, result } = checked;
     const accepted = result.accepted;
     if (accepted || all) rows.push({ pr: pr.number, title: pr.title ?? "", branch: pr.headRefName ?? null, head: short(pr.headRefOid), ready: result.verdict === "allow", needsUpdate: Boolean(result.needsUpdate),
       updatedSinceAcceptance: Boolean(accepted?.updated), blockedBy: result.verdict === "allow" ? [] : result.reasons, task: accepted?.taskId ?? null, taskTitle: accepted?.title ?? null,
@@ -377,7 +426,7 @@ export function formatPending(rows) {
   if (!rows.length) return "没有“已验收、PR 仍打开”的项目。";
   return rows.map(row => `#${row.pr} ${row.head} ${row.ready ? "可合并" : row.needsUpdate ? "已验收，需更新分支" : row.task ? "已验收但受阻" : "未验收"}` +
     (row.passedAt ? ` · 已等 ${hours(row.waitedMs)}(${row.acceptedBy} 于 ${row.passedAt} 签 used)` : "") + ` · ${row.title}` +
-    (row.blockedBy.length && !row.needsUpdate ? `\n    受阻: ${row.blockedBy.join("; ")}` : "")).join("\n");
+    (row.blockedBy.length ? `\n    受阻: ${row.blockedBy.join("; ")}` : "")).join("\n");
 }
 
 const defaultSleep = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
@@ -423,10 +472,12 @@ async function updateAcceptedBranch({ adapter, number, expectedHead, waits, slee
   }
 }
 
-export async function mergePr({ adapter, number, options = {}, baseBranch = "main", execute = false, beforeMerge, beforeUpdate, reconcileUpdate, log = console.log, taskIds, waits = DEFAULT_WAITS, sleep = defaultSleep }) {
+export async function mergePr({ adapter, number, options = {}, baseBranch = "main", execute = false, beforeMerge, beforeUpdate, reconcileUpdate, previousReviewNotice, log = console.log, taskIds, waits = DEFAULT_WAITS, sleep = defaultSleep }) {
   async function readForExecution(currentOptions = options) {
     try {
-      return await checkPr({adapter, number, options: currentOptions, baseBranch, taskIds});
+      const checked = await checkPr({adapter, number, options: currentOptions, baseBranch, taskIds, previousReviewNotice});
+      previousReviewNotice = checked.result.reviewNotice;
+      return checked;
     } catch (error) {
       if (!options.automatic) throw error;
       const reason = `PR #${number} 执行前无法核对候选：${String(error.message).split("\n")[0]}`;
@@ -460,14 +511,16 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
         return {merged: false, branchUpdated, waiting: number, result: {...result, verdict: "refuse", reasons: [reason]}};
       }
       // Re-check from scratch. For a hand mapping the accepted head is pinned so that an author commit after it still fails.
-      ({ pr, result } = await readForExecution({ ...options, manual: options.manual ? { ...options.manual, anchor } : undefined }));
+      if (options.manual) options = {...options, manual: {...options.manual, anchor}};
+      ({ pr, result } = await readForExecution());
       log(`更新后重新核对 PR #${number} @ ${short(pr.headRefOid)}`);
       if (result.unreadable) { log(result.reasons[0]); return {merged: false, result, branchUpdated}; }
       printWarnings();
       if (result.accepted) log(`验收头 ${short(anchor)} → 当前头 ${short(pr.headRefOid)}:${result.accepted.updated ? "只是把 main 合进来的更新" : "头没有变化"}`);
     }
   }
-  if (result.verdict !== "allow") { log(`拒绝合并 PR #${pr.number}:\n${result.reasons.map(reason => `  - ${reason}`).join("\n")}`); return { merged: false, result, branchUpdated }; }
+  if (result.verdict !== "allow") { if (execute) await notifyAwaitingReview(adapter, pr, result);
+    log(`拒绝合并 PR #${pr.number}:\n${result.reasons.map(reason => `  - ${reason}`).join("\n")}`); return { merged: false, result, branchUpdated }; }
   if (result.accepted) log(`验收: ${result.accepted.observer} 对 Task ${result.accepted.taskId.slice(0, 8)} 的交付 ${result.accepted.deliveryId.slice(0, 8)} 签了 used(${result.accepted.passedAt})`);
   if (!execute) { log("核对通过。加 --execute 才会真正合并(这是预演)。"); return { merged: false, result }; }
   // Re-read the head right before merging, and ask GitHub to merge only that exact commit.
@@ -475,13 +528,26 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
   if (freshView.result) { log(freshView.result.reasons[0]); return {merged: false, result: freshView.result, branchUpdated}; }
   const fresh = freshView.pr;
   if (fresh.headRefOid !== pr.headRefOid) { log(`拒绝合并:核对之后 PR 头从 ${short(pr.headRefOid)} 变成 ${short(fresh.headRefOid)},请重新核对`); return { merged: false, result, headMoved: true, branchUpdated }; }
-  if (options.automatic) {
-    if (!beforeMerge) throw Error("定时合并需要持久保存原意图");
-    const final = await readForExecution();
-    if (final.result.verdict !== "allow" || final.pr.headRefOid !== pr.headRefOid)
-      return {merged:false,result:final.result,branchUpdated,headMoved:!final.result.unreadable && final.pr.headRefOid !== pr.headRefOid};
-    result = final.result;
+  if (fresh.baseRefOid !== pr.baseRefOid || fresh.baseRefName !== pr.baseRefName) {
+    const reason = "目标分支在差异核对后已变化，请重新核对风险路径";
+    log("拒绝合并：" + reason);
+    return { merged: false, result: { ...result, verdict: "refuse", reasons: [reason] } };
   }
+  if (options.automatic && !beforeMerge) throw Error("定时合并需要持久保存原意图");
+  const final = await readForExecution();
+  const headMoved = !final.result.unreadable && final.pr.headRefOid !== pr.headRefOid;
+  if (headMoved) final.result.reasons.push("提交已变，等待重新核对。");
+  if (!final.result.unreadable && (final.pr.baseRefName !== pr.baseRefName || final.pr.baseRefOid !== pr.baseRefOid))
+    final.result.reasons.push("目标主干已变化，等待重新核对。");
+  if (final.result.accepted?.deliveryId !== result.accepted?.deliveryId || final.result.accepted?.taskId !== result.accepted?.taskId)
+    final.result.reasons.push("采用的交付或 Task 已变化，等待重新核对。");
+  if (options.expectTitle && !final.pr.title?.includes(options.expectTitle)) final.result.reasons.push("标题与预期不符。");
+  if (final.result.verdict !== "allow" || final.result.reasons.length) {
+    await notifyAwaitingReview(adapter, final.pr, final.result);
+    log(`拒绝合并 PR #${number}：${final.result.reasons.join("；")}`);
+    return {merged:false, result:{...final.result, verdict:"refuse"}, branchUpdated, headMoved};
+  }
+  result = final.result;
   beforeMerge?.({kind: "merge", number, head: pr.headRefOid, taskId: result.accepted?.taskId ?? null});
   submitGitHubWrite(() => adapter.merge(number, pr.headRefOid));
   log(`已请求合并 PR #${number}(${short(pr.headRefOid)})`);

@@ -184,6 +184,7 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  mergeReviewFacts?: (projectId: string, repository: string, pr: number) => ReturnType<typeof import("./merge-review.js").mergeReviewFacts>;
   roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
   listRuntimeModels?: (provider?: import("@evoloop/contracts/runtime").RuntimeProvider) => Promise<{status:"available"|"empty"|"unavailable";models:string[];
@@ -337,10 +338,12 @@ export async function buildServer(options: {
     try { return await options.listRuntimeModels(provider); }
     catch { return {status:"unavailable" as const,models:[] as string[],error:"模型目录读取失败或超时",observedAtUtc:new Date().toISOString()}; }
   };
-  const requireActiveModel = async (model:string|null, provider:import("@evoloop/contracts/runtime").RuntimeProvider) => {
+  const requireActiveModel = async (model:string|null, provider:import("@evoloop/contracts/runtime").RuntimeProvider, effort?:string) => {
     const current=await catalog(provider);
     if(current.status==="unavailable")throw new DomainError("MODEL_CATALOG_UNAVAILABLE","模型目录读取失败或超时，未创建会话或运行。请稍后重试。");
     if(current.status==="empty")throw new DomainError("MODEL_CATALOG_EMPTY","当前模型目录为空，未创建会话或运行。");
+    const efforts=current.options?.find(entry=>entry.model===model)?.supportedReasoningEfforts;
+    if(effort&&!efforts?.includes(effort))throw new DomainError("REASONING_EFFORT_UNSUPPORTED","模型不支持所选初始思考强度。");
     if(model && !current.models.includes(model))throw new DomainError("MODEL_NOT_ACTIVE",`模型 ${model} 当前不在 App Server 可用目录中，未创建会话或运行。`);
   };
   const callerSchedulingGrants = (projectId: string, actorId: string) =>
@@ -446,24 +449,31 @@ export async function buildServer(options: {
           !await options.allowedRuntimeCwd?.(command.projectId, command.cwd)) {
           throw new DomainError("FORBIDDEN", "执行职责、范围、目录与权限须与项目授权完全一致。");
         }
-        if(!dynamic)await requireActiveModel(command.model!,
-          await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId));
+        if(command.reasoningEffort){
+          if(!await options.service.getOperation(principal,command.projectId,command.operationId))
+            await requireActiveModel(command.model ?? null,await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId),command.reasoningEffort);
+        }else if(!dynamic){
+          await requireActiveModel(command.model!,await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId));
+        }
         // Judged last, after authorization, and only for a new request: a replay of a journalled reservation was decided when it was first made.
         // The gate asks about the replay only once it knows the rules are on, so with no staffing section this path reads nothing more than before.
         if(!dynamic&&options.staffingGate)
           bypassedStaffingChecks = await options.staffingGate(principal,command,async()=>Boolean(await options.service.getOperation(principal,command.projectId,command.operationId)));
       }
       // Closing is a reviewer request; the runner archives under the original Session grant.
-      if (command.type === "runtime.session.executionProfile.revise" && command.reasoningEffort &&
+      if (command.type === "runtime.session.executionProfile.revise" &&
         !await options.service.getOperation(principal,command.projectId,command.operationId)) {
-        if(!options.runtime)throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
-        await options.runtime.preflightExecutionProfileRevision(principal,command);
-        const current=await catalog(sessionProvider(await options.service.getRuntimeSession(principal,command.projectId,command.sessionId)));
-        // A catalog that is empty, unreadable or does not list the model cannot say what the model supports, so it does not block the
-        // change (the requester names the effort the model declares). A catalog that does list the model is binding.
-        const listed=current.status==="available"?current.options?.find(option=>option.model===command.model):undefined;
-        if(listed&&listed.supportedReasoningEfforts.length&&!listed.supportedReasoningEfforts.includes(command.reasoningEffort??""))
-          throw new DomainError("REASONING_EFFORT_UNSUPPORTED","该模型当前未列出所选思考强度，未保存新配置。");
+        const session=await options.service.getRuntimeSession(principal,command.projectId,command.sessionId);
+        if(command.reasoningEffort || session.executionProfile?.revision.model!==command.model){
+          if(!options.runtime)throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
+          await options.runtime.preflightExecutionProfileRevision(principal,command);
+        }
+        if(command.reasoningEffort){
+          const current=await catalog(sessionProvider(session));
+          const listed=current.status==="available"?current.options?.find(option=>option.model===command.model):undefined;
+          if(listed&&listed.supportedReasoningEfforts.length&&!listed.supportedReasoningEfforts.includes(command.reasoningEffort))
+            throw new DomainError("REASONING_EFFORT_UNSUPPORTED","该模型当前未列出所选思考强度，未保存新配置。");
+        }
       }
       if (command.type === "runtime.run.reserve") {
         const session = await options.service.getRuntimeSession(principal, command.projectId, command.sessionId);
@@ -671,6 +681,13 @@ export async function buildServer(options: {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
+  });
+  app.get("/api/projects/:projectId/merge-review", async request => {
+    const { projectId } = z.strictObject({ projectId:z.uuid() }).parse(request.params);
+    const { repository, pr } = z.strictObject({ repository:z.string().regex(/^[\w.-]+\/[\w.-]+$/), pr:z.coerce.number().int().positive() }).parse(request.query);
+    await options.service.getProject(who(request.principal), projectId);
+    if (!options.mergeReviewFacts) throw new DomainError("CAPABILITY_UNAVAILABLE", "Merge review records are unavailable");
+    return options.mergeReviewFacts(projectId, repository.toLowerCase(), pr);
   });
   app.get("/api/projects/:projectId/roles/:roleId/standing", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);

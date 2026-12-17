@@ -195,7 +195,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;
-  insertRuntimeSession(session: RuntimeSessionRecord): Promise<void>;
+  insertRuntimeSession(session: RuntimeSessionRecord, reasoningEffort?: string): Promise<void>;
   updateRuntimeSession(session: RuntimeSessionRecord, expectedVersion: number): Promise<void>;
   /** Write the milestone row (insert at version 1 when expectedVersion is 0, otherwise replace at expectedVersion + 1) and append the same state to its history. */
   putStageMilestone?(value: import("./workflow.js").StageMilestone, expectedVersion: number): Promise<void>;
@@ -242,6 +242,8 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   appendOutbox(event: OutboxEvent): Promise<void>;
 }
 export interface UnitOfWork {
+  /** Hold the cross-owner dispatch fence until the native result has been recorded. */
+  tryLockMessageDispatch?(projectId: string, messageId: string): Promise<(() => Promise<void>) | null>;
   // One transaction/client, serializes commands per project; reads use a consistent snapshot.
   transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T>;
   read<T>(projectId: string, action: (reader: Reader) => Promise<T>): Promise<T>;

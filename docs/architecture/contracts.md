@@ -904,7 +904,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | `GET /api/projects/{id}/work-board[?brief=true]` | 快照：每个 Session 的当前工作、队伍项、能力与健康（恢复门阶段、模型服务暂停、可用与否）、就绪但没进任何队伍的 Task、等 Leader 决定的事项、给页面用的 `graph`（节点：Leader、通知包、各 Session；在途对象；各步数量）和 `eventSeq`。简要输出不超过 6 KB。 |
 | `GET .../work-board/events` | 按序号（`after`）或按时间段（`from`、`to`）读事件，可按 `category` 筛，返回 `{items, cursor, head, resetRequired, more}`；`wait` 为长轮询。 |
 | `GET .../work-board/stream` | SSE。帧：`sched`（每条事件带 `id: 序号`）、`ready`、`reset`、保活注释；用 `Last-Event-ID` 或 `after` 续传。 |
-| `GET .../work-board/metrics` | 按事件计算 Task 队列等待、普通消息队列等待、Session 空转与通知纳入时间。普通消息的最长已开始样本返回入队及处理事件的序号和时点。 |
+| `GET .../work-board/metrics` | 按事件计算 Task 队列等待、普通消息队列等待、Session 空转与通知纳入时间。普通消息返回各组样本数和最长样本的原事件引用，见[工作板统计的读法](../development/agent-cli.md#调度板与调度事件流)。 |
 
 事件 `SchedEvent` 的字段：序号、时间、`category`（`notice`、`task`、`message`、`acceptance`）、`kind`、`from`、`to`、`sessionId`、`taskId`、`subject`（种类、编号、Task 标题、可打开的接口路径）、`prior`、`next`。
 

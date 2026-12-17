@@ -1166,8 +1166,9 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!nonempty(spec.sessionId) || !nonempty(spec.roleId) || !nonempty(spec.projectId) || !nonempty(spec.authorizationScope) || !spec.cwd.startsWith("/") || resolve(spec.cwd) !== spec.cwd) throw new RuntimeProtocolError("invalid session scope or cwd");
     if(!nativeProfile(spec,this.expectedVersion))throw new RuntimeProtocolError('new Session requires full policy or an exact alpha.6 connector receiver read-only/never scope');
     if(connectorReceiver(spec)&&!nonempty(spec.actorId))throw new RuntimeProtocolError('connector receiver requires a fixed actor before native creation');
-    // thread/start carries no effort; a requested effort would otherwise be silently dropped.
-    if(spec.reasoningEffort!=null)throw new RuntimeProtocolError('reasoning effort can only be set by execution profile activation');
+    // thread/start does not carry effort. The immutable reservation binds it to the first turn/start.
+    if(spec.reasoningEffort!=null&&(!spec.actorId||!spec.executionProfileRevisionId||!fullProfile(spec)||!CODEX_REASONING_EFFORTS.includes(spec.reasoningEffort)))
+      throw new RuntimeProtocolError('reasoning effort requires an immutable full execution profile activation or reservation');
     if (this.pendingCreate) throw new RuntimeProtocolError("another thread creation is pending");
     this.pendingCreate = { ...spec };
     const connectionId=this.connectionId;
@@ -1190,7 +1191,7 @@ export class CodexAppServerAdapter implements RuntimePort {
         throw new RuntimeUnknownError('thread/start',null,'Session creation acknowledgement did not confirm exact native policy');
       const binding: RuntimeBinding = { sessionId: spec.sessionId, roleId: spec.roleId, projectId: spec.projectId, authorizationScope: spec.authorizationScope, cwd: spec.cwd, nativeThreadId: thread.id, nativeSessionId: thread.sessionId, owner: OWNER,
         observedModel:safeModelIdentity(result.model),observedProvider:safeModelIdentity(result.modelProvider),
-        ...(spec.actorId ? {resumeProfile:{actorId:spec.actorId,model:spec.model??null,sandbox:spec.sandbox,
+        ...(spec.actorId ? {resumeProfile:{actorId:spec.actorId,model:spec.model??null,...(spec.reasoningEffort?{reasoningEffort:spec.reasoningEffort}:{}),sandbox:spec.sandbox,
           approvalPolicy:spec.approvalPolicy,...(spec.executionProfileRevisionId?
             {executionProfileRevisionId:spec.executionProfileRevisionId}:{})}} : {}) };
       this.rememberBinding(binding);

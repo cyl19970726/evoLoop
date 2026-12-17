@@ -37,7 +37,7 @@ evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESS
 
 ### 准备或复用受管 Session
 
-项目审阅者可在私有 JSON 文件中指定 `projectId`、`sessionId`、`operationId`、`roleId` 和 `mode`（`create` 或 `reuse`），调用 `session prepare --file /PRIVATE/PATH.json`。新建还须写 `cwd`、`authorizationScope`、`displayName` 和从 `models --project` 查到的精确 `model` slug；`purpose` 可选。未配置 `model` 或 `models` 的旧授权环境须先配置精确授权，不能用原生默认模型创建新会话；复用既有 Session 可省略 `model`。升级前已冻结的无 `model` 创建意图只按原准备文件、回执及 operation ID 对账：已记录的同 ID 操作须核 actor/命令 hash 后回读；原 operation 未找到时保持 pending/unknown，由项目审阅者核原操作与 Session，不自动重放或补模型改写原正文。先用 `session` 核本人身份。此入口依次使用现有 `runtime.session.reserve`、`session.profile.set`、`role.bindSession`，返回真实 Session 状态、配置缺项、固定职责和 skill 引用；它不分配 Task，也不生成新的执行授权或凭据。完整准备规格在首次调用时以私有文件固定到该 `operationId`，包括模式、名称和用途；改动输入须用新操作 ID，旧操作未知仍先按原回执恢复。`waiting_for_native_thread` 表示预留已保存、原生 Thread 仍待核；`recovery_required` 表示原操作或 Session 状态未知，须按原回执对账。不可改用新 Session ID 绕过未知。显示资料已保存不证明原生 Thread 名称同步完成。
+项目审阅者可在私有 JSON 文件中指定 `projectId`、`sessionId`、`operationId`、`roleId` 和 `mode`（`create` 或 `reuse`），调用 `session prepare --file /PRIVATE/PATH.json`。新建还须写 `cwd`、`authorizationScope`、`displayName` 和从 `models --project` 查到的精确 `model` slug；`purpose` 可选。新建时可用 `reasoningEffort` 指定首轮强度，已建会话须先完成第一轮再修订模型或强度。未配置 `model` 或 `models` 的旧授权环境须先配置精确授权，不能用原生默认模型创建新会话；复用既有 Session 可省略 `model`。升级前已冻结的无 `model` 创建意图只按原准备文件、回执及 operation ID 对账：已记录的同 ID 操作须核 actor/命令 hash 后回读；原 operation 未找到时保持 pending/unknown，由项目审阅者核原操作与 Session，不自动重放或补模型改写原正文。先用 `session` 核本人身份。此入口依次使用现有 `runtime.session.reserve`、`session.profile.set`、`role.bindSession`，返回真实 Session 状态、配置缺项、固定职责和 skill 引用；它不分配 Task，也不生成新的执行授权或凭据。完整准备规格在首次调用时以私有文件固定到该 `operationId`，包括模式、名称和用途；改动输入须用新操作 ID，旧操作未知仍先按原回执恢复。`waiting_for_native_thread` 表示预留已保存、原生 Thread 仍待核；`recovery_required` 表示原操作或 Session 状态未知，须按原回执对账。不可改用新 Session ID 绕过未知。显示资料已保存不证明原生 Thread 名称同步完成。
 
 **加业务 Session 之前先读分工检查。** `staffing check --project PROJECT` 返回两层队伍、已过回看日的试行职责、最近加入的业务 Session 是否已有被接受的交付、连续多天没有 Run 的就绪 Session，以及此刻新加业务 Session 会被拒绝的原因（`blockers`）。响应中的 `gateEnabled` 仅在配置了 `staffing`、启用规则且当前项目列入 `projectIds` 时为 `true`。规则生效且 `blockers` 不为空时，新建业务 Session 会被拒绝（`TRIAL_REVIEW_OVERDUE`：先用 `role.review` 记下回看；`LAST_ADDITION_UNPROVEN`：等上一个加入的 Session 有被使用的交付，或先收回它）。确有必要现在就加时，在 `session prepare` 的 JSON 里写 `staffingException`（原因，会随这次创建留档），或在 `runtime.session.reserve` 命令里带同名字段。实际按例外放行时，预留事件列出越过的全部阻拦代码和理由。检查读全时，系统层职责（Leader、复盘、按需的需求 Session）直接通过。职责或未关闭 Session 任一类超过 2000 条时，检查返回 `STAFFING_CHECK_LIMIT_EXCEEDED`；受检查的预留也返回该码，填写例外理由后可放行，事件会记下检查未读全。规则见[分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则)，配置见[运行接线手册](runtime-operations.md#8-加人规则与试行回看任务)。
 
@@ -635,7 +635,11 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 普通消息结果在 `messageQueueWait`。按消息编号配对本窗口的 `message.queued` 与首次从排队进入 `message.processing` 的事件。`count` 只数有完整起止的样本，`longest` 给出秒数及两条事件的序号和时点，时长相同取入队序号较早的样本。将其中任一个序号作为 `SEQ`，用 `work events --project P --after $((SEQ - 1)) --limit 1 --category message` 读回，并核返回的 `seq` 是否等于 `SEQ`。
 
-`cancelledBeforeProcessing` 数窗内入队后先取消的消息。`waitingAtEnd` 数窗内已入队且截至窗末还没有处理或取消记录的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消、但窗内没有入队记录的数量，常见于等待跨越窗首。全窗没有事件的跨窗等待无法从这次读取中计数。截断时 `truncated` 为真，最长样本仅限已读事件，`waitingAtEnd` 为 `null`。
+`waitingAtEnd` 是截至窗末仍在排队的样本数。`longestWaitingAtEnd` 给出这组中等得最久的一条，包括等待秒数、入队事件的序号和时点，以及截止时点 `cutoffAt`。用上面的命令回查入队事件。时长相同取入队序号较早的一条。入队可早于窗首，依据仍保留的工作板事件。开始处理或取消发生在截止时点及以后时，该消息仍计入这次读数。尚未到窗末时，截止时点取读取时刻。
+
+没有待处理样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，这两项均为 `null`。事件读取截断时，`truncated` 为真，已开始处理的最长样本来自已读事件。
+
+`cancelledBeforeProcessing` 数窗内入队后先取消的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消且窗内没有入队记录的数量，常见于等待跨越窗首。
 
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 

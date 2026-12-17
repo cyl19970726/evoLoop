@@ -120,7 +120,8 @@ test('an adapter in-flight refusal stays queued and retries the exact operation 
     processing:async()=>dispatched?processRecord:null,
     preflightDispatch:async()=>{},beginDispatch:async()=>{dispatches++;dispatched=true;m.state='processing';
       processRecord.operationId=randomUUID();return processRecord;},
-    bindTurn:async()=>{processRecord.state='running';processRecord.nativeTurnId='turn-retried';m.state='processing';},
+    bindTurn:async()=>{processRecord.state='running';processRecord.nativeTurnId='turn-retried';m.state='processing';m.blockedReason=null;},
+    noteDispatchRetry:async(_p:string,_id:string,_op:string,reason:string)=>{blocked.push(reason);m.blockedReason=reason;return true;},
     noteBlocked:async(_p:string,_id:string,reason:string|null)=>{blocked.push(reason??'');m.blockedReason=reason;},
     markUnknown:async()=>{unknown++;},failBeforeStart:async()=>{failed++;}} as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
@@ -138,7 +139,7 @@ test('an adapter in-flight refusal stays queued and retries the exact operation 
   assert.equal(processRecord.state,'dispatching','a local refusal does not fail or advance the native attempt');
   await pump.tick();
   assert.deepEqual([dispatches,starts,unknown,failed],[1,2,0,0]);
-  assert.equal(blocked.at(-1),'','the retry clears the transient block');
+  assert.equal(m.blockedReason,null,'the successful binding clears the transient block');
   assert.equal(processRecord.state,'running');
   assert.equal(processRecord.nativeTurnId,'turn-retried');
 });
