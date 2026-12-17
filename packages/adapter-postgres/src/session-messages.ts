@@ -149,7 +149,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       !m.senderOrigin && m.content.startsWith('要求架构审核 '));
     if (!candidates.length) return records;
 
-    // Historical upgrade fixtures can read messages before migration 162.
+    // Historical upgrade fixtures can read messages before migration 181.
     const schema = await this.client.query(
       "SELECT to_regclass(format('%I.session_message_review_nomination', current_schema())) AS nominations");
     if (!schema.rows[0].nominations) return records;
