@@ -184,6 +184,7 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  mergeReviewFacts?: (projectId: string, repository: string, pr: number) => ReturnType<typeof import("./merge-review.js").mergeReviewFacts>;
   roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
   listRuntimeModels?: (provider?: import("@evoloop/contracts/runtime").RuntimeProvider) => Promise<{status:"available"|"empty"|"unavailable";models:string[];
@@ -657,6 +658,13 @@ export async function buildServer(options: {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
+  });
+  app.get("/api/projects/:projectId/merge-review", async request => {
+    const { projectId } = z.strictObject({ projectId:z.uuid() }).parse(request.params);
+    const { repository, pr } = z.strictObject({ repository:z.string().regex(/^[\w.-]+\/[\w.-]+$/), pr:z.coerce.number().int().positive() }).parse(request.query);
+    await options.service.getProject(who(request.principal), projectId);
+    if (!options.mergeReviewFacts) throw new DomainError("CAPABILITY_UNAVAILABLE", "Merge review records are unavailable");
+    return options.mergeReviewFacts(projectId, repository.toLowerCase(), pr);
   });
   app.get("/api/projects/:projectId/roles/:roleId/standing", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);

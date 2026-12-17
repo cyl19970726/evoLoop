@@ -56,16 +56,18 @@ test("refresh advances the registered bare mirror including the main ref used by
   assert.equal(git("-C", mirror, "rev-parse", "refs/evoloop/pull/7/head"), head);
 });
 
-test("deployment adapter binds architecture evidence to the project, repo and full head", () => {
-  const config = { project: "project", apiUrl: "http://instance.test", repo: "owner/repo", baseBranch: "main", automation: {architectureCheck: "/release/architecture-check"} };
+test("deployment adapter reads the exact project and PR from the configured read identity", () => {
+  const config = {project:"project", apiUrl:"http://instance.test", repo:"owner/repo", cli:["/release/reader"]};
+  const facts = {projectId:"project",repository:"owner/repo",pr:710,roleId:"b14ec6d9-348a-4737-96c1-42047d023bd8",nominatedTasks:[],reviews:[]};
   let override;
-  const adapter = makeAdapters(config, (file, args, {input, env}) => {
+  const adapter = makeAdapters(config, (file, args, {env}) => {
+    assert.equal(file, config.cli[0]);
     assert.equal(env.EVOLOOP_API_URL, config.apiUrl);
-    assert.equal(file, config.automation.architectureCheck);
-    assert.deepEqual(args, []);
-    return JSON.stringify({...JSON.parse(input), verdict: "not-required", evidence: "fixed-record", ...override});
+    assert.deepEqual(args, ["get","/api/projects/project/merge-review?repository=owner%2Frepo&pr=710"]);
+    return JSON.stringify({...facts,...override});
   });
-  assert.equal(adapter.architecture(710, "head", "task").verdict, "not-required");
-  for (override of [{projectId:"elsewhere"}, {repo:"other/repo"}, {head:"old"}, {taskId:"wrong"}, {pr:7}])
-    assert.equal(adapter.architecture(710, "head", "task"), null);
+  assert.deepEqual(adapter.reviewFacts(710),facts);
+  for (override of [{projectId:"other"},{repository:"other/repo"},{pr:7},{roleId:"other"}])
+    assert.throws(() => adapter.reviewFacts(710));
+  assert.throws(() => adapter.notifyReview({number:710,headRefOid:"a".repeat(40)}, "task", "leader"), /reviewNoticeCli/);
 });
