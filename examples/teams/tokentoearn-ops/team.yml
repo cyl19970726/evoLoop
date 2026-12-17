@@ -1,0 +1,20 @@
+# Synthetic names and IDs. Seats of the TokenToEarn ops team; Sessions and identities are created outside YAML.
+apiVersion: evoloop/v1
+kind: Team
+projectId: 10000000-0000-4000-8000-000000000401
+expectedVersion: 0
+reason: 运营团队的席位、通道和通知
+spec:
+  members:
+    - { name: leader, actorId: demo-ops-leader, roleId: 20000000-0000-4000-8000-000000000401, sessionId: 30000000-0000-4000-8000-000000000401 }
+    - { name: group-jun, actorId: demo-group-jun, roleId: 20000000-0000-4000-8000-000000000402, sessionId: 30000000-0000-4000-8000-000000000402 }
+    - { name: group-hhh, actorId: demo-group-hhh, roleId: 20000000-0000-4000-8000-000000000402, sessionId: 30000000-0000-4000-8000-000000000403 }
+    - { name: tte-dev, actorId: demo-tte-dev, roleId: 20000000-0000-4000-8000-000000000403, sessionId: 30000000-0000-4000-8000-000000000404 }
+    - { name: user-check, actorId: demo-user-check, roleId: 20000000-0000-4000-8000-000000000404, sessionId: 30000000-0000-4000-8000-000000000405 }
+  routes: []
+  channels:
+    # Each group assistant talks with the developer and the checker inside its own Tasks; the two groups never talk.
+    - { between: [group-jun, tte-dev, user-check], within: task }
+    - { between: [group-hhh, tte-dev, user-check], within: task }
+  # The Leader is not told of each message: only immediate notices; the rest wait for the daily summary.
+  notices: { to: leader, sender: demo-ops-notice, level: immediate }

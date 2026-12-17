@@ -26,6 +26,11 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
   explicitMessageGrant: boolean;
   sessionSigner?(sessionId: string): Promise<string | null>;
   identityDiagnostic?: string | undefined;
+  /**
+   * Present when the project's team.yml declares channels: whether this sender may message this receiver inside a Task
+   * both take part in. Absent, any two participants may (the rule before team channels).
+   */
+  taskChannel?(sender: string, receiver: string): boolean;
 }) {
   if (request.taskRevisionId && (!request.taskId || !await reader.getTaskRevision(request.taskId, request.taskRevisionId)))
     throw new DomainError("TASK_REVISION_MISMATCH", "任务和固定修订必须属于当前项目并相互匹配。");
@@ -40,7 +45,7 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
     })));
     const senderParticipates = participants.some(p => p.actorId === request.sender);
     const receiverParticipates = participants.some(p => p.actorId === request.receiver && (!p.sessionId || p.sessionId === request.sessionId));
-    if (senderParticipates && receiverParticipates) return "task";
+    if (senderParticipates && receiverParticipates && (facts.taskChannel?.(request.sender, request.receiver) ?? true)) return "task";
   }
   return communicationDenied(request.taskId, facts.identityDiagnostic);
 }

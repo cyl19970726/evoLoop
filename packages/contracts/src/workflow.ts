@@ -279,6 +279,9 @@ export interface TaskProposal {
    * the field existed), which closes as `delivered`.
    */
   completionBoundary?: CompletionBoundary | null;
+  /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
+  flowName?: string;
+  flowVersion?: number;
   evidence: string;
   stopCondition: string;
   createdAt: string;

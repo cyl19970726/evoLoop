@@ -120,8 +120,9 @@ export const commandSchema = z.discriminatedUnion("type", [
   ...evaluationCommands,
   ...taskAttentionCommands,
 ]);
-export type Command = z.infer<typeof commandSchema>;
-export type CommandInput = z.input<typeof commandSchema>;
+/** Every command, including those written from YAML manifests (`team.configure`, `flow.configure`; see ./manifests.ts). */
+export type Command = z.infer<typeof commandSchema> | import("./manifests.js").ManifestCommand;
+export type CommandInput = z.input<typeof commandSchema> | import("./manifests.js").ManifestCommandInput;
 export type LeaderWorkRequestType = "work.plan.set" | "work.dependencies.set" | "work.review.set";
 export interface Project { id: string; title: string; createdAt: string }
 export interface Document {

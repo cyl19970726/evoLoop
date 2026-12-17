@@ -967,3 +967,60 @@ test('covered external wait resolves when the matching follow-up also includes a
   assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-337'), stableId('doorbell-jun-349')]);
   assert.equal(f.decisions.length, 0);
 });
+
+function lateReplyFixture(t) {
+  const f = fixture(t);
+  const wake = cursor => stableId('doorbell-jun-' + cursor);
+  f.add('incoming'); f.tick();                   // 1
+  f.inputStates.set(wake(1), 'replied');
+  f.add('outgoing'); f.tick();                   // 2 answers 1
+  f.add('incoming'); f.time += 1000; f.tick();   // 3 queues a wake behind the earlier turn
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3)]);
+  f.add('outgoing'); f.time += 1000; f.tick();   // 4 is that earlier turn answering 3, seen while wake 3 is queued
+  assert.equal(storage(f.c).state.unanswered.cursor, 3);
+  return { f, wake };
+}
+
+test('a reply sent by the earlier turn settles the wait once the queued wake finishes, without retry or decision', t => {
+  const { f, wake } = lateReplyFixture(t);
+  assert.equal(storage(f.c).state.health.unanswered, 1);
+  f.inputStates.set(wake(3), 'completed_without_reply');
+  f.time += 1000; f.tick();
+  const state = storage(f.c).state;
+  assert.equal(state.unanswered, null);
+  assert.equal(state.health.unanswered, 0);
+  assert.equal(state.health.unansweredSince, null);
+  assert.deepEqual(f.logs.filter(a => a.event === 'settled').map(a => [a.cursor, a.reply]), [[3, 4]]);
+  for (let n = 0; n < 3; n++) { f.time += 20_000; f.tick(); }
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3)]);
+  assert.deepEqual(f.decisions, []);
+});
+
+test('the queued wake still pending keeps the wait, and an open owner request is withdrawn when it settles', t => {
+  const { f, wake } = lateReplyFixture(t);
+  f.time += 10_000; f.tick();
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3), stableId('doorbell-jun-3-retry')]);
+  assert.equal(f.decisions.length, 1);
+  assert.equal(storage(f.c).state.unanswered.cursor, 3);
+  f.inputStates.set(wake(3), 'replied');
+  f.inputStates.set(stableId('doorbell-jun-3-retry'), 'replied');
+  f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.deepEqual([f.decisions[1].type, f.decisions[1].requestId], ['decision.request.withdraw', stableId('doorbell-jun-3-unanswered')]);
+  assert.deepEqual(storage(f.c).state.alerts, []);
+});
+
+test('a wake that finished with no reply after the waiting message still retries and alerts', t => {
+  const f = fixture(t);
+  const id = stableId('doorbell-jun-1');
+  f.add('incoming'); f.tick();
+  f.inputStates.set(id, 'replied');
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [id, stableId('doorbell-jun-1-retry')]);
+  f.inputStates.set(stableId('doorbell-jun-1-retry'), 'replied');
+  f.time += 10_000; f.tick();
+  assert.equal(f.decisions.length, 1);
+  assert.equal(storage(f.c).state.unanswered.cursor, 1);
+  assert.equal(f.logs.filter(a => a.event === 'settled').length, 0);
+});

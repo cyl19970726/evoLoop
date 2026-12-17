@@ -1,0 +1,57 @@
+// Dedicated PostgreSQL only. The two comm-change escalation cases a Flow now carries besides "not started": the same
+// numbered condition sent back twice, and author and checkers going back and forth. Each is one immediate Leader
+// notice, raised in the observation's transaction; the work itself still goes straight back to the author.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { flowProject } from "./flow-fixture.js";
+
+test("a second return on the same condition and the Nth round trip each tell the Leader once, without relaying the work", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+      { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader",
+    flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+    patchFlow: text => text.replace(/roundTrips: 3/, "roundTrips: 2"),
+  });
+  const escalations = async () => (await p.notices()).filter(n => n.kind === "condition_failed_repeatedly" || n.kind === "rework_not_converging");
+  const taskId = await p.createTask();
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.tickChecks();
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.observe("architecture", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "failed", reason: "Breaks the boundary" }]);
+  assert.deepEqual(await escalations(), [], "one return is ordinary rework");
+
+  // The rework runs through the author's own Session line and ends in a new Delivery, queued to the same two checkers.
+  const second = await p.reworkDelivery(taskId, "impl");
+  assert.deepEqual((await p.queue(second.deliveryId)).map(i => [i.check_id, i.recipient]), [["check", "dev-check"], ["review", "architect"]]);
+  // The first Delivery's check messages are stale once each checker has observed it: they are withdrawn, the new items go out.
+  await p.withdrawStale("check");
+  await p.withdrawStale("architecture");
+  await p.tickChecks();
+  assert.deepEqual((await p.queue(second.deliveryId)).map(i => i.state), ["sent", "sent"]);
+
+  // The same condition fails again on the second Delivery: both thresholds (2) are reached by this one observation.
+  await p.observe("architecture", taskId, second.deliveryId, "notUsed", [{ number: 1, result: "failed", reason: "Still breaks it" }]);
+  const raised = await escalations();
+  assert.deepEqual(raised.map(n => [n.kind, n.level, n.source_actor_id]).sort(),
+    [["condition_failed_repeatedly", "immediate", "architect"], ["rework_not_converging", "immediate", "architect"]]);
+  assert.ok(raised.some(n => n.ref === `flow-condition:${taskId}:1 x2`));
+  assert.ok(raised.some(n => n.ref === `flow-rework:${taskId} x2`));
+  // A further return on a Delivery already counted adds nothing.
+  await p.observe("check", taskId, second.deliveryId, "failed", [{ number: 1, result: "passed" }]);
+  assert.equal((await escalations()).length, 2);
+  // Escalation does not take the Task away: once both checkers use the current Delivery, it closes.
+  assert.equal((await p.refuse(await p.closeCommand(taskId, second.deliveryId))).code, "FLOW_CHECKS_INCOMPLETE");
+  await p.observe("check", taskId, second.deliveryId, "used");
+  await p.observe("architecture", taskId, second.deliveryId, "used");
+  await p.apply(await p.closeCommand(taskId, second.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+
+  // A Task with its own declared consumer is not pinned, so none of this applies to it.
+  const declared = await p.createTask({ consumer: "dev-check-2" });
+  assert.equal((await p.uow.read(p.projectId, reader => reader.getTaskProposal(declared)))?.flowName, undefined);
+
+  // The Leader's Session neither sent nor received anything: it got notices only.
+  const leaderSession = p.sessions["leader"]!;
+  assert.ok((await p.sessionMessages()).every(m => m.sender_actor_id !== "owner" && m.session_id !== leaderSession));
+});

@@ -1,4 +1,5 @@
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
+import { sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
 import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
@@ -115,6 +116,24 @@ export interface ResumeRefusalPolicy {
 }
 export const defaultResumeRefusalPolicy:ResumeRefusalPolicy={delaysMs:[5_000,30_000,120_000]};
 const RESUME_RETRY='RESUME_REJECTED_RETRY';
+const GRANT_CODES=['MESSAGE_GRANT_MISSING','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED'];
+/** Waiting reasons the pump itself owns and clears once the cause is gone: it records them on queued messages and lifts them again. */
+const RUNTIME_WAIT_CODES=['RUNTIME_NOT_READY','NATIVE_STARTS_UNAVAILABLE','SESSION_NOT_READY','DRAINING'];
+const isRuntimeWait=(reason:string|null):boolean=>RUNTIME_WAIT_CODES.includes(waitCodeOf(reason)??'');
+const WAIT_TEXT:Record<string,string>={
+  SESSION_BUSY:'会话正在处理另一项工作，处理完后按顺序送达。',
+  MESSAGE_BUDGET_EXHAUSTED:'此发送人与会话的普通回复额度已用完，消息保留待处理。',
+  MESSAGE_SUPERSEDED:'它所属的任务运行已按要求停止；发送人需确认或撤回这条消息后才会送达。',
+};
+/**
+ * The saved waiting reason for a refused admission: a machine-readable code first, then words a person can read. A missing grant keeps
+ * its historic code, which the queue relies on (a message with it does not hold the line behind it).
+ */
+export function dispatchBlockedReason(error:DomainError):string{
+  if(GRANT_CODES.includes(error.code))return `MESSAGE_GRANT_MISSING: ${error.message}`;
+  if(error.code==='SESSION_NOT_READY'&&/^SESSION_/.test(waitCodeOf(error.message)??''))return error.message;
+  return `${error.code}: ${WAIT_TEXT[error.code]??error.message}`;
+}
 type CurrentNativeObservation=Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>
   &Partial<Pick<NativeObservationRecord,'lastEventAt'>>&{lastNonIdleStatusAt?:string|null};
 
@@ -137,7 +156,13 @@ export interface SessionMessagePumpDeps {
   canStart(message:SessionMessageRecord):Promise<boolean>;
   /** Shared in-process admission with direct input; absent only in isolated tests and callers. */
   lock?:SessionSteerLock;
-  canWrite():boolean;pollIntervalMs:number;onError(error:unknown,message?:SessionMessageRecord):void;
+  canWrite():boolean;
+  /**
+   * Why the queue cannot move while the runtime is not ready or this coordinator cannot start native Turns, for the pump to save on the queue's head messages.
+   * Null: nothing to record (for example this coordinator does not hold the write lease, so another one records). Absent: only a runtime that is not ready is recorded.
+   */
+  waitReason?(runtimeReady:boolean):{code:string;text:string}|null;
+  pollIntervalMs:number;onError(error:unknown,message?:SessionMessageRecord):void;
   /**
    * A native refusal of `thread/resume` (code -32600) comes before any Turn start, so nothing was sent. With this policy the message keeps its reserved operation and is
    * retried a bounded number of times (the recovery gate stays open meanwhile) instead of failing at once; absent, a refusal fails the message as before.
@@ -163,6 +188,8 @@ function invalidatesIdleRead(observed:CurrentNativeObservation|null,inspectionSt
 /** One message at a time per owned thread; only the original operation marker can heal an unknown start. */
 export class SessionMessagePump {
   private timer:ReturnType<typeof setInterval>|null=null;private busy:Promise<void>|null=null;
+  /** A nudge that arrived while a cycle was running: one more cycle follows at once, so a message posted mid-cycle is not left to the next poll. */
+  private again=false;
   private nextOffset=new Map<string,number>();
   private nextProjectIndex=0;
 
@@ -171,10 +198,17 @@ export class SessionMessagePump {
   constructor(private readonly deps:SessionMessagePumpDeps){}
   start(){if(this.timer)return;this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);this.timer.unref();void this.tick();}
   stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.quietTurns.clear();}
-  tick():Promise<void>{if(this.busy)return this.busy;this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;});return this.busy;}
+  tick():Promise<void>{
+    if(this.busy)return this.busy;
+    this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;if(this.again){this.again=false;void this.tick();}});
+    return this.busy;
+  }
+  /** A message was just posted: look at the queue now instead of at the next poll. A cycle already running schedules one more. */
+  nudge():Promise<void>{if(this.busy){this.again=true;return this.busy;}return this.tick();}
   private async cycle():Promise<void>{
     if(!this.deps.canWrite()||!this.deps.runtime().isReady()){
       this.quietTurns.clear();
+      await this.recordWait();
       return;
     }
     // Also forget messages resolved by another path, or not seen across a long polling gap.
@@ -200,11 +234,31 @@ export class SessionMessagePump {
       }
     }
   }
+  /** The queue cannot move because of the runtime, not because of a message: say so on the queue's head messages, once, so the page can show why. */
+  private async recordWait():Promise<void>{
+    const ready=this.deps.runtime().isReady();
+    const hint=this.deps.waitReason?this.deps.waitReason(ready)
+      :this.deps.canWrite()&&!ready?{code:'RUNTIME_NOT_READY',text:'会话运行器尚未就绪，就绪后自动按顺序送达。'}:null;
+    if(!hint)return;
+    const reason=`${hint.code}: ${hint.text}`;
+    for(const projectId of await this.deps.projects())
+      for(const message of await this.deps.service.pending(projectId,30,0))
+        if(message.state==='queued'&&message.target.kind==='owned'&&message.blockedReason!==reason&&
+          (message.blockedReason===null||isRuntimeWait(message.blockedReason)))
+          await this.note(message,reason);
+  }
+  /** Save a waiting reason only when it differs from the one the message already shows. */
+  private async note(message:SessionMessageRecord,reason:string|null):Promise<void>{
+    if(message.state!=='queued'||message.blockedReason===reason)return;
+    await this.deps.service.noteBlocked(message.projectId,message.id,reason);
+  }
   private async process(message:SessionMessageRecord):Promise<void>{
     if(message.target.kind!=='owned')return;
     const session=await this.deps.service.session(message.projectId,message.target.sessionId);
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId){
       this.quietTurns.delete(message.id);
+      const block=sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId);
+      if(block)await this.note(message,`SESSION_NOT_READY: ${block.reason}`);
       return;
     }
     const binding=bindingOf(session);
@@ -223,14 +277,19 @@ export class SessionMessagePump {
     if(message.state==='queued'||continuation||localBusyRetry){
       if(message.state==='queued'&&record)return;
       // Drain mode: a new Turn is not begun, and nothing is noted or dropped; the message waits and goes in order afterwards.
-      if(!continuation&&this.deps.holdNewStarts&&await this.deps.holdNewStarts())return;
+      if(!continuation&&this.deps.holdNewStarts&&await this.deps.holdNewStarts()){
+        await this.note(message,'DRAINING: 实例正在收尾，暂不开始新的消息轮次；收尾结束后按顺序送达。');
+        return;
+      }
+      // Past the runtime gates: lift a waiting reason the pump recorded earlier for the runtime or a not-ready Session.
+      if(isRuntimeWait(message.blockedReason)){await this.note(message,null);message={...message,blockedReason:null};}
       if(!continuation&&!localBusyRetry){
         if(this.deps.beforePreflight&&!await this.deps.beforePreflight(message))return;
         try{await this.deps.service.preflightDispatch(message.projectId,message.id);}
         catch(error){
           if(error instanceof DomainError){
             // The code leads the saved reason for a missing grant: the queue skips such a message (see listPendingSessionMessages).
-            await this.deps.service.noteBlocked(message.projectId,message.id,['MESSAGE_GRANT_MISSING','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED'].includes(error.code)?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;}
+            await this.note(message,dispatchBlockedReason(error));return;}
           throw error;
         }
       }
@@ -241,7 +300,7 @@ export class SessionMessagePump {
       const standardConnector=!!await this.deps.connectorSource?.(message);
       if(connectorBindingId ? !runtime.startConnectorTurn||!runtime.qualifyConnectorReceiver
         : !runtime.startConversationTurn||!runtime.qualifyConversationThread){
-        await this.deps.service.noteBlocked(message.projectId,message.id,'Native Session execution profile verification is unavailable');return;
+        await this.note(message,'EXECUTION_PROFILE_UNVERIFIED: Native Session execution profile verification is unavailable');return;
       }
       let qualification:{available:boolean;reason:string;fingerprint:string|null};
       try{qualification=connectorBindingId
@@ -263,13 +322,17 @@ export class SessionMessagePump {
         return;
       }
       const release=this.deps.lock?.tryAcquire(message.projectId,session.id);
-      if(this.deps.lock&&!release)return;
+      if(this.deps.lock&&!release){
+        await this.note(message,'SESSION_INPUT_BUSY: 另一路输入正在占用此会话，结束后按顺序送达。');
+        return;
+      }
       let releaseDispatch:(()=>Promise<void>)|null=null;
       try{
         if(this.deps.service.tryLockMessageDispatch){
           releaseDispatch=await this.deps.service.tryLockMessageDispatch(message.projectId,message.id);
           if(!releaseDispatch||!this.deps.canWrite())return;
         }
+        if(!continuation&&!localBusyRetry&&waitCodeOf(message.blockedReason)==='SESSION_INPUT_BUSY'){await this.note(message,null);message={...message,blockedReason:null};}
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
         try{
           record=continuation||localBusyRetry?record:
@@ -277,7 +340,7 @@ export class SessionMessagePump {
         }
         catch(error){
           if(error instanceof DomainError&&['SESSION_BUSY','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
-            await this.deps.service.noteBlocked(message.projectId,message.id,['MESSAGE_GRANT_MISSING','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED'].includes(error.code)?`MESSAGE_GRANT_MISSING: ${error.message}`:error.message);return;
+            await this.note(message,dispatchBlockedReason(error));return;
           }
           throw error;
         }

@@ -13,6 +13,8 @@ import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
+import { PgFlows } from "./flow.js";
+import { PgRoleSettings } from "./role-settings.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
@@ -137,7 +139,7 @@ const rowStageRevision = (r: Row): StageRevision => ({projectId:r.project_id,sta
 const rowMilestone = (r: Row): StageMilestone => ({ projectId:r.project_id,stageId:r.stage_id,version:r.version,shortName:r.short_name,dueOn:r.due_on_text??null,checkMethod:r.check_method,ladderKeys:r.ladder_keys,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at??r.created_at) });
 const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId:r.task_id,version:r.version,stageId:r.stage_id,noStageReason:r.no_stage_reason,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at) });
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
-const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at) });
+const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
@@ -181,6 +183,8 @@ class PgReader implements Reader {
   readonly usage: PgUsage;
   readonly recovery: PgSessionRecovery;
   readonly team: PgTeam;
+  readonly flows: PgFlows;
+  readonly roleSettings: PgRoleSettings;
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
@@ -208,6 +212,8 @@ class PgReader implements Reader {
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
     this.team = new PgTeam(client, projectId);
+    this.flows = new PgFlows(client, projectId);
+    this.roleSettings = new PgRoleSettings(client, projectId);
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);
@@ -871,7 +877,7 @@ class PgTransaction extends PgReader implements Transaction {
     // Older schemas accept the original statement when the author declares neither of these optional fields.
     const columns = ["project_id", "task_id", "task_revision_id", "stage_id", "consumer", "use_required",
       "acceptance_mode", "acceptance_target", "evidence", "stop_condition", "created_at", "acceptance_precondition"];
-    const values = [p.projectId, p.taskId, p.taskRevisionId, p.stageId, p.consumer, p.useRequired,
+    const values: unknown[] = [p.projectId, p.taskId, p.taskRevisionId, p.stageId, p.consumer, p.useRequired,
       p.acceptanceMode ?? null, p.acceptanceTarget ?? null, p.evidence, p.stopCondition, p.createdAt, p.acceptancePrecondition ?? null];
     if (p.completionBoundary) {
       columns.push("completion_boundary");
@@ -880,6 +886,10 @@ class PgTransaction extends PgReader implements Transaction {
     if (p.acceptancePurpose) {
       columns.push("acceptance_purpose");
       values.push(p.acceptancePurpose);
+    }
+    if (p.flowName) {
+      columns.push("flow_name", "flow_version");
+      values.push(p.flowName, p.flowVersion ?? null);
     }
     await this.client.query(`INSERT INTO task_proposal(${columns.join(",")}) VALUES(${values.map((_, index) => "$" + (index + 1)).join(",")})`, values);
   }

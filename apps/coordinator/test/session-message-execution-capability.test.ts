@@ -95,7 +95,13 @@ test("unsaveable, unready and unbound owned Sessions never gain execution status
   const noSend=setup();
   assert.equal((await noSend.read(principal,projectId,unavailable)).reasonCode,"SESSION_UNAVAILABLE");
   assert.equal(noSend.calls.configuration,0);
-  assert.equal((await noSend.read(principal,projectId,{...observed,runtimeState:"unknown"})).reasonCode,"SESSION_UNAVAILABLE");
+  // A Session that is not ready says why: it needs waking, is starting, closing, closed or unchecked (item 17), not a generic "unavailable".
+  for(const [runtimeState,code] of [["unknown","SESSION_STATE_UNKNOWN"],["reserved","SESSION_NEEDS_WAKE"],["creating","SESSION_STARTING"],
+      ["closing","SESSION_CLOSING"],["closed","SESSION_CLOSED"]] as const){
+    const result=await noSend.read(principal,projectId,{...observed,runtimeState});
+    assert.equal(result.reasonCode,code,runtimeState);
+    assert.match(result.reason,/[\u4e00-\u9fff]/,"the reason is words a person can read");
+  }
   for(const record of [null,{...session,state:"unknown" as const},{...session,nativeThreadId:null}]){
     const {read,calls}=setup({readSession:async()=>record});
     assert.equal((await read(principal,projectId,observed)).reasonCode,"SESSION_UNAVAILABLE");

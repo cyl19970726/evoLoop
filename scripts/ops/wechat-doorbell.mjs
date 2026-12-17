@@ -410,7 +410,9 @@ function pollChannel(c, io, store, now, log, heartbeat) {
         log({ event: c.mode === 'dry-run' ? '会叫醒' : 'incoming', cursor, at: seenAt, ...(senderClass ? { senderClass } : {}) });
         rememberWake(cursor);
         if (!edited && (senderClass === undefined || senderClass === 'external')) {
-          s.unanswered = { cursor, seenAt, retriedAt: null };
+          // The newest reply seen before this message: a later reply may only settle it if
+          // the earlier wake's own reply was already accounted for by then.
+          s.unanswered = { cursor, seenAt, retriedAt: null, ...(s.lastOutgoing ? { repliedBefore: s.lastOutgoing } : {}) };
           if (heartbeat) recordHealthEvent(c, s, direction, seenAt, cursor);
         }
       } else if (!edited) {
@@ -432,6 +434,9 @@ function pollChannel(c, io, store, now, log, heartbeat) {
         }
         clearCoveredWait(covered);
         if (heartbeat) recordHealthEvent(c, s, direction, observedAt, covered);
+        // Remember the newest reply even when it was limited above: it can
+        // still settle a wait once the wake that carried that wait finishes.
+        if (cursor > (s.lastOutgoing ?? 0)) { s.lastOutgoing = cursor; s.lastOutgoingAt = observedAt; }
       }
     }
     s.seen = after;
@@ -449,6 +454,21 @@ function pollChannel(c, io, store, now, log, heartbeat) {
       if (heartbeat) coverHealthWaits(s.health, cursor, evidence.observedAt, c.healthDay(evidence.observedAt));
       store.save();
     }
+  }
+  // A wake queued behind an earlier turn can be answered by that turn. The
+  // reply was limited to the earlier boundary while this wake was queued, so
+  // once the wake carrying the waiting message has finished and a reply follows
+  // that message, the message is answered and must not be retried or escalated.
+  // If the earlier wake's own reply was never seen before the message arrived,
+  // a later reply may still be that late reply, so the wait stays.
+  const answeredBy = s.unanswered;
+  if (answeredBy && s.lastWake?.cursor >= answeredBy.cursor && s.lastOutgoing > answeredBy.cursor &&
+      answeredBy.repliedBefore > (s.lastWake.previousReplyCursor ?? -1) &&
+      ['replied', 'completed_without_reply'].includes(wakeState(s.lastWake))) {
+    clearCoveredWait(answeredBy.cursor);
+    if (heartbeat) coverHealthWaits(s.health, answeredBy.cursor, s.lastOutgoingAt, c.healthDay(s.lastOutgoingAt));
+    store.save();
+    log({ event: 'settled', cursor: answeredBy.cursor, reply: s.lastOutgoing, at: now() });
   }
   if (!s.sending && s.needsWake !== null && !pendingWake.includes(wakeState(s.lastWake))) {
     stageWake(s.needsWake, false);

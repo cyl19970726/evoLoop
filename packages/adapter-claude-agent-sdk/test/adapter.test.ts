@@ -762,3 +762,31 @@ test("defect 3d30f7ac rework: a subagent that answered under the SAME model as t
   const none = await run(null);
   assert.ok(!none.subagentModels?.length, "no subagent message: nothing is claimed");
 });
+
+test("a running Turn reports its steps live: text, tool calls completed or failed by their results, the Turn's start and end; no tool content", async () => {
+  const h = await setup("steps");
+  try {
+    const binding = await h.adapter.create(h.spec);
+    const updates: Array<Record<string, unknown>> = [];
+    const off = h.adapter.onWorkspaceUpdate(event => updates.push(event as unknown as Record<string, unknown>));
+    const operation = randomUUID();
+    const started = await h.adapter.startTurn(binding, `${marker(operation)}\nDo the task`, operation);
+    await settled(h.adapter, binding, started.id);
+    off();
+    const turns = updates.filter(update => update.kind === "turn").map(update => (update.turn as { state: string }).state);
+    assert.deepEqual([turns[0], turns.at(-1)], ["running", "completed"]);
+    const entries = updates.filter(update => update.kind === "entry").map(update => update.entry as { id: string; kind: string; state: string; freshness: string; name?: string; turnId: string });
+    assert.ok(entries.every(entry => entry.freshness === "live" && entry.turnId === started.id));
+    const reads = entries.filter(entry => entry.kind === "tool" && entry.name === "Read").map(entry => entry.state);
+    assert.deepEqual(reads, ["running", "completed"], "the call shows running, its result completes the same step");
+    assert.equal(new Set(entries.filter(entry => entry.name === "Read").map(entry => entry.id)).size, 1, "one step, one identity");
+    assert.deepEqual(entries.filter(entry => entry.name === "Bash").map(entry => entry.state), ["running", "failed"]);
+    assert.ok(entries.some(entry => entry.kind === "message" && entry.state === "completed"));
+    assert.equal(JSON.stringify(updates).includes("SECRET"), false, "nothing of a tool's input or result reaches the stream");
+    assert.equal(JSON.stringify(updates).includes("/private/secret.txt"), false);
+    // The same steps are what the history read returns afterwards, under the same identities.
+    const history = await h.adapter.readWorkspaceHistory(binding);
+    const historyIds = new Set(history.entries.map(entry => entry.id));
+    for (const entry of entries) assert.ok(historyIds.has(entry.id), `${entry.id} is in the history read`);
+  } finally { await h.cleanup(); }
+});

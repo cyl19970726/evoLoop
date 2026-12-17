@@ -10,7 +10,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { ArrowDown, FileText, Info, LoaderCircle, MessageCircle, Users } from "lucide-react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionMessageProcessing, SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool } from "@evoloop/contracts/session-timeline";
 import type { SessionIdentity } from "@evoloop/contracts/session-identity";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import {
@@ -22,10 +22,12 @@ import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import { dayLabel, fullTime, shanghaiDay } from "../../shared/shanghaiTime";
 import { StepStrip } from "./AgentPageParts";
+import { RunningTail, StepDetail, ThoughtBody, ThoughtLineView, ThoughtIcon, thoughtWords } from "./StepViews";
+import { clusterTail, extrasOf, flowItems, lonelyThought, plainDuration, runningTail, stepPoint, stepWords, turnExtrasOf } from "./stepFlow";
 import { stepStrip, stepsLine, type ComposerSummary, type RoundStats, type StripMark } from "./agentPagePresentation";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { readingProse } from "../../shared/ui/readingProse";
+import { bandTables, readingBase } from "../../shared/ui/readingProse";
 import { sessionClient } from "../../shared/sessionClient";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { useProjectQuery } from "../../shared/query";
@@ -43,18 +45,24 @@ import { RoundTimes } from "./RoundTimes";
 import { reworkHref, runSourceLabel, sentAndStarted, type SentStarted } from "./roundPresentation";
 import { replyingPhrase } from "./sessionStatusPresentation";
 import { api } from "../../shared/api";
+import { currentPath } from "../../shared/navigation";
 import {
   elapsedText, entryStateLabel, isFailedEntry, toolStepKind, liveStatusText, pinnedToolIds, planExplanation, planSteps, recordLabel, toolDetailReason, toolGroupSummary,
-  entryAuthorText, reasoningSourceLabel, reasoningTextParts, recentReadFiles, toolDuration, toolKind, toolLabel, toolStepParts, toolStepState, toolStepText, turnLabel, turnReasoningTokensText, turnSummaries, type ToolKind,
+  entryAuthorText, recentReadFiles, toolKind, toolLabel, toolStepState, toolStepText, turnSummaries, type ToolKind,
 } from "./conversationPresentation";
 import { SessionIdentityMark } from "./SessionIdentityMark";
-import { SessionComposer } from "./SessionComposer";
+import { SessionComposer, noQueueState, type ComposerHandle, type QueueActions, type QueueState, type SendActions } from "./SessionComposer";
+import { LocalSendBubble, QueuedBubble } from "./ChatBubbles";
+import { reachedOf, reachedText, useLocalSends, visibleSends } from "./localSends";
 import { grantBlockText, grantBlockedNotice } from "./queuedMessagePresentation";
 import { LongMessage } from "./LongMessage";
 import { foldAtBlock } from "./longText";
 import { SourceLimitations } from "./SourceLimitations";
 import type { NativeProgressView } from "./NativeSessionPanel";
 import { shownTaskTitle } from "../../shared/taskTitle";
+import { textKey } from "../../shared/ui/readerContext";
+import { ReplyGiven } from "./ReaderCards";
+import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
@@ -62,8 +70,12 @@ type ReadingPosition = { top: number; height: number; id: string | null; offset:
 const readingPositions = new Map<string, ReadingPosition>();
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
+/** Full reads of tool steps and messages already fetched, by project, agent and entry. */
+const readCache = new Map<string, WorkspaceEntry>();
+/** The step whose detail the reader has open, per group of steps: it survives the group being drawn again and a reload of the page's read. */
+const openDetails = new Map<string, string>();
 let viewCacheGeneration = 0;
-export function clearSessionTimelineViews() { viewCacheGeneration++; readingPositions.clear(); expandedTools.clear(); }
+export function clearSessionTimelineViews() { viewCacheGeneration++; readingPositions.clear(); expandedTools.clear(); readCache.clear(); openDetails.clear(); }
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   const top = node.getBoundingClientRect().top;
   const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().bottom > top);
@@ -78,6 +90,9 @@ function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
 function landOnLastReply(node: HTMLElement) {
   const reply = node.querySelector<HTMLElement>("[data-last-reply]");
   if (!reply) { node.scrollTop = node.scrollHeight; return; }
+  // A round running after the last reply is what is happening now (list items 17, 32): open at the end, where its step and output are.
+  const live = node.querySelector(".workspace-tool.running, [data-running-tail]");
+  if (live && reply.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING) { node.scrollTop = node.scrollHeight; return; }
   const box = node.getBoundingClientRect();
   let source: Element | null = reply.previousElementSibling;
   while (source && !source.hasAttribute("data-round-source")) source = source.previousElementSibling;
@@ -92,7 +107,7 @@ function restorePosition(node: HTMLElement, prior: ReadingPosition) {
     (prior.viewportTop ?? node.getBoundingClientRect().top + prior.offset) : prior.top;
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
-const replyProse = cn(readingProse, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
+const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
 /** Small text actions under an entry (详情、消息详情、查看来源): Button variant="link" at caption size. */
 const linkButton = "text-caption";
 /**
@@ -102,6 +117,8 @@ const linkButton = "text-caption";
  */
 const lineAction = cn(linkButton, "relative after:absolute after:inset-x-0 after:-top-2 after:-bottom-px");
 const stepAction = cn(linkButton, "relative shrink-0 after:absolute after:inset-x-0 after:-inset-y-1");
+// What a resting pointer can be about to press: a control, or anything inside an opened steps card or step detail.
+const pressable = "button, a[href], summary, label, input, textarea, select, [contenteditable=''], [contenteditable='true'], [role=button], [role=tab], [role=link], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [data-activity-card], .workspace-tool-inline";
 /**
  * The quiet line under a reply (the agent's mark, the time, 查看来源), which the drawing does not have: with hover, laid over the gap below the reply and
  * shown while the reply is hovered or holds the focus, so the conversation keeps the drawing's rhythm; on a touch screen always in its place. The same
@@ -123,32 +140,6 @@ function useNow(active: boolean): number {
     return () => window.clearInterval(timer);
   }, [active]);
   return now;
-}
-
-/**
- * One Turn's reasoning, folded by default. Entries keep native order within the Turn. Unreadable
- * reasoning says so with its reason; nothing is filled in from the answer.
- */
-function ReasoningGroup({ entries, turn, context }: { entries: WorkspaceReasoning[]; turn: WorkspaceTurn | undefined; context: MutationContext }) {
-  const running = entries.some(entry => entry.state === "running" && entry.freshness === "live");
-  return <article aria-label="思考过程" className="workspace-reasoning min-w-0 pl-[38px] text-small" data-workspace-entry={entries[0]!.id} data-turn-id={entries[0]!.turnId ?? undefined}>
-    <CollapsibleRow summary={<span>思考过程 · {entries.length} 条{running ? " · 进行中" : ""}</span>}>
-      <p className="mb-2 text-caption text-muted-foreground">{turnLabel(entries[0]!.turnId, turn?.startedAt)} · {turnReasoningTokensText(turn?.usage)}</p>
-      <ol className="flex flex-col gap-3">
-        {entries.map(entry => {
-          const { title, body } = reasoningTextParts(entry.body);
-          return <li key={entry.id} className="flex min-w-0 flex-col gap-1" data-workspace-entry={entry.id} data-reasoning-item={entry.nativeItemId ?? undefined}>
-            {entry.readable ? <>
-              {title && <p className="text-small font-semibold text-foreground [overflow-wrap:anywhere]">{title}</p>}
-              {body && <div className={cn(replyProse, "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-reasoning-${entry.id}`} projectId={context.projectId} topHeading={4} /></div>}
-              {(!title || body || entry.truncated) && <p className="text-caption text-muted-foreground">{reasoningSourceLabel[entry.source]}{entry.truncated ? " · 已截断" : ""}</p>}
-            </> : entry.state === "running" ? <p className="text-caption text-muted-foreground">思考尚未结束。</p>
-              : <p className="text-caption text-muted-foreground">不可显示：{entry.unavailableReason ?? "原生记录没有可读的推理内容。"}</p>}
-          </li>;
-        })}
-      </ol>
-    </CollapsibleRow>
-  </article>;
 }
 
 function ImageViews({ entries, mayReadOriginal }: { entries: WorkspaceRecord[]; mayReadOriginal: boolean }) {
@@ -193,12 +184,60 @@ function stepsOf(entries: readonly WorkspaceTool[]): RoundStats {
  * A round's tool steps fold to one line by default (owner-approved decision 3): the strip, how many steps and how many failed, and 展开步骤. Opened,
  * they are the drawing's activity card, in place (height and opacity over 200ms; none with reduced motion). The reader's choice is kept per entry.
  */
-function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { entries: WorkspaceTool[]; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean }) {
+function ToolGroup({ entries, thoughts, scope, context, sessionKey, mayReadOriginal, onAsk }: { entries: WorkspaceTool[]; thoughts: ReadonlyMap<string, readonly WorkspaceReasoning[]>; scope: string; context: MutationContext; sessionKey: string; mayReadOriginal: boolean; onAsk?: ((text: string) => void) | undefined }) {
   const [choice, setChoice] = useState<boolean | null>(() => entries.map(entry => expandedTools.get(scope)?.get(entry.id)).find(value => value !== undefined) ?? null);
   const open = choice ?? false;
   const stats = stepsOf(entries);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => openDetails.get(`${scope}\0${entries[0]!.id}`) ?? null);
+  const [openThoughts, setOpenThoughts] = useState<ReadonlySet<string>>(() => new Set());
   const pinned = pinnedToolIds(entries, selectedId);
+  const live = stats.running || [...thoughts.values()].some(group => group.some(entry => entry.state === "running" && entry.freshness === "live"));
+  const now = useNow(live);
+  const groupKey = `${scope}\0${entries[0]!.id}`;
+  const select = (id: string | null, rowId?: string) => {
+    setSelectedId(id); if (id) openDetails.set(groupKey, id); else openDetails.delete(groupKey); while (openDetails.size > 20) openDetails.delete(openDetails.keys().next().value!);
+    if (id) revealing.current = { id: rowId ?? id, until: Date.now() + 15_000 };
+  };
+  // An opened step is brought into sight as its detail arrives and grows (list item 9): its bottom above the 回到最新内容 button, never its top out of sight.
+  // It keeps doing so while the detail is read and drawn, however long the read takes, and stops as soon as the reader scrolls the list
+  // themself (or after 15 seconds). The row is found again on every change, as it can be drawn anew when its detail arrives.
+  const revealing = useRef<{ id: string; until: number } | null>(null);
+  useEffect(() => {
+    const wanted = revealing.current;
+    const list = holder.current;
+    const box = list?.closest<HTMLElement>(".workspace-timeline-scroll");
+    if (!wanted || !list || !box) return;
+    const observer = new ResizeObserver(() => reveal());
+    const watched = new Set<Element>();
+    const reveal = () => {
+      const now = revealing.current;
+      if (!now || now.id !== wanted.id || Date.now() > now.until) { observer.disconnect(); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing; return; }
+      const row = list.querySelector<HTMLElement>(`[data-workspace-entry="${CSS.escape(wanted.id)}"]`);
+      if (!row) return;
+      if (!watched.has(row)) { watched.add(row); observer.observe(row); }
+      const view = box.getBoundingClientRect(), at = row.getBoundingClientRect();
+      const below = at.bottom - (view.bottom - 56), above = view.top + 12 - at.top;
+      if (above > 0) box.scrollTop -= above;
+      else if (below > 0) box.scrollTop += Math.min(below, at.top - view.top - 12);
+    };
+    // The reader's own scrolling ends it: the wheel, a touch drag, a scrolling key on the list itself, or a press on its scrollbar. Presses inside
+    // the opened step (a file's diff, a tab) do not: what they open is brought into sight too.
+    const stop = () => { if (revealing.current === wanted) revealing.current = null; observer.disconnect(); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing; };
+    const key = (event: KeyboardEvent) => { if (event.target === box && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(event.key)) stop(); };
+    const press = (event: PointerEvent) => { if (event.target === box) stop(); };
+    // The list grows with the detail; the box changes height when the 现在 card above it folds or unfolds. Either can push the row out.
+    // While it works the conversation does not follow its end (SessionTimeline), so the two never pull the list opposite ways.
+    box.dataset.revealing = wanted.id;
+    const expire = window.setTimeout(stop, Math.max(0, wanted.until - Date.now()));
+    observer.observe(list); observer.observe(box);
+    box.addEventListener("wheel", stop, { passive: true }); box.addEventListener("touchmove", stop, { passive: true });
+    box.addEventListener("keydown", key); box.addEventListener("pointerdown", press);
+    reveal();
+    return () => {
+      observer.disconnect(); window.clearTimeout(expire); if (box.dataset.revealing === wanted.id) delete box.dataset.revealing;
+      box.removeEventListener("wheel", stop); box.removeEventListener("touchmove", stop); box.removeEventListener("keydown", key); box.removeEventListener("pointerdown", press);
+    };
+  }, [selectedId]);
   const toggle = (next: boolean) => {
     const saved = expandedTools.get(scope) ?? new Map<string, boolean>();
     for (const entry of entries) saved.set(entry.id, next);
@@ -212,9 +251,60 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
     }
   };
   const holder = useRef<HTMLDivElement>(null);
+  const steps = flowItems(entries, thoughts).map(item => {
+    if (item.kind === "thought") {
+      const thought = item.thought, expanded = openThoughts.has(thought.id), words = thoughtWords(thought, now);
+      return { id: `thought:${thought.id}`, text: words, verb: words, icon: <ThoughtIcon />, thought: true, state: "completed" as const, expanded,
+        onToggle: () => setOpenThoughts(value => { const next = new Set(value); if (!next.delete(thought.id)) next.add(thought.id); return next; }),
+        rowProps: { className: "workspace-thought", "data-thought-row": thought.id },
+        detail: expanded ? <ThoughtBody thought={thought} projectId={context.projectId} /> : undefined };
+    }
+    const { cluster } = item, entry = cluster.entries.at(-1)!, first = cluster.entries[0]!;
+    const category = cluster.kind;
+    const label = mayReadOriginal ? toolLabel(entry.name) : toolKindLabel[category];
+    const selected = cluster.entries.some(member => member.id === selectedId);
+    const preview = mayReadOriginal ? entry.preview : undefined;
+    // A command is its own words (the icon says it is a command, drawing ChatSteps 1), so a narrow row keeps the command, not a label. An edit and a tool
+    // call say what they did in words; a tool call's preview that is only its own internal name is not shown.
+    const command = mayReadOriginal && category === "command" && (preview || entry.nativeKind === "commandExecution") ? (preview ?? stepWords(entry, true).title) : null;
+    const words = stepWords(entry, mayReadOriginal);
+    const parts = !mayReadOriginal ? { verb: label, target: null as string | null }
+      : command ? { verb: undefined, target: null as string | null }
+      : preview && entry.nativeKind === "fileChange" && !extrasOf(entry).files?.length ? { verb: "改了", target: preview }
+      : preview && preview !== entry.name && category === "other" ? { verb: words.verb, target: words.target ?? preview } : words;
+    const kind = toolStepKind(entry);
+    const point = stepPoint(entry);
+    // The step running now carries its own clock (the time since it began, from the records), and the newest lines it has printed.
+    const began = Date.parse(entry.occurredAt ?? "");
+    const clock = kind === "running" ? plainDuration(Number.isFinite(began) ? now - began : entry.durationMs) : undefined;
+    const tail = kind === "running" && mayReadOriginal ? runningTail(entry) : "";
+    const meta = cluster.entries.length > 1 ? clusterTail(cluster) : kind === "running" ? clock ?? "" : kind === "completed" ? point.text : [point.text, kind === "failed" ? "" : toolStepState(entry)].filter(Boolean).join(" · ");
+    const toggleDetail = () => select(selected ? null : entry.id, first.id);
+    const failed = isFailedEntry(entry);
+    return {
+      id: first.id, text: command ?? parts.verb ?? "", verb: parts.verb, target: parts.target ?? undefined, code: !!command, count: cluster.entries.length,
+      ...(point.added !== undefined ? { delta: { added: point.added, removed: point.removed ?? 0 } } : {}),
+      icon: <Icon name={toolKindIcon[category]} size={16} />,
+      // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
+      meta,
+      failed, state: kind,
+      running: entry.state === "running" && entry.freshness === "live", pinned: cluster.entries.some(member => pinned.has(member.id)),
+      expanded: selected, onToggle: toggleDetail,
+      rowProps: { className: cn("workspace-tool", entry.state, failed && "workspace-tool-failed"), "data-workspace-entry": first.id, "data-turn-id": entry.turnId ?? undefined, ...(cluster.entries.length > 1 ? { "data-step-repeat": String(cluster.entries.length) } : {}) },
+      // A failed step says where to look (drawing ChatSteps 1: 看报错): it opens on the error lines.
+      action: failed && !selected
+        ? <Button variant="link" className={cn(stepAction, "text-destructive")} aria-label={`看报错：${label}`} aria-expanded={false} onClick={toggleDetail} data-step-error-link="">看报错</Button>
+        // On a narrow screen the row itself is the control, so 详情 / 收起 give the command their room.
+        : <Button variant="link" className={cn(stepAction, command && !selected && "max-[560px]:hidden")} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
+          onClick={toggleDetail}>{selected ? "收起" : "详情"}</Button>,
+      detail: selected ? <div className="workspace-tool-inline flex min-w-0 flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
+        <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen inline onAsk={onAsk} />
+      </div> : tail ? <RunningTail text={tail} /> : undefined,
+    };
+  });
   // The card sits in the reply's column, under the text (the drawing's AgentE: 40px in, past the agent's avatar).
   return <div ref={holder} className="min-w-0 scroll-my-3"><ToolSummary
-    className="workspace-tools pl-10"
+    className="workspace-tools pl-10 max-[560px]:pl-0"
     triggerClassName="workspace-tools-toggle"
     open={open}
     onOpenChange={toggle}
@@ -226,39 +316,7 @@ function ToolGroup({ entries, scope, context, sessionKey, mayReadOriginal }: { e
       <span className="text-primary" aria-hidden="true">{open ? "收起步骤" : "展开步骤"}</span>
     </span>}
     status=""
-    steps={entries.map(entry => {
-      const category = toolKind(entry);
-      const label = mayReadOriginal ? toolLabel(entry.name) : toolKindLabel[category];
-      const selected = selectedId === entry.id;
-      const preview = mayReadOriginal ? entry.preview : undefined;
-      const previewLabel = entry.nativeKind === "commandExecution" ? "执行命令" : entry.nativeKind === "fileChange" ? "修改文件" : "调用工具";
-      const parts = !mayReadOriginal ? { verb: label, target: null }
-        : preview ? { verb: previewLabel, target: `· ${preview}` } : toolStepParts(entry);
-      const kind = toolStepKind(entry);
-      const exit = entry.exitCode !== null && (kind === "failed" || entry.exitCode !== 0) ? `退出码 ${entry.exitCode}` : undefined;
-      const time = kind === "completed" || kind === "running" ? toolDuration(entry.durationMs) : toolStepState(entry);
-      const toggleDetail = () => setSelectedId(value => value === entry.id ? null : entry.id);
-      return {
-        id: entry.id, text: parts.verb, verb: parts.verb, target: parts.target ?? undefined,
-        icon: <Icon name={toolKindIcon[category]} size={16} />,
-        // The end mark says done or running; the words stay for what the mark cannot say (time taken, not confirmed, failed).
-        meta: exit ? [exit, kind === "failed" ? toolDuration(entry.durationMs) : time].filter(Boolean).join(" · ") : time,
-        failed: isFailedEntry(entry), state: kind,
-        running: entry.state === "running" && entry.freshness === "live", pinned: open && pinned.has(entry.id),
-        rowProps: { className: cn("workspace-tool [&>div:first-child]:cursor-pointer", entry.state), "data-workspace-entry": entry.id, "data-turn-id": entry.turnId ?? undefined,
-          onClick: event => {
-            const target = event.target;
-            if (target instanceof Element && event.currentTarget.firstElementChild?.contains(target) &&
-              !target.closest("button") && window.getSelection()?.isCollapsed !== false) toggleDetail();
-          },
-        },
-        action: <Button variant="link" className={stepAction} aria-label={`${selected ? "收起" : "查看"}工具详情：${label}`} aria-expanded={selected}
-          onClick={toggleDetail}>{selected ? "收起" : "详情"}</Button>,
-        detail: selected ? <div className="workspace-tool-inline flex min-w-0 flex-col gap-2 rounded-md bg-raised p-3 text-small text-foreground" role="region" aria-label={`${label}详情`}>
-          <EntryInspector key={entry.id} entry={entry} context={context} sessionKey={sessionKey} mayReadOriginal={mayReadOriginal} readToolOnOpen={!!preview} />
-        </div> : undefined,
-      };
-    })} /></div>;
+    steps={steps} /></div>;
 }
 
 /** The agent's answer to a saved message, from the message list, for a round whose Turn the timeline has not shown. */
@@ -269,7 +327,8 @@ function ReplyRecord({ id, reply, title, look, lastReply, projectId, onFull }: {
   return <article aria-label={title} className="group/entry relative flex min-w-0 gap-3" data-workspace-entry={id} data-reply-record="" {...(lastReply ? { "data-last-reply": "" } : {})}>
     <span className="mt-0.5 inline-flex shrink-0" title={`${title}${reply.at ? ` · ${fullTime(reply.at)}` : ""}`}>{agentAvatar(look, 28)}</span>
     <div className="min-w-0 flex-1">
-      <AgentMessage className={replyProse}><MarkdownBody source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      <AgentMessage className={replyProse}><MarkdownBody tables="band" source={reply.truncated ? foldAtBlock(reply.body).shown : reply.body} identity={`workspace-${id}`} projectId={projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      <ReplyGiven body={reply.body} projectId={projectId} />
       {(reply.at || reply.truncated) && <footer data-reply-footer={reply.truncated ? "" : "quiet"} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", !reply.truncated && quietReplyLine)}>
         {reply.at && <ShortTime at={reply.at} className="text-muted-foreground" />}
         {reply.truncated && <><span className="text-text-secondary" data-reply-cut="">已显示前一部分，后面还有内容</span><Button variant="link" className={lineAction} onClick={onFull}>读取完整回复</Button></>}
@@ -298,17 +357,24 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, onDetail, onMessage, onExpanded }: {
+function TimelineEntry({ process = false, item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, queue, receipt, onDetail, onMessage, onExpanded }: {
+  /** What the agent said on the way (more work follows in the round): shown quieter than its conclusion. */
+  process?: boolean;
   item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
   /** An input's send time and processing start; a reply's time is `replyAt`. */
   times: SentStarted | null; replyAt: { at: string; fromTurnStart: boolean } | null; lastReply: boolean;
   taskHref(taskId: string): string;
   senderClassLabel?: string | null;
+  /** A message of mine that still waits for the round: drawn as a dashed bubble with its place in line. */
+  queue?: { position: number; state: QueueState; actions: QueueActions | null } | undefined;
+  /** Where my message has got to (已送达 / 它已读到 / …); `now` keeps it in sight, otherwise it shows with the quiet line. */
+  receipt?: { text: string; now: boolean } | null;
   onDetail(entry: WorkspaceEntry): void; onMessage(id: string): void; onExpanded?(entry: WorkspaceEntry): void;
 }) {
   const [fullText, setFullText] = useState<{ body: string; truncated: boolean } | null>(null);
   const [bodyError, setBodyError] = useState("");
   const [bodyBusy, setBodyBusy] = useState(false);
+  const [copiedReply, setCopiedReply] = useState(false);
   const bodyScope = `${context.projectId}\0${item.id}`;
   const currentBodyScope = useRef(bodyScope); currentBodyScope.current = bodyScope;
   useEffect(() => () => { currentBodyScope.current = ""; }, [bodyScope]);
@@ -344,6 +410,9 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   const stateTag = item.kind === "message" && item.role === "input" && ["pending", "running", "failed", "unknown", "interrupted", "declined"].includes(item.state)
     ? <span className={cn("workspace-input-state text-caption", failedInput ? "font-medium text-destructive" : "text-text-secondary")}>{item.state === "pending" ? (item.kind === "message" && grantBlockText(item.blockedReason) !== null ? "受阻：缺少消息授权" : "排队中") : item.state === "running" && mine ? replyingPhrase("me") : item.state === "declined" ? "已撤回" : entryStateLabel[item.state]}</span> : null;
   const actions = <>
+    {assistant && body && <Button variant="link" className={lineAction} data-copy-reply="" onClick={() => {
+      void navigator.clipboard.writeText(rawBody).then(() => { setCopiedReply(true); window.setTimeout(() => setCopiedReply(false), 1500); }, () => undefined);
+    }}>{copiedReply ? "已复制" : "复制"}</Button>}
     {cutShort && <span className="text-text-secondary" data-reply-cut="">已显示前 {body.length.toLocaleString("zh-CN")} 字，后面还有内容</span>}
     {assistant && expandedBody && <span className="text-text-secondary" data-reply-full="">已读取完整回复，共 {expandedBody.body.length.toLocaleString("zh-CN")} 字</span>}
     {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
@@ -366,6 +435,14 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
       </CollapsibleRow>
     </article>;
   }
+  // The native source's own bookkeeping, said in as little room as it deserves (list item 31): a wait takes none, a memory tidy-up is a thin line with one sentence,
+  // a picture it drew is one short line (the picture itself is not kept by the service yet).
+  if (item.kind === "notice" && item.nativeKind !== "imageView" && item.nativeKind !== "userMessage") {
+    if (item.label === "Wait") return null;
+    if (item.label === "Context compacted") return <p role="separator" className="workspace-compacted flex items-center gap-3 pl-[38px] text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-compacted="">
+      <span>它在这里整理了一次记忆，更早的细节可能记不全</span></p>;
+    if (item.label === "Image generation") return <p className="flex items-center gap-2 pl-[38px] text-small text-text-secondary" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-drew-image=""><Icon name="image" size={16} aria-hidden="true" />它画了一张图</p>;
+  }
   const stale = item.freshness === "stale" && <span className="workspace-stale">上次读到的</span>;
   // An input the runtime recorded that is not matched to a sent message yet: one grey line, its source a click away (it is not "unknown").
   if (uncheckedNotice) return <article aria-label="系统输入" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 pl-[38px] text-caption text-muted-foreground" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-system-input="">
@@ -375,19 +452,22 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
   // Who sent it, when, and 消息详情 are quiet (shown on hover or focus) unless the line also says something the reader must see: a state (排队中, 失败 …),
   // an earlier read, a cut body.
   const urgent = uncheckedMessage || !!stateTag || !!stale || cutShort || !!(expandedBody?.truncated ?? item.truncated);
-  if (mine) return <article aria-label="我发出的消息" className="flex min-w-0 max-w-full flex-col items-end gap-1 self-end" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
-    <MessageBubble quietFooter={!urgent} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{inputCheck}{stateTag}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
+  if (mine && queue && messageId) return <QueuedBubble id={item.id} messageId={messageId} text={body} position={queue.position} projectId={context.projectId} state={queue.state} actions={queue.actions}
+    blockedNote={item.kind === "message" && grantBlockText(item.blockedReason) !== null ? "受阻：缺少消息授权" : null} />;
+  if (mine) return <article aria-label="我发出的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
+    <MessageBubble quietFooter={!urgent && !receipt?.now} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{inputCheck}{stateTag}{!stateTag && receipt && <span data-receipt="" className="inline-flex items-center gap-1"><Icon name="check" size={12} aria-hidden="true" />{receipt.text}</span>}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
-  return <article aria-label={label} className={cn("group/entry relative flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})}>
+  return <article aria-label={label} className={cn("group/entry relative flex min-w-0 gap-3", item.kind !== "message" && "text-small")} data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} {...(input ? { "data-round-source": "" } : {})} {...(lastReply ? { "data-last-reply": "" } : {})} {...(process ? { "data-process-words": "" } : {})}>
     {/* The agent's reply is its avatar and the text, as the drawing has it: who and when move to the avatar's hint and a quiet line under the text. */}
     {assistant ? <span className="mt-0.5 inline-flex shrink-0" title={`${label}${replyAt ? ` · ${fullTime(replyAt.at)}` : item.occurredAt ? ` · ${fullTime(item.occurredAt)}` : ""}`}>{agentAvatar(look, 28)}</span>
       : <span className="mt-0.5 flex size-[26px] shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">{item.author.kind === "actor" ? <Users size={14} /> : <Info size={14} />}</span>}
     <div className="min-w-0 flex-1">
       {!assistant && <header className="mb-1 flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground"><strong className="font-medium text-text-secondary">{label}</strong>{inputCheck}{time}{stale}{stateTag}</header>}
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
-      {body ? <AgentMessage className={cn(replyProse, item.kind !== "message" && "text-small text-text-secondary")}><MarkdownBody source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
+      {body ? <AgentMessage className={cn(replyProse, (item.kind !== "message" || process) && "text-small text-text-secondary", process && "opacity-90")}><MarkdownBody tables="band" source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
+      {assistant && body && <ReplyGiven body={body} projectId={context.projectId} />}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
         {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size={urgent ? "small" : "line"} />}{time}{stale}{stateTag}</span>}
@@ -398,14 +478,17 @@ function TimelineEntry({ item, context, title, look, sessionKey, target, identit
 }
 
 /** A tool's or message's source: what the summary shows, the original input and output where the reader may see them. */
-function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolOnOpen = false, agentName = "这个智能体", onChecked }: {
+function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolOnOpen = false, inline = false, agentName = "这个智能体", onChecked, onAsk }: {
   entry: WorkspaceEntry; context: MutationContext; sessionKey: string; mayReadOriginal: boolean;
   readToolOnOpen?: boolean; agentName?: string; onChecked?(entry: WorkspaceEntry): void;
+  /** Drawn under the step's own row: without the lines that say again what the row says. */
+  inline?: boolean;
+  /** Puts a sentence into the composer (把这段错误发给它). */
+  onAsk?: ((text: string) => void) | undefined;
 }) {
-  const [value, setValue] = useState(entry);
+  const [value, setValue] = useState(() => readCache.get(`${context.projectId}\0${sessionKey}\0${entry.id}`) ?? entry);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [allOutput, setAllOutput] = useState(false);
   const scope = `${context.projectId}\0${sessionKey}\0${entry.id}`;
   const current = useRef(scope); current.current = scope;
   const uncheckedMessage = entry.kind === "message" && entry.role === "input" && entry.inputBinding === "unchecked";
@@ -417,6 +500,9 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
       if (current.current !== scope) return;
       if (result.turnId !== entry.turnId || result.nativeItemId !== entry.nativeItemId) throw new Error("详情与所选活动不符");
       setValue(result);
+      // A step read once is not read again when it is opened a second time (the page keeps the last few).
+      readCache.delete(scope); readCache.set(scope, result);
+      while (readCache.size > 40) readCache.delete(readCache.keys().next().value!);
       if (uncheckedMessage && result.nativeKind === "userMessage" &&
         (result.kind === "message" && result.role === "input" && !result.inputBinding ||
           result.kind === "notice" && result.label !== "未核对的原生输入")) onChecked?.(result);
@@ -425,40 +511,34 @@ function EntryInspector({ entry, context, sessionKey, mayReadOriginal, readToolO
   };
   // A "not checked" input: opening its source asks the service to check this one Item with its own budget; what comes back replaces the notice.
   const unchecked = entry.kind === "notice" && entry.nativeKind === "userMessage" && entry.label === "未核对的原生输入";
-  const autoReadTool = entry.kind === "tool" && mayReadOriginal && readToolOnOpen && entry.detailAvailable && !entry.detail;
+  const autoReadTool = entry.kind === "tool" && mayReadOriginal && readToolOnOpen && entry.detailAvailable && !entry.detail && !(value.kind === "tool" && value.detail);
   useEffect(() => {
     current.current = scope;
     if (entry.kind === "message" && entry.truncated || uncheckedMessage || unchecked || autoReadTool) void read();
     return () => { current.current = ""; };
   }, [scope, autoReadTool]);
-  const block = "max-h-[42vh] overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-caption [overflow-wrap:anywhere]";
   return <>
-    <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${fullTime(value.occurredAt)}` : " · 来源未提供时间"}</p>
-    <ActorIdentifiers actors={[["发送者", value.author.kind === "actor" ? value.author.id ?? value.author.label : null]]} />
+    {!(inline && value.kind === "tool") && <>
+      <p className="text-caption text-muted-foreground">{entryAuthorText(value.author, agentName, context.principal.actorId)}{value.occurredAt ? ` · ${fullTime(value.occurredAt)}` : " · 来源未提供时间"}</p>
+      <ActorIdentifiers actors={[["发送者", value.author.kind === "actor" ? value.author.id ?? value.author.label : null]]} />
+    </>}
     {value.kind === "tool" ? <>
-      <p className="font-medium">{mayReadOriginal ? toolLabel(value.name) : toolKindLabel[toolKind(value)]}</p>
-      {mayReadOriginal && <p className="text-text-secondary [overflow-wrap:anywhere]">{value.preview || toolStepText(value)}</p>}
-      <p className="text-caption text-muted-foreground">{toolStepState(value)}{value.exitCode !== null ? ` · 退出码 ${value.exitCode}` : ""}</p>
+      {/* Opened under its own row the step is not named again: the row says what it is, the detail says what it did (list item 35: no repeated or internal lines). */}
+      {!inline && <>
+        <p className="font-medium">{mayReadOriginal ? toolLabel(value.name) : toolKindLabel[toolKind(value)]}</p>
+        {mayReadOriginal && <p className="text-text-secondary [overflow-wrap:anywhere]">{value.preview || toolStepText(value)}</p>}
+        <p className="text-caption text-muted-foreground">{toolStepState(value)}{value.exitCode !== null ? ` · 退出码 ${value.exitCode}` : ""}</p>
+      </>}
       {value.detail && mayReadOriginal ? <>
-        {value.detail.input !== null && <details open><summary className="cursor-pointer text-caption text-text-secondary">输入</summary><pre className={block}>{value.detail.input}</pre></details>}
-        {value.detail.output !== null && <details open>
-          <summary className="cursor-pointer text-caption text-text-secondary">输出</summary>
-          <pre className={block}>{!allOutput && value.detail.output.length > 3200
-            ? `${value.detail.output.slice(0, 2000)}\n\n… 中间内容已折叠 …\n\n${value.detail.output.slice(-1000)}`
-            : value.detail.output}</pre>
-          {value.detail.output.length > 3200 && <Button variant="link" className={lineAction} aria-expanded={allOutput} onClick={() => setAllOutput(visible => !visible)}>
-            {allOutput ? "收起输出中段" : "展开全部输出"}
-          </Button>}
-        </details>}
-        {value.detail.error && <Notice tone="error">{value.detail.error}</Notice>}
+        <StepDetail entry={value} detail={value.detail} onAsk={onAsk} />
         {value.detail.resources.length > 0 && <ul className="flex flex-col gap-0.5 font-mono text-caption">{value.detail.resources.map(resource => <li key={resource}>{resource}</li>)}</ul>}
       </> : value.detailAvailable && mayReadOriginal ? <Button size="compact" className="self-start" disabled={busy} onClick={() => void read()}>{busy ? "读取中…" : "读取原始输入与输出"}</Button>
         : <p className="text-caption text-muted-foreground">{mayReadOriginal ? toolDetailReason(value.detailReason) : "当前身份可阅读活动摘要；原始输入与输出未获授权。"}</p>}
-    </> : <div className={replyProse}><MarkdownBody source={value.body} identity={`workspace-detail-${value.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>}
+    </> : <div className={replyProse}><MarkdownBody tables="band" source={value.body} identity={`workspace-detail-${value.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>}
     {busy && <p role="status" className="text-caption text-muted-foreground">正在读取完整内容…</p>}
     {error && <Notice tone="error" action={<Button size="compact" disabled={busy} onClick={() => void read()}>重试详情</Button>}>{error}</Notice>}
     {value.truncated && !busy && <p className="text-caption text-muted-foreground">来源内容仍有截断，当前显示不能代表完整原件。</p>}
-    <FullIdentifiers summary="来源标识与读取范围" rows={[
+    <FullIdentifiers summary="排查用" rows={[
       { label: "轮次 ID", value: value.turnId || "未提供" }, { label: "条目 ID", value: value.nativeItemId || "未提供" },
       { label: "来源", value: value.origin ? originKinds[value.origin.kind] ?? "来源类型未识别" : "未关联业务来源", text: true },
       { label: "读取于", value: fullTime(value.observedAt) ?? "没读到", text: true },
@@ -490,8 +570,8 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
     {read.isError && <Notice tone="error">重新读取失败：{errorText(read.error)}；下面是上次读回，当前待核对。</Notice>}
     <h3 className="text-label font-semibold">消息详情 · {messageStates[message.state]}</h3>
     <p className="text-caption text-muted-foreground">发送于 {fullTime(message.createdAt)}{message.senderActorId === context.principal.actorId ? " · 由我发送" : ""}{senderClassLabel(message.senderClass) ? ` · 发送者：${senderClassLabel(message.senderClass)}` : ""}</p>
-    <div className={replyProse}><MarkdownBody source={message.content} identity={`message-detail-${message.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>
-    {processing?.response && <><h3 className="text-label font-semibold">回复</h3><div className={replyProse}><MarkdownBody source={processing.response} identity={`message-response-${processing.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div></>}
+    <div className={replyProse}><MarkdownBody tables="band" source={message.content} identity={`message-detail-${message.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div>
+    {processing?.response && <><h3 className="text-label font-semibold">回复</h3><div className={replyProse}><MarkdownBody tables="band" source={processing.response} identity={`message-response-${processing.id}`} projectId={context.projectId} topHeading={4} linkify refLinks /></div></>}
     {failureNotice && <Notice tone={failureNotice.tone}>{failureNotice.text}</Notice>}
     {message.blockedReason && <p className="text-text-secondary">等待原因：{grantBlockText(message.blockedReason) ?? message.blockedReason}</p>}
     {message.readReceipt && <p className="text-text-secondary">已读回执：{message.readReceipt.evidence} · {fullTime(message.readReceipt.at)}</p>}
@@ -502,7 +582,7 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, pinned, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
@@ -511,8 +591,15 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   onRound?(stats: RoundStats | null): void;
   /** What can be done to the agent now, from the composer, for the page's 你能对它做什么. */
   onReach?(summary: ComposerSummary): void;
+  /** The conversation is being read down (true after about 40px of scrolling down) or back up (false): the page folds its 现在 card to one line. */
+  onReadingDown?(down: boolean): void;
   /** Pinned above the composer, outside the scrolling conversation: the agent's open decision request (对话与确认, ChatAsk). */
   pinned?: ReactNode;
+  /** What it gave in this conversation (documents, pages, long outputs; newest first) and how many replies it wrote, for the reading column. */
+  onGiven?(given: { items: GivenItem[]; replies: number }): void;
+  /** Words chosen in the reading column for the next message (引用着问它), and taking them away. */
+  quote?: ReaderQuote | null;
+  onQuoteClear?(): void;
   children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
@@ -534,6 +621,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const rounds = useMemo(() => buildRounds(settledEntries, timeline.pending, timeline.turns, { messages: facts.messages, me: context.principal.actorId }),
     [settledEntries, timeline.pending, timeline.turns, facts.messages, context.principal.actorId]);
   const items = useMemo(() => roundEntries(rounds), [rounds]);
+  // 它给过你的东西: the documents and pages its replies hold and the outputs long enough for a tab of their own, newest first.
+  const given = useMemo(() => givenIn(items, context.projectId), [items, context.projectId]);
+  const givenKey = `${given.replies}|${given.items.map(entry => entry.item.key).join(",")}`;
+  const givenSink = useRef(onGiven);
+  givenSink.current = onGiven;
+  useEffect(() => { givenSink.current?.(given); }, [givenKey]); // eslint-disable-line react-hooks/exhaustive-deps -- the key says when it changed
+  // The reader's own sends are drawn here from Enter on; the composer fills these in.
+  const sendsScope = `${context.projectId}\0${context.principal.actorId}\0${snapshot.session.key}`;
+  const localSends = useLocalSends(sendsScope);
+  const sendActions = useRef<SendActions | null>(null);
+  const queueActions = useRef<QueueActions | null>(null);
+  const composerHandle = useRef<ComposerHandle | null>(null);
+  const [queueState, setQueueState] = useState<QueueState>(noQueueState);
+  const localShown = visibleSends(localSends.sends, items, timeline.pending, context.principal.actorId);
   const readFiles = useMemo(() => recentReadFiles(items), [items]);
   const readFilesKey = readFiles.map(file => file.path).join("\n");
   const onReadFilesRef = useRef(onReadFiles); onReadFilesRef.current = onReadFiles;
@@ -550,6 +651,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   useEffect(() => { onRoundRef.current?.(latestStats); }, [statsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The stop dialog opens from the live line's 停止这一轮… (the composer holds it and says whether stopping is possible now).
   const [stopOpen, setStopOpen] = useState(false);
+  // The turn the reader asked to stop: the live line says 正在停… until that turn has ended.
+  const [stopAsked, setStopAsked] = useState<string | null>(null);
   const [reach, setReach] = useState<ComposerSummary | null>(null);
   // The business nodes of the Tasks this agent accepted, from the earliest round on the page: reading history further back brings the nodes of its range.
   const historyLeft = !!(timeline.nextCursor || timeline.messagesCursor);
@@ -586,6 +689,38 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     setInspector(selection);
   };
   const [nearBottom, setNearBottom] = useState(true);
+  // How much came in while the reader was reading higher up (list item 11: the way back says how many are waiting), and a mark on the tab when a reply
+  // arrived while the reader was in another tab (item 18).
+  const seenCount = useRef(0);
+  const [unseen, setUnseen] = useState(0);
+  const scrollMemory = useRef({ top: 0, run: 0 });
+  // Set by the reader's wheel, touch or keys, so scrolling the page does by itself (landing, following new text) never folds the card.
+  const userScroll = useRef(false);
+  const onReadingDownRef = useRef(onReadingDown); onReadingDownRef.current = onReadingDown;
+  const userTimer = useRef<number | undefined>(undefined);
+  // A press counts as scrolling only on the list's own scroll bar (the list itself is the target): a press on a button inside it is not, so a
+  // scroll that reaches the page during that press (one the page or a tool made just before) never folds the 现在 card and moves the button
+  // away between press and release.
+  const markUserScroll = () => { userScroll.current = true; window.clearTimeout(userTimer.current); userTimer.current = window.setTimeout(() => { userScroll.current = false; }, 600); };
+  // While the reader is about to press something in the conversation, the page does not take it to its end by itself, so what they reach for
+  // stays under the pointer: the pointer rests on something pressable or inside an opened steps card, or it moved within the last second;
+  // for a moment after they press or type in it; and while an opened step is being brought into sight. A pointer resting on the text or on
+  // blank space does not hold it. Held, new content only lights 回到最新内容; following resumes with the next change once they have let go.
+  const pointerAt = useRef<Element | null>(null);
+  const movedAt = useRef(-Infinity);
+  const pointerXY = useRef({ x: -1, y: -1 });
+  const pressedAt = useRef(-Infinity);
+  const pressed = () => { pressedAt.current = performance.now(); };
+  const held = (node: HTMLElement) => {
+    const now = performance.now(), hit = pointerAt.current?.closest(pressable);
+    const reaching = !!hit && node.contains(hit);
+    return reaching || now - movedAt.current < 1000 || now - pressedAt.current < 1500 || node.dataset.revealing !== undefined;
+  };
+  const followToEnd = (node: HTMLElement) => {
+    if (held(node)) { setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90); return; }
+    node.scrollTop = node.scrollHeight; setNearBottom(true);
+  };
+  useEffect(() => () => window.clearTimeout(userTimer.current), []);
   const scroll = useRef<HTMLDivElement | null>(null);
   const viewportSize = useRef({ width: 0, height: 0 });
   const follow = useRef(true);
@@ -621,7 +756,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
       hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
-      if (follow.current && !anchor.current) { node.scrollTop = node.scrollHeight; setNearBottom(true); }
+      if (follow.current && !anchor.current) followToEnd(node);
+      else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -643,8 +779,38 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     } else if (anchor.current && !timeline.moreBusy) {
       restorePosition(node, anchor.current);
       anchor.current = null;
-    } else if (!anchor.current && follow.current) node.scrollTop = node.scrollHeight;
-  }, [items, rows.length, timeline.moreBusy, timeline.turns, timeline.loaded, facts.settled, nodesSettled]);
+    } else if (!anchor.current && follow.current) followToEnd(node);
+    // Not following: new content stays below, and once it puts the end out of reach 回到最新内容 says so.
+    else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
+  }, [items, rows.length, localShown.length, timeline.moreBusy, timeline.turns, timeline.loaded, facts.settled, nodesSettled]);
+  // Pressing Enter takes the reader to the end: their own message must be in sight.
+  const sentCount = useRef(localSends.sends.length);
+  useEffect(() => {
+    if (localSends.sends.length > sentCount.current && scroll.current) { follow.current = true; setNearBottom(true); scroll.current.scrollTop = scroll.current.scrollHeight; }
+    sentCount.current = localSends.sends.length;
+  }, [localSends.sends.length]);
+  useEffect(() => {
+    if (nearBottom || !seenCount.current) seenCount.current = items.length;
+    setUnseen(nearBottom ? 0 : Math.max(0, items.length - seenCount.current));
+  }, [nearBottom, items.length]);
+  const lastAssistant = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id ?? null;
+  const heardReply = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!timeline.loaded) return;
+    if (heardReply.current !== undefined && lastAssistant && lastAssistant !== heardReply.current && document.hidden && !document.title.startsWith("● ")) document.title = `● ${document.title}`;
+    heardReply.current = lastAssistant;
+  }, [lastAssistant, timeline.loaded]);
+  useEffect(() => {
+    const clear = () => { if (!document.hidden && document.title.startsWith("● ")) document.title = document.title.slice(2); };
+    document.addEventListener("visibilitychange", clear); window.addEventListener("focus", clear);
+    return () => { document.removeEventListener("visibilitychange", clear); window.removeEventListener("focus", clear); };
+  }, []);
+  // A failed read keeps what was read and tries again by itself (item 13): the old content stays, faded, with when it was read.
+  useEffect(() => {
+    if (!timeline.error || timeline.denied) return;
+    const timer = window.setTimeout(timeline.reread, 15000);
+    return () => window.clearTimeout(timer);
+  }, [timeline.error, timeline.denied]); // eslint-disable-line react-hooks/exhaustive-deps
   const more = async (keepLatest = false) => {
     const node = scroll.current;
     if (node) {
@@ -682,10 +848,35 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   // Waiting: a message of mine that is saved but not yet being answered, with how long it has waited (the live turn has its own line).
   const waitingSince = !activeTurn ? items.filter((entry): entry is Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "message" && entry.role === "input" && entry.state === "pending"
     && entry.author.kind === "actor" && entry.author.id === context.principal.actorId && !!entry.occurredAt).map(entry => entry.occurredAt!).sort()[0] ?? null : null;
-  const now = useNow(live && !!activeTurn || !!waitingSince);
+  const now = useNow(live && !!activeTurn || !!waitingSince || localShown.some(send => send.state === "unknown"));
   const source = activeTurn?.origin;
   const limitations = [...new Set([...(timeline.page?.limitations ?? []), ...(timeline.live?.limitations ?? [])])];
   const mayReadOriginal = timeline.page?.capabilities.originalToolDetail ?? false;
+  /** Scrolls an entry of the conversation into the middle and marks it for a moment (the mark fades after 1.6s; none moves with reduced motion). */
+  const jumpTo = (entryId: string): boolean => {
+    const node = scroll.current;
+    const target = node ? [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === entryId) : null;
+    if (!node || !target) return false;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    follow.current = false;
+    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    target.classList.add("rounded-md", "ring-2", "ring-primary", "ring-offset-4", "ring-offset-background", "transition-shadow", "duration-300");
+    window.setTimeout(() => target.classList.remove("ring-2", "ring-primary", "ring-offset-4", "ring-offset-background"), 1600);
+    return true;
+  };
+  const fillComposer = (text: string) => composerHandle.current?.fill(text);
+  // An address with `at=<entry>` (and this agent's `session=`) opens on that entry: scrolled to the middle and marked for a moment.
+  const wanted = useRef<{ scope: string; at: string | null }>({ scope: "", at: null });
+  if (wanted.current.scope !== scope) {
+    const values = new URLSearchParams(currentPath().split("?")[1] ?? "");
+    wanted.current = { scope, at: values.get("session") === snapshot.session.key ? values.get("at") : null };
+  }
+  useEffect(() => {
+    const at = wanted.current.at;
+    if (!at || !timeline.loaded || !facts.settled || !nodesSettled || !items.length) return;
+    const frame = window.requestAnimationFrame(() => { jumpTo(at); wanted.current = { scope, at: null }; });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const summaryFor = (id: string) => {
     const line = summaries.get(id);
     const delivered = line?.delivery
@@ -693,7 +884,17 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       : line?.delivered;
     // One line per round (drawing AgentE): the steps line already counts what the tools did, so this line keeps only what it does not say —
     // what was delivered and who moves next — and is left out when there is neither.
-    return line && (delivered || line.next) ? <TurnSummary key={`summary:${id}`} delivered={delivered} next={line.next} /> : null;
+    // A turn that failed or was interrupted does not end in a sentence: three ways forward stand beside it (list items 4, 10).
+    const exits = line?.ended ? <>
+      <Button variant="link" className="text-label" onClick={() => fillComposer("接着刚才没做完的做。")} data-exit-continue="">让它接着做</Button>
+      <Button variant="link" className="text-label" onClick={() => fillComposer(line.ended === "failed" ? "刚才那一轮为什么没做成？是哪一步出的问题？" : "刚才那一轮为什么停了？停在哪一步？")} data-exit-why="">问它为什么</Button>
+      {line.failedStep && <Button variant="link" className="text-label" onClick={() => jumpTo(line.failedStep!)} data-exit-step="">看失败的那一步</Button>}
+    </> : undefined;
+    // Why a failed turn failed, in the words the service recorded for it (the native source's own report, when it gave one).
+    const failure = line?.ended === "failed" ? turnExtrasOf(turnOf(items.find(entry => entry.id === id)?.turnId ?? null)).failure : null;
+    const reason = failure?.summary?.trim() || failure?.message?.trim() || null;
+    const next = reason ? `这一轮失败：${reason}` : line?.next;
+    return line && (delivered || next) ? <TurnSummary key={`summary:${id}`} delivered={delivered} next={next} actions={exits} /> : null;
   };
   const turnOf = (turnId: string | null) => turnId === null ? undefined : timeline.turns.find(turn => turn.id === turnId);
   /** A reply's time: when the source gave one, else when the Turn finished (its last reply) or began, said as such. */
@@ -704,29 +905,43 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (last?.id === entry.id && turn?.completedAt) return { at: turn.completedAt, fromTurnStart: false };
     return turn?.startedAt ? { at: turn.startedAt, fromTurnStart: true } : null;
   };
-  const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id) => {
+  // My saved messages that still wait for the round, in line order; the newest of my messages keeps its receipt in sight.
+  const queuedOrder = items.filter((entry): entry is Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "message" && entry.role === "input" && entry.state === "pending"
+    && entry.origin?.kind === "message" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId).map(entry => entry.id);
+  const lastMine = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "input" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId && entry.origin?.kind !== "run")?.id;
+  const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id, process = false) => {
     const input = entry.kind === "message" && entry.role === "input";
-    return <TimelineEntry key={key} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
+    const queuePosition = queuedOrder.indexOf(entry.id);
+    const fact = round.fact;
+    const receipt = input && entry.kind === "message" && fact && round.source.kind === "message" && round.source.from === "me" ? {
+      text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round) })],
+      now: entry.id === lastMine } : null;
+    return <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
         && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
+      queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
   // ended keep the order the records give (their steps where they happened).
   const inProgress = (round: Round) => !!activeTurn && round.turnId === activeTurn.id;
   const bodyViews = (round: Round) => {
-    const running = inProgress(round);
+    // The steps stay where the records put them, also in the round that runs (list item 32: the order is the true order).
     const groups = workspaceReadingGroups(round.body);
-    const tools = running ? groups.flatMap(group => group.kind === "tools" ? group.entries : []) : [];
-    const body = tools.length ? [...groups.filter(group => group.kind !== "tools"), { kind: "tools" as const, id: tools[0]!.id, entries: tools }] : groups;
-    return body.map(group => group.kind === "reasoning"
-      ? [<ReasoningGroup key={`reasoning:${group.id}`} entries={group.entries} turn={timeline.turns.find(turn => turn.id === group.turnId)} context={context} />, summaryFor(group.entries.at(-1)!.id)]
+    // What the agent said on the way, before it did something more, is process; only its last words in the round are the conclusion (item 34).
+    const lastSaid = [...round.body].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id;
+    return groups.map((group, index) => group.kind === "reasoning"
+      ? [thoughtView(group, round.body.find((_, at) => round.body[at - 1] === group.entries.at(-1))), summaryFor(group.entries.at(-1)!.id)]
       : group.kind === "tools"
-        ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
+        ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} thoughts={group.thoughts} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} onAsk={fillComposer} />, summaryFor(group.entries.at(-1)!.id)]
         : group.kind === "images"
           ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
-          : [entryView(round, group.entry), summaryFor(group.entry.id)]);
+          : [entryView(round, group.entry, group.entry.id, group.entry.kind === "message" && group.entry.role === "assistant" && group.entry.id !== lastSaid && groups.slice(index + 1).some(later => later.kind !== "images")), summaryFor(group.entry.id)]);
+  };
+  const thoughtView = (group: Extract<ReturnType<typeof workspaceReadingGroups>[number], { kind: "reasoning" }>, next: WorkspaceEntry | undefined) => {
+    const thought = lonelyThought(group.entries, next);
+    return thought ? <ThoughtLineView key={`thought:${group.id}`} thought={thought} projectId={context.projectId} nowMs={now} entryId={group.entries[0]!.id} /> : null;
   };
   const renderRound = (round: Round) => {
     const { source, input } = round;
@@ -755,19 +970,39 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? shownTaskTitle(snapshot.currentWork.title) : null };
   return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" aria-label="活动与对话">
     {snapshot.session.kind === "external" && <p className="flex items-center gap-1.5 text-caption text-muted-foreground"><Info size={13} aria-hidden="true" />外部智能体 · 这里只显示已同步的内容，消息保存后需人工转交。</p>}
-    {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>重新读取活动</Button>}>活动暂不可读取：{timeline.error}
+    {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>现在重试</Button>}>活动暂不可读取：{timeline.error}{items.length > 0 && timeline.page?.observedAt ? ` · 下面是 ${fullTime(timeline.page.observedAt)} 读到的，会自动重试` : ""}
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
-    <div ref={scroll} className="session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_24px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto" role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded} onScroll={event => {
+    <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
+      onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}
+      onPointerMove={event => {
+        if (event.pointerType !== "mouse") return;
+        pointerAt.current = event.target as Element;
+        // The browser also reports a move when the content shifts under a resting pointer; only a change of place is the reader moving.
+        if (event.clientX !== pointerXY.current.x || event.clientY !== pointerXY.current.y) { pointerXY.current = { x: event.clientX, y: event.clientY }; movedAt.current = performance.now(); }
+      }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
       // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
-      const near = node.scrollHeight - node.scrollTop - node.clientHeight < 90;
-      follow.current = near; setNearBottom(near);
-      readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, near));
+      const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
+      // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).
+      if (node.scrollTop < 48 && userScroll.current && (timeline.nextCursor || timeline.messagesCursor) && !timeline.moreBusy && !timeline.reconciling) {
+        // The move that keeps the reading place after the earlier part arrives is the page's own: it is not the reader scrolling down.
+        userScroll.current = false; scrollMemory.current.run = 0; void more();
+      }
+      // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
+      // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
+      follow.current = left < 4; setNearBottom(near);
+      // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
+      const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
+      if (!userScroll.current) scrollMemory.current.run = 0;
+      // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
+      else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
+      else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
+      readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, follow.current));
       while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
@@ -782,11 +1017,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
             : renderRound(row.round);
         return day && day !== before ? <Fragment key={`day:${day}:${index}`}><p role="separator" aria-label={dayLabel(day)} className="flex items-center gap-3 text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-day-line="">{dayLabel(day)}</p>{view}</Fragment> : view;
       })}
+      {!timeline.denied && localShown.map(send => <LocalSendBubble key={send.id} send={send} projectId={context.projectId} actions={sendActions.current} now={now} />)}
       {activeTurn && (live
         ? <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
-          text={liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
+          text={stopAsked === activeTurn.id ? "正在停，等它收尾…" : liveStatusText(currentTool, replying)} elapsed={elapsedText(activeTurn.startedAt, now) ?? undefined}>
           {source?.taskId && <a className="text-primary hover:underline" href={taskHref(source.taskId)}>{snapshot.currentWork?.id === source.taskId ? `任务「${shownTaskTitle(snapshot.currentWork.title)}」` : "查看关联任务"}</a>}
-          {reach?.stop.ok && <>{source?.taskId ? " · " : ""}<Button variant="ghost" size="compact" className="ml-1 h-6 rounded-md border border-destructive px-2 text-caption text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setStopOpen(true)} data-stop-turn="">停止这一轮…</Button></>}
+          {reach?.stop.ok && stopAsked !== activeTurn.id && <>{source?.taskId ? " · " : ""}<Button variant="ghost" size="compact" className="ml-1 h-6 rounded-md border border-destructive px-2 text-caption text-destructive hover:bg-danger-soft hover:text-destructive" onClick={() => setStopOpen(true)} data-stop-turn="">停止这一轮…</Button></>}
         </LiveStatusLine>
         : <p className="workspace-turn-state stale text-label text-muted-foreground" role="status">上次读回时这一轮在进行，当前连接状态待核对。</p>)}
       {waitingSince && !timeline.denied && <LiveStatusLine className="workspace-turn-state" avatar={agentAvatar(look, 20)}
@@ -794,17 +1030,35 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {!timeline.denied && children}
     </div>
     </div>
-    {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容</Button>}
+    {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容{unseen > 0 && <span className="tabular-nums text-primary" data-unseen="">· {unseen} 条新的</span>}</Button>}
     {readingLimits}
     {!timeline.denied && pinned}
     <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}
-      stopOpen={stopOpen} onStopOpenChange={setStopOpen} onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} />
+      sends={localSends} sendActions={sendActions} queueActions={queueActions} onQueueState={setQueueState} handle={composerHandle}
+      stopOpen={stopOpen} onStopOpenChange={setStopOpen} stopped={{ stopping: () => setStopAsked(activeTurn?.id ?? null), requested: !!activeTurn && stopAsked === activeTurn.id }}
+      onReach={value => { setReach(value); onReach?.(value); }} onMessageDetail={messageId => inspect({ messageId })} quote={quote} onQuoteClear={onQuoteClear} />
     <Dialog open={inspector !== null && !timeline.denied} onOpenChange={open => { if (!open) setInspector(null); }}>
       <DialogContent className="workspace-inspector max-h-[85dvh] w-[min(640px,calc(100vw-32px))] overflow-y-auto" aria-describedby="workspace-inspector-description" onCloseAutoFocus={event => { const trigger = inspectorTrigger.current; if (trigger?.isConnected && trigger.getClientRects().length) { event.preventDefault(); trigger.focus({ preventScroll: true }); } inspectorTrigger.current = null; }}>
         <DialogTitle>活动详情</DialogTitle>
         <DialogDescription id="workspace-inspector-description">核对所选内容、消息状态与来源。</DialogDescription>
-        {inspector && !timeline.denied && ("entry" in inspector ? <EntryInspector key={inspector.entry.id} entry={inspector.entry} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} agentName={agentDisplayName(snapshot.session)} onChecked={timeline.replaceEntry} /> : <MessageInspector key={inspector.messageId} id={inspector.messageId} context={context} snapshot={snapshot} onApplied={applied} />)}
+        {inspector && !timeline.denied && ("entry" in inspector ? <EntryInspector key={inspector.entry.id} entry={inspector.entry} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} agentName={agentDisplayName(snapshot.session)} onChecked={timeline.replaceEntry} onAsk={text => { setInspector(null); fillComposer(text); }} /> : <MessageInspector key={inspector.messageId} id={inspector.messageId} context={context} snapshot={snapshot} onApplied={applied} />)}
       </DialogContent>
     </Dialog>
   </section>;
+}
+
+function givenIn(items: readonly WorkspaceEntry[], projectId: string): { items: GivenItem[]; replies: number } {
+  const found: GivenItem[] = [];
+  let replies = 0;
+  for (const item of items) {
+    const at = item.occurredAt ?? "";
+    if (item.kind === "message" && item.role === "assistant") {
+      replies++;
+      if (item.body) for (const artifact of replyArtifacts(item.body, projectId)) found.push({ item: artifact, at, kind: artifact.kind });
+    } else if (item.kind === "tool" && item.detail?.output && item.detail.output.split("\n").length >= longOutputLines) {
+      const text = item.detail.output;
+      found.push({ item: { kind: "output", key: textKey("output", text), title: `${(item.detail.input ?? item.summary).split("\n")[0]!.slice(0, 80)} 的全部输出`, text }, at, kind: "output" });
+    }
+  }
+  return { items: newestFirst(found), replies };
 }

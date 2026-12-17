@@ -432,6 +432,8 @@ export interface RuntimeCapabilities {
     callerAssignedTurnKey: boolean;
     /** The caller can choose the native Session ID before creation. */
     callerAssignedSessionId: boolean;
+    /** A Turn can take image input (Codex `localImage`). Absent means unsupported. */
+    imageInput?: boolean;
   };
   /** Outcome classes this adapter can return for a native start besides Unknown. */
   errors: { notSent: boolean; rejected: boolean };

@@ -113,6 +113,21 @@ function turn(message) {
   }
   if (mode === "budget") { total += 0.5; persist(); result({ subtype: "error_max_budget_usd", is_error: true, errors: ["budget reached in /private/work"] }); return; }
   if (mode === "context") { result({ subtype: "error_during_execution", is_error: true, terminal_reason: "prompt_too_long", errors: ["Prompt is too long"] }); return; }
+  if (mode === "steps") {
+    // Steps one after another: text, a tool call answered by its result, a tool call answered by an error, the closing answer.
+    assistant([{ type: "text", text: "Reading the task" }]);
+    const ok = `toolu_${randomUUID()}`, bad = `toolu_${randomUUID()}`;
+    assistant([{ type: "tool_use", id: ok, name: "Read", input: { file_path: "/private/secret.txt" } }]);
+    out({ type: "user", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: ok, content: "SECRET FILE CONTENT", is_error: false }] } });
+    assistant([{ type: "tool_use", id: bad, name: "Bash", input: { command: "false" } }]);
+    out({ type: "user", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: bad, content: "exit 1", is_error: true }] } });
+    total += 0.01;
+    persist();
+    result({ subtype: "success", is_error: false, result: `done: ${text.slice(0, 60)}`, terminal_reason: "completed" });
+    return;
+  }
   if (mode === "thinking") {
     // Like a real Turn with summarized thinking: readable thinking, an omitted (empty) block and a redacted one.
     // The cumulative thinking total grows by 40 per Turn and is reported per model, like the CLI's modelUsage.

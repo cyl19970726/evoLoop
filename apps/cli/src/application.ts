@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { describeRunActual } from "@evoloop/contracts/run-actual";
 import { readFile, writeFile } from "node:fs/promises";
-import { commandSchema, idSchema, migrateLegacyAuthConfig } from "@evoloop/contracts";
+import { commandSchema, idSchema, migrateLegacyAuthConfig, type Command } from "@evoloop/contracts";
 import { orchestrationCommandSchema } from "@evoloop/contracts/orchestration";
 import { ApiClient, CliApiError } from "./client.js";
 import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./materials.js";
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "./project-manifest.js";
+import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
+import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
+import { preparePage, previewPage } from "./page.js";
 
 class IdentityFileError extends Error {
   readonly code = "INVALID_IDENTITY_FILE";
@@ -26,9 +31,9 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only"];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -79,7 +84,7 @@ const orchestrationReads: Record<string, { path: string; modes: string[] }> = {
   policy: { path: "policies", modes: [] }, binding: { path: "bindings", modes: [] },
   study: { path: "study-declarations", modes: [] },
 };
-const allCommandSchemas = [...commandSchema.options, ...orchestrationCommandSchema.options];
+const allCommandSchemas = [...commandSchema.options, ...manifestCommandSchema.options, ...orchestrationCommandSchema.options];
 const help = {
   name: "evoLoop Agent CLI", output: "JSON stdout, diagnostic JSON stderr; no automatic POST retries",
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
@@ -129,7 +134,14 @@ const help = {
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
+    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
+    "role settings --project UUID (current skills, can and runtime of every Role that has them)",
+    "project plan DIR --project UUID [--create-operation UUID] (role, team and flow files checked against each other and the project; one diff and one SHA-256; no writes)",
+    "project apply DIR --project UUID --hash SHA256 [--create-operation UUID] (Roles and their settings, then the team, then flows; stops at the first refusal)",
     "team show --project UUID (current revision and exact names)",
+    "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
+    "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
+    "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
@@ -150,6 +162,8 @@ const help = {
     `read ${[...Object.keys(reads), ...Object.keys(orchestrationReads)].join("|")} UUID --project UUID [${readModes.map(name => `--${name}`).join(" | ")}] [--cursor ITEM_CURSOR --turn-cursor TURN_CURSOR for run --trace]`,
     "read schedule UUID --project UUID (--dispatch | --dispatches [--limit 1..100 --cursor CURSOR]); read role UUID --project UUID --direct-list",
     "machine join --hub URL --code CODE --workspace-root DIR[,DIR] [--yes] | machine status | machine leave [--local-only] (this machine and a Hub; no coordinator token; roots are confirmed once)",
+    "page preview FILE.html [--out SHOT.png --width 240..1600 --theme light|dark] (local only: a headless Chrome renders the page under the same policy as the page origin; returns content height, console output, missing images and what could not be bundled; the agent is the only reader)",
+    "page publish FILE.html --project UUID --session OWNED_SESSION_UUID --title TEXT [--height PX --width PX --expires-days 1..30, default 7] (bundles local images, stores the page in the instance and adds an \"it drew this\" entry to the Session's timeline; at most 512 KB; no network, no forms, no iframes; use the variables --bg --fg --muted --accent --border --surface --good --warn --bad so it follows light/dark; see docs/development/agent-cli.md)",
     "command types", "command schema TYPE", "command run JSON_FILE", "command JSON_FILE (legacy)", "request types", "request schema NAME",
     "request schema reference.task-decide (reviewed Run: kind=run, referenceId=Run ID, revision=source TaskRevision ID, contentHash=Run inputHash; read run ID --trace for native evidence)",
     "request NAME --project UUID --file JSON_FILE [--id UUID] [--receipt UUID for endpoints without server operation IDs]",
@@ -169,6 +183,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "machine") {
     // Local to this machine and the Hub: no coordinator token. join/leave/status read and write only the machine's own private credentials.
     return machineCommand(args.words.slice(1), args.options, env, io);
+  }
+  if (action === "page" && args.words[1] === "preview") {
+    // Local only: renders the file in a headless Chrome and tells the agent what it saw. Nothing is uploaded or stored.
+    check(args, 3, ["out", "width", "theme"]);
+    const width = Number(option(args, "width") ?? 720), theme = option(args, "theme") ?? "light";
+    if (!Number.isInteger(width) || width < 240 || width > 1600) throw new UsageError("--width must be 240..1600.");
+    if (theme !== "light" && theme !== "dark") throw new UsageError("--theme must be light or dark.");
+    try {
+      const out = option(args, "out");
+      return await previewPage(await preparePage(args.words[2]!), { ...(out ? { out } : {}), width, theme, env });
+    } catch (error) { throw new UsageError(error instanceof Error ? error.message : "Cannot preview the page."); }
   }
   if (action === "identity" && args.words[1] === "migrate") {
     check(args, 2, ["input", "out", "confirm-review-as-management"]);
@@ -205,8 +230,13 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if ((action === "team" || action === "role") && args.words[1] === "plan") {
     check(args, 3);
-    const { hash, intent } = await readManifest(args.words[2]!, action);
-    return { status: "preview", hash, intent };
+    const { hash, intent, settingsIntent } = await readManifest(args.words[2]!, action);
+    return { status: "preview", hash, intent, ...(settingsIntent ? { settingsIntent } : {}) };
+  }
+  if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
+    check(args, 3, ["project"]);
+    const { hash, intent } = await readManifest(args.words[2]!, "flow");
+    return { status: "preview", hash, intent, references: "unchecked" };
   }
   if (!env.EVOLOOP_TOKEN) throw new UsageError("Set EVOLOOP_TOKEN using a private environment; do not pass it as a command argument.");
   const timeoutMs = Number(env.EVOLOOP_TIMEOUT_MS ?? 15000);
@@ -222,7 +252,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       throw new ReceiptError("INVALID_SESSION", "Cannot bind intent to a server-verified identity.");
     return { actorId: principal.actorId, projectIds: principal.projectIds as string[] };
   };
-  const issue = async (command: ReturnType<typeof commandSchema.parse>) => {
+  const issue = async (command: Command) => {
     const { operationId, projectId } = command;
     return dispatchMutation(client, store, origin, token, { id: operationId, operationId, projectId,
       kind: command.type, path: "/api/commands", body: command, confirmation: "command",
@@ -230,12 +260,100 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       value => io.stderr(JSON.stringify(value) + "\n"), await verifiedActor());
   };
   const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
+  if (action === "page" && args.words[1] === "publish") {
+    // Bundles local images, previews to measure the content height, then stores the page and adds "it drew this" to the Session's timeline.
+    check(args, 3, ["project", "session", "title", "height", "width", "expires-days"]);
+    const title = option(args, "title"), sessionId = uuid(option(args, "session"), "Session");
+    if (!title) throw new UsageError("page publish requires --title TEXT.");
+    const prepared = await preparePage(args.words[2]!);
+    if (prepared.problems.length) throw new UsageError(`页面不能发布：${prepared.problems.join("；")}`);
+    let height = option(args, "height") ? Number(option(args, "height")) : NaN;
+    if (!Number.isInteger(height) || height < 1) {
+      try { height = (await previewPage(prepared, { width: Number(option(args, "width") ?? 720), theme: "light", env })).contentHeight; }
+      catch (error) { throw new UsageError(`${error instanceof Error ? error.message : "预览失败"}；也可以用 --height N 直接给出内容高度。`); }
+    }
+    const days = option(args, "expires-days") === undefined ? undefined : Number(option(args, "expires-days"));
+    if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 30)) throw new UsageError("--expires-days must be a whole number from 1 to 30.");
+    const receipt = await client.post(`/api/projects/${project()}/sessions/${sessionId}/pages`, { title, html: prepared.html, height, ...(days === undefined ? {} : { expiresInDays: days }) });
+    return { ...(record(receipt) ?? {}), bundledAssets: prepared.bundled, unbundled: prepared.missing };
+  }
   if ((action === "team" || action === "role") && args.words[1] === "apply") {
-    check(args, 3, ["project", "operation", "hash"]);
+    check(args, 3, ["project", "operation", "hash", ...(action === "role" ? ["settings-only", "create-operation"] : [])]);
     const manifest = await readManifest(args.words[2]!, action);
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
+    const settingsOnly = args.options.get("settings-only") === true;
+    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
+    // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
+    const origin = option(args, "create-operation");
+    const role = settingsOnly ? undefined : await issue(manifest.command(operation(),
+      origin ? { projectCreateOperationId: uuid(origin, "Operation") } : {}));
+    if (!manifest.settingsCommand) return role;
+    const settings = await issue(manifest.settingsCommand(randomUUID()));
+    return role === undefined ? settings : { role, settings };
+  }
+  if (action === "project" && (args.words[1] === "plan" || args.words[1] === "apply")) {
+    const applying = args.words[1] === "apply";
+    check(args, 3, ["project", "create-operation", ...(applying ? ["hash"] : [])]);
+    const dir = await readProjectDirectory(args.words[2]!);
+    if (dir.projectId !== project()) throw new UsageError("Project mismatch. The directory names another project.");
+    const roles: AppliedState["roles"] = [];
+    for (let cursor: string | undefined, page = 0; page < 20; page++) {
+      const result = record(await client.get(`/api/projects/${project()}/roles?limit=100${cursor ? `&cursor=${cursor}` : ""}`));
+      roles.push(...(Array.isArray(result?.items) ? result.items as AppliedState["roles"] : []));
+      cursor = typeof result?.nextCursor === "string" ? result.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    const list = (value: unknown) => { const r = record(value); return Array.isArray(r?.items) ? r.items : []; };
+    const teamRead = record(await client.get(`/api/projects/${project()}/team`));
+    const applied: AppliedState = { roles, roleSettings: list(await client.get(`/api/projects/${project()}/role-settings`)) as AppliedState["roleSettings"],
+      team: teamRead && typeof teamRead.version === "number" ? { version: teamRead.version, spec: (teamRead.spec ?? null) as Team | null } : null,
+      flows: list(await client.get(`/api/projects/${project()}/flows`)) as AppliedState["flows"] };
+    const problems = projectProblems(dir.files, applied);
+    if (problems.length) throw new RequestInputError("The project directory does not hold together: " + problems.map(p => `${p.path} ${p.code} ${p.message}`).join("; "));
+    const createOperation = option(args, "create-operation");
+    const plan = projectPlan(dir.files, applied, createOperation ? { createOperationId: uuid(createOperation, "Operation") } : {});
+    const hash = projectHash(dir.files, applied);
+    if (!applying) return { status: "preview", hash, changes: plan.changes, steps: plan.steps.map(s => `${s.label} ${s.path}`) };
+    if (option(args, "hash") !== hash) throw new UsageError("The directory or the project changed since the plan. Run project plan again.");
+    const applied_: Array<{ step: string; result: unknown }> = [];
+    for (const step of plan.steps) {
+      try { applied_.push({ step: `${step.label} ${step.path}`, result: await issue(step.command(randomUUID())) }); }
+      catch (error) {
+        if (!(error instanceof ReceiptError)) throw error;
+        throw new ReceiptError("PROJECT_APPLY_STOPPED", `Stopped at ${step.label} ${step.path} after ${applied_.length} applied step(s). ` +
+          "Fix what it names (a Role awaiting decision, a missing Session or Task), then plan and apply again.",
+          { applied: applied_.map(a => a.step), rejection: error.data });
+      }
+    }
+    return { status: "applied", applied: applied_ };
+  }
+  if (action === "role" && args.words[1] === "settings") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/role-settings`);
+  }
+  if (action === "flow" && args.words[1] === "plan") {
+    check(args, 3, ["project"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project()) throw new UsageError("Project mismatch. The file names another project.");
+    const intent = manifest.intent as { name: string; spec: FlowSpec };
+    const team = record(await client.get(`/api/projects/${project()}/team`));
+    const flows = record(await client.get(`/api/projects/${project()}/flows`));
+    const problems = flowProblems(intent.name, intent.spec, (record(team?.spec) as Team | undefined) ?? null,
+      Array.isArray(flows?.items) ? flows.items as FlowRevision[] : []);
+    if (problems.length) throw new RequestInputError("Flow references are invalid: " + problems.map(p => `${p.path}: ${p.message}`).join("; "));
+    return { status: "preview", hash: manifest.hash, intent: manifest.intent, references: "checked", teamVersion: team?.version ?? null };
+  }
+  if ((action === "flow") && args.words[1] === "apply") {
+    check(args, 3, ["project", "operation", "hash"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
+      throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "show") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/flows`);
   }
   if (action === "team" && args.words[1] === "show") {
     check(args, 2, ["project"]);
@@ -502,11 +620,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     check(args, args.words[1] === "run" ? 3 : 2);
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
-    const business = commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
+    const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
     if (!business.success && !orchestration?.success) {
       // Name the failing fields and the schema's own message (it carries accepted formats and examples) rather than only pointing at the schema.
       const type = record(source)?.type;
-      const known = typeof type === "string" && commandSchema.options.some(option => option.shape.type.value === type);
+      const known = typeof type === "string" && [...commandSchema.options, ...manifestCommandSchema.options].some(option => option.shape.type.value === type);
       const issues = (known ? business.error : orchestration!.error).issues.slice(0, 3)
         .map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
       throw new UsageError(`Input does not match a business or orchestration command schema; use command schema TYPE. ${issues}`);
