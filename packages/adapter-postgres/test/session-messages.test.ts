@@ -9,9 +9,10 @@ import { runner } from 'node-pg-migrate';
 import { migrate,PostgresUnitOfWork } from '../src/index.ts';
 import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
+import { SessionSteerLock } from '../../../apps/coordinator/src/runtime/session-steer-lock.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
-import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
-import { CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
+import { acquireCoordinatorLease,leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
+import { RuntimeServerError,CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
 import { NativeObservationService } from '@evoloop/core/native-observation';
 import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
 import { bindingOf } from '../../../apps/coordinator/src/runtime/runner.ts';
@@ -71,6 +72,239 @@ before(async()=>{
     state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
     VALUES($1,$2,$3,$4,'project','danger-full-access','never','ready',1,$5,$6,$7,'receiver',$8,$8)`,
     [projectId,sessionId,roleId,grant.cwd,'thread-'+sessionId,'native-'+sessionId,randomUUID(),now]);
+});
+
+test('first dispatch refusal persists its backoff across pump restarts, then fails and closes the gate',async()=>{
+  const target=randomUUID(),thread=randomUUID();
+  await seedFullSession(target,thread);
+  const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+  let time=Date.now(),attempts=0,granted=true;
+  const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+    grantFor:async()=>granted?{...grant,sessionId:target}:null});
+  const runtime={isReady:()=>true,nativeInputConnectionId:()=>thread,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+    startConversationTurn:async()=>{attempts++;throw new RuntimeServerError('thread/resume',attempts,-32600,'no rollout found for thread id '+thread);},
+    listTurns:async()=>assert.fail('A known refusal must use the reserved retry'),listItems:async()=>assert.fail()};
+  const tick=()=>new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],canStart:async m=>m.id===msg.id,
+    canWrite:()=>true,resumeRefusal:{delaysMs:[5000,30000,120000]},now:()=>time,pollIntervalMs:1000,
+    onError:(e,m)=>{if(!m||m.id===msg.id)throw e;}}).tick();
+  for(const [i,ms] of [5000,30000,120000].entries()){
+    await tick();assert.equal(attempts,i+1);
+    assert.match((await scoped.get(projectId,msg.id)).blockedReason??'',/^RESUME_REJECTED_RETRY:/);
+    time+=ms-1;await tick();assert.equal(attempts,i+1);time++;
+    if(i===0){
+      granted=false;
+      await assert.rejects(tick(),/grant is unavailable/);
+      assert.equal(attempts,1);
+      granted=true;
+    }
+  }
+  await tick();assert.equal(attempts,4);
+  assert.equal((await scoped.get(projectId,msg.id)).state,'failed');
+  assert.equal((await scoped.processing(projectId,msg.id))?.nativeTurnId,null);
+  const gate=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target));
+  assert.equal(gate?.phase,'blocked');assert.equal(gate.causeId,msg.id);
+  await tick();assert.equal(attempts,4);
+  const receipts=await pool.query('SELECT * FROM session_message_resume_receipt WHERE project_id=$1 AND message_id=$2 ORDER BY message_version',[projectId,msg.id]);
+  assert.equal(receipts.rows.filter(r=>r.reason?.startsWith('RESUME_REJECTED_RETRY:')).length,3);
+  assert.equal(new Set(receipts.rows.map(r=>r.operation_id)).size,1);
+  assert.equal(receipts.rows.at(-1)?.state,'failed');
+  assert.match(receipts.rows.at(-1)?.failure,/after 4 attempts/);
+});
+
+for(const history of ['absent','empty'] as const){
+  test(`a concurrent ${history} history read cannot consume a pending resume refusal`,async()=>{
+    const target=randomUUID(),thread=randomUUID();
+    await seedFullSession(target,thread);
+    const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+    await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+    const lock=new SessionSteerLock();
+    let time=Date.now(),reads=0;
+    const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    const writes:Array<{operation:string;input:string}>=[];
+    const heldAttempt=history==='absent'?1:2;
+    const runtime={
+      isReady:()=>true,nativeInputConnectionId:()=>thread,registerBinding:async()=>{},
+      qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+      startConversationTurn:async(_binding:unknown,input:string,operation:string)=>{
+        writes.push({operation,input});
+        const attempt=writes.length;
+        if(attempt===heldAttempt){entered.resolve();await release.promise;}
+        throw new RuntimeServerError('thread/resume',attempt,-32600,'no rollout found for thread id '+thread);
+      },
+      listTurns:async()=>{
+        reads++;
+        if(history==='absent')throw new RuntimeServerError('thread/turns/list',85,-32600,'no rollout found for thread id '+thread);
+        return {data:[],nextCursor:null};
+      },listItems:async()=>assert.fail('No Turn started')
+    };
+    const tick=()=>{
+      const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+        grantFor:async()=>({...grant,sessionId:target})});
+      return new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],
+        canStart:async m=>m.id===msg.id,lock,canWrite:()=>true,resumeRefusal:{delaysMs:[5000,30000,120000]},
+        now:()=>time,pollIntervalMs:2000,onError:(e,m)=>{if(!m||m.id===msg.id)throw e;}}).tick();
+    };
+    if(heldAttempt===2){await tick();time+=5000;}
+    const active=tick();
+    await entered.promise;
+    try{await tick();assert.ok(reads>0);assert.equal(writes.length,heldAttempt);}
+    finally{release.resolve();await active;}
+    for(let attempt=heldAttempt;attempt<4;attempt++){
+      const current=await service.get(projectId,msg.id);
+      assert.match(current.blockedReason!,new RegExp('attempt '+attempt+' of 4'));
+      time+=[5000,30000,120000][attempt-1]!-1;
+      await tick();assert.equal(writes.length,attempt);
+      time++;
+      await Promise.all([tick(),tick()]);
+      assert.equal(writes.length,attempt+1);
+    }
+    await tick();
+    const {message,processing}=await service.detail(projectId,msg.id);
+    const gate=await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target));
+    assert.deepEqual([message.state,processing?.state,processing?.nativeTurnId,gate?.phase,gate?.causeId],
+      ['failed','failed',null,'blocked',msg.id]);
+    const inputHash=createHash('sha256').update(writes[0]!.input).digest('hex');
+    const ledger=await pool.query('SELECT attempt,request_id,operation_id,connection_id,input_hash FROM session_message_resume_attempt WHERE project_id=$1 AND processing_id=$2 ORDER BY attempt',[projectId,processing!.id]);
+    assert.deepEqual(ledger.rows,[1,2,3,4].map(attempt=>({attempt,request_id:String(attempt),
+      operation_id:processing!.operationId,connection_id:thread,input_hash:inputHash})));
+    assert.equal(new Set(writes.map(w=>w.operation)).size,1);
+    assert.equal(new Set(writes.map(w=>w.input)).size,1);
+    assert.equal(writes.length,4);
+  });
+}
+
+async function acquireHandoffTestLease(){
+  // PoolClient.release(true) closes the old socket locally before PostgreSQL
+  // necessarily releases its session lock. Wait for that server-side boundary.
+  await pool.query('SELECT pg_advisory_xact_lock(731209842)');
+  return acquireCoordinatorLease(pool);
+}
+
+for(const attempt of [1,2])for(const historyFirst of [true,false]){
+  test(`coordinator handoff on refusal ${attempt}, ${historyFirst?'successor reads history first':'receipt commits first'}`,async t=>{
+    const target=randomUUID(),thread=randomUUID();
+    await seedFullSession(target,thread);
+    const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+    await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+    let time=Date.now(),calls=0,historyReads=0;
+    const nextConnection=randomUUID();
+    const admitted=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+    const deps={uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+      grantFor:async()=>({...grant,sessionId:target})};
+    // Pause the old writer after it attributed the RPC and before the receipt is visible.
+    class DelayedReceipt extends SessionMessageService{
+      override async noteDispatchRetry(...args:Parameters<SessionMessageService['noteDispatchRetry']>){
+        if(args[6]?.attempt===attempt){admitted.resolve();await resume.promise;}
+        return super.noteDispatchRetry(...args);
+      }
+    }
+    const pump=(service:SessionMessageService,connection:string,canWrite:()=>boolean)=>new SessionMessagePump({
+      service,canWrite,lock:new SessionSteerLock(),projects:async()=>[projectId],canStart:async m=>m.id===msg.id,
+      runtime:()=>({isReady:()=>true,nativeInputConnectionId:()=>connection,registerBinding:async()=>{},
+        qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+        startConversationTurn:async()=>{throw new RuntimeServerError('thread/resume',++calls,-32600,'no rollout found for thread id '+thread);},
+        listTurns:async()=>{historyReads++;
+          if(attempt===1)throw new RuntimeServerError('thread/turns/list',99,-32600,'no rollout found for thread id '+thread);
+          return {data:[],nextCursor:null};},listItems:async()=>assert.fail('No Turn was started')}),
+      resumeRefusal:{delaysMs:[5000,30000,120000]},now:()=>time,pollIntervalMs:2000,
+      onError:(error,item)=>{if(!item||item.id===msg.id)throw error;}});
+    const old=await acquireHandoffTestLease();
+    t.after(()=>old.release());
+    const original=pump(new DelayedReceipt(deps),thread,old.canWrite);
+    if(attempt===2){await original.tick();time+=5000;}
+    const settling=original.tick();
+    await admitted.promise;
+    const before=await service.processing(projectId,msg.id);
+    const delay=attempt===1?5000:30000;
+    try{
+      if(!historyFirst){resume.resolve();await settling;}
+      await old.release();
+      const successor=await acquireHandoffTestLease();
+      t.after(()=>successor.release());
+      const current=pump(new SessionMessageService(deps),nextConnection,successor.canWrite);
+      await current.tick();
+      assert.equal(historyReads,historyFirst?1:0);
+      resume.resolve();await settling;
+      time+=delay-1;await current.tick();assert.equal(calls,attempt);
+      time++;await current.tick();await current.tick();assert.equal(calls,attempt+1);
+      const after=await service.detail(projectId,msg.id);
+      assert.deepEqual([after.message.state,after.processing?.state,after.processing?.id,after.processing?.operationId],
+        ['processing','dispatching',before!.id,before!.operationId]);
+      const ledger=await pool.query('SELECT attempt,connection_id,request_id,operation_id,input_hash FROM session_message_resume_attempt WHERE processing_id=$1 ORDER BY attempt',[before!.id]);
+      assert.deepEqual(ledger.rows.map(r=>[r.attempt,r.connection_id,Number(r.request_id)]),
+        Array.from({length:attempt+1},(_,i)=>[i+1,i===attempt?nextConnection:thread,i+1]));
+      assert.equal(new Set(ledger.rows.map(r=>r.input_hash)).size,1);
+      assert.ok(ledger.rows.every(r=>r.operation_id===before!.operationId));
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target)))?.phase,'open');
+    }finally{resume.resolve();await settling;}
+  });
+}
+
+test('a previous RPC rejection on the same connection cannot authorize a later attempt',async()=>{
+  const target=randomUUID(),thread=randomUUID();
+  await seedFullSession(target,thread);
+  const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+  let time=Date.now(),calls=0;
+  const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+    grantFor:async()=>({...grant,sessionId:target})});
+  const rejection=new RuntimeServerError('thread/resume',14,-32600,'no rollout found for thread id '+thread);
+  const runtime={isReady:()=>true,nativeInputConnectionId:()=>thread,registerBinding:async()=>{},
+    qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+    startConversationTurn:async()=>{calls++;throw rejection;},listTurns:async()=>({data:[],nextCursor:null}),
+    listItems:async()=>assert.fail()};
+  const tick=()=>new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async m=>m.id===msg.id,canWrite:()=>true,resumeRefusal:{delaysMs:[5000]},
+    now:()=>time,pollIntervalMs:2000,onError:(e,m)=>{if(!m||m.id===msg.id)throw e;}}).tick();
+  await tick();
+  const first=await scoped.processing(projectId,msg.id);
+  time+=5000;
+  await tick();await tick();
+  time+=600_001;await tick();
+  const {message,processing}=await scoped.detail(projectId,msg.id);
+  assert.equal(calls,2);
+  assert.deepEqual([message.state,processing?.state,processing?.operationId,processing?.nativeTurnId],
+    ['unknown','unknown',first?.operationId,null]);
+  const rows=await pool.query('SELECT attempt FROM session_message_resume_attempt WHERE project_id=$1 AND processing_id=$2',[projectId,first!.id]);
+  assert.deepEqual(rows.rows,[{attempt:1}]);
+});
+
+test('a consumed refusal cannot authorize another send after the retry loses its acknowledgement',async()=>{
+  const target=randomUUID(),thread=randomUUID();
+  await seedFullSession(target,thread);
+  const m={...item(),target:{kind:'owned' as const,sessionId:target}};
+  await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(m));
+  let now=Date.now(),starts=0;
+  let entered!:()=>void,release!:()=>void;
+  const entering=new Promise<void>(resolve=>{entered=resolve;});
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const scoped=new SessionMessageService({uow,clock:{now:()=>new Date(now).toISOString()},ids:{next:randomUUID},
+    grantFor:async()=>({...grant,sessionId:target})});
+  const runtime={isReady:()=>true,nativeInputConnectionId:()=>thread,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+    startConversationTurn:async()=>{
+      starts++;
+      if(starts===1)throw new RuntimeServerError('thread/resume',1,-32600,'no rollout found for thread id '+thread);
+      entered();await held;throw new Error('acknowledgement lost');
+    },
+    listTurns:async()=>{throw new RuntimeServerError('thread/turns/list',2,-32600,'no rollout found for thread id '+thread);},
+    listItems:async()=>assert.fail()};
+  const tick=()=>new SessionMessagePump({service:scoped,runtime:()=>runtime,projects:async()=>[projectId],
+    canStart:async item=>item.id===m.id,canWrite:()=>true,resumeRefusal:{delaysMs:[5000]},now:()=>now,
+    pollIntervalMs:1000,onError:(e,item)=>{if(!item||item.id===m.id)throw e;}}).tick();
+  await tick();const old=await scoped.get(projectId,m.id);
+  now+=5000;
+  const active=tick();
+  try{
+    await entering;
+    const p=(await scoped.processing(projectId,m.id))!;
+    assert.equal(await scoped.noteDispatchRetry(projectId,m.id,p.operationId,old.blockedReason!,null),false);
+    await tick();
+    assert.equal(starts,2);
+  }finally{release();await active;}
+  await tick();
+  assert.equal(starts,2);
+  assert.equal((await scoped.get(projectId,m.id)).state,'unknown');
 });
 
 test('migrated message proof survives readback and grants one reviewed original processing continuation',async()=>{

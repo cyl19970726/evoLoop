@@ -16,7 +16,7 @@ const queued=(sessionId:string):SessionMessageRecord=>({projectId,id:randomUUID(
   content:'Hello',context:null,replyToMessageId:null,state:'queued',version:2,blockedReason:null,readReceipt:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
 const PRIVATE_TEXT='cannot resume running thread 01a1befd with stale path: requested /Users/someone/private/rollout.jsonl, active /Users/someone/other.jsonl';
 
-function harness(options:{refusals:number;policyDelays?:number[];remedy?:ResumeRemedy|'absent';withPolicy?:boolean}){
+function harness(options:{refusals:number;policyDelays?:number[];remedy?:ResumeRemedy|'absent';withPolicy?:boolean;responseConnection?:string|null}){
   const target=randomUUID(),m=queued(target);
   const clock={now:1_000_000};
   const log={dispatches:0,starts:0,failed:[] as string[],unknown:0,blocked:[] as string[],operations:[] as string[],records:[] as ResumeRefusal[],remedies:0,bound:0};
@@ -25,13 +25,16 @@ function harness(options:{refusals:number;policyDelays?:number[];remedy?:ResumeR
   const service={pending:async()=>m.state==='failed'?[]:[m],session:async()=>session(target),processing:async()=>dispatched?processRecord:null,preflightDispatch:async()=>{},
     beginDispatch:async()=>{log.dispatches++;dispatched=true;m.state='processing';return processRecord;},
     bindTurn:async()=>{log.bound++;processRecord.state='running';processRecord.nativeTurnId='turn-after-retry';},
+    noteDispatchRetry:async(_p:string,_id:string,_op:string,reason:string)=>{log.blocked.push(reason);m.blockedReason=reason;return true;},
     noteBlocked:async(_p:string,_id:string,reason:string|null)=>{log.blocked.push(reason??'');m.blockedReason=reason;},
     markUnknown:async()=>{log.unknown++;},
     failBeforeStart:async(_p:string,_id:string,reason:string)=>{log.failed.push(reason);m.state='failed';}} as unknown as SessionMessageService;
-  const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
+  let connection:string|null='test-connection';
+  const runtime={isReady:()=>true,nativeInputConnectionId:()=>connection,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
     startConversationTurn:async(_binding:unknown,_input:string,operationId:string)=>{
       log.starts++;log.operations.push(operationId);
-      if(log.starts<=options.refusals)throw new RuntimeServerError('thread/resume',7,-32600,PRIVATE_TEXT,`thread-${target}`);
+      if(options.responseConnection!==undefined)connection=options.responseConnection;
+      if(log.starts<=options.refusals)throw new RuntimeServerError('thread/resume',log.starts,-32600,PRIVATE_TEXT,`thread-${target}`);
       return{id:'turn-after-retry',status:'inProgress',completedAtUtc:null};},
     listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
   const remedy=options.remedy??'replaced';
@@ -71,9 +74,9 @@ test('the Codex child is replaced once, before the second retry; the backoff gro
   assert.equal(h.log.starts,4,'one try and three retries, then it stops');
   assert.equal(h.log.remedies,1,'the child is replaced once per message, not on every refusal');
   assert.equal(h.log.failed.length,1);
-  assert.match(h.log.failed[0]!,/^Native pre-turn rejection after 4 attempts: thread\/resume: native runtime rejected request \(server_rejected, code -32600\)$/,'the attempts are in the reason, not the native text');
+  assert.match(h.log.failed[0]!,/^Native pre-turn rejection after 4 attempts: thread\/resume: native runtime rejected request \(server_rejected, code -32600\); input=[0-9a-f]{64}; request=4@test-connection$/,'the attempts are in the reason, not the native text');
   assert.equal(h.m.state,'failed');
-  assert.match(h.log.blocked.find(reason=>/attempt 2 of 4/.test(reason))!,/Codex child replaced/);
+  assert.match(h.log.blocked.filter(reason=>/attempt 2 of 4/.test(reason)).at(-1)!,/Codex child replaced/);
   const before=h.log.starts;await h.pump.tick();assert.equal(h.log.starts,before,'a failed message is not retried again');
   assert.equal(h.log.unknown,0,'it is a refusal before any start, never an unknown outcome');
 });
@@ -85,7 +88,7 @@ test('every refusal is recorded privately with the native method, code and origi
   const first=h.log.records[0]!;
   assert.deepEqual([first.method,first.code,first.category,first.attempt,first.maxAttempts],['thread/resume',-32600,'server_rejected',1,4]);
   assert.equal(first.nativeMessage,PRIVATE_TEXT,'the private record has the original text');
-  assert.match(h.log.blocked.find(reason=>/attempt 2 of 4/.test(reason))!,/not replaced \(other work is running on it\)/);
+  assert.match(h.log.blocked.filter(reason=>/attempt 2 of 4/.test(reason)).at(-1)!,/not replaced \(other work is running on it\)/);
   assert.doesNotMatch(JSON.stringify([h.log.blocked,h.log.failed]),/stale path|Users/);
   assert.equal(h.log.bound,1,'and the message went through on the third try');
 });
@@ -106,6 +109,17 @@ test('without the policy, or for a message whose resume is a writer conflict or 
       onError:error=>{throw error;},resumeRefusal:{delaysMs:[1]}});
     await pump.tick();
     assert.deepEqual([failed,blocked],[1,0],`${method} ${code}`);
+  }
+});
+
+test('a connection change before the refusal reaches the caller leaves the original request unresolved',async()=>{
+  for(const responseConnection of ['replacement',null]){
+    const h=harness({refusals:1,responseConnection});
+    await h.pump.tick();
+    assert.equal(h.log.unknown,1);
+    assert.deepEqual(h.log.blocked,[]);
+    assert.deepEqual(h.log.failed,[]);
+    assert.equal(h.log.starts,1);
   }
 });
 

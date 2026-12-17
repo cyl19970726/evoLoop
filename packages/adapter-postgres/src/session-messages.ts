@@ -1,7 +1,7 @@
 import { sessionDispatchHead } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
-import type { SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
@@ -75,8 +75,15 @@ const SELECT_MESSAGE = `SELECT m.*, rr.actor_id AS receipt_actor_id,rr.evidence 
     WHERE project_id=m.project_id AND message_id=m.message_id ORDER BY recorded_at LIMIT 1
   ) rr ON true`;
 
+// Disjoint from the project transaction lock. Both participants use the same message key.
+export const messageDispatchKey = "hashtextextended('session-message-dispatch:' || $1::text || ':' || $2::text, 0)";
+
 export class PgSessionMessages implements SessionMessageTransaction {
   constructor(private readonly client:PoolClient,private readonly projectId:string){}
+  async tryLockMessageHistory(messageId:string):Promise<boolean>{
+    const result=await this.client.query(`SELECT pg_try_advisory_xact_lock(${messageDispatchKey}) AS acquired`,[this.projectId,messageId]);
+    return result.rows[0].acquired;
+  }
   private scope(projectId:string){if(projectId!==this.projectId)throw new DomainError('PROJECT_SCOPE','message belongs to another project');}
   async assertCurrentConnectorSource(messageId:string,
     grant:NonNullable<SessionMessageDispatchGrant['connector']>):Promise<void>{
@@ -293,6 +300,14 @@ export class PgSessionMessages implements SessionMessageTransaction {
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
       WHERE project_id=$1 AND message_id=$2 AND version=$6`,[v.projectId,v.id,v.state,v.version,v.updatedAt,expectedVersion,v.blockedReason]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message changed',(await this.getSessionMessage(v.id))?.version);
+  }
+  async recordResumeRefusal(processing:SessionMessageProcessing,receipt:ResumeRefusalReceipt):Promise<boolean>{
+    this.scope(processing.projectId);
+    const result=await this.client.query(`INSERT INTO session_message_resume_attempt
+      (project_id,processing_id,operation_id,attempt,connection_id,request_id,input_hash)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+      [this.projectId,processing.id,processing.operationId,receipt.attempt,receipt.connectionId,receipt.requestId,receipt.inputHash]);
+    return result.rowCount===1;
   }
   async insertSessionMessageProcessing(v:SessionMessageProcessing):Promise<void>{
     this.scope(v.projectId);

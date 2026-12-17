@@ -173,12 +173,14 @@ test("Session recovery read remains available without a native runtime and keeps
   }finally{await app.close();}
 });
 
-test("profile revision and recovery decision persist without enabling the native runner", async () => {
+test("policy-only revision and recovery decision persist without enabling the native runner", async () => {
   const sessionId="00000000-0000-4000-8000-000000000021";
   const revisionId="00000000-0000-4000-8000-000000000022";
   const causeId="00000000-0000-4000-8000-000000000023";
   const seen:string[]=[];
   const app=await buildServer({credentials,service:{...workManagementQueries,
+    getOperation:async()=>null,
+    getRuntimeSession:async()=>({executionProfile:{revision:{model:"old-model"}}}),
     execute:async (_principal:unknown,command:{type:string;operationId:string})=>{
       seen.push(command.type);return{status:"applied",operationId:command.operationId,entityId:sessionId,version:4};
     },
@@ -187,7 +189,7 @@ test("profile revision and recovery decision persist without enabling the native
     for(const payload of [
       {type:"runtime.session.executionProfile.revise",projectId,operationId:"00000000-0000-4000-8000-000000000024",
         sessionId,expectedVersion:3,expectedExecutionProfileRevisionId:revisionId,
-        model:"new-model",evidenceRef:"document:approved",reason:"Provider rejected the prior model"},
+        model:"old-model",evidenceRef:"document:approved",reason:"Keep the existing model"},
       {type:"runtime.session.recovery.resume",projectId,operationId:"00000000-0000-4000-8000-000000000025",
         sessionId,expectedVersion:4,expectedCauseId:causeId,resumeMessageId:null,
         evidenceRef:"document:reviewed",reason:"Original Thread configuration was verified"},

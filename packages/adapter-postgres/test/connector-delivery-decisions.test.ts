@@ -281,7 +281,9 @@ test('140 upgrades to 141 without reopening old unknown or observed claims',asyn
   await migrateTo(140);
   assert.match((await historical.query('SELECT name FROM pgmigrations ORDER BY id DESC LIMIT 1')).rows[0].name,/^140_/);
   for(const table of ['project','runtime_session','connector_route'])
-    await historical.query(`INSERT INTO ${table} SELECT * FROM "${schema}".${table} WHERE project_id=$1`,[projectId]);
+    await historical.query(`INSERT INTO ${table}
+          SELECT (jsonb_populate_record(NULL::${table},to_jsonb(source))).*
+          FROM "${schema}".${table} source WHERE project_id=$1`,[projectId]);
   const route=(await new PgConnectorRoutes(historical).get(projectId,bindingId))!;
   await historical.query(`INSERT INTO connector_claim_attempt(project_id,binding_id,delivery_id,route_version)
     VALUES($1,$2,31,$3)`,[projectId,bindingId,route.version]);
@@ -316,7 +318,9 @@ test('a paused defer from 140 records its host terminal only with matching archi
         createSchema:true,createMigrationsSchema:true,direction:'up',singleTransaction:true,timestamp:true,count,log:()=>{}});
       await migrateTo(140);
       for(const table of ['project','runtime_session'])
-        await historical.query(`INSERT INTO ${table} SELECT * FROM "${schema}".${table} WHERE project_id=$1`,[projectId]);
+        await historical.query(`INSERT INTO ${table}
+          SELECT (jsonb_populate_record(NULL::${table},to_jsonb(source))).*
+          FROM "${schema}".${table} source WHERE project_id=$1`,[projectId]);
       const routes=new PgConnectorRoutes(historical),store=new PgConnectorDeliveryDecisions(historical);
       const {version:_version,createdAt:_created,updatedAt:_updated,...base}=(await new PgConnectorRoutes(pool).get(projectId,bindingId))!;
       const oldBinding=randomUUID(),deliveryId=601,conversationId=base.source.conversationId;

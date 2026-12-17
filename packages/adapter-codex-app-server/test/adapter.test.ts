@@ -656,6 +656,28 @@ test('full conversation Turn retains current trusted dynamic tool callback',asyn
   assert.equal(bridgeCalls,1);
 });
 
+for(const entry of ['message','run'] as const)test('immutable initial effort reaches the first Codex '+entry,async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-initial-effort'],
+    expectedVersion:'codex-cli 0.164.0-alpha.11.1'});
+  t.after(()=>adapter.close());
+  await adapter.open();
+  const revisionId='profile-first';
+  const binding=await adapter.create({...fullSpec,executionProfileRevisionId:revisionId,reasoningEffort:'high'});
+  assert.equal(binding.resumeProfile?.reasoningEffort,'high');
+  assert.equal(adapter.hasFreshStartProof(binding),true);
+  if(entry==='message'){
+    assert.equal((await adapter.qualifyConversationThread(binding)).available,true);
+    await adapter.startConversationTurn(binding,'ordinary','message-op');
+  }else{
+    await adapter.startTurn(binding,'business','run-op',{revisionId,version:1,provenance:'reserved',
+      model:fullSpec.model!,reasoningEffort:'high',sandbox:fullSpec.sandbox,approvalPolicy:fullSpec.approvalPolicy,
+      cwd:fullSpec.cwd,authorizationScope:fullSpec.authorizationScope});
+  }
+  const status=await adapter.inspect(binding) as {observedResumes:number;observedTurnStarts:number};
+  assert.equal(status.observedTurnStarts,1);
+  assert.equal(status.observedResumes,0);
+});
+
 test('full sequence keeps message and business inputs on one owned Thread',async t=>{
   const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-sequence'],
     expectedVersion:'codex-cli 0.164.0-alpha.11.1'});

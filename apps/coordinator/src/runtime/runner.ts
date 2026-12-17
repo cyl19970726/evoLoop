@@ -305,8 +305,6 @@ export class RuntimeRunner {
   }
   async preflightExecutionProfileRevision(principal:Principal,
     command:Extract<Command,{type:"runtime.session.executionProfile.revise"}>):Promise<void> {
-    // Legacy model/policy-only activation uses a different native path.
-    if(!command.reasoningEffort)return;
     if(!hasDecisionAuthority(principal,command.projectId,"session")||
       !mayAccessSession(principal,command.projectId,command.sessionId)||principal.actorId.startsWith("worker-"))
       throw new DomainError("FORBIDDEN","执行配置修订需要本项目复核者的写入与复核权限。");
@@ -323,13 +321,7 @@ export class RuntimeRunner {
       !await this.deps.allowedCwd(session.projectId,session.cwd))
       throw new DomainError("FORBIDDEN","原 Session 的目标配置或目录没有当前精确授权。");
     const head=session.executionProfile.revision;
-    if(this.effortAppliesNextTurn(session)){
-      // Only the effort changes and this runtime applies it with each turn/start: there is nothing to activate or read back first.
-      if(head.model===command.model&&head.sandbox===command.sandbox&&head.approvalPolicy===command.approvalPolicy)return;
-      // Any model change that carries an effort needs the native in-place switch this runtime does not have: refused here, nothing saved.
-      if(head.model!==command.model)
-        throw new DomainError("EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED",MODEL_CHANGE_UNSUPPORTED_MESSAGE);
-    }
+    if(!command.reasoningEffort&&head.model===command.model)return;
     if(!this.runtime.isReady())throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
     try {
       const binding=bindingOf(session);
@@ -350,8 +342,16 @@ export class RuntimeRunner {
       if((status==="idle"||status==="notLoaded")&&this.runtime.hasFreshStartProof?.(binding))
         throw unsupported();
       try {
-        const turns=await this.runtime.listTurns(binding);
-        if(turns.data.length===0)throw unsupported();
+        let cursor:string|undefined;
+        const seen=new Set<string>();
+        for(;;){
+          const page=await this.runtime.listTurns(binding,cursor);
+          if(page.data.some(turn=>turn.status==="completed"))break;
+          if(!page.nextCursor)throw unsupported();
+          if(seen.has(page.nextCursor))throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生回合分页重复，无法核实首轮。");
+          seen.add(page.nextCursor);
+          cursor=page.nextCursor;
+        }
       }
       catch(error) {
         // Even an idle new Thread can have no rollout. Checking history for
@@ -362,6 +362,11 @@ export class RuntimeRunner {
         throw error;
       }
     } catch(error) { throw this.readFailure(error); }
+    if(command.reasoningEffort&&this.effortAppliesNextTurn(session)){
+      // Any model change that carries an effort needs the native in-place switch this runtime does not have: refused here, nothing saved.
+      if(head.model!==command.model)
+        throw new DomainError("EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED",MODEL_CHANGE_UNSUPPORTED_MESSAGE);
+    }
   }
   onWorkspaceUpdate(listener:(event:WorkspaceRuntimeUpdate)=>void):()=>void {
     this.workspaceUpdates.add(listener); return () => { this.workspaceUpdates.delete(listener); };
