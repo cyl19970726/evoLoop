@@ -1,5 +1,5 @@
 import type { SessionStallVisibility } from "./session-attention/pump.js";
-import type { DecisionRequestView, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
+import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
@@ -237,6 +237,7 @@ export async function buildServer(options: {
   decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
   /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
   decisionRequest?: (projectId: string, principal: Principal, requestId: string) => Promise<DecisionRequestView | null>;
+  decisionRequestsWaitingAt?: (projectId: string, principal: Principal, query: DecisionRequestsWaitingQuery) => Promise<DecisionRequestsWaitingAt | null>;
   /** Called after a command was applied, so a background loop can act on it now instead of at its next poll. Must not throw. */
   onCommandApplied?: (command: Command, principal: Principal) => void;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
@@ -553,6 +554,19 @@ export async function buildServer(options: {
       return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
     }
     return withQuestions;
+  });
+  if (options.decisionRequestsWaitingAt) app.get("/api/projects/:projectId/decision-requests/waiting-at", async request => {
+    const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
+    const query = z.strictObject({ asOf: z.iso.datetime({ offset: true }), requestedBy: z.string().trim().min(1).max(240),
+      requestedFrom: z.string().trim().min(1).max(240), after: idSchema.optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(request.query);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, projectId);
+    if (Date.parse(query.asOf) > Date.now()) throw new DomainError("INVALID_WINDOW", "The cutoff must have passed");
+    const { after, ...window } = query;
+    const found = await options.decisionRequestsWaitingAt!(projectId, principal, { ...window, ...(after ? { after } : {}) });
+    if (!found) throw new DomainError("NOT_FOUND", "Decision requests were not found");
+    return found;
   });
   if (options.decisionRequest) app.get("/api/projects/:projectId/decision-requests/:requestId", async request => {
     const p = z.strictObject({ projectId: idSchema, requestId: idSchema }).parse(request.params);

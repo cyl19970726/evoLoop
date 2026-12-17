@@ -1,9 +1,13 @@
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import type { Pool } from "pg";
-import type { ClosedDecision, DecisionItem, DecisionRequestView, DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import { DomainError } from "@evoloop/contracts/ports";
+import type { ClosedDecision, DecisionItem, DecisionRequest, DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery,
+  DecisionRequestWaitingEvidence, DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { DELIVERY_SELECT, deliveryOf } from "./decision-delivery.js";
 
 const iso = (v: Date | string): string => v instanceof Date ? v.toISOString() : v;
+const mayReadRequests = (principal: Principal, projectId: string, requestedBy: string, requestedFrom: string): boolean =>
+  principal.actorId === requestedBy || principal.actorId === requestedFrom || hasDecisionAuthority(principal, projectId, "task");
 
 /**
  * 待我决定: what waits for this identity to decide, read from the records themselves (never from conversation text):
@@ -72,11 +76,70 @@ export async function readDecisionRequest(pool: Pool, projectId: string, princip
     LEFT JOIN decision_request_delivery d ON d.project_id=r.project_id AND d.request_id=r.request_id
     WHERE r.project_id=$1 AND r.request_id=$2`, [projectId, requestId])).rows[0];
   if (!r) return null;
-  const mine = r.requested_by === principal.actorId || r.requested_from === principal.actorId;
-  if (!mine && !hasDecisionAuthority(principal, projectId, "task")) return null;
+  if (!mayReadRequests(principal, projectId, r.requested_by, r.requested_from)) return null;
   return { projectId: r.project_id, id: r.request_id, requestedBy: r.requested_by, requestedFrom: r.requested_from, taskId: r.task_id, subject: r.subject, question: r.question,
     options: r.options, readerBrief: r.reader_brief, state: r.state, answer: r.answer, answerReason: r.answer_reason, answeredBy: r.answered_by, answeredAt: r.answered_at ? iso(r.answered_at) : null,
     withdrawnReason: r.withdrawn_reason, version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), sessionId: r.session_id, turnId: r.anchor_turn_id,
     expiresAt: r.expires_at ? iso(r.expires_at) : null, defaultAnswer: r.default_answer, category: r.category, expiredAt: r.expired_at ? iso(r.expired_at) : null, expiryNote: r.expiry_note,
-    delivery: deliveryOf(r) };
+    delivery: deliveryOf(r), ...(r.recipient_resolution?.at ? { recipientVerifiedAt: r.recipient_resolution.at } : {}) };
+}
+
+interface RequestHistoryRow {
+  request_id: string;
+  state: DecisionRequest["state"];
+  created_at: Date;
+  closed_at: Date | null;
+  expires_at: Date | null;
+  opened_after_review: boolean;
+  recipient_verified_at: string | null;
+  has_bound_participants: boolean;
+}
+
+export async function readDecisionRequestsWaitingAt(pool: Pool, projectId: string, principal: Principal,
+  query: DecisionRequestsWaitingQuery): Promise<DecisionRequestsWaitingAt | null> {
+  const { requestedBy, requestedFrom, after, limit } = query;
+  if (!mayReadRequests(principal, projectId, requestedBy, requestedFrom)) return null;
+  const cutoff = Date.parse(query.asOf);
+  const asOf = new Date(cutoff).toISOString();
+  const { rows } = await pool.query<RequestHistoryRow>(`
+    SELECT request_id,state,created_at,expires_at,
+      CASE state WHEN 'answered' THEN answered_at WHEN 'withdrawn' THEN updated_at WHEN 'expired' THEN expired_at END AS closed_at,
+      recipient_resolution IS NOT NULL AS opened_after_review, recipient_resolution->>'at' AS recipient_verified_at,
+      requester_subject IS NOT NULL AND COALESCE(cardinality(recipient_subjects),0)>0 AS has_bound_participants
+    FROM decision_request
+    WHERE project_id=$1 AND requested_by=$2 AND requested_from=$3 AND created_at<=$4
+    ORDER BY created_at,request_id
+  `, [projectId, requestedBy, requestedFrom, asOf]);
+  const items: DecisionRequestWaitingEvidence[] = [];
+  let waitingCount = 0, gaps = 0;
+  let longest: DecisionRequestsWaitingAt["longest"] = null;
+  for (const row of rows) {
+    const created = row.created_at.getTime();
+    const closed = row.closed_at?.getTime();
+    if (row.state === "pending_recipient" || (row.expires_at && row.expires_at.getTime() <= cutoff)) continue;
+    if (closed !== undefined && closed >= created && closed <= cutoff) continue;
+    const since = row.opened_after_review ? Date.parse(row.recipient_verified_at ?? "") : created;
+    if (since > cutoff) continue;
+    const ref = { id: row.request_id, link: `/api/projects/${projectId}/decision-requests/${row.request_id}` };
+    const terminal = row.state === "answered" || row.state === "withdrawn" || row.state === "expired";
+    const reason = !row.has_bound_participants ? "missing_participant_binding"
+      : !Number.isFinite(since) || since < created ? "missing_recipient_time"
+        : terminal && (closed === undefined || closed < since) ? "missing_close_time" : null;
+    if (reason) {
+      gaps++;
+      items.push({ ...ref, kind: "gap", createdAt: row.created_at.toISOString(), reason });
+      continue;
+    }
+    const start = new Date(since).toISOString();
+    const waitSeconds = (cutoff - since) / 1000;
+    items.push({ ...ref, kind: "waiting", since: start });
+    waitingCount++;
+    if (!longest || waitSeconds > longest.waitSeconds) longest = { ...ref, since: start, waitSeconds };
+  }
+  const cursor = after ? items.findIndex(item => item.id === after) : -1;
+  if (after && cursor < 0) throw new DomainError("INVALID_CURSOR", "Use nextAfter from the same historical request query");
+  const page = items.slice(cursor + 1, cursor + 1 + limit);
+  return { asOf, requestedBy, requestedFrom,
+    coverage: { source: "decision_requests", matchedRequests: rows.length, gaps, countKind: gaps ? "lower_bound" : "exact" },
+    waitingCount, longest, items: page, nextAfter: cursor + 1 + page.length < items.length ? page.at(-1)!.id : null };
 }

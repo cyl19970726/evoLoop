@@ -106,7 +106,7 @@ import type { DynamicToolCall } from "@evoloop/adapter-codex-app-server";
 import { RuntimeNotSentError, type RuntimeBinding, type RuntimeSessionRecord, type RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { loopIntentId } from "./orchestration/runner.js";
 import { pgLeaderPacketPorts } from "./leader-results/packet-ports.js";
-import { readDecisionRequest, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
+import { readDecisionRequest, readDecisionRequestsWaitingAt, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { DecisionDeliveryPump } from "./decision-delivery/pump.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
@@ -1283,6 +1283,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   },
   decisionsForMe: (projectId, principal, canDecide) => readDecisionsForMe(pool, projectId, principal, canDecide),
   decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
+  decisionRequestsWaitingAt: (projectId, principal, query) => readDecisionRequestsWaitingAt(pool, projectId, principal, query),
   // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();

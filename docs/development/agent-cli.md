@@ -665,6 +665,20 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 `request acceptance.release --project PROJECT --id RELAY --file BODY.json`（操作编号只在 body 的 `operationId`，不带 `--receipt`；body：`projectId`、`taskId`、`relayId`、`operationId`、`expectedVersion`、`reason`，需要 Task 决定权）把一条**不可能再被满足**的有效验收接力置为 `released`：被阻塞（如 `MESSAGE_BINDING_CHANGED`）的，或接收者记的不是 used 的旧接力。它只在同一交付、同一阶段还剩另一条有效接力时允许（最后一条拒绝 `LAST_ARRANGEMENT`，关闭规则不放松），已有 used 的接力拒绝（`ARRANGEMENT_SATISFIED`，那是证据），消息还没落定时拒绝（`ACCEPTANCE_IN_FLIGHT`：消息状态是 processing 或 unknown；replied、completed_without_reply、failed、cancelled 视为已落定，排队中的消息随释放撤下）。理由进 `task_acceptance_relay_release`，不可改。释放后 `task.close` 的闸门（迁移 070）只看剩下的有效接力。
 
+### 按晨间截点复核还在等的决定
+
+用实际发起、收件身份和带时区的截止时间读取历史。例如用 UTC 写北京时间 08:00，可以照下面的命令替换项目编号、身份和日期。
+
+```sh
+evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=leader&requestedFrom=requirements&asOf=2026-12-17T00:00:00Z'
+```
+
+`waitingCount` 是已核仍在等的件数。`longest` 给最长一项的起点、等待秒数和原请求链接。该请求在截点前或当刻已答复、撤回或到期时，排除在本次读数外。等待核实收件人的请求从核实开放时开始计时。
+
+`coverage.matchedRequests` 给出截至截点、符合两端身份的全部存档件数。`coverage.countKind` 为 `exact` 时可报这个范围内的确数。有主体或时间证据缺口时，它为 `lower_bound`，应说“至少”几项，最久一项限于已核样本。逐条回查 `items` 的 `link`，并用 `nextAfter` 作为 `after` 继续同一截点和身份的证据分页，直到它为空。件数和最长样本覆盖全部匹配记录。
+
+入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
+
 ## 群名册
 
 外部聊天群由哪个会话服务、谁是本群负责人，记在群名册里（合同见[群名册](../architecture/contracts.md#群名册message-group)）。登记和改动是决定：`command run` 提交 `message.group.register`（`command schema message.group.register`：`groupId`、`provider`、`connectionId`、`conversationId`、`label`、`audience`、`ownerActorId`、`sessionId`、`wake`，可选 `reporterActorId`、`replyLimitMinutes`、`connectionLabel`、`conversationKind`、`state`、`trialUntil`）或 `message.group.update`（带 `expectedVersion` 和 `note`，接管写 `state: "human"`，暂停写 `paused`，交还写 `active`），都要项目管理的决定权。门铃或连接器用 `message.group.health.report` 报当天的计数（`groupId`、`health`），只有登记为上报者的身份能报，至少每 5 分钟一次，超过 15 分钟没报，工作台就把这个群写成“停住了”。读全部：`get /api/projects/PROJECT/message-groups`（项目成员读取）。状态是 `human` 或 `paused` 的群，群助手不在群里回话。
