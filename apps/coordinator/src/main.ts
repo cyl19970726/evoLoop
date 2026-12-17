@@ -89,7 +89,7 @@ import { TimelineEnricher } from "./chat-media/enrich.js";
 import { setupManagedLoops } from "./orchestration/setup.js";
 import type { WorkerCredentialBroker } from "./workers/credentials.js";
 import { readWorkStatuses } from "./orchestration/work-status.js";
-import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardRecovery, readWorkBoardRecoveryDecision } from "@evoloop/adapter-postgres/work-board";
+import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
 import { createLeaderWorkIndexReader } from "./work-management/work-index.js";
@@ -837,6 +837,7 @@ acceptanceTimer.unref();
 const workBoardReads = {
   board: (projectId: string) => readWorkBoard(pool, projectId),
   events: (projectId: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, projectId, query),
+  waitingMessages: (projectId: string, cutoffAt: string) => readWorkBoardWaitingMessages(pool, projectId, cutoffAt),
   recovery: (projectId: string, from: string, through: string) => readWorkBoardRecovery(pool, projectId, from, through),
   recoveryDecision: (projectId: string, id: string) => readWorkBoardRecoveryDecision(pool, projectId, id),
 };
