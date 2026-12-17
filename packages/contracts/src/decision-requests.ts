@@ -80,7 +80,41 @@ export interface DecisionDelivery {
   deliveredAt: string | null; readAt: string | null; reason: string | null;
 }
 /** The request as the single-read interface gives it: its facts and its delivery. */
-export interface DecisionRequestView extends Omit<DecisionRequest, "recipientSubjects" | "requesterSubject"> { delivery: DecisionDelivery | null }
+export interface DecisionRequestView extends Omit<DecisionRequest, "recipientSubjects" | "requesterSubject"> {
+  delivery: DecisionDelivery | null;
+  /** When a previously held request was opened for its verified recipient. */
+  recipientVerifiedAt?: string;
+}
+
+export interface DecisionRequestsWaitingQuery {
+  asOf: string;
+  requestedBy: string;
+  requestedFrom: string;
+  limit: number;
+  after?: string;
+}
+
+export type DecisionRequestWaitingEvidence = {
+  id: string;
+  link: string;
+} & ({ kind: "waiting"; since: string } | {
+  kind: "gap";
+  createdAt: string;
+  reason: "missing_participant_binding" | "missing_recipient_time" | "missing_close_time";
+});
+
+/** Historical read of one actor pair. Counts cover all matching stored rows, independently of evidence paging. */
+export interface DecisionRequestsWaitingAt {
+  asOf: string;
+  requestedBy: string;
+  requestedFrom: string;
+  coverage: { source: "decision_requests"; matchedRequests: number; gaps: number; countKind: "exact" | "lower_bound" };
+  waitingCount: number;
+  longest: { id: string; link: string; since: string; waitSeconds: number } | null;
+  items: DecisionRequestWaitingEvidence[];
+  nextAfter: string | null;
+}
+
 export interface DecisionRequestTransaction {
   getDecisionRequest(id: string): Promise<DecisionRequest | null>;
   insertDecisionRequest(value: DecisionRequest): Promise<void>;
