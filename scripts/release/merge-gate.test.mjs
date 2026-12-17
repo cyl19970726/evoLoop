@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,7 +144,9 @@ test("draft, closed, wrong base and failing checks are refused even when accepte
   }
 });
 
+const emptyFacts = () => ({ reviews:[], nominatedTasks:[], leaderActorId:"leader" });
 const adapterFor = (prs, tasks, log = []) => ({
+  reviewFacts: emptyFacts,
   prView(number) {
     const item = prs.find(pr => pr.number === number);
     const files = (item.files ?? []).map(path => ({path}));
@@ -236,22 +239,30 @@ test("deployed source gates the merge on its project and acceptance, even with a
   writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(calls)}\ncase "$*" in *"pr merge"*) exit 0;; *) cat ${JSON.stringify(join(dir, "pr.json"))};; esac\n`);
   chmodSync(join(dir, "gh"), 0o755);
   writeFileSync(join(dir, "pr.json"), JSON.stringify(typo));
+  writeFileSync(join(dir, "git"), `#!/bin/sh
+case "$*" in *" diff "*) node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1])).files)process.stdout.write(f.path+String.fromCharCode(0))' "${join(dir, "pr.json")}";; *) exit 1;; esac
+`);
+  chmodSync(join(dir, "git"), 0o755);
   const taskFile = join(dir, "task.json");
   const record = taskData(T1, [delivery({ technicalEvidence: "#330 cafe0000 全绿" })], []);
   writeFileSync(taskFile, JSON.stringify(record));
   writeFileSync(join(dir, "evoloop"), `#!/bin/sh
 [ "$EVOLOOP_API_URL" = "http://127.0.0.1:4318" ] || exit 1
+case "$1" in get) [ "$2" = "/api/projects/${T2}/merge-review?repository=demo%2Frepo&pr=330" ] || exit 1
+echo '{"projectId":"${T2}","repository":"demo/repo","pr":330,"roleId":"b14ec6d9-348a-4737-96c1-42047d023bd8","leaderActorId":"leader","reviews":[{"taskId":"${T1}","head":"${typo.headRefOid}","passed":true,"at":"2026-12-13"}],"nominatedTasks":[]}'
+exit 0;; esac
 case "$*" in *"--project ${T2}"*) ;; *) exit 1 ;; esac
 case "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) cat ${JSON.stringify(taskFile)};; esac
 `);
   chmodSync(join(dir, "evoloop"), 0o755);
   const deploymentPath = "/etc/evoloop/merge-gate.json";
   const fixtureConfig = join(dir, "config.json");
-  writeFileSync(fixtureConfig, JSON.stringify({ cli: [join(dir, "evoloop")], project: T2, apiUrl: "http://127.0.0.1:4318" }));
+  writeFileSync(fixtureConfig, JSON.stringify({ repo:"demo/repo", cli: [join(dir, "evoloop")], project: T2, apiUrl: "http://127.0.0.1:4318" }));
   // Exercise the CLI with an isolated deployment, without touching the machine's installed gate.
   const runner = join(dir, "runner.mjs");
   writeFileSync(runner, `
     import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
     import { readFileSync } from "node:fs";
     import { main } from ${JSON.stringify(import.meta.resolve("./merge-gate.mjs"))};
     await main((path, encoding) => {
@@ -278,7 +289,7 @@ case "$1" in list) echo '{"items":[{"id":"${T1}"},{"id":"${T2}"}]}';; task) cat 
   const accepted = invoke(["--config", deploymentPath]);
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   assert.deepEqual(JSON.parse(readFileSync(timerResult, "utf8")), {busy: true});
-  assert.ok(readFileSync(calls, "utf8").includes(`pr merge 330 --merge --match-head-commit ${typo.headRefOid}`));
+  assert.ok(readFileSync(calls, "utf8").includes(`pr merge 330 --repo demo/repo --merge --match-head-commit ${typo.headRefOid}`));
 });
 
 // ---- behind-main update, lineage and hand mapping ----
@@ -295,6 +306,7 @@ const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdat
   const view = () => ({ ...base, headRefOid: state.head, mergeStateStatus: state.behind ? "BEHIND" : "CLEAN", statusCheckRollup: state.checks });
   const graph = { [H]: handmade([sha("0000dead")], "t-h"), [M]: webflow([sha("0000dead")]), [H2]: webflow([H, M]), ...commits };
   return { log, state, adapter: {
+    reviewFacts: emptyFacts,
     prView: () => view(), openNumbers: () => [339], taskIds: () => [T1, T2],
     task: id => (tasks ?? new Map([[T2, taskData(T2, [delivery({ technicalEvidence: `#339 ${H.slice(0, 8)} 全绿` })], [obs()])]])).get(id),
     commit: async hash => graph[hash] ? { sha: hash, ...graph[hash] } : { sha: hash, parents: [], tree: "x" },
@@ -506,6 +518,7 @@ const MIG = "packages/adapter-postgres/migrations", SCH = "packages/adapter-post
 const withMigrationState = (state, calls) => {
   const prs = [pr({ files: [`${MIG}/111_mine.mjs`, `${SCH}/111_mine.sql`] })];
   const adapter = adapterFor(prs, new Map([[T2, taskData(T2, [delivery()], [obs()])]]));
+  adapter.reviewFacts = () => ({ ...emptyFacts(), reviews:[{taskId:T2, head:HEAD, passed:true, at:"2026-12-13"}] });
   adapter.openMigrationState = () => { calls.push("read"); if (state instanceof Error) throw state; return state; };
   return adapter;
 };
@@ -541,6 +554,186 @@ test("G3. if the open PRs cannot be read, a PR that touches migrations is not le
   assert.match(result.reasons.join("\n"), /无法核对其他开放 PR 是否占用同一个迁移号\(gh: HTTP 502\)/);
 });
 
+test("architecture gate requests a review for a migration, then merges only with the signed business Task and head", async () => {
+  const {adapter,log} = world({behind:false});
+  adapter.prFiles = () => [MIG + "/150_add_index.mjs"];
+  const facts = emptyFacts();
+  adapter.reviewFacts = () => facts;
+  adapter.notifyReview = (pr, taskId, leader) => log.push(["notice", pr.headRefOid, taskId, leader]);
+  const merge = () => mergePr({adapter,number:339,execute:true,log:()=>{}});
+  const blocked = await merge();
+  assert.match(blocked.result.reasons.join("\n"), /缺架构审核通过（数据库迁移）/);
+  assert.deepEqual(log, [["notice",H,T2,"leader"]]);
+  facts.reviews = [{taskId:T1,head:H,passed:true,at:"2026-12-13"}];
+  assert.equal((await merge()).merged,false);
+  facts.reviews = [{taskId:T2,head:H,passed:true,at:"2026-12-13"}];
+  assert.equal((await merge()).merged,true);
+  facts.reviews.unshift({taskId:T2,head:H,passed:false,at:"2026-12-14"});
+  assert.equal((await merge()).merged,false);
+});
+
+test("manual execution rechecks the target, CI and adopted delivery on its final read", async () => {
+  for (const change of ["base", "ci", "observation"]) {
+    const {adapter, log} = world({behind:false});
+    const view = adapter.prView, task = adapter.task;
+    let reads = 0;
+    adapter.prView = n => {
+      const pr = view(n);
+      if (++reads !== 3) return pr;
+      if (change === "base") return {...pr, baseRefOid:AUTHOR};
+      if (change === "ci") return {...pr, statusCheckRollup:[{name:"unit", conclusion:"FAILURE"}]};
+      return pr;
+    };
+    adapter.task = id => {
+      const data = task(id);
+      return reads === 3 && change === "observation" ? {...data, observations:[]} : data;
+    };
+    const outcome = await mergePr({adapter, number:339, execute:true, log:()=>{}});
+    assert.equal(outcome.result.verdict, "refuse", change);
+    assert.deepEqual(log, [], change);
+  }
+});
+
+test("page copy follows ordinary acceptance unless nominated, including in pending", async () => {
+  const {adapter} = world({behind:false});
+  adapter.prFiles = () => ["apps/workbench/src/features/tasks/labels.ts"];
+  const facts = emptyFacts();
+  adapter.reviewFacts = () => facts;
+  assert.equal((await pendingMerges({adapter}))[0].ready,true);
+  facts.nominatedTasks.push(T2);
+  const [row] = await pendingMerges({adapter});
+  assert.equal(row.ready,false);
+  assert.match(row.blockedBy.join("\n"), /统筹或需求点名/);
+});
+
+test("review carries through a clean main update, an author's new commit needs its own review even after new acceptance", async () => {
+  for (const head of [H2,AUTHOR]) {
+    const {adapter} = world({head,behind:false, commits:{[AUTHOR]:handmade([H],"t-author")},
+      clean:{[H+"+"+M]:"tree-update"},
+      tasks:new Map([[T2,taskData(T2,[delivery({technicalEvidence:"#339 "+head})],[obs()])]])});
+    adapter.prFiles = () => ["scripts/release/merge-gate.mjs"];
+    adapter.reviewFacts = () => ({...emptyFacts(),reviews:[{taskId:T2,head:H,passed:true,at:"2026-12-13"}]});
+    const {result} = await checkPr({adapter,number:339});
+    assert.ok(result.accepted);
+    assert.equal(result.verdict,head === H2 ? "allow" : "refuse");
+  }
+});
+
+test("an earlier named review remains valid across nine individually verified main updates", async () => {
+  let head = H;
+  const commits = {}, clean = {}, onMain = [];
+  for (let i = 1; i <= 9; i++) {
+    const base = sha("bab" + i), next = sha("dad" + i);
+    const tree = "tree-" + i;
+    commits[next] = handmade([head, base], tree);
+    clean[head + "+" + base] = tree;
+    onMain.push(base);
+    head = next;
+  }
+  const tasks = new Map([[T2, taskData(T2, [delivery({ technicalEvidence: "#339 " + head })], [obs()])]]);
+  const { adapter } = world({ head, behind: false, commits, clean, onMain, tasks });
+  adapter.reviewFacts = () => ({ ...emptyFacts(), reviews: [{ taskId: T2, head: H, passed: true, at: "2026-12-13" }] });
+  const check = async () => (await checkPr({ adapter, number: 339 })).result;
+  assert.equal((await check()).verdict, "allow");
+  delete clean[H + "+" + onMain[0]];
+  assert.match((await check()).reasons.join("\n"), /缺架构审核通过/);
+});
+
+function noNoticeOperation() {
+  throw Object.assign(Error("no journal entry"), {status:1,
+    stderr:JSON.stringify({error:{status:404,code:"OPERATION_NOT_FOUND"}})});
+}
+
+test("review notices reuse the decision request for a blocked head", async () => {
+  const {requestReview} = await import("./architecture-review.mjs");
+  const commands = [];
+  const cli = (_command,_run,file) => {
+    if (_command === "get") return noNoticeOperation();
+    const command = JSON.parse(readFileSync(file,"utf8"));
+    commands.push(command);
+    return {status:"applied", operationId:command.operationId, entityId:command.requestId};
+  };
+  requestReview(cli,T1,"org/repo","named-leader",pr(),T2);
+  requestReview(cli,T1,"org/repo","named-leader",pr(),T2);
+  assert.deepEqual(commands[0],commands[1]);
+  assert.deepEqual([commands[0].type,commands[0].taskId,commands[0].requestedFrom],["decision.request.create",T2,"named-leader"]);
+  requestReview(cli,T1,"org/repo","named-leader",pr({headRefOid:H2}),T2);
+  assert.notEqual(commands[0].operationId,commands[2].operationId);
+});
+
+test("only matching qualification refusals advance a notice; an uncertain successor keeps its operation", async () => {
+  const {requestReview} = await import("./architecture-review.mjs");
+  const journal = new Map(), writes = [];
+  let mode = "reject";
+  function cli(action, target, file) {
+    if (action === "get") {
+      const row = journal.get(target.split("/").at(-1));
+      if (!row) return noNoticeOperation();
+      return mode === "mismatch" ? {...row, commandHash: "wrong"} : row;
+    }
+    if (action === "receipts") throw Error("read unavailable");
+    const command = JSON.parse(readFileSync(file, "utf8"));
+    writes.push(command);
+    if (mode === "unknown") throw Object.assign(Error("response unavailable"), {status:3});
+    const actorId = "requester", id = command.operationId;
+    const ordered = Object.fromEntries(Object.keys(command).sort().map(key => [key, command[key]]));
+    const commandHash = createHash("sha256").update(JSON.stringify({actorId,command:ordered})).digest("hex");
+    const result = mode === "apply" ? {status:"applied", operationId:id, entityId:command.requestId}
+      : {status:"rejected", operationId:id, code:"INVALID_DECIDER"};
+    journal.set(id, {id, actorId, projectId:T1, commandHash, commandType:command.type, result});
+    return result;
+  }
+  const notify = () => requestReview(cli,T1,"org/repo","leader",pr(),T2);
+  for (let i = 0; i < 5; i++) assert.throws(notify, /INVALID_DECIDER/);
+  assert.equal(new Set(writes.map(command => command.operationId)).size, 5);
+  mode = "mismatch";
+  assert.throws(notify, /与原命令不符/);
+  assert.equal(writes.length, 5);
+  mode = "unknown";
+  assert.throws(notify, /read unavailable/);
+  assert.throws(notify, /read unavailable/);
+  mode = "apply";
+  notify();
+  assert.deepEqual(writes.slice(5), Array(3).fill(writes[5]));
+  assert.equal(new Set(writes.map(command => command.requestId)).size, 1);
+  notify();
+  assert.equal(writes.length, 8, "the applied journal receipt settles the request without another write");
+});
+
+test("a lost review-notice receipt is reconciled against its original operation and named request", async () => {
+  const {requestReview} = await import("./architecture-review.mjs");
+  let command, sends = 0, reads = 0, wrongRequest = false;
+  function cli(action, verb, value) {
+    if (action === "get") return noNoticeOperation();
+    if (action === "command") {
+      command = JSON.parse(readFileSync(value,"utf8"));
+      sends++;
+      throw Object.assign(Error("lost receipt"), {status:3});
+    }
+    assert.deepEqual([action,verb,value], ["receipts","retry",command.operationId]);
+    reads++;
+    return {state:"confirmed", operationId:value, result:{status:"applied", operationId:value,
+      entityId:wrongRequest ? T1 : command.requestId}};
+  }
+  const notify = () => requestReview(cli,T1,"org/repo","leader",pr(),T2);
+  notify();
+  assert.deepEqual([sends,reads],[1,1]);
+  wrongRequest = true;
+  assert.throws(notify,/原操作回执未核实/);
+});
+
+test("published risk families identify production changes and exempt ordinary module, copy and test changes", async () => {
+  const {riskReasons} = await import("./architecture-review.mjs");
+  for (const path of ["packages/adapter-postgres/schema/150_example.sql","packages/core/src/roles/index.ts",
+    "apps/hub/migrations/001_init.sql","apps/hub/src/migrations.ts","apps/coordinator/src/hub/connector.ts",
+    "scripts/release/preflight.mjs","apps/coordinator/src/runtime/recovery-authority.ts","apps/coordinator/src/auth.ts",
+    "packages/contracts/src/session-messages.ts","packages/connector-wechat/src/main.ts","apps/coordinator/src/message-connectors/retry.ts"]) {
+    assert.ok(riskReasons([path]).length,path);
+  }
+  assert.deepEqual(riskReasons(["packages/core/src/context-budget.ts","apps/workbench/src/features/tasks/labels.ts",
+    "packages/core/test/roles.test.ts","scripts/release/merge-gate.test.mjs","docs/development/standards.md"]),[]);
+});
+
 const allGreen = ["app", "unit", "integration", "docs", "browser"].map(name => ({ name, conclusion: "SUCCESS" }));
 
 const prUrl = number => `https://github.com/example/project/pull/${number}`;
@@ -555,7 +748,7 @@ function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-c
   const closed = new Map();
   adapter.prView = n => ({ ...view(), number: n, url: prUrl(n), ...closed.get(n) });
   adapter.openNumbers = () => [339, 340].filter(n => !closed.has(n));
-  adapter.architecture = (pr, head, taskId) => ({ pr, head, taskId, verdict: "passed", evidence: "review-1" });
+
   adapter.merge = (n, head) => {
     log.push(["merge", n, head]);
     closed.set(n, {state: "MERGED", mergeCommit: {oid: M}, mergedAt: "2026-12-14T12:00:00Z"});
@@ -576,8 +769,13 @@ function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-c
 
 test("timer updates one accepted branch and rechecks reviews for the new head before refreshing its mirror and Task", async () => {
   const { tick, adapter, log, reports } = timerFixture({ behind: true });
-  const proof = adapter.architecture, heads = [];
-  adapter.architecture = (...args) => { heads.push(args[1]); return proof(...args); };
+  const heads = [];
+  adapter.prFiles = () => ["apps/hub/src/migrations.ts"];
+  adapter.reviewFacts = number => {
+    const head = adapter.prView(number).headRefOid;
+    heads.push(head);
+    return {...emptyFacts(), reviews:[{taskId:T2,head,at:"2026-12-13",passed:true}]};
+  };
   assert.equal((await tick()).merged, true);
   assert.deepEqual(log, [["update",339,H], ["merge",339,H2], ["refresh",339,M]]);
   assert.ok(heads.includes(H) && heads.includes(H2));
@@ -590,13 +788,16 @@ test("timer refuses failed or missing checks, missing acceptance and unavailable
     [{observations: []}, undefined, /还没有验收/],
     [{checks: allGreen.slice(1)}, undefined, /必需检查通过：app/],
     [{checks: [...allGreen, {name:"docs",conclusion:"FAILURE"}]}, undefined, /docs/],
-    [{}, () => null, /缺少.*架构/],
+    [{}, emptyFacts, /缺架构审核通过/],
     [{}, () => { throw Error("unavailable"); }, /无法读取.*架构/],
-    [{}, (pr, head, taskId) => ({pr, head: H2, taskId, verdict:"passed", evidence:"old"}), /缺少.*架构/],
+    [{}, () => ({...emptyFacts(), reviews:[{taskId:T2, head:H2, passed:true, at:"2026-12-13"}]}), /缺架构审核通过/],
   ]) {
     const { tick, adapter, reports, log } = timerFixture({ ...settings, behind: true });
     adapter.openNumbers = () => [339];
-    if (review) adapter.architecture = review;
+    if (review) {
+      adapter.prFiles = () => ["apps/hub/src/migrations.ts"];
+      adapter.reviewFacts = review;
+    }
     assert.equal((await tick()).merged, false);
     assert.match(reports[0][2], reason);
     assert.deepEqual(log, []);
@@ -605,8 +806,9 @@ test("timer refuses failed or missing checks, missing acceptance and unavailable
 
 test("a successful update cannot reuse the previous architecture result", async () => {
   const { tick, adapter, log } = timerFixture({ behind: true });
-  const proof = adapter.architecture;
-  adapter.architecture = (n, head, task) => proof(n, H, task);
+  adapter.prFiles = () => ["apps/hub/src/migrations.ts"];
+  adapter.reviewFacts = n => ({...emptyFacts(), reviews:adapter.prView(n).headRefOid === H
+    ? [{taskId:T2, head:H, passed:true, at:"2026-12-13"}] : []});
   assert.equal((await tick()).merged, false);
   assert.deepEqual(log, [["update",339,H]]);
 });
@@ -728,7 +930,7 @@ function cliFixture(t) {
   save("pr.json", candidate);
   save("task.json", adapter.task(T2));
   save("config", {repo: "example/project", apiUrl: "http://fixture.test", project: T2, cli: [join(dir, "cli")],
-    automation: {stateDir: join(dir, "state"), mirror: dir, architectureCheck: join(dir, "review")}});
+    automation: {stateDir: join(dir, "state"), mirror: dir, progressCli: [join(dir, "cli")]}});
   stub("gh", `#!/bin/sh
 case "$1 $2" in
 'pr view') cat pr.json ;;
@@ -740,6 +942,7 @@ esac
   stub("cli", `#!/usr/bin/env node
 const fs = require('node:fs');
 switch(process.argv[2]) {
+case 'get': console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:'example/project',pr:Number(new URL('http://fixture'+process.argv[3]).searchParams.get('pr')),roleId:'b14ec6d9-348a-4737-96c1-42047d023bd8',reviews:[],nominatedTasks:[]})); break;
 case 'list': console.log(JSON.stringify({items:[{id:${JSON.stringify(T2)}}, ...(fs.existsSync('additional-task.json') ? [{id:${JSON.stringify(T1)}}] : [])]})); break;
 case 'task': console.log(fs.readFileSync(process.argv[3] === ${JSON.stringify(T1)} ? 'additional-task.json' : 'task.json','utf8')); break;
 case 'command': {
@@ -751,11 +954,9 @@ case 'command': {
 default: process.exit(2);
 }
 `);
-  stub("review", `#!/usr/bin/env node
-console.log(JSON.stringify({...JSON.parse(require('node:fs').readFileSync(0,'utf8')),verdict:'passed',evidence:'fixed review'}));
-`);
   stub("git", `#!/bin/sh
 case "$3" in
+diff) printf README.md ;;
 rev-parse) echo true ;;
 fetch|merge-base) echo "$*" >> mirror-log ;;
 *) exit 2 ;;
@@ -855,6 +1056,68 @@ esac
   });
 }
 
+test("actual merge and sweep re-read the signed review before sending a write", async t => {
+  for (const [side, read, verdict] of [
+    ["manual",2,"要改"], ["manual",2,"要使用者定"], ["manual",2,"unavailable"], ["manual",2,"通过"],
+    ["timer",1,"unavailable"], ["timer",2,"unavailable"], ["timer",3,"unavailable"],
+  ]) await t.test(`${side} read ${read}: ${verdict}`, sub => {
+    const {dir, candidate, save, stub, invoke} = cliFixture(sub);
+    const config = JSON.parse(readFileSync(join(dir, "config")));
+    save("config", {...config, reviewNoticeCli:[join(dir, "notice")]});
+    stub("git", readFileSync(join(dir, "git"), "utf8").replace("printf README.md", "printf apps/hub/src/migrations.ts"));
+    save("339.json", candidate);
+    save("340.json", {...candidate, number:340, url:prUrl(340)});
+    stub("base-cli", readFileSync(join(dir, "cli"), "utf8"));
+    stub("cli", `#!/usr/bin/env node
+const fs = require("node:fs"), cp = require("node:child_process");
+if (process.argv[2] !== "get") {
+  cp.execFileSync("./base-cli", process.argv.slice(2), {stdio:"inherit"});
+} else {
+  const pr = Number(new URL("http://test"+process.argv[3]).searchParams.get("pr"));
+  const reads = pr === 339 ? (fs.existsSync("reads") ? Number(fs.readFileSync("reads")) : 0) + 1 : 0;
+  if (pr === 339) fs.writeFileSync("reads", String(reads));
+  const verdict = reads === ${read} ? ${JSON.stringify(verdict)} : "通过";
+  if (verdict === "unavailable") { console.error("review temporarily unavailable"); process.exit(1); }
+  const approved = {taskId:${JSON.stringify(T2)},head:${JSON.stringify(H)},at:"2026-12-13",passed:true,verdict:"通过"};
+  const reviews = verdict === "通过" ? [approved] : [{...approved, at:"2026-12-14", passed:false, verdict},approved];
+  console.log(JSON.stringify({projectId:${JSON.stringify(T2)},repository:"example/project",pr,roleId:"b14ec6d9-348a-4737-96c1-42047d023bd8",leaderActorId:"leader",reviews,nominatedTasks:[]}));
+}
+`);
+    stub("notice", `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv[2] === "get") {
+  console.error(JSON.stringify({error:{status:404,code:"OPERATION_NOT_FOUND"}}));
+  process.exit(1);
+}
+const cmd = JSON.parse(fs.readFileSync(process.argv[4]));
+fs.appendFileSync("notices", JSON.stringify(cmd)+"\\n");
+console.log(JSON.stringify({status:"applied", operationId:cmd.operationId, entityId:cmd.requestId}));
+`);
+    stub("gh", `#!/usr/bin/env node
+const fs=require("node:fs"); const [cmd,sub,number]=process.argv.slice(2);
+if (cmd === "pr" && sub === "view") {
+  const pr=JSON.parse(fs.readFileSync(number+".json"));
+  if (fs.existsSync("merged-"+number)) Object.assign(pr,{state:"MERGED",mergedAt:"2026-12-14",mergeCommit:{oid:pr.headRefOid}});
+  console.log(JSON.stringify(pr));
+} else if (sub === "--paginate") console.log("339\\n340");
+else if (sub === "merge") {fs.appendFileSync("writes",number+"\\n");fs.writeFileSync("merged-"+number,"");}
+else process.exit(2);
+`);
+    const run = invoke(side);
+    const lines = name => existsSync(join(dir,name)) ? readFileSync(join(dir,name),"utf8").trim().split("\n") : [];
+    assert.equal(run.status, side === "manual" && verdict !== "通过" ? 1 : 0, run.stderr);
+    assert.deepEqual(lines("writes"), side === "timer" ? ["340"] : verdict === "通过" ? ["339"] : []);
+    const notices = lines("notices").map(JSON.parse);
+    assert.deepEqual(notices.map(n => [n.taskId,n.requestedFrom]), verdict !== "通过" && read > 1 ? [[T2,"leader"]] : []);
+    if (side === "timer") {
+      const reports = lines("reports").map(JSON.parse).filter(r => r.body.includes("PR #339"));
+      assert.deepEqual(reports[0].origin, {taskId:T2});
+      assert.equal(reports.at(-1).documentId, reports[0].documentId);
+      assert.match(reports.at(-1).body,/review temporarily unavailable/);
+    } else if (verdict !== "通过") assert.ok((run.stdout + run.stderr).includes(verdict));
+  });
+});
+
 test("if details become unreadable on the final check, the next ready PR can still merge", async () => {
   const {adapter, tick, reports, log} = timerFixture();
   const view = adapter.prView;
@@ -900,6 +1163,7 @@ test("ready and final read failures revise the discovered Task progress and merg
   // Git objects come from the isolated checkout. The merge request receiver is a local log.
   stub("git", `#!/bin/sh
 case "$3" in
+  diff) [ ! -f fail-files ] || exit 1; printf README.md ;;
   fetch) exit 0 ;;
   merge-tree) shift 2; exec "$FIXTURE_GIT" "$@" ;;
   rev-parse) echo true ;;
@@ -916,13 +1180,14 @@ function readEvidence(kind) {
   if (process.env.FAIL_KIND !== kind) return;
   const n = (fs.existsSync("count") ? Number(fs.readFileSync("count")) : 0) + 1;
   fs.writeFileSync("count", String(n));
-  if (n === Number(process.env.FAIL_READ)) { if (kind === "files") return true; console.error("fixture evidence unavailable"); process.exit(1); }
+  if (n === Number(process.env.FAIL_READ)) { if (kind === "files") { fs.writeFileSync("fail-files",""); return; } console.error("fixture evidence unavailable"); process.exit(1); }
 }
 if (cmd === "pr" && sub === "view") {
   const pr = JSON.parse(fs.readFileSync(value === "339" ? "first.json" : "second.json"));
+  if (pr.number === 340 && fs.existsSync("fail-files")) fs.unlinkSync("fail-files");
   if (pr.number === 339) {
     readEvidence("details");
-    if (readEvidence("files")) pr.changedFiles = pr.files.length + 1;
+    readEvidence("files");
   }
   if (pr.number === 340 && fs.existsSync("done")) Object.assign(pr,{state:"MERGED",mergedAt:"2026-12-14T00:00:00Z",mergeCommit:{oid:pr.headRefOid}});
   emit(pr);
@@ -940,12 +1205,9 @@ else if (cmd === "api" && sub.includes("/commits/")) {
 } else { fs.appendFileSync("writes",process.argv.slice(2).join(" ")+"\\n"); process.exit(2); }
 `);
   for (const kind of ["commit", "compare", "details", "files"]) {
-    const phases = ["ready recheck", "final recheck"];
-    if (kind === "details" || kind === "files") phases.splice(1, 0, "head reread");
-    for (const [index, phase] of phases.entries()) {
-      const read = index + 2;
-      await t.test(kind + " on " + phase, () => {
-        for (const path of ["state", "count", "done", "reports", "writes"]) rmSync(join(dir,path), {force:true,recursive:true});
+    for (const read of [2,3]) {
+      await t.test(kind + " on " + (read === 2 ? "ready recheck" : "final recheck"), () => {
+        for (const path of ["state", "count", "done", "reports", "writes", "fail-files"]) rmSync(join(dir,path), {force:true,recursive:true});
         const run = invoke("timer", {FIXTURE_GIT:realGit,FAIL_KIND:kind,FAIL_READ:String(read)});
         assert.equal(run.status, 0, run.stderr);
         assert.equal(readFileSync(join(dir,"writes"),"utf8"), "merge 340\n");
@@ -973,6 +1235,27 @@ test("the read-only list and sweep both consider the eligible PR after 200 block
   assert.equal((await tick()).merged, true);
   assert.deepEqual(log, [["merge",340,H],["refresh",340,M]]);
 });
+
+test("a nominated PR without a pass reaches the same named reviewer request from manual and timer", async () => {
+  const {adapter, tick, log} = timerFixture();
+  adapter.openNumbers = () => [339];
+  adapter.reviewFacts = () => ({...emptyFacts(), nominatedTasks:[T2]});
+  const {requestReview} = await import("./architecture-review.mjs");
+  const notices = [];
+  adapter.notifyReview = (pr, task, leader) => requestReview((action, __, file) => {
+    if (action === "get") return noNoticeOperation();
+    const command = JSON.parse(readFileSync(file, "utf8"));
+    notices.push(command);
+    return {status:"applied", operationId:command.operationId, entityId:command.requestId};
+  }, T1, "example/project", leader, pr, task);
+  assert.equal((await tick()).merged, false);
+  assert.equal(notices.length, 1, "timer notified the named recipient");
+  assert.equal((await mergePr({adapter,number:339,execute:true,log:()=>{}})).merged, false);
+  assert.deepEqual(notices[1], notices[0]);
+  assert.deepEqual([notices[0].requestedFrom, notices[0].taskId], ["leader", T2]);
+  assert.deepEqual(log, []);
+});
+
 
 test("sweep forwards the fixed review request for a blocked candidate and reports unconfirmed notices", async () => {
   const {adapter, journal, reports} = timerFixture();
