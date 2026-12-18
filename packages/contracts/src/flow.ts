@@ -18,6 +18,18 @@ const check = z.strictObject({
   /** Team member names (current team revision); the engine picks one per delivery. */
   to: z.array(name).min(1).max(10),
   required: z.boolean().default(true),
+  /**
+   * `nominated`: the step exists only for a Task the Leader or requirements nominated for architecture review
+   * (`要求架构审核 <repo>#<n>` with the Task attached), or one these members already gave a verdict on. A nomination
+   * after the Delivery adds the step then. Absent: every Delivery.
+   */
+  when: z.literal("nominated").optional(),
+  /**
+   * `verdict`: the step is settled by a named verdict (通过 / 要改 / 不通过 / 要使用者定) on the Delivery's commit, recorded
+   * on the Delivery (`verdict` on `observation.record`) or as the reviewer's marker line. A commit that already has one
+   * is not queued again; only 通过 on the current commit lets the Task close. Absent: settled by independent use.
+   */
+  accept: z.literal("verdict").optional(),
 });
 
 /**
@@ -46,7 +58,8 @@ export const flowSpecSchema = z.strictObject({
   spec.checks.forEach((c, i) => {
     if (new Set(c.to).size !== c.to.length) ctx.addIssue({ code: "custom", path: ["checks", i, "to"], message: "Duplicate member name" });
   });
-  if (!spec.checks.some(c => c.required)) ctx.addIssue({ code: "custom", path: ["checks"], message: "At least one check must be required" });
+  if (!spec.checks.some(c => c.required && !c.when))
+    ctx.addIssue({ code: "custom", path: ["checks"], message: "At least one check must be required for every Delivery (no when)" });
   if (new Set(spec.for.taskKind).size !== spec.for.taskKind.length)
     ctx.addIssue({ code: "custom", path: ["for", "taskKind"], message: "Duplicate task kind" });
 });
@@ -93,8 +106,30 @@ export function flowProblems(flowName: string, spec: FlowSpec,
   return problems;
 }
 
+/** A verdict on one commit of one Task, by the members of a step. */
+export type FlowVerdict = "pass" | "changes" | "reject" | "owner";
+export const flowVerdictWords: Record<FlowVerdict, string> = { pass: "通过", changes: "要改", reject: "不通过", owner: "要使用者定" };
+/** The result an observation carrying a verdict must have. */
+export const flowVerdictResult: Record<FlowVerdict, "used" | "failed" | "notUsed"> = { pass: "used", changes: "failed", reject: "failed", owner: "notUsed" };
+export interface FlowReviewState {
+  /** The Task was nominated for architecture review, or these reviewers gave a verdict on it. */
+  nominated: boolean;
+  /** The latest verdict by these reviewers on this commit (null: none yet). */
+  verdict: FlowVerdict | null;
+  /** The identities the step's member names stand for, the author left out. */
+  reviewers: string[];
+  /** The observation the latest verdict was recorded in (null: none, or it came from a gate line). */
+  verdictObservationId?: string | null;
+}
+
 /** One check step's queue item on one Delivery and the member picked for it. */
-export interface FlowCheckItem { checkId: string; recipient: string }
+export interface FlowCheckItem {
+  checkId: string; recipient: string;
+  /** The queue state; superseded, cancelled and withdrawn items are no longer open. */
+  state?: string;
+  /** Whether the recipient has already recorded a verdict on this Delivery (migration 184). */
+  verdictGiven?: boolean;
+}
 
 export interface FlowReader {
   /** The latest revision of every name, retired ones included (spec null). */
@@ -102,10 +137,16 @@ export interface FlowReader {
   get(name: string, version?: number): Promise<FlowRevision | null>;
   /** The check items queued for a Delivery of a pinned Task (empty for a Task without a pin). */
   checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
+  /** The identities these member names stand for in the current team (or the given team revision). */
+  stepActors(names: string[], teamVersion: number | null): Promise<string[]>;
+  /** The identities of these member names that have a seat bound to a Session in the current team. */
+  boundStepActors(names: string[]): Promise<string[]>;
+  /** Whether a `when`/`accept` step applies to this Task and what verdict its members gave on this commit. */
+  reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState>;
 }
 export interface FlowTransaction extends FlowReader {
   configure(revision: FlowRevision): Promise<void>;
   /** The member a check step goes to now, by the same rule the queue uses at delivery (null: nobody listed is bound). */
-  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null>;
+  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null; preferred?: string | null }): Promise<string | null>;
 }
 export type { TaskKind };
