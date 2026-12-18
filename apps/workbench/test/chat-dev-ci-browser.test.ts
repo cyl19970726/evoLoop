@@ -60,7 +60,7 @@ test("developing by talking: the round's changes, its pull request, the images i
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const uploads: Array<Record<string, unknown>> = [];
   const inputs: Array<Record<string, unknown>> = [];
-  let prReads = 0;
+  let prReads = 0, brokenReads = 0;
   let starting = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -82,6 +82,8 @@ test("developing by talking: the round's changes, its pull request, the images i
       } else if (url.pathname === `${sroot}/attachments` && req.method === "POST") {
         const upload = await body(); uploads.push(upload);
         await new Promise(done => setTimeout(done, 600));
+        // The second picture is refused, with a long reason that has to be read in full.
+        if (uploads.length === 2) { res.writeHead(422, { "content-type": "application/json" }); res.end(JSON.stringify({ message: "这张图的格式这台机器读不了：只收 PNG、JPEG、WebP 和 GIF，换一种格式再加一次。" })); return; }
         status = 201; value = { projectId, id: id(40 + uploads.length), sessionId, origin: "upload", kind: "image", state: "stored", name: upload.name, mediaType: "image/png", byteSize: 2000,
           width: 40, height: 40, hasThumbnail: true, reason: null, turnId: null, itemId: null, actorId: "reader", createdAt: stamp };
       } else if (url.pathname === `${sroot}/direct-input-capability`) value = { available: true, mode: "start", expectedTurnId: null, reasonCode: "OK", observedAt: stamp };
@@ -91,6 +93,7 @@ test("developing by talking: the round's changes, its pull request, the images i
           expectedTurnId: null, actualTurnId: "turn-3", nativeItemId: "n-1", state: "accepted", reason: null, version: 1, createdAt: stamp, updatedAt: stamp };
       } else if (url.pathname === `${sroot}/turns/turn-2/diff`) value = diff;
       else if (url.pathname === `${root}/pull-requests/742`) { prReads++; value = pull(prReads < 2); }
+      else if (url.pathname === `${root}/pull-requests/741`) { brokenReads++; status = 502; value = { message: "代码托管没响应" }; }
       else if (url.pathname.startsWith(`${root}/pull-requests/`)) { status = 404; value = { message: "没有这条交付" }; }
       else if (url.pathname === `${sroot}/pages/${id(60)}/link` && req.method === "POST") value = { pageId: id(60), path: "/p/x", url: `http://${req.headers.host}/pagehost/figure.html`, expiresAt: new Date(Date.now() + 900_000).toISOString() };
       else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
@@ -101,7 +104,7 @@ test("developing by talking: the round's changes, its pull request, the images i
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
         entries: [
           timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1" }),
-          timelineAssistant("r1", "看到了，我先截三个宽度对一下。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+          timelineAssistant("r1", "看到了，我先截三个宽度对一下；上次的 #741 也一起对。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
           { id: "views", kind: "notice", label: "Image view", body: "", state: "completed", turnId: "turn-1", nativeItemId: "views", nativeKind: "imageView",
             author: { kind: "native", id: null, label: "原生" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false, media } as never,
           timelineMessage("m2", "768 宽那张右栏还是挤，把输入框的最小宽度也固定下来。", { turnId: "turn-2" }),
@@ -186,6 +189,18 @@ test("developing by talking: the round's changes, its pull request, the images i
     await pr.getByText("#742 对话页输入框留出最小宽度").waitFor();
     assert.match(await pr.locator("[data-pr-verdict]").innerText(), /检查 3 \/ 5 · browser 等 2 项在跑/);
     await shot("pr");
+    // At 390 the checks go to a second line: the title keeps a whole line of its own (review #763 item 6).
+    const title = pr.getByText("#742 对话页输入框留出最小宽度");
+    const titleBox = await title.boundingBox(), cardBox = await pr.boundingBox();
+    assert.ok(titleBox && cardBox && titleBox.width > cardBox.width * 0.6, `the title has room: ${titleBox?.width} of ${cardBox?.width}`);
+    // A pull request that could not be read says so and offers to read it again (ChatError).
+    const broken = page.locator("[data-pr-error='741']");
+    await broken.getByText(/拉取请求 #741 读不到/).waitFor();
+    const before = brokenReads;
+    await broken.getByRole("button", { name: "重试" }).click();
+    for (let tries = 0; tries < 60 && brokenReads <= before; tries++) await page.waitForTimeout(50);
+    await broken.getByRole("button", { name: "重试" }).waitFor();
+    assert.ok(brokenReads > before, "重试 reads it again");
     await pr.getByRole("button", { name: /#742/ }).click();
     await pr.getByRole("button", { name: "现在读一次" }).click();
     await page.waitForFunction(() => /1 项没过/.test(document.querySelector("[data-pr-verdict]")?.textContent ?? ""));
@@ -203,7 +218,8 @@ test("developing by talking: the round's changes, its pull request, the images i
     await thumbs.nth(1).click();
     await page.locator("[data-image-original]").waitFor();
     assert.equal(await page.locator("[data-image-name]").innerText(), "768 宽.png");
-    await page.locator("[data-image-stage]").press("ArrowRight");
+    // ←/→ work straight after the thumbnail was pressed, with nothing else clicked first (review #763 item 1).
+    await page.keyboard.press("ArrowRight");
     await page.waitForFunction(() => document.querySelector("[data-image-name]")?.textContent === "1440 宽.png");
     await page.waitForTimeout(450); await shot("image-reader");
     if (viewport.width >= 760) await page.locator("[data-reader-close]").click(); else await page.locator("[data-reader-back]").click();
@@ -243,7 +259,26 @@ test("developing by talking: the round's changes, its pull request, the images i
     assert.equal(await page.locator("[data-upload-chips]").count(), 0, "the chips go once the message took them");
     await shot("sent-picture");
 
-    // 6. While it is starting, the mark by the box says so in words (not the service's sentence), and what happens to a message.
+    // 6. A picture the server refuses: the chip says why, in full, at reading size; 重传 and 去掉 stay.
+    await box.focus();
+    await page.evaluate(async () => {
+      const canvas = document.createElement("canvas"); canvas.width = 40; canvas.height = 40;
+      canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
+      const blob: Blob = await new Promise(done => canvas.toBlob(value => done(value!), "image/png"));
+      const data = new DataTransfer(); data.items.add(new File([blob], "image.png", { type: "image/png" }));
+      document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const failed = page.locator("[data-upload=failed]");
+    await failed.waitFor();
+    const reason = failed.getByRole("alert");
+    assert.match(await reason.innerText(), /换一种格式再加一次。$/, "the whole reason is there");
+    assert.ok(await reason.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && Number.parseFloat(getComputedStyle(node).fontSize) >= 13), "not cut off, not caption size");
+    await failed.getByRole("button", { name: /^重传/ }).waitFor();
+    await shot("upload-failed");
+    await failed.getByRole("button", { name: /^去掉/ }).click();
+    await failed.waitFor({ state: "detached" });
+
+    // 7. While it is starting, the mark by the box says so in words (not the service's sentence), and what happens to a message.
     if (viewport.width >= 760) {
       starting = true;
       await page.reload();
