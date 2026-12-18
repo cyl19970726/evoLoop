@@ -98,7 +98,7 @@ test("developing by talking: the round's changes, its pull request, the images i
         totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: starting ? { ...agent, runtimeState: "creating",
         capabilities: { ...agent.capabilities, ordinaryExecution: { state: "blocked", reasonCode: "SESSION_STARTING", reason: "此会话正在启动，就绪后即可发消息。", observedAt: stamp } } } : agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
-      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
+      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现", partial: true,
         entries: [
           timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1" }),
           timelineAssistant("r1", "看到了，我先截三个宽度对一下。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
@@ -149,6 +149,17 @@ test("developing by talking: the round's changes, its pull request, the images i
     }
     await page.getByRole("heading", { name: "前端实现" }).waitFor();
     if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+
+    // 0. What this read could not reach is said at the top of the conversation, above the earliest entry (item 13), not above the box.
+    const limits = page.locator(".workspace-reading-limits");
+    await limits.waitFor();
+    const order = await page.evaluate(() => {
+      const limitsAt = document.querySelector(".workspace-reading-limits")!.getBoundingClientRect().top;
+      const firstAt = document.querySelector("[data-workspace-entry]")!.getBoundingClientRect().top;
+      return limitsAt < firstAt;
+    });
+    assert.ok(order, "the reading limits sit above the first entry");
+    assert.ok(await limits.evaluate(el => !!el.closest("[role=log]")), "inside the conversation, so it scrolls with it");
 
     // 1. The round's changes: the head line from the timeline, the files once read, the first one open with its lines.
     const card = page.locator("[data-turn-changes=turn-2]");
@@ -216,6 +227,34 @@ test("developing by talking: the round's changes, its pull request, the images i
     assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
     await page.frameLocator(`[data-page-card='${id(60)}'] iframe`).getByText("95 单").waitFor();
     await shot("figure");
+
+    // 4b. 你能对它做什么: a row that can be done now is a way in (item 10). 写一句 puts the caret in the box; 关闭… opens the confirmation.
+    if (viewport.width >= 760) {
+      const card = page.locator("[data-actions-card]");
+      await card.scrollIntoViewIfNeeded();
+      await card.locator("[data-action-row=send]").click();
+      await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+      assert.ok(!/在右上角/.test(await card.innerText()), "no pointer to the menu: the row is the way in");
+      await shot("actions");
+      await card.locator("[data-action-row=close]").click();
+      await page.getByRole("dialog").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+    } else {
+      // On a phone, reading down the conversation folds the two tiles with the 现在 card (item 1), and the conversation gets their room.
+      const log = page.getByRole("log");
+      // The page scrolls as one on a phone: what counts is how much of the conversation is on the screen.
+      const seen = () => log.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(); return Math.min(box.bottom, innerHeight) - Math.max(box.top, 0); });
+      const before = await seen();
+      await log.hover();
+      await page.mouse.wheel(0, -400); await page.waitForTimeout(200);
+      await page.mouse.wheel(0, 200); await page.waitForTimeout(500);
+      await page.locator("[data-phone-tiles-fold=folded]").waitFor({ state: "attached" });
+      const after = await seen();
+      assert.ok(after > before + 20, `more of the conversation is on the screen when the tiles fold (${Math.round(before)} → ${Math.round(after)})`);
+      assert.ok(await page.locator("[data-phone-tiles-fold]").evaluate(el => el.getBoundingClientRect().height <= 12), "the tiles take no room once folded");
+      await shot("phone-folded");
+    }
 
     // 5. A picture pasted into the box: a chip at once with its progress, then ready; sent, it goes as an attachment of a direct input.
     const box = page.getByRole("combobox", { name: "消息" });

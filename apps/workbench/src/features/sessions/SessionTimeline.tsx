@@ -53,7 +53,7 @@ import {
 import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionComposer, noQueueState, type ComposerHandle, type QueueActions, type QueueState, type SendActions } from "./SessionComposer";
 import { LocalSendBubble, QueuedBubble } from "./ChatBubbles";
-import { reachedOf, reachedText, useLocalSends, visibleSends } from "./localSends";
+import { newSince, reachedOf, reachedText, useLocalSends, visibleSends } from "./localSends";
 import { grantBlockText, grantBlockedNotice } from "./queuedMessagePresentation";
 import { LongMessage } from "./LongMessage";
 import { foldAtBlock } from "./longText";
@@ -143,12 +143,6 @@ function useNow(active: boolean): number {
     return () => window.clearInterval(timer);
   }, [active]);
   return now;
-}
-
-/** How many messages arrived after the entry the reader last saw at the live end (item 11); none when that entry is no longer in the list. */
-export function newSince(items: readonly WorkspaceEntry[], seen: string | null): number {
-  const at = seen === null ? -1 : items.findIndex(entry => entry.id === seen);
-  return at < 0 ? 0 : items.slice(at + 1).filter(entry => entry.kind === "message").length;
 }
 
 function ImageViews({ entries, mayReadOriginal, projectId, sessionId }: { entries: WorkspaceRecord[]; mayReadOriginal: boolean; projectId: string; sessionId: string | null }) {

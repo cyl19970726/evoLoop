@@ -105,6 +105,12 @@ export const reachedText: Record<Reached, string> = {
   cancelled: "撤回了，没有交给它", interjected: "插进了正在做的这一轮",
 };
 
+/** How many messages arrived after the entry the reader last saw at the live end (item 11); none when that entry is no longer in the list. */
+export function newSince(items: ReadonlyArray<Pick<WorkspaceEntry, "id" | "kind">>, seen: string | null): number {
+  const at = seen === null ? -1 : items.findIndex(entry => entry.id === seen);
+  return at < 0 ? 0 : items.slice(at + 1).filter(entry => entry.kind === "message").length;
+}
+
 let counter = 0;
 export const sendKey = () => `send:${Date.now().toString(36)}:${++counter}`;
 
