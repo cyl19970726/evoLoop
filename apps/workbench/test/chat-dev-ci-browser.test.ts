@@ -1,0 +1,247 @@
+// Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
+// Developing by talking (agent-chat canvas row 4: ChatDev, ChatImages, ChatFigure): under the reply that ends a round, the card of what the round
+// changed (files with their lines; a few lines picked become a quote above the box), the pull request it names with its checks (a failed one
+// opens on its log), the images it looked at as thumbnails that open in the reading column, the page it published in a frame of its own, and a
+// picture pasted into the box that goes up with its progress and is sent with the message as an attachment.
+// EVOLOOP_AGENT_SCREENSHOT_DIR saves a screenshot per state and width.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { timelineAssistant, timelineMessage, timelinePage, timelineTool } from "./session-timeline-fixtures";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const shots = process.env.EVOLOOP_AGENT_SCREENSHOT_DIR;
+const dist = resolve(import.meta.dirname, "../dist");
+const projectId = "97000001-0000-4000-8000-000000000001";
+const id = (n: number) => `97000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const sessionId = id(2);
+const stamp = new Date(Date.now() - 64_000).toISOString();
+const metadata = { generatedAt: stamp, sourceObservedAt: stamp, partial: false, limitations: [] };
+const unavailable = { available: false, reason: "未开放" };
+const resources = Object.fromEntries(["configuredModel", "actualModel", "inputTokens", "outputTokens", "cost", "processMemory"]
+  .map(key => [key, { value: null, unit: "", source: null, scope: "session", observedAt: null, interval: null, unavailableReason: "未记录" }]));
+const agent = { key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, aliases: [], title: "前端实现", profile: null, identity: null, kind: "owned",
+  roles: [{ id: id(21), title: "前端实现", state: "active", roleClass: "business", templateKey: null, responsibility: "前端实现职责" }],
+  membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: stamp,
+  capabilities: { observe: { available: true, reason: null }, send: { available: true, reason: null, mode: "owned-conversation" }, open: { ...unavailable, ref: null }, interrupt: unavailable, close: unavailable,
+    ordinaryExecution: { state: "available", reasonCode: "fixture", reason: "可以处理。", observedAt: stamp } },
+  source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata };
+
+// Three screenshots it took (390 / 768 / 1440 wide) and one it could not keep.
+const shotSvg = (width: number, tone: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${Math.round(width * 0.62)}" viewBox="0 0 ${width} ${Math.round(width * 0.62)}">
+<rect width="100%" height="100%" fill="#14171d"/><rect x="${width * 0.06}" y="20" width="${width * 0.5}" height="14" rx="4" fill="#3a4150"/><rect x="${width * 0.06}" y="46" width="${width * 0.7}" height="10" rx="4" fill="#2a303b"/>
+<rect x="${width * 0.06}" y="${width * 0.62 - 70}" width="${width * 0.88}" height="40" rx="8" fill="none" stroke="${tone}" stroke-width="3"/></svg>`;
+const media = [
+  { mediaId: id(31), kind: "image", state: "stored", name: "390 宽.png", width: 390, height: 242, byteSize: 41_000, reason: null },
+  { mediaId: id(32), kind: "image", state: "stored", name: "768 宽.png", width: 768, height: 476, byteSize: 88_000, reason: null },
+  { mediaId: id(33), kind: "image", state: "stored", name: "1440 宽.png", width: 1440, height: 893, byteSize: 172_000, reason: null },
+  { mediaId: id(34), kind: "image", state: "skipped", name: "旧截图.png", width: null, height: null, byteSize: null, reason: "原文件已经不在了，没有保存" },
+];
+const svgOf: Record<string, string> = { [id(31)]: shotSvg(390, "#f5b544"), [id(32)]: shotSvg(768, "#4f8cff"), [id(33)]: shotSvg(1440, "#34c38f") };
+const patch = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -208,6 +208,7 @@ export function Composer() {\n   const sheet = usePinnedRequest(session);\n   return (\n-    <div className="flex gap-2">\n+    <div className="flex min-w-0 gap-2">\n+      <Field className="min-w-[12rem] flex-1" />\n       <SendButton disabled={!text} />\n     </div>\n   );\n`;
+const diff = { available: true, diff: { projectId, sessionId, turnId: "turn-2", filesChanged: 3, added: 128, removed: 31, truncated: false, complete: true, source: "codex-turn-diff", updatedAt: stamp,
+  files: [
+    { path: "apps/workbench/src/features/sessions/SessionComposer.tsx", change: "update", added: 41, removed: 12, patch: patch("apps/workbench/src/features/sessions/SessionComposer.tsx"), patchTruncated: false },
+    { path: "packages/ui/src/components/composer.tsx", change: "update", added: 63, removed: 19, patch: patch("packages/ui/src/components/composer.tsx"), patchTruncated: false },
+    { path: "apps/workbench/test/session-composer.test.ts", change: "add", added: 24, removed: 0, patch: null, patchTruncated: true },
+  ] } };
+const pull = (pending: boolean) => ({ number: 742, fetchedAt: stamp, stale: false, error: null, snapshot: { number: 742, title: "对话页输入框留出最小宽度", url: "https://example.invalid/pull/742", state: "open",
+  headBranch: "fix/composer-min-width", baseBranch: "main", headSha: "abc1234", commitCount: 2, checks: [
+    { name: "typecheck", status: "success", detailsUrl: null }, { name: "unit", status: "success", detailsUrl: null }, { name: "docs", status: "success", detailsUrl: null },
+    pending ? { name: "browser", status: "pending", detailsUrl: null } : { name: "browser", status: "failure", detailsUrl: null, logTail: ["✖ the composer keeps 12rem at 768 (2.1 s)", "  AssertionError: 180 >= 192", "ℹ fail 1"] },
+    { name: "bundle", status: "pending", detailsUrl: null }] } });
+
+test("developing by talking: the round's changes, its pull request, the images it saw, the page it drew, and a pasted picture sent along", {
+  skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
+}, async t => {
+  const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+  const uploads: Array<Record<string, unknown>> = [];
+  const inputs: Array<Record<string, unknown>> = [];
+  let prReads = 0;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname === "/pagehost/figure.html") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px sans-serif;background:#16181d;color:#eceef2"><div style="padding:16px"><b style="font-size:22px">95 单</b><div style="display:flex;gap:10px;align-items:flex-end;height:150px;margin-top:12px">${[60, 50, 70, 120, 90, 40, 30].map(h => `<span style="width:28px;height:${h}px;background:#34c3a0;border-radius:3px"></span>`).join("")}</div></div></body>`);
+      return;
+    }
+    if (url.pathname.startsWith("/api/")) {
+      const root = `/api/projects/${projectId}`;
+      const sroot = `${root}/sessions/${sessionId}`;
+      let value: unknown = { items: [], nextCursor: null, metadata }, status = 200;
+      const body = async () => { let text = ""; for await (const chunk of req) text += String(chunk); return JSON.parse(text) as Record<string, unknown>; };
+      if (url.pathname === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (url.pathname === root) value = { id: projectId, title: "开发测试项目", createdAt: stamp };
+      else if (url.pathname.startsWith(`${sroot}/media/`)) {
+        const mediaId = url.pathname.split("/").at(-1)!;
+        res.writeHead(200, { "content-type": "image/svg+xml" }); res.end(svgOf[mediaId] ?? shotSvg(400, "#888")); return;
+      } else if (url.pathname === `${sroot}/attachments` && req.method === "POST") {
+        const upload = await body(); uploads.push(upload);
+        await new Promise(done => setTimeout(done, 600));
+        status = 201; value = { projectId, id: id(40 + uploads.length), sessionId, origin: "upload", kind: "image", state: "stored", name: upload.name, mediaType: "image/png", byteSize: 2000,
+          width: 40, height: 40, hasThumbnail: true, reason: null, turnId: null, itemId: null, actorId: "reader", createdAt: stamp };
+      } else if (url.pathname === `${sroot}/direct-input-capability`) value = { available: true, mode: "start", expectedTurnId: null, reasonCode: "OK", observedAt: stamp };
+      else if (url.pathname === `${sroot}/direct-inputs` && req.method === "POST") {
+        const command = await body(); inputs.push(command);
+        value = { projectId, sessionId, inputId: command.inputId, operationId: command.operationId, actorId: "reader", mode: "start", source: { kind: "message", id: id(50), processingId: null },
+          expectedTurnId: null, actualTurnId: "turn-3", nativeItemId: "n-1", state: "accepted", reason: null, version: 1, createdAt: stamp, updatedAt: stamp };
+      } else if (url.pathname === `${sroot}/turns/turn-2/diff`) value = diff;
+      else if (url.pathname === `${root}/pull-requests/742`) { prReads++; value = pull(prReads < 2); }
+      else if (url.pathname.startsWith(`${root}/pull-requests/`)) { status = 404; value = { message: "没有这条交付" }; }
+      else if (url.pathname === `${sroot}/pages/${id(60)}/link` && req.method === "POST") value = { pageId: id(60), path: "/p/x", url: `http://${req.headers.host}/pagehost/figure.html`, expiresAt: new Date(Date.now() + 900_000).toISOString() };
+      else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
+      else if (url.pathname === `${root}/session-work`) value = { items: [agent], nextCursor: null, observationCursor: "1", metadata,
+        totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
+      else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
+        entries: [
+          timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1" }),
+          timelineAssistant("r1", "看到了，我先截三个宽度对一下。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+          { id: "views", kind: "notice", label: "Image view", body: "", state: "completed", turnId: "turn-1", nativeItemId: "views", nativeKind: "imageView",
+            author: { kind: "native", id: null, label: "原生" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false, media } as never,
+          timelineMessage("m2", "768 宽那张右栏还是挤，把输入框的最小宽度也固定下来。", { turnId: "turn-2" }),
+          timelineTool("t1", "Command", "npm run test:unit", "completed", { turnId: "turn-2", exitCode: 0, durationMs: 48_000 }),
+          { id: "fig", kind: "notice", label: "Page", body: "本周各群下单量", state: "completed", turnId: "turn-2", nativeItemId: "fig", nativeKind: "page",
+            author: { kind: "session", id: sessionId, label: "前端实现" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false,
+            page: { id: id(60), title: "本周各群下单量", height: 220, createdAt: stamp, state: "available", expiresAt: null } } as never,
+          timelineAssistant("r2", "**改好了，已经开了拉取请求 #742。** 输入框现在最窄 12 个字宽，发送键不会再被挤出去。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+        ],
+        turns: [
+          { id: "turn-1", state: "completed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: "m1", taskId: null, taskRevisionId: null, initiatingActorId: "reader" } },
+          { id: "turn-2", state: "completed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: "m2", taskId: null, taskRevisionId: null, initiatingActorId: "reader" },
+            diffSummary: { filesChanged: 3, added: 128, removed: 31, truncated: false } },
+        ] as never });
+      else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null };
+      else if (url.pathname.endsWith("/recovery")) { status = 404; value = { message: "无恢复记录" }; }
+      else if (url.pathname === `${root}/runtime/runs` || url.pathname === `${root}/runtime/sessions` || url.pathname === `${root}/resident-queues`) value = [];
+      else if (url.pathname === `${root}/impacts`) value = [];
+      else if (url.pathname === `${root}/runtime`) value = { available: true, error: null, allowedCwds: [], grants: [] };
+      else if (url.pathname.startsWith(`${root}/work-management/tasks/`)) { status = 404; value = { message: "未登记" }; }
+      res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return;
+    }
+    try {
+      const file = /^\/(?:$|p\/|ui$)/.test(url.pathname) ? "index.html" : url.pathname;
+      const content = await readFile(join(dist, file));
+      res.writeHead(200, { "content-type": ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css" } as Record<string, string>)[extname(file)] ?? "application/octet-stream" });
+      res.end(content);
+    } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    uploads.length = 0; inputs.length = 0; prReads = 0;
+    const context = await browser.newContext({ viewport });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `dev-${name}-${viewport.width}.png`) }); };
+    await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}` })}`);
+    if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
+      await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
+    }
+    await page.getByRole("heading", { name: "前端实现" }).waitFor();
+    if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+
+    // 1. The round's changes: the head line from the timeline, the files once read, the first one open with its lines.
+    const card = page.locator("[data-turn-changes=turn-2]");
+    await card.scrollIntoViewIfNeeded();
+    await card.getByText("这一轮改了 3 个文件").waitFor();
+    await card.locator("[data-turn-file]").first().waitFor();
+    assert.equal(await card.locator("[data-turn-file]").count(), 3);
+    await card.locator("[data-diff-line=add]").first().waitFor();
+    assert.equal(await card.locator("[data-turn-file]").first().getByRole("button").first().getAttribute("aria-expanded"), "true", "the first file is open from the start");
+    assert.match(await card.locator("[data-turn-file]").nth(2).innerText(), /\+24/);
+    await shot("changes");
+
+    // Two lines picked (a press, then a shift-press) bring 就这几行说一句; it puts them above the box as a quote.
+    if (viewport.width >= 760) {
+      const numbers = card.locator("[data-diff-number]");
+      await numbers.nth(3).click();
+      await numbers.nth(4).click({ modifiers: ["Shift"] });
+      await card.locator("[data-diff-pick]").getByText(/选中了第 210–211 行/).waitFor();
+      await shot("pick");
+      await card.locator("[data-diff-say]").click();
+      const quote = page.locator("[data-composer-quote]");
+      await quote.waitFor();
+      assert.match(await quote.innerText(), /SessionComposer\.tsx 第 210–211 行/);
+      await quote.getByRole("button", { name: "去掉引用" }).click();
+      // 看全部差异 opens the round's changes in the reading column.
+      await card.locator("[data-turn-diff-all]").click();
+      await page.locator("[data-reader-diff-file]").first().waitFor();
+      assert.equal(await page.locator("[data-reader-diff-file]").count(), 2, "the files with a diff are in the column");
+      await page.locator("[data-reader-close]").click();
+    }
+
+    // 2. The pull request it names: checks as dots, the verdict, and they update by themselves; a failed check opens on its log's tail.
+    const pr = page.locator("[data-pr-card='742']");
+    await pr.scrollIntoViewIfNeeded();
+    await pr.getByText("#742 对话页输入框留出最小宽度").waitFor();
+    assert.match(await pr.locator("[data-pr-verdict]").innerText(), /检查 3 \/ 5 · browser 等 2 项在跑/);
+    await shot("pr");
+    await pr.getByRole("button", { name: /#742/ }).click();
+    await pr.getByRole("button", { name: "现在读一次" }).click();
+    await page.waitForFunction(() => /1 项没过/.test(document.querySelector("[data-pr-verdict]")?.textContent ?? ""));
+    await pr.locator("[data-pr-check=failure]").click();
+    await pr.locator("[data-pr-log]").getByText("AssertionError: 180 >= 192").waitFor();
+    await shot("pr-failed");
+
+    // 3. The images it looked at: three thumbnails and the one it could not keep, with why; a press opens it in the column, ←/→ move.
+    const thumbs = page.locator("[data-image-views] [data-media-thumb]");
+    await thumbs.first().scrollIntoViewIfNeeded();
+    assert.equal(await thumbs.count(), 3);
+    await page.locator("[data-media-skipped]").getByText("原文件已经不在了").waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll("[data-image-views] [data-media-thumb] img")].every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0));
+    await shot("images");
+    await thumbs.nth(1).click();
+    await page.locator("[data-image-original]").waitFor();
+    assert.equal(await page.locator("[data-image-name]").innerText(), "768 宽.png");
+    await page.locator("[data-image-stage]").press("ArrowRight");
+    await page.waitForFunction(() => document.querySelector("[data-image-name]")?.textContent === "1440 宽.png");
+    await page.waitForTimeout(450); await shot("image-reader");
+    if (viewport.width >= 760) await page.locator("[data-reader-close]").click(); else await page.locator("[data-reader-back]").click();
+
+    // 4. The page it published: in a frame of its own, at its own height (at most 560).
+    const figure = page.locator(`[data-page-card='${id(60)}']`);
+    await figure.scrollIntoViewIfNeeded();
+    const frame = figure.locator("iframe[data-page-frame]");
+    await frame.waitFor();
+    assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
+    await page.frameLocator(`[data-page-card='${id(60)}'] iframe`).getByText("95 单").waitFor();
+    await shot("figure");
+
+    // 5. A picture pasted into the box: a chip at once with its progress, then ready; sent, it goes as an attachment of a direct input.
+    const box = page.getByRole("combobox", { name: "消息" });
+    await box.focus();
+    await page.evaluate(async () => {
+      const canvas = document.createElement("canvas"); canvas.width = 40; canvas.height = 40;
+      const draw = canvas.getContext("2d")!; draw.fillStyle = "#4f8cff"; draw.fillRect(0, 0, 40, 40);
+      const blob: Blob = await new Promise(done => canvas.toBlob(value => done(value!), "image/png"));
+      const data = new DataTransfer(); data.items.add(new File([blob], "image.png", { type: "image/png" }));
+      document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const chip = page.locator("[data-upload-chips] li").first();
+    await chip.waitFor();
+    assert.match(await chip.innerText(), /截图 .*\.png/);
+    await page.locator("[data-upload=uploading]").waitFor();
+    await page.waitForTimeout(250); await shot("uploading");
+    await page.locator("[data-upload=ready]").waitFor();
+    await box.fill("这是现在的样子");
+    await box.press("Enter");
+    await page.locator("[data-send-uploads] img").waitFor();
+    await page.waitForFunction(() => document.querySelector("[data-local-send]")?.getAttribute("data-local-send") === "delivered");
+    assert.equal(uploads.length, 1);
+    assert.equal(inputs.length, 1);
+    assert.deepEqual(inputs[0]!.attachmentIds, [id(41)], "the picture goes with the message");
+    assert.equal(await page.locator("[data-upload-chips]").count(), 0, "the chips go once the message took them");
+    await shot("sent-picture");
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});

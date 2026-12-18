@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { SendFailure, SendWay } from "./sendFailure";
+import type { Upload } from "./useUploads";
 
 export type SendState =
   /** A message sent while an operation of unknown outcome blocks the project: it goes out as soon as that is settled. */
@@ -41,6 +42,9 @@ export interface LocalSend {
   skill?: { id: string; name: string; slug: string } | null;
   picked?: Array<{ id: string; name: string }>;
   taskAttached?: boolean;
+  /** Pictures and files sent with it (attachment ids), and what the bubble shows of them; 改一改 puts them back above the box. */
+  attachmentIds?: string[];
+  uploads?: Upload[];
 }
 
 /** A delivered local copy older than this that never matched a record in the timeline stops being drawn (the timeline has the message, or never will). */

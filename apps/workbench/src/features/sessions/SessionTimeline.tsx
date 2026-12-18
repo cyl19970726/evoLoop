@@ -62,6 +62,9 @@ import type { NativeProgressView } from "./NativeSessionPanel";
 import { shownTaskTitle } from "../../shared/taskTitle";
 import { textKey } from "../../shared/ui/readerContext";
 import { ReplyGiven } from "./ReaderCards";
+import { MediaThumbs } from "./ChatMedia";
+import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
+import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
@@ -142,7 +145,13 @@ function useNow(active: boolean): number {
   return now;
 }
 
-function ImageViews({ entries, mayReadOriginal }: { entries: WorkspaceRecord[]; mayReadOriginal: boolean }) {
+function ImageViews({ entries, mayReadOriginal, projectId, sessionId }: { entries: WorkspaceRecord[]; mayReadOriginal: boolean; projectId: string; sessionId: string | null }) {
+  const media = entries.flatMap(entry => entry.media ?? []);
+  // The images it looked at, as thumbnails (ChatImages): the names only where the service kept none.
+  if (sessionId && media.length) return <article className="min-w-0 pl-[38px] text-small text-text-secondary" aria-label={`看了 ${media.length} 张图片`} data-image-views="" data-workspace-entry={entries[0]!.id} data-turn-id={entries[0]!.turnId ?? undefined}>
+    <p className="mb-1.5 flex items-center gap-1.5"><Icon name="image" size={14} aria-hidden="true" />看了 {media.length} 张图</p>
+    <MediaThumbs media={media} projectId={projectId} sessionId={sessionId} title={`它看的图 · ${media.filter(item => item.state === "stored").length} 张`} />
+  </article>;
   const grouped = entries.length > 1;
   const title = grouped ? `看了 ${entries.length} 张图片` : "看了图片";
   const names = mayReadOriginal ? entries.filter(entry => entry.imageName) : [];
@@ -357,7 +366,9 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ process = false, item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, queue, receipt, onDetail, onMessage, onExpanded }: {
+function TimelineEntry({ process = false, item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, queue, receipt, roundChanges = null, onDetail, onMessage, onExpanded }: {
+  /** Under the round's last reply: what the round changed (ChatDev). */
+  roundChanges?: ReactNode;
   /** What the agent said on the way (more work follows in the round): shown quieter than its conclusion. */
   process?: boolean;
   item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
@@ -395,6 +406,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
   const mine = !dispatched && item.kind === "message" && item.role === "input" && item.author.kind === "actor" && item.author.id === context.principal.actorId;
   const assistant = item.kind === "message" && item.role === "assistant";
   const provenSession = assistant && target.kind === "owned" && item.author.kind === "session" && item.author.id === target.sessionId;
+  const sessionId = target.kind === "owned" ? target.sessionId : null;
   const label = mine ? "我" : assistant ? title : senderClassLabel ?? entryAuthorText(item.author, title, context.principal.actorId);
   const messageId = item.origin?.kind === "message" ? item.origin.id : null;
   const heading = item.kind === "message" ? null : item.kind === "tool" ? toolLabel(item.name) : item.kind === "reasoning" ? "思考过程" : recordLabel(item.label);
@@ -441,7 +453,11 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
     if (item.label === "Wait") return null;
     if (item.label === "Context compacted") return <p role="separator" className="workspace-compacted flex items-center gap-3 pl-[38px] text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-compacted="">
       <span>它在这里整理了一次记忆，更早的细节可能记不全</span></p>;
-    if (item.label === "Image generation") return <p className="flex items-center gap-2 pl-[38px] text-small text-text-secondary" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-drew-image=""><Icon name="image" size={16} aria-hidden="true" />它画了一张图</p>;
+    if (item.label === "Image generation") return <div className="flex flex-col gap-1.5 pl-[38px] text-small text-text-secondary" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-drew-image="">
+      <p className="flex items-center gap-2"><Icon name="image" size={16} aria-hidden="true" />它画了一张图</p>
+      <MediaThumbs media={item.media} projectId={context.projectId} sessionId={sessionId} title="它画的图" />
+    </div>;
+    if (item.page && sessionId) return <div className="pl-[38px]" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined}><PageCard projectId={context.projectId} sessionId={sessionId} page={item.page} /></div>;
   }
   const stale = item.freshness === "stale" && <span className="workspace-stale">上次读到的</span>;
   // An input the runtime recorded that is not matched to a sent message yet: one grey line, its source a click away (it is not "unknown").
@@ -455,6 +471,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
   if (mine && queue && messageId) return <QueuedBubble id={item.id} messageId={messageId} text={body} position={queue.position} projectId={context.projectId} state={queue.state} actions={queue.actions}
     blockedNote={item.kind === "message" && grantBlockText(item.blockedReason) !== null ? "受阻：缺少消息授权" : null} />;
   if (mine) return <article aria-label="我发出的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-workspace-entry={item.id} data-round-source="" data-turn-id={item.turnId ?? undefined}>
+    <MediaThumbs media={item.media} projectId={context.projectId} sessionId={sessionId} title="你发的图" align="end" />
     <MessageBubble quietFooter={!urgent && !receipt?.now} footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"><span>你的消息</span>{inputCheck}{stateTag}{!stateTag && receipt && <span data-receipt="" className="inline-flex items-center gap-1"><Icon name="check" size={12} aria-hidden="true" />{receipt.text}</span>}{time}{stale}{actions}</span>}>{body ? <LongMessage text={body} identity={item.id} projectId={context.projectId} /> : "（没有可公开的正文）"}</MessageBubble>
     {bodyError && <p role="alert" className="text-caption text-destructive">{bodyError}</p>}
   </article>;
@@ -467,7 +484,10 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
       {heading && <h3 className="mb-1 text-label font-medium text-text-secondary">{heading}</h3>}
       {body ? <AgentMessage className={cn(replyProse, (item.kind !== "message" || process) && "text-small text-text-secondary", process && "opacity-90")}><MarkdownBody tables="band" source={body} identity={`workspace-${item.id}`} projectId={context.projectId} topHeading={3} linkify refLinks htmlPages /></AgentMessage>
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
+      {item.kind !== "message" || !mine ? <MediaThumbs media={item.media} projectId={context.projectId} sessionId={sessionId} title={assistant ? `${label} 给的图` : "图"} className="mt-2" /> : null}
       {assistant && body && <ReplyGiven body={body} projectId={context.projectId} />}
+      {assistant && body && item.state !== "running" && <PullRequestCards projectId={context.projectId} numbers={pullRequestNumbers(rawBody)} />}
+      {roundChanges}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
         {assistant && <span className="flex items-center gap-1.5 text-muted-foreground" data-reply-meta="">{provenSession && <SessionIdentityMark target={target} identity={identity} name={title} size={urgent ? "small" : "line"} />}{time}{stale}{stateTag}</span>}
@@ -622,7 +642,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     [settledEntries, timeline.pending, timeline.turns, facts.messages, context.principal.actorId]);
   const items = useMemo(() => roundEntries(rounds), [rounds]);
   // 它给过你的东西: the documents and pages its replies hold and the outputs long enough for a tab of their own, newest first.
-  const given = useMemo(() => givenIn(items, context.projectId), [items, context.projectId]);
+  const given = useMemo(() => givenIn(items, context.projectId, snapshot.session.target.kind === "owned" ? snapshot.session.target.sessionId : null), [items, context.projectId, snapshot.session.target]);
   const givenKey = `${given.replies}|${given.items.map(entry => entry.item.key).join(",")}`;
   const givenSink = useRef(onGiven);
   givenSink.current = onGiven;
@@ -909,7 +929,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const queuedOrder = items.filter((entry): entry is Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "message" && entry.role === "input" && entry.state === "pending"
     && entry.origin?.kind === "message" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId).map(entry => entry.id);
   const lastMine = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "input" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId && entry.origin?.kind !== "run")?.id;
-  const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id, process = false) => {
+  const ownedSessionId = snapshot.session.target.kind === "owned" ? snapshot.session.target.sessionId : null;
+  /** The round's changes card, for the last thing it said in a round that is over (a running round's changes still move). */
+  const changesOf = (round: Round) => {
+    const turn = turnOf(round.turnId);
+    if (!ownedSessionId || !turn || turn.state === "running" || inProgress(round) || !(turn.diffSummary?.filesChanged || turn.changes?.files)) return null;
+    return <TurnChangesCard projectId={context.projectId} sessionId={ownedSessionId} sessionKey={snapshot.session.key} turn={turn} />;
+  };
+  const entryView = (round: Round, entry: WorkspaceEntry, key = entry.id, process = false, roundChanges: ReactNode = null) => {
     const input = entry.kind === "message" && entry.role === "input";
     const queuePosition = queuedOrder.indexOf(entry.id);
     const fact = round.fact;
@@ -920,7 +947,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
         && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
-      queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt}
+      queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
@@ -936,8 +963,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       : group.kind === "tools"
         ? [<ToolGroup key={`tools:${group.id}`} entries={group.entries} thoughts={group.thoughts} scope={scope} context={context} sessionKey={snapshot.session.key} mayReadOriginal={mayReadOriginal} onAsk={fillComposer} />, summaryFor(group.entries.at(-1)!.id)]
         : group.kind === "images"
-          ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} />, summaryFor(group.entries.at(-1)!.id)]
-          : [entryView(round, group.entry, group.entry.id, group.entry.kind === "message" && group.entry.role === "assistant" && group.entry.id !== lastSaid && groups.slice(index + 1).some(later => later.kind !== "images")), summaryFor(group.entry.id)]);
+          ? [<ImageViews key={group.id} entries={group.entries} mayReadOriginal={mayReadOriginal} projectId={context.projectId} sessionId={ownedSessionId} />, summaryFor(group.entries.at(-1)!.id)]
+          : [entryView(round, group.entry, group.entry.id, group.entry.kind === "message" && group.entry.role === "assistant" && group.entry.id !== lastSaid && groups.slice(index + 1).some(later => later.kind !== "images"),
+            group.entry.id === lastSaid ? changesOf(round) : null), summaryFor(group.entry.id)]);
   };
   const thoughtView = (group: Extract<ReturnType<typeof workspaceReadingGroups>[number], { kind: "reasoning" }>, next: WorkspaceEntry | undefined) => {
     const thought = lonelyThought(group.entries, next);
@@ -1047,11 +1075,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   </section>;
 }
 
-function givenIn(items: readonly WorkspaceEntry[], projectId: string): { items: GivenItem[]; replies: number } {
+function givenIn(items: readonly WorkspaceEntry[], projectId: string, sessionId: string | null): { items: GivenItem[]; replies: number } {
   const found: GivenItem[] = [];
   let replies = 0;
   for (const item of items) {
     const at = item.occurredAt ?? "";
+    // Images it saw, made or was given, and pages it published, each opens in the column the way its card in the conversation opens it.
+    const images = sessionId ? (item.media ?? []).filter(media => media.kind === "image" && media.state === "stored") : [];
+    if (sessionId && images.length) {
+      const group = images.map(media => ({ mediaId: media.mediaId, name: media.name, width: media.width, height: media.height, byteSize: media.byteSize }));
+      found.push({ item: { kind: "image", key: `image:${group.map(entry => entry.mediaId).join(",")}`, title: images.length > 1 ? `${images[0]!.name} 等 ${images.length} 张` : images[0]!.name,
+        projectId, sessionId, index: 0, images: group }, at, kind: "image" });
+    }
+    if (sessionId && item.kind === "notice" && item.page && (item.page.state ?? "available") === "available")
+      found.push({ item: { kind: "page", key: `page:${item.page.id}`, title: item.page.title, projectId, sessionId, pageId: item.page.id, height: item.page.height }, at, kind: "page" });
     if (item.kind === "message" && item.role === "assistant") {
       replies++;
       if (item.body) for (const artifact of replyArtifacts(item.body, projectId)) found.push({ item: artifact, at, kind: artifact.kind });

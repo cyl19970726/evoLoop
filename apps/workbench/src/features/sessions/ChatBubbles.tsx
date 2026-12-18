@@ -23,6 +23,10 @@ export function LocalSendBubble({ send, projectId, actions, now }: { send: Local
   const waited = unknown ? Math.max(0, Math.round((now - send.at) / 1000)) : 0;
   return <article aria-label="我发出的消息" className="flex w-full min-w-0 flex-col items-end gap-1" data-local-send={send.state} data-way={send.way}
     data-workspace-entry={send.id} data-round-source="">
+    {send.uploads?.length ? <ul className="m-0 flex list-none flex-wrap justify-end gap-1.5 p-0" data-send-uploads="">{send.uploads.map(item => <li key={item.id}>
+      {item.preview ? <img src={item.preview} alt={item.name} title={item.name} className={cn("block h-24 max-w-48 rounded-lg border border-border object-cover", going && "opacity-70")} />
+        : <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-raised px-2.5 text-label text-text-secondary"><Icon name="paperclip" size={14} aria-hidden="true" />{item.name}</span>}
+    </li>)}</ul> : null}
     <MessageBubble tone={tone}
       footer={<span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1" data-send-state-line="">
         {going && <Icon name="progress" size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}

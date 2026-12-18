@@ -131,7 +131,7 @@ export interface ComposerProps {
   /** One line above the box (for example that a pasted or dropped file was not sent); the person can close it. */
   notice?: { text: string; onDismiss: () => void } | undefined;
   /** A file is being dragged over the page: the box shows that nothing can be dropped here. */
-  fileDrag?: boolean | undefined;
+  fileDrag?: boolean | "accept" | undefined;
   /** A small line above the text, for example 发给功能开发 (the drawing's card). Clicking it puts the caret in the box. */
   heading?: React.ReactNode | undefined;
   /** How many lines the empty box shows on a window of ordinary height; it still grows with the text. A short window (under 860px
@@ -320,8 +320,9 @@ export function Composer({
           </button>
         </p>
       )}
-      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
-        {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
+      <div data-file-drag={fileDrag === "accept" ? "accept" : fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag === "accept" ? "border-dashed border-primary bg-accent/30" : fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
+        {fileDrag === "accept" ? <p role="status" data-file-drag-label="" className="m-0 text-label text-primary">松手就加上，和这条消息一起发</p>
+          : fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
             move up to this line too. The textarea can share the send row when there is room for it. */}
         {(heading || attachments.length > 0 || tools || status) && (
