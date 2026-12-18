@@ -173,7 +173,7 @@ evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--crea
 
 1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
 2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
-3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。
+3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。Lead 是引导出来的，没有 `firstTaskId`，它的文字改了也照样 `role.revise`，不用补首 Task；单文件 `role plan` 时写当前版本和 `reason` 即可。
 4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
 5. 空项目要分几轮，中间几步故意不在 YAML 里：
    - 第一轮：没有 `firstTaskId` 的职责是项目的第一个职责（Lead），用 `role.bootstrap`，要 `--create-operation` 传 `project.create` 的操作 ID，并在证据里引用 `project:<项目>`。其他职责要引用一个未完成的首个 Task，而 Task 要有负责职责，所以这一轮停在第一个 `role.propose`。

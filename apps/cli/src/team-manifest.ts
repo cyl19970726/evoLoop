@@ -13,7 +13,7 @@ import { RequestInputError } from "./requests.js";
 const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
 const reason = z.string().trim().min(1).max(4000);
 const manifestSchema = z.discriminatedUnion("kind", [
-  // Without firstTaskId the file is the first Role of an empty project (role.bootstrap).
+  // Without firstTaskId the file is the first Role of an empty project (role.bootstrap) or a revision of it.
   z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: z.union([roleProposalSchema, roleBootstrapProposalSchema]), reason: reason.optional(),
     // How the Role runs, apart from its decided text: written by role.settings.configure, not by a Role revision.
     skills: roleSettingsSpecSchema.shape.skills, can: roleSettingsSpecSchema.shape.can, runtime: roleSettingsSpecSchema.shape.runtime,
@@ -55,8 +55,9 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
   const m = parsed.data;
   if (m.kind.toLowerCase() !== kind) throw new RequestInputError("Manifest kind does not match this command.");
   const { projectId, expectedVersion } = m;
-  const bootstrap = m.kind === "Role" && !("firstTaskId" in m.spec);
-  if (bootstrap && (expectedVersion || !m.reason)) throw new RequestInputError("A first Role (no firstTaskId) has expectedVersion 0 and a reason.");
+  // Without firstTaskId: the first Role of an empty project at expectedVersion 0, a revision of that Role above it.
+  const bootstrap = m.kind === "Role" && !("firstTaskId" in m.spec) && !expectedVersion;
+  if (bootstrap && !m.reason) throw new RequestInputError("A first Role (no firstTaskId) has expectedVersion 0 and a reason.");
   if (m.kind === "Role" && !bootstrap && !expectedVersion && m.reason) throw new RequestInputError("reason applies to a revision only.");
   if (m.kind === "Role" && expectedVersion && !m.reason) throw new RequestInputError("A Role revision needs a reason.");
   const intent = m.kind === "Team"
