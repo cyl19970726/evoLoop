@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
 
 import { attemptLog, githubRequestId } from "./merge-attempt-log.mjs";
-import { sweep } from "./merge-worker.mjs";
+import { finishIntent, sweep } from "./merge-worker.mjs";
 
 const T1 = "bcce4633-1111-4222-8333-444455556666"; // the #330 Task: delivered, never accepted
 const T2 = "1a886c5b-d5cb-4d62-b026-58d2660f236b"; // an accepted Task
@@ -297,13 +298,13 @@ import { createHash } from "node:crypto";
 
 const sha = prefix => prefix.padEnd(40, "0");
 const H = sha("abcdef12"), M = sha("1111aaaa"), H2 = sha("2222bbbb"), AUTHOR = sha("3333cccc");
-const webflow = (parents, tree = "tree-update") => ({ parents, tree, committerEmail: "noreply@github.com", verified: true });
+const webflow = (parents, tree = H2) => ({ parents, tree, committerEmail: "noreply@github.com", verified: true });
 const handmade = (parents, tree) => ({ parents, tree, committerEmail: "dev@example.com", verified: false });
 
 /** A fake GitHub: commits, which commits are on main, and a PR whose head moves when "Update branch" is requested. */
-const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {[`${H}+${M}`]: "tree-update"}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
+const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {[`${H}+${M}`]: H2}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
   const state = { head, behind, checks };
-  const base = { number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, changedFiles: 1, files: [{ path: "scripts/x.mjs" }] };
+  const base = { baseRefOid:M, number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, changedFiles: 1, files: [{ path: "scripts/x.mjs" }] };
   const view = () => ({ ...base, headRefOid: state.head, mergeStateStatus: state.behind ? "BEHIND" : "CLEAN", statusCheckRollup: state.checks });
   const graph = { [H]: handmade([sha("0000dead")], "t-h"), [M]: webflow([sha("0000dead")]), [H2]: webflow([H, M]), ...commits };
   return { log, state, adapter: {
@@ -610,7 +611,7 @@ test("page copy follows ordinary acceptance unless nominated, including in pendi
 test("review carries through a clean main update, an author's new commit needs its own review even after new acceptance", async () => {
   for (const head of [H2,AUTHOR]) {
     const {adapter} = world({head,behind:false, commits:{[AUTHOR]:handmade([H],"t-author")},
-      clean:{[H+"+"+M]:"tree-update"},
+      clean:{[H+"+"+M]:H2},
       tasks:new Map([[T2,taskData(T2,[delivery({technicalEvidence:"#339 "+head})],[obs()])]])});
     adapter.prFiles = () => ["scripts/release/merge-gate.mjs"];
     adapter.reviewFacts = () => ({...emptyFacts(),reviews:[{taskId:T2,head:H,passed:true,at:"2026-12-13"}]});
@@ -758,6 +759,7 @@ function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-c
   record.observations.push(obs({ deliveryId: "d2", observer: "dev-check", actorId: "dev-check" }));
   const reports = [];
   const journal = {
+    repo: "example/project", baseBranch: "main",
     intent: null,
     remember(intent) { this.intent = intent; },
     publish(...args) { reports.push(args); },
@@ -968,7 +970,7 @@ esac
     import {readFileSync} from "node:fs";
     await main(() => readFileSync("config", "utf8"), process.cwd());
   `);
-  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "timer" ? ["sweep", "--execute"] : [side === "check" ? "check" : "merge", "--pr", "339", ...flags, ...(side === "check" ? [] : ["--execute"])])], {
+  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "timer" ? ["sweep", "--execute"] : [side === "manual" ? "merge" : side, "--pr", "339", ...flags, ...(side === "check" ? [] : ["--execute"])])], {
     cwd: dir, encoding: "utf8", env: {...process.env, ...env, PATH: dir + ":" + process.env.PATH, EVOLOOP_MERGE_CONFIG: "/etc/evoloop/merge-gate.json"},
   });
   return {dir, adapter, candidate, save, stub, invoke};
@@ -1000,6 +1002,24 @@ test("attempts are scoped by project, instance, repository and target branch", t
   assert.equal(githubRequestId("HTTP/2.0 200 OK\r\nx-github-request-id: private-test-sentinel\r\n\r\n"), null);
 });
 
+test("simultaneous appenders leave complete and independently countable records", async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), "gate-append-"));
+  t.after(() => rmSync(stateDir, {recursive:true, force:true}));
+  const run = promisify(execFile);
+  const config = {project:T1, apiUrl:"https://fixture.test", baseBranch:"main", automation:{stateDir}};
+  const script = `
+    import { attemptLog } from ${JSON.stringify(import.meta.resolve("./merge-attempt-log.mjs"))};
+    const append = attemptLog(${JSON.stringify(config)}, () => "one/test", "manual");
+    for (let i = 0; i < 20; i++) append({pr:Number(process.argv[1]), head:${JSON.stringify(H)}, action:"check",
+      stage:"check", sent:false, result:"allowed", reasons:[], requestId:null});
+  `;
+  await Promise.all([1,2,3,4].map(n => run(process.execPath, ["--input-type=module", "-e", script, String(n)])));
+  const [file] = readdirSync(stateDir);
+  const rows = readFileSync(join(stateDir,file), "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(new Set(rows.map(row => row.attemptId)).size, 80);
+  for (const n of [1,2,3,4]) assert.equal(rows.filter(row => row.pr === n).length, 20);
+});
+
 test("manual and timer append each request, retaining earlier refusals and only the GitHub header ID", t => {
   const {dir, candidate, invoke, save, stub} = cliFixture(t);
   const secret = "private-test-sentinel";
@@ -1017,7 +1037,7 @@ case "$1 $2" in
 *) case "$2" in
   */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
   */commits/*) echo '{"sha":"${H}","parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
-  */compare/*) echo '{"status":"behind"}' ;;
+  */compare/*) echo '{"status":"identical","base_commit":{"sha":"${M}"},"merge_base_commit":{"sha":"${M}"}}' ;;
   *) exit 2 ;;
 esac ;;
 esac
@@ -1071,6 +1091,14 @@ esac
   assert.match(denied.stderr, /MERGE_AUDIT_WRITE_FAILED/);
   assert.match(denied.stderr + denied.stdout, /原头未合并/);
   assert.doesNotMatch(denied.stderr + denied.stdout, /回执未知/);
+
+  save("pr.json", candidate);
+  stub("gh", readFileSync(join(dir,"gh"),"utf8").replace("cp merged.json pr.json", "echo lost >> writes; exit 1"));
+  assert.equal(invoke("manual").status, 1);
+  const retry = invoke("manual");
+  assert.match(retry.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(retry.stderr, /等待 GitHub/);
+  assert.equal(readFileSync(join(dir,"writes"),"utf8"), "lost\n");
 });
 
 for (const first of ["manual", "timer"]) {
@@ -1118,7 +1146,7 @@ case "$1 $2" in
 *) case "$2" in
   */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
   */commits/*) echo '{"parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
-  */compare/*) echo '{"status":"behind"}' ;;
+  */compare/*) echo '{"status":"identical","base_commit":{"sha":"${M}"},"merge_base_commit":{"sha":"${M}"}}' ;;
   *) exit 2 ;;
 esac ;;
 esac
@@ -1166,6 +1194,97 @@ esac
     assert.equal(lines("mirror-log").filter(line => line.includes("fetch --atomic")).length, 1);
   });
 }
+
+test("an explicit GitHub update refusal keeps only the reason and that response's ID", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'api -X') printf 'HTTP/2.0 422 Unprocessable Entity\\r\\nX-Github-Request-Id: AA:BB\\r\\n\\r\\nprivate-test-sentinel'; exit 1 ;;
+*) exit 2 ;;
+esac
+`);
+  assert.equal(invoke("manual", {}, ["--update-branch"]).status, 1);
+  const denied = auditRows(dir).find(row => row.action === "update");
+  assert.equal(denied.result, "refused");
+  assert.deepEqual(denied.reasons, ["github-refused"]);
+  assert.equal(denied.requestId, "AA:BB");
+  assert.equal(denied.sent, true);
+  assert.ok(!readFileSync(auditFile(dir),"utf8").includes("private-test-sentinel"));
+});
+
+test("release owner archives just the matched update once without another GitHub write", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'api -X') echo update >> writes; exit 1 ;;
+'pr merge') echo merge >> writes; exit 1 ;;
+'pr view') cat pr.json ;;
+*) case "$2" in
+  */commits/${AUTHOR}) echo '{"sha":"${AUTHOR}","parents":[{"sha":"${H}"}],"commit":{"tree":{"sha":"${AUTHOR}"}}}' ;;
+  *) exit 2 ;;
+esac ;;
+esac
+`);
+  assert.equal(invoke("manual", {}, ["--update-branch"]).status, 1);
+  const attempt = auditRows(dir).find(row => row.action === "update");
+  assert.equal(attempt.sent, null);
+  const flags = ["--attempt", attempt.attemptId, "--head", H, "--current-head", AUTHOR,
+    "--base-head", M, "--disposition", "superseded", "--evidence", "a".repeat(64)];
+  const resolve = () => invoke("resolve-update", {}, flags);
+  assert.equal(resolve().status, 1, "cannot resolve an unchanged original head");
+  save("pr.json", {...candidate, headRefOid:AUTHOR, baseRefOid:H2});
+  assert.equal(resolve().status, 1, "different target head");
+  save("pr.json", {...candidate, headRefOid:AUTHOR});
+  const stateFile = join(dir,"state",readdirSync(join(dir,"state")).find(name => name.endsWith(".json")));
+  const before = JSON.parse(readFileSync(stateFile));
+  mkdirSync(stateFile + ".tmp");
+  assert.equal(resolve().status, 1, "cannot archive to an unwritable journal");
+  assert.deepEqual(JSON.parse(readFileSync(stateFile)), before);
+  rmSync(stateFile + ".tmp", {recursive:true});
+  const done = resolve();
+  assert.equal(done.status, 0, done.stderr);
+  const after = JSON.parse(readFileSync(stateFile));
+  assert.equal(after.intent, null);
+  assert.deepEqual(after.reports, before.reports);
+  assert.deepEqual(after.resolvedUpdates[0].intent, before.intent);
+  assert.equal(after.resolvedUpdates[0].resolution.evidence, "a".repeat(64));
+  assert.ok(after.resolvedUpdates[0].resolution.operator);
+  assert.equal(resolve().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile)), after);
+  assert.equal(invoke("manual").status, 1, "original acceptance cannot cover the author's new commit");
+  assert.deepEqual(readFileSync(join(dir,"writes"), "utf8").trim().split("\n"), ["update"]);
+  const archived = auditRows(dir).filter(row => row.action === "resolve");
+  assert.equal(archived.length, 1);
+  assert.equal(archived[0].originalAttemptId, attempt.attemptId);
+  assert.equal(archived[0].sent, false);
+});
+
+test("pinned update proof distinguishes a different tree, missing evidence, and moving snapshots", async () => {
+  for (const scenario of ["changed-tree", "tree-unavailable", "wrong-object", "moving-head", "moving-base", "changed-intent", "clean"]) {
+    const {adapter,journal,reports} = timerFixture();
+    const intent = {kind:"update", number:339, head:H, taskId:T2};
+    journal.remember(intent);
+    let reads = 0;
+    const view = adapter.prView(339);
+    adapter.prView = () => {
+      reads++;
+      return {...view, headRefOid:reads > 1 && scenario === "moving-head" ? AUTHOR : H2,
+        baseRefOid:reads > 1 && scenario === "moving-base" ? AUTHOR : M};
+    };
+    adapter.commit = () => ({sha:scenario === "wrong-object" ? H : H2, parents:[H,M], tree:H2});
+    adapter.onMain = (second,base) => { assert.equal(second,M); assert.equal(base,M); return true; };
+    adapter.cleanMergeTree = () => scenario === "tree-unavailable" ? null : scenario === "changed-tree" ? AUTHOR : H2;
+    journal.intentMatchesDisk = () => scenario !== "changed-intent";
+    if (scenario === "changed-tree") await assert.rejects(finishIntent(adapter,journal), /已改写.*干净合并树不符|已改写.*不符/);
+    else await finishIntent(adapter,journal);
+    assert.equal(journal.intent, scenario === "clean" ? null : intent);
+    if (scenario === "tree-unavailable" || scenario === "wrong-object") assert.match(reports.at(-1)[2], /证据不足/);
+    if (scenario.startsWith("moving") || scenario === "changed-intent") assert.match(reports.at(-1)[2], /取证期间/);
+  }
+});
 
 test("actual merge and sweep re-read the signed review before sending a write", async t => {
   for (const [side, read, verdict] of [

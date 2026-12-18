@@ -1,10 +1,10 @@
 // One invocation is one timer tick. All writes run on the release host under the same lock as manual merges.
-import { auditRequest } from "./merge-attempt-log.mjs";
-import { buildLineage } from "./merge-lineage.mjs";
+import { auditRequest, githubRequestId } from "./merge-attempt-log.mjs";
+import { reconcileUpdate } from "./merge-update-intent.mjs";
 import { notifyAwaitingReview } from "./architecture-review.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -46,7 +46,7 @@ function stableId(parts) {
   return [hex.slice(0, 8), hex.slice(8, 12), "8" + hex.slice(13, 16), "a" + hex.slice(17, 20), hex.slice(20, 32)].join("-");
 }
 
-export function releaseState(config, adapter) {
+export function releaseState(config, adapter, {replayReport = true} = {}) {
   const { stateDir, mirror } = config.automation ?? {};
   if (!config.repo || !isAbsolute(stateDir ?? "") || !isAbsolute(mirror ?? ""))
     throw Error("部署配置须指定 repo、automation.stateDir 和已登记的绝对镜像目录 mirror");
@@ -60,9 +60,10 @@ export function releaseState(config, adapter) {
     if (error.code !== "ENOENT") throw error;
     state = { reports: {}, intent: null, pendingReport: null };
   }
-  function save() {
-    writeFileSync(file + ".tmp", JSON.stringify(state), { mode: 0o600, flush: true });
+  function save(next = state) {
+    writeFileSync(file + ".tmp", JSON.stringify(next), { mode: 0o600, flush: true });
     renameSync(file + ".tmp", file);
+    state = next;
   }
   function writePendingReport() {
     const command = state.pendingReport;
@@ -76,12 +77,28 @@ export function releaseState(config, adapter) {
     save();
   }
   // A crash can leave the service one version ahead even if GitHub's status has since changed.
-  writePendingReport();
+  if (replayReport) writePendingReport();
   return {
+    baseBranch: config.baseBranch,
+    repo: config.repo,
     get intent() { return state.intent; },
+    intentMatchesDisk(intent) {
+      return state.intent === intent && JSON.stringify(JSON.parse(readFileSync(file, "utf8"))) === JSON.stringify(state);
+    },
+    archiveUpdate(intent, resolution) {
+      // Only the release identity that owns the private recovery directory can dispose an intent.
+      const directory = statSync(stateDir);
+      if (directory.uid !== process.geteuid() || (directory.mode & 0o022))
+        throw Error("处置须由持久目录的发布身份执行，并须移除组或其他身份的目录写权限");
+      if (!this.intentMatchesDisk(intent)) throw Error("持久意图已变，请重新核对");
+      save({...state, intent: null, resolvedUpdates: [...(state.resolvedUpdates ?? []), {intent, resolution}]});
+    },
+    alreadyResolved(resolution) {
+      return state.resolvedUpdates?.some(record => Object.entries(resolution)
+        .every(([key,value]) => record.resolution[key] === value));
+    },
     remember(intent) {
-      state.intent = intent;
-      save();
+      save({...state, intent});
     },
     publish(number, taskId, body) {
       const documentId = stableId([...scope, number, taskId]);
@@ -111,32 +128,23 @@ export function releaseState(config, adapter) {
 export async function finishIntent(adapter, journal) {
   const intent = journal.intent;
   if (!intent) return;
-  const pr = adapter.prView(intent.number);
-  if (pr.number !== intent.number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error(`无法核对原 PR #${intent.number} 的完整头提交`);
+  let pr;
+  try {
+    pr = adapter.prView(intent.number);
+    if (pr.number !== intent.number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error("incomplete PR");
+  } catch {
+    adapter.audit?.({pr: intent.number, head: intent.head, action: "reconcile", stage: "reconcile", sent: false,
+      originalAction: intent.kind === "update" ? "update" : "merge", originalAttemptId: intent.attemptId ?? null,
+      originalRequestId: intent.requestId ?? null, result: "waiting", reasons: ["unreadable"], requestId: null});
+    throw Error(`证据不足：无法核对原 PR #${intent.number} 的完整头提交，保留原请求 ${intent.head}。`);
+  }
   const record = (result, reasons = []) => adapter.audit?.({
     pr: intent.number, head: intent.head, currentHead: pr.headRefOid, action: "reconcile",
-    originalAction: intent.kind === "update" ? "update" : "merge", result, reasons, requestId: null,
+    originalAction: intent.kind === "update" ? "update" : "merge", stage: "reconcile", sent: false,
+    originalAttemptId: intent.attemptId ?? null, originalRequestId: intent.requestId ?? null, result, reasons, requestId: null,
   });
   if (intent.kind === "update") {
-    if (pr.state === "OPEN") {
-      const lineage = pr.headRefOid === intent.head ? [] : await buildLineage(adapter, pr.headRefOid, {maxDepth: Infinity});
-      if (!lineage.some(commit => commit.sha === intent.head)) {
-        const last = lineage.at(-1);
-        if (last?.divergent) {
-          const message = `PR #${intent.number} 原更新头 ${intent.head}，当前头 ${pr.headRefOid}。原头已被改写，${last.why}。请发布负责人核对 GitHub 分支更新记录及原请求回执，按原操作处置后重新核验当前头。`;
-          record("conflict", ["head-changed"]);
-          journal.publish(intent.number, intent.taskId, message);
-          throw Object.assign(Error(message), {auditReason: "head-changed"});
-        }
-        record("waiting", [last ? "lineage-unproven" : "original-intent"]);
-        const reason = last?.why || "仍见更新前的头";
-        journal.publish(intent.number, intent.taskId,
-          `PR #${intent.number} · ${intent.head} 原分支更新等待核对：${reason}。`);
-        return;
-      }
-    } else if (!["MERGED", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次分支更新结果");
-    record(pr.state === "OPEN" ? "updated" : "closed");
-    journal.remember(null);
+    await reconcileUpdate(adapter, journal, intent, pr);
     return;
   }
   if (pr.state === "MERGED") {
@@ -196,8 +204,9 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
   let outcome;
   try {
     outcome = await mergePr({ ...args, execute: true,
-      beforeMerge: intent => journal.remember(intent),
-      beforeUpdate: intent => journal.remember(intent),
+      beforeMerge: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.merge ?? null}),
+      beforeUpdate: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.update ?? null}),
+      writeSubmitted: response => journal.remember({...journal.intent, submitted: true, requestId: githubRequestId(response)}),
       reconcileUpdate: async () => {
         await finishIntent(adapter, journal);
         return !journal.intent;
@@ -205,18 +214,22 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
     });
   } catch (error) {
     const intent = journal.intent;
-    if (!intent) throw error;
+    if (!intent || error.auditReason) throw error;
     // execFileSync reports a spawn failure before gh starts. Other errors can arrive after GitHub acted.
     if (error.writeDidNotStart) {
       journal.remember(null);
       journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} 未能启动 gh，下轮重新核对。`);
+    } else if (error.githubWriteRefused) {
+      journal.remember({...intent, rejected: true, requestId: error.githubWriteRequestId});
+      journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} GitHub 已拒绝本次请求，原意图保留供核对。`);
     } else {
+      if (error.githubWriteRequestId) journal.remember({...intent, requestId: error.githubWriteRequestId});
       journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} 原${intent.kind === "update" ? "分支更新" : "合并"}请求回执未知，等待 GitHub 确认。`);
     }
     throw error;
   }
   if (outcome.merged) {
-    journal.remember({ ...journal.intent, submitted: true });
+    if (!journal.intent?.submitted) journal.remember({ ...journal.intent, submitted: true });
     const completed = await finishIntent(adapter, journal);
     if (journal.intent) return { ...outcome, merged: false, waiting: args.number };
     if (completed === args.number) return {...outcome, confirmed:true};

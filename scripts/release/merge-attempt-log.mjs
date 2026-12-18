@@ -1,16 +1,19 @@
 // Only emit gate-owned fields. GitHub titles, Task reasons, CLI output and errors can contain secrets.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 const fullHead = value => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value) ? value : null;
+const requestIdPattern = /^[0-9a-f]{1,24}(?::[0-9a-f]{1,24}){1,8}$/i;
+const safeRequestId = value => typeof value === "string" && requestIdPattern.test(value) ? value : null;
+
 export function githubRequestId(response) {
   // gh api --include emits response headers followed by an empty line and the body.
   const [header, body] = String(response ?? "").split(/\r?\n\r?\n/, 2);
   if (body === undefined) return null;
   if (!/^HTTP\/\S+ \d{3}\b/i.test(header)) return null;
-  return /^x-github-request-id:[ \t]*([0-9a-f]+(?::[0-9a-f]+)+)[ \t]*\r?$/im.exec(header)?.[1] ?? null;
+  return safeRequestId(/^x-github-request-id:[ \t]*([^\s]+)[ \t]*\r?$/im.exec(header)?.[1]);
 }
 
 export function attemptLog(config, repository, entry) {
@@ -21,13 +24,28 @@ export function attemptLog(config, repository, entry) {
       const scope = [config.project, config.apiUrl, repository().toLowerCase(), config.baseBranch];
       const key = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
       mkdirSync(directory, {recursive: true, mode: 0o700});
-      appendFileSync(join(directory, key + ".attempts.jsonl"),
-        JSON.stringify({time: new Date().toISOString(), entry, ...row, head: fullHead(row.head)}) + "\n",
-        {mode: 0o600, flush: true});
+      const head = fullHead(row.head);
+      const line = {
+        time: new Date().toISOString(), scope: key, entry, attemptId: row.attemptId ?? randomUUID(),
+        pr: row.pr, head, ...(!head && {headReason: "not-observed"}),
+        action: row.action, stage: row.stage, sent: row.sent, result: row.result,
+        reasons: row.reasons, requestId: safeRequestId(row.requestId),
+      };
+      if (row.originalAction) {
+        Object.assign(line, {originalAction: row.originalAction, originalAttemptId: row.originalAttemptId,
+          originalRequestId: safeRequestId(row.originalRequestId), currentHead: fullHead(row.currentHead),
+          baseHead: fullHead(row.baseHead)});
+      }
+      appendFileSync(join(directory, key + ".attempts.jsonl"), JSON.stringify(line) + "\n", {mode: 0o600, flush: true});
     } catch {
       console.error("MERGE_AUDIT_WRITE_FAILED：逐次日志写入失败，请发布负责人检查日志目录与磁盘。");
     }
   };
+}
+
+export function githubRefused(response) {
+  // Only a definitive status from this write response, never a phrase in a body or later read.
+  return /^HTTP\/\S+ (?:400|401|403|404|405|409|412|422)\b[^\n]*\n[\s\S]*?\r?\n/.test(String(response ?? ""));
 }
 
 function reasons(result) {
@@ -58,6 +76,9 @@ export async function auditRequest(adapter, action, number, work) {
   let confirmed = false;
   let requestId = null;
   const observed = Object.create(adapter);
+  const attemptId = randomUUID();
+  const updateId = randomUUID();
+  observed.attemptIds = {merge: attemptId, update: updateId};
   observed.prView = n => {
     const pr = adapter.prView(n);
     if (n === number && pr.number === number) {
@@ -74,15 +95,23 @@ export async function auditRequest(adapter, action, number, work) {
     return response;
   };
   observed.updateBranch = (n, sha) => {
-    const row = {pr: n, head: fullHead(sha), action: "update", result: "unknown", reasons: [], requestId: null};
+    const row = {attemptId: updateId, stage: "write", sent: null, pr: n, head: fullHead(sha), action: "update", result: "unknown", reasons: [], requestId: null};
     try {
       const response = adapter.updateBranch(n, sha);
+      row.sent = true;
       row.result = "submitted";
       row.requestId = githubRequestId(response);
       return response;
     } catch (error) {
       row.requestId = githubRequestId(error.stdout);
-      if (error.syscall === "spawnSync gh" && ["ENOENT","EACCES"].includes(error.code)) row.result = "not-started";
+      if (githubRefused(error.stdout)) {
+        row.result = "refused";
+        row.reasons = ["github-refused"];
+        row.sent = true;
+      } else if (error.syscall === "spawnSync gh" && ["ENOENT","EACCES"].includes(error.code)) {
+        row.result = "not-started";
+        row.sent = false;
+      }
       throw error;
     } finally {
       adapter.audit(row);
@@ -112,14 +141,18 @@ export async function auditRequest(adapter, action, number, work) {
     return out;
   } catch (error) {
     if (sent) {
-      result = confirmed ? "merged" : error.writeDidNotStart ? "not-started" : "unknown";
-      requestId ??= githubRequestId(error.stdout);
+      if (confirmed) result = "merged";
+      else if (error.writeDidNotStart) result = "not-started";
+      else if (error.githubWriteRefused) { result = "refused"; why = ["github-refused"]; }
+      else result = "unknown";
+      requestId ??= error.githubWriteRequestId ?? null;
     } else {
       result = "refused";
       why = [["head-changed", "original-intent"].includes(error.auditReason) ? error.auditReason : "gate-error"];
     }
     throw error;
   } finally {
-    adapter.audit({pr: number, head, action, result, reasons: why, requestId});
+    adapter.audit({attemptId, pr: number, head, action, stage: action === "check" ? "check" : "gate",
+      sent: sent && result === "unknown" ? null : sent && result !== "not-started", result, reasons: why, requestId});
   }
 }

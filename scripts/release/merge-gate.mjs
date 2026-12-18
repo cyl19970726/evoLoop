@@ -21,7 +21,8 @@ import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs
 
 import { automationProblems, finishIntent, mergeWithJournal, releaseState, sweep, withReleaseLock } from "./merge-worker.mjs";
 
-import { attemptLog, auditRequest } from "./merge-attempt-log.mjs";
+import { reconcileUpdate, updateResolution } from "./merge-update-intent.mjs";
+import { attemptLog, auditRequest, githubRefused, githubRequestId } from "./merge-attempt-log.mjs";
 import { buildLineage } from "./merge-lineage.mjs";
 export { buildLineage };
 
@@ -314,10 +315,15 @@ export function makeAdapters(config, exec = execFileSync) {
     task: id => cli("task", id, "--project", config.project),
     commit: sha => { const data = api(`commits/${sha}`); return { sha: data.sha, parents: data.parents.map(parent => parent.sha), tree: data.commit.tree.sha }; },
     // A commit is on main when comparing main...commit says the commit is behind or identical.
-    onMain: sha => {
-      const {status} = api(`compare/${config.baseBranch ?? "main"}...${sha}`);
+    onMain: (sha, baseSha) => {
+      const comparison = api(`compare/${baseSha ?? config.baseBranch ?? "main"}...${sha}`);
+      const {status} = comparison;
       if (!["behind", "identical", "ahead", "diverged"].includes(status)) throw Error("GitHub 没有返回可核对的提交关系");
-      return status === "behind" || status === "identical";
+      const ancestor = status === "behind" || status === "identical";
+      if (baseSha && (comparison.base_commit?.sha !== baseSha || !/^[0-9a-f]{40}$/i.test(comparison.merge_base_commit?.sha ?? "") ||
+          (comparison.merge_base_commit.sha === sha) !== ancestor))
+        throw Error("GitHub 比较结果与固定的目标提交不符");
+      return ancestor;
     },
     // Clean merge of two commits computed locally (needs the objects); null when it cannot be computed or conflicts.
     cleanMergeTree: (first, second) => {
@@ -438,10 +444,14 @@ export function formatPending(rows) {
 const defaultSleep = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 const DEFAULT_WAITS = { headMs: 120_000, checksMs: 1_200_000, intervalMs: 5_000 };
 
-function submitGitHubWrite(send) {
+function submitGitHubWrite(send, includesHeaders = false) {
   try {
-    send();
+    return send();
   } catch (error) {
+    if (includesHeaders) {
+      error.githubWriteRefused = githubRefused(error.stdout);
+      error.githubWriteRequestId = githubRequestId(error.stdout);
+    }
     if (error.syscall === "spawnSync gh" && ["ENOENT", "EACCES"].includes(error.code)) error.writeDidNotStart = true;
     throw error;
   }
@@ -451,8 +461,9 @@ function submitGitHubWrite(send) {
  * Ask GitHub to update the PR branch from main at the accepted head H, wait for the new head and its checks.
  * Returns { ok: true } or { ok: false, reason }. Nothing is merged here.
  */
-async function updateAcceptedBranch({ adapter, number, expectedHead, waits, sleep, log }) {
-  submitGitHubWrite(() => adapter.updateBranch(number, expectedHead));
+async function updateAcceptedBranch({ adapter, number, expectedHead, waits, sleep, log, writeSubmitted }) {
+  const response = submitGitHubWrite(() => adapter.updateBranch(number, expectedHead), true);
+  writeSubmitted?.(response);
   log(`已请求 GitHub 更新 PR #${number}(expected head ${short(expectedHead)}),等待新头…`);
   const started = Date.now();
   let view;
@@ -478,7 +489,7 @@ async function updateAcceptedBranch({ adapter, number, expectedHead, waits, slee
   }
 }
 
-export async function mergePr({ adapter, number, options = {}, baseBranch = "main", execute = false, beforeMerge, beforeUpdate, reconcileUpdate, previousReviewNotice, log = console.log, taskIds, waits = DEFAULT_WAITS, sleep = defaultSleep }) {
+export async function mergePr({ adapter, number, options = {}, baseBranch = "main", execute = false, beforeMerge, beforeUpdate, writeSubmitted, reconcileUpdate, previousReviewNotice, log = console.log, taskIds, waits = DEFAULT_WAITS, sleep = defaultSleep }) {
   async function readForExecution(currentOptions = options) {
     try {
       const checked = await checkPr({adapter, number, options: currentOptions, baseBranch, taskIds, previousReviewNotice});
@@ -510,7 +521,7 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
       const anchor = result.accepted.headSha;
       beforeUpdate?.({kind: "update", number, head: pr.headRefOid, taskId: result.accepted.taskId});
       branchUpdated = true;
-      const update = await updateAcceptedBranch({ adapter, number, expectedHead: pr.headRefOid, waits, sleep, log });
+      const update = await updateAcceptedBranch({ adapter, number, expectedHead: pr.headRefOid, waits, sleep, log, writeSubmitted });
       if (!update.ok) { log(`拒绝合并 PR #${number}:\n  - ${update.reason}`); return { merged: false, branchUpdated, result: { ...result, verdict: "refuse", reasons: [update.reason] } }; }
       if (reconcileUpdate && !await reconcileUpdate()) {
         const reason = "原分支更新尚未核实，等待按原头对账。";
@@ -555,7 +566,8 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
   }
   result = final.result;
   beforeMerge?.({kind: "merge", number, head: pr.headRefOid, taskId: result.accepted?.taskId ?? null});
-  submitGitHubWrite(() => adapter.merge(number, pr.headRefOid));
+  const response = submitGitHubWrite(() => adapter.merge(number, pr.headRefOid));
+  writeSubmitted?.(response);
   log(`已请求合并 PR #${number}(${short(pr.headRefOid)})`);
   return { merged: true, result };
 }
@@ -565,16 +577,23 @@ const deploymentConfigPath = "/etc/evoloop/merge-gate.json";
 
 export async function main(readConfigFile = readFileSync, lockDirectory = dirname(deploymentConfigPath)) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    attempt: {type:"string"}, head: {type:"string"}, "current-head": {type:"string"}, "base-head": {type:"string"},
+    disposition: {type:"string"}, evidence: {type:"string"},
     pr: { type: "string" }, execute: { type: "boolean", default: false }, "no-task-reason": { type: "string" }, "expect-title": { type: "string" },
     "update-branch": { type: "boolean", default: false }, delivery: { type: "string" }, task: { type: "string" },
     json: { type: "boolean", default: false }, all: { type: "boolean", default: false }, config: { type: "string" },
   } });
   const command = positionals[0];
+  const resolveFlags = ["attempt", "head", "current-head", "base-head", "disposition", "evidence"];
+  const mismatchedOptions = command === "resolve-update"
+    ? Object.keys(values).some(key => ![...resolveFlags, "pr", "execute", "config", "json", "all", "update-branch"].includes(key)) ||
+      values.json || values.all || values["update-branch"]
+    : resolveFlags.some(key => values[key] !== undefined);
   const requestedPath = values.config ?? process.env.EVOLOOP_MERGE_CONFIG;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!["check", "merge", "pending", "sweep"].includes(command) || (["check","merge"].includes(command) && !/^\d+$/.test(values.pr ?? "")) ||
+  if (mismatchedOptions || !["check", "merge", "pending", "sweep", "resolve-update"].includes(command) || (["check","merge"].includes(command) && !/^\d+$/.test(values.pr ?? "")) ||
       (values.delivery && !uuid.test(values.delivery)) || (values.task && !uuid.test(values.task)) || (values.task && !values.delivery)) {
-    console.error("usage: merge-gate.mjs sweep --execute\n       merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: /etc/evoloop/merge-gate.json (fixed development deployment config)");
+    console.error("usage: merge-gate.mjs resolve-update --execute --pr N --attempt ID --head H --current-head N_SHA --base-head B --disposition settled|superseded --evidence SHA256\n       merge-gate.mjs sweep --execute\n       merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: /etc/evoloop/merge-gate.json (fixed development deployment config)");
     process.exit(2);
   }
   try {
@@ -585,7 +604,19 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
     adapter.audit = attemptLog(config, adapter.repository, command === "sweep" ? "timer" : "manual");
     const options = { noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
-    if (command === "sweep") {
+    if (command === "resolve-update") {
+      const resolution = updateResolution(values);
+      const outcome = await withReleaseLock(lockDirectory, async () => {
+        const journal = releaseState(config, adapter, {replayReport: false});
+        if (journal.alreadyResolved(resolution)) return "本次处置已登记。";
+        const intent = journal.intent;
+        if (intent?.kind !== "update" || intent.number !== resolution.pr) throw Error("没有对应的旧分支更新意图");
+        await reconcileUpdate(adapter, journal, intent, adapter.prView(resolution.pr), resolution);
+        return "旧更新意图已归档；下一轮重新核验当前头。";
+      });
+      if (outcome.busy) throw Error("发布主机正在处理其他请求，请稍后重新核对");
+      console.log(outcome);
+    } else if (command === "sweep") {
       if (!values.execute || Object.keys(values).some(k => !["execute","json","all","update-branch","config"].includes(k)) || values.all || values["update-branch"])
         throw Error("定时执行命令为 sweep --execute；只读检查请用 pending");
       const outcome = await withReleaseLock(lockDirectory, () =>
