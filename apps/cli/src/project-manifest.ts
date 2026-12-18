@@ -125,7 +125,12 @@ export function projectPlan(files: ProjectFile[], applied: AppliedState, options
       steps.push({ path: f.path, label: bootstrap ? "role.bootstrap" : "role.propose", command: operationId => f.manifest.command(operationId,
         bootstrap ? { projectCreateOperationId: options.createOperationId } : {}) });
     } else if (fields.length) {
-      if (!("firstTaskId" in intent.proposal)) throw new RequestInputError(`${f.path}: revising a Role needs a firstTaskId in its proposal.`);
+      // The project's bootstrapped first Role (the Leader) has no first Task, so its revisions do not name one either.
+      if (!(intent.proposal as { firstTaskId?: string }).firstTaskId && (current.proposal as { firstTaskId?: string } | undefined)?.firstTaskId)
+        throw new RequestInputError(`${f.path}: revising a Role needs a firstTaskId in its proposal.`);
+      const p = intent.proposal as { firstTaskId?: string; templateKey?: string; roleClass?: string };
+      if (!p.firstTaskId && (p.templateKey !== "lead" || p.roleClass !== "system"))
+        throw new RequestInputError(`${f.path}: a Role revision without a firstTaskId keeps templateKey lead and roleClass system.`);
       steps.push({ path: f.path, label: "role.revise", command: operationId => f.manifest.command(operationId,
         { type: "role.revise", expectedVersion: current.version, reason: intent.reason ?? "Applied from the project directory" }) });
     }

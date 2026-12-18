@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
+import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, makeAdapters, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
 
-import { sweep } from "./merge-worker.mjs";
+import { attemptLog, githubRequestId } from "./merge-attempt-log.mjs";
+import { finishIntent, sweep } from "./merge-worker.mjs";
 
 const T1 = "bcce4633-1111-4222-8333-444455556666"; // the #330 Task: delivered, never accepted
 const T2 = "1a886c5b-d5cb-4d62-b026-58d2660f236b"; // an accepted Task
@@ -271,7 +273,7 @@ import { createHash } from "node:crypto";
     }, ${JSON.stringify(dir)});
   `);
   const invoke = extra => spawnSync(process.execPath, [runner, "merge", "--pr", "330", "--execute", ...extra], {
-    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
+    encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: dir, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
   });
   for (const extra of [[], ["--no-task-reason", "my docs PR"]]) {
     const run = invoke(extra);
@@ -296,13 +298,13 @@ import { createHash } from "node:crypto";
 
 const sha = prefix => prefix.padEnd(40, "0");
 const H = sha("abcdef12"), M = sha("1111aaaa"), H2 = sha("2222bbbb"), AUTHOR = sha("3333cccc");
-const webflow = (parents, tree = "tree-update") => ({ parents, tree, committerEmail: "noreply@github.com", verified: true });
+const webflow = (parents, tree = H2) => ({ parents, tree, committerEmail: "noreply@github.com", verified: true });
 const handmade = (parents, tree) => ({ parents, tree, committerEmail: "dev@example.com", verified: false });
 
 /** A fake GitHub: commits, which commits are on main, and a PR whose head moves when "Update branch" is requested. */
-const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {[`${H}+${M}`]: "tree-update"}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
+const world = ({ head = H, behind = true, commits = {}, onMain = [M], afterUpdate = {}, clean = {[`${H}+${M}`]: H2}, checks = [{ name: "app", conclusion: "SUCCESS" }, { name: "docs", conclusion: "SUCCESS" }], tasks, log = [], updateTo = H2 } = {}) => {
   const state = { head, behind, checks };
-  const base = { number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, changedFiles: 1, files: [{ path: "scripts/x.mjs" }] };
+  const base = { baseRefOid:M, number: 339, title: "ci: parallel", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "ci/x", body: `Task ${T2.slice(0, 8)}`, changedFiles: 1, files: [{ path: "scripts/x.mjs" }] };
   const view = () => ({ ...base, headRefOid: state.head, mergeStateStatus: state.behind ? "BEHIND" : "CLEAN", statusCheckRollup: state.checks });
   const graph = { [H]: handmade([sha("0000dead")], "t-h"), [M]: webflow([sha("0000dead")]), [H2]: webflow([H, M]), ...commits };
   return { log, state, adapter: {
@@ -609,7 +611,7 @@ test("page copy follows ordinary acceptance unless nominated, including in pendi
 test("review carries through a clean main update, an author's new commit needs its own review even after new acceptance", async () => {
   for (const head of [H2,AUTHOR]) {
     const {adapter} = world({head,behind:false, commits:{[AUTHOR]:handmade([H],"t-author")},
-      clean:{[H+"+"+M]:"tree-update"},
+      clean:{[H+"+"+M]:H2},
       tasks:new Map([[T2,taskData(T2,[delivery({technicalEvidence:"#339 "+head})],[obs()])]])});
     adapter.prFiles = () => ["scripts/release/merge-gate.mjs"];
     adapter.reviewFacts = () => ({...emptyFacts(),reviews:[{taskId:T2,head:H,passed:true,at:"2026-12-13"}]});
@@ -757,6 +759,7 @@ function timerFixture({ checks = allGreen, observations = [obs({observer: "dev-c
   record.observations.push(obs({ deliveryId: "d2", observer: "dev-check", actorId: "dev-check" }));
   const reports = [];
   const journal = {
+    repo: "example/project", baseBranch: "main",
     intent: null,
     remember(intent) { this.intent = intent; },
     publish(...args) { reports.push(args); },
@@ -967,11 +970,136 @@ esac
     import {readFileSync} from "node:fs";
     await main(() => readFileSync("config", "utf8"), process.cwd());
   `);
-  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "manual" ? ["merge", "--pr", "339", ...flags] : ["sweep"]), "--execute"], {
+  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "timer" ? ["sweep", "--execute"] : [side === "manual" ? "merge" : side, "--pr", "339", ...flags, ...(side === "check" ? [] : ["--execute"])])], {
     cwd: dir, encoding: "utf8", env: {...process.env, ...env, PATH: dir + ":" + process.env.PATH, EVOLOOP_MERGE_CONFIG: "/etc/evoloop/merge-gate.json"},
   });
   return {dir, adapter, candidate, save, stub, invoke};
 }
+
+function auditFile(dir) {
+  const state = join(dir, "state");
+  const files = readdirSync(state).filter(name => name.endsWith(".attempts.jsonl"));
+  assert.equal(files.length, 1);
+  return join(state, files[0]);
+}
+
+function auditRows(dir) {
+  return readFileSync(auditFile(dir), "utf8").trim().split("\n").map(JSON.parse);
+}
+
+test("attempts are scoped by project, instance, repository and target branch", t => {
+  const stateDir = mkdtempSync(join(tmpdir(), "gate-scopes-"));
+  t.after(() => rmSync(stateDir, {recursive:true, force:true}));
+  const config = {project:T1, apiUrl:"https://fixture.test", repo:"one/test", baseBranch:"main", automation:{stateDir}};
+  for (const override of [{}, {repo:"ONE/TEST"}, {project:T2}, {apiUrl:"https://other.test"}, {repo:"two/test"}, {baseBranch:"release"}]) {
+    const scope = {...config, ...override};
+    const append = attemptLog(scope, () => scope.repo, "manual");
+    append({pr:339, head:H, action:"check", result:"allowed", reasons:[], requestId:null});
+  }
+  const counts = readdirSync(stateDir).map(name => readFileSync(join(stateDir,name), "utf8").trim().split("\n").length);
+  assert.deepEqual(counts.sort(), [1,1,1,1,2]);
+  assert.equal(githubRequestId("HTTP/2.0 200 OK\r\n\r\nx-github-request-id: AA:BB"), null);
+  assert.equal(githubRequestId("HTTP/2.0 200 OK\r\nx-github-request-id: private-test-sentinel\r\n\r\n"), null);
+});
+
+test("simultaneous appenders leave complete and independently countable records", async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), "gate-append-"));
+  t.after(() => rmSync(stateDir, {recursive:true, force:true}));
+  const run = promisify(execFile);
+  const config = {project:T1, apiUrl:"https://fixture.test", baseBranch:"main", automation:{stateDir}};
+  const script = `
+    import { attemptLog } from ${JSON.stringify(import.meta.resolve("./merge-attempt-log.mjs"))};
+    const append = attemptLog(${JSON.stringify(config)}, () => "one/test", "manual");
+    for (let i = 0; i < 20; i++) append({pr:Number(process.argv[1]), head:${JSON.stringify(H)}, action:"check",
+      stage:"check", sent:false, result:"allowed", reasons:[], requestId:null});
+  `;
+  await Promise.all([1,2,3,4].map(n => run(process.execPath, ["--input-type=module", "-e", script, String(n)])));
+  const [file] = readdirSync(stateDir);
+  const rows = readFileSync(join(stateDir,file), "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(new Set(rows.map(row => row.attemptId)).size, 80);
+  for (const n of [1,2,3,4]) assert.equal(rows.filter(row => row.pr === n).length, 20);
+});
+
+test("manual and timer append each request, retaining earlier refusals and only the GitHub header ID", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  const secret = "private-test-sentinel";
+  save("pr.json", {...candidate, title:secret, isDraft:true});
+  assert.equal(invoke("manual").status, 1);
+  const first = readFileSync(auditFile(dir), "utf8");
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  assert.equal(invoke("check").status, 1);
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'api --paginate') echo 339 ;;
+'api -X') cp updated.json pr.json; printf 'HTTP/2.0 202 Accepted\\r\\nX-Github-Request-Id: AB:CD:EF\\r\\nSet-Cookie: ${secret}\\r\\n\\r\\n${secret}' ;;
+'pr merge') cp merged.json pr.json ;;
+*) case "$2" in
+  */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
+  */commits/*) echo '{"sha":"${H}","parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
+  */compare/*) echo '{"status":"identical","base_commit":{"sha":"${M}"},"merge_base_commit":{"sha":"${M}"}}' ;;
+  *) exit 2 ;;
+esac ;;
+esac
+`);
+  stub("git", readFileSync(join(dir, "git"), "utf8").replace("diff)", `merge-tree) echo ${H2} ;;\ndiff)`));
+  save("updated.json", {...candidate, headRefOid:H2});
+  save("merged.json", {...candidate, headRefOid:H2, state:"MERGED", mergedAt:"2026-12-18", mergeCommit:{oid:M}});
+  const tick = invoke("timer");
+  assert.equal(tick.status, 0, tick.stderr);
+  const file = readFileSync(auditFile(dir), "utf8");
+  assert.ok(file.startsWith(first));
+  assert.ok(!file.includes(secret));
+  const rows = auditRows(dir);
+  assert.ok(rows.every(row => row.pr === 339 && Number.isFinite(Date.parse(row.time))));
+  assert.deepEqual(rows.filter(row => ["merge","update","check"].includes(row.action)).map(row => [row.entry,row.action,row.head,row.result]), [
+    ["manual","merge",H,"refused"], ["manual","check",H,"refused"], ["timer","check",H,"refused"],
+    ["timer","update",H,"pending"], ["timer","merge",H2,"pending"],
+  ]);
+  assert.deepEqual(rows[0].reasons, ["draft"]);
+  assert.equal(rows.find(row => row.action === "receipt" && row.originalAction === "update").requestId, "AB:CD:EF");
+  assert.ok(rows.some(row => row.action === "reconcile" && row.head === H && row.currentHead === H2 && row.result === "updated"));
+});
+
+test("audit failure reports a separate diagnostic and leaves the confirmed GitHub result intact", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  assert.equal(invoke("check").status, 0);
+  const file = auditFile(dir);
+  rmSync(file);
+  mkdirSync(file);
+  save("merged.json", {...candidate, state:"MERGED", mergedAt:"2026-12-18", mergeCommit:{oid:M}});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'pr merge') cp merged.json pr.json ;;
+*) exit 2 ;;
+esac
+`);
+  const run = invoke("manual");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(readFileSync(join(dir,"reports"), "utf8"), /已合并/);
+  const closed = invoke("manual");
+  assert.equal(closed.status, 1);
+  assert.match(closed.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(closed.stdout, /不是打开状态/);
+
+  save("pr.json", candidate);
+  save("merged.json", {...candidate, state:"CLOSED"});
+  const denied = invoke("manual");
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(denied.stderr + denied.stdout, /原头未合并/);
+  assert.doesNotMatch(denied.stderr + denied.stdout, /回执未知/);
+
+  save("pr.json", candidate);
+  stub("gh", readFileSync(join(dir,"gh"),"utf8").replace("cp merged.json pr.json", "echo lost >> writes; exit 1"));
+  assert.equal(invoke("manual").status, 1);
+  const retry = invoke("manual");
+  assert.match(retry.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(retry.stderr, /等待 GitHub/);
+  assert.equal(readFileSync(join(dir,"writes"),"utf8"), "lost\n");
+});
 
 for (const first of ["manual", "timer"]) {
   test(`${first} sends first: both CLI entry points recover the same lost receipt across restarts`, t => {
@@ -1018,7 +1146,7 @@ case "$1 $2" in
 *) case "$2" in
   */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
   */commits/*) echo '{"parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
-  */compare/*) echo '{"status":"behind"}' ;;
+  */compare/*) echo '{"status":"identical","base_commit":{"sha":"${M}"},"merge_base_commit":{"sha":"${M}"}}' ;;
   *) exit 2 ;;
 esac ;;
 esac
@@ -1034,6 +1162,14 @@ esac
 `);
     const sent = run(first);
     assert.match(sent.stderr, /update receipt lost/);
+    // Same SHA cannot be both different from B and "identical" to B.
+    save("pr.json", {...candidate, headRefOid:H2, baseRefOid:AUTHOR, isDraft:true});
+    const originalGh = readFileSync(join(dir,"gh"),"utf8");
+    stub("gh", originalGh.replace(`"base_commit":{"sha":"${M}"}`, `"base_commit":{"sha":"${AUTHOR}"}`));
+    assert.match(run(other).stdout + readFileSync(join(dir,"reports"),"utf8"), /证据不足/);
+    assert.equal(auditRows(dir).filter(row => row.action === "reconcile").at(-1).result, "waiting");
+    save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+    stub("gh",originalGh);
     for (const side of [other, first]) {
       const waiting = run(side);
       assert.match(waiting.stdout + waiting.stderr, /waiting|等待 GitHub/);
@@ -1043,7 +1179,28 @@ esac
       const unproven = run(side);
       assert.match(unproven.stdout + unproven.stderr, /waiting|等待 GitHub/);
     }
-    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H}`]);
+    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H} --include`]);
+    const pending = auditRows(dir);
+    assert.ok(pending.some(row => row.action === "receipt" && row.originalAction === "update" && row.result === "unknown" && row.head === H));
+    assert.ok(pending.some(row => row.action === "reconcile" && row.result === "waiting" && row.currentHead === H));
+    // Confirmed author commit and missing ancestry evidence require different operator diagnostics.
+    stub("gh", readFileSync(join(dir,"gh"),"utf8").replace("*/commits/*)", `*/commits/${AUTHOR}) echo '{"sha":"${AUTHOR}","parents":[{"sha":"${H}"}],"commit":{"tree":{"sha":"${AUTHOR}"}}}' ;;\n  */commits/*)`));
+    const conflict = run(other);
+    assert.equal(conflict.status, 1);
+    assert.ok(conflict.stderr.includes(H) && conflict.stderr.includes(AUTHOR));
+    assert.match(conflict.stderr, /请发布负责人核对/);
+    assert.ok(auditRows(dir).some(row => row.action === "reconcile" && row.result === "conflict"));
+    assert.equal(lines("updates").length, 1);
+    for (const statusCheckRollup of [
+      allGreen.filter(check => check.name !== "browser"),
+      allGreen.filter(check => !["browser","app"].includes(check.name)),
+      allGreen.map(check => check.name === "browser" ? {...check, conclusion:"", status:"IN_PROGRESS"} : check),
+      allGreen.map(check => check.name === "browser" ? {...check, conclusion:"FAILURE"} : check),
+    ]) {
+      save("pr.json", {...candidate, headRefOid:H2, statusCheckRollup});
+      for (const side of [other,first]) run(side);
+      assert.ok(!existsSync(join(dir,"merges")), "incomplete or unsuccessful updated-head CI must block both entry points");
+    }
     save("pr.json", {...candidate, headRefOid:H2});
     assert.match(run(other).stderr, /merge receipt lost/);
     save("pr.json", {...candidate, headRefOid:H2, state:"MERGED", mergedAt:"2026-12-14T05:00:00Z", mergeCommit:{oid:M}});
@@ -1055,6 +1212,178 @@ esac
     assert.equal(lines("mirror-log").filter(line => line.includes("fetch --atomic")).length, 1);
   });
 }
+
+for (const kind of ["merge","update"]) {
+  test(`receiver takes one ${kind} before caller exit: recovery refers to the original dispatch`, t => {
+    const {dir,candidate,stub,save,invoke} = cliFixture(t);
+    save("pr.json", {...candidate, mergeStateStatus:kind === "update" ? "BEHIND" : "CLEAN"});
+    save("terminal", {...candidate, state:"MERGED", mergedAt:"2026-12-18", mergeCommit:{oid:M}});
+    stub("gh", `#!/usr/bin/env node
+const fs = require("node:fs");
+const [cmd,sub] = process.argv.slice(2);
+if (cmd === "pr" && sub === "view") console.log(fs.readFileSync("pr.json","utf8"));
+else if (sub === "--paginate") console.log("339");
+else if (sub === "merge" || sub === "-X") {
+  fs.appendFileSync("writes","received\\n");
+  if (sub === "merge") fs.copyFileSync("terminal","pr.json");
+  process.kill(process.ppid,"SIGKILL"); // Parent is the isolated entry.mjs created by cliFixture.
+} else process.exit(2);
+`);
+    const interrupted = invoke(kind === "merge" ? "timer" : "manual", {}, ["--update-branch"]);
+    assert.equal(interrupted.signal,"SIGKILL");
+    const before = auditRows(dir);
+    const write = before.find(row => row.action === kind && row.stage === "dispatch");
+    assert.ok(write && write.result === "pending" && write.sent === null);
+    const resumed = invoke(kind === "merge" ? "manual" : "timer");
+    assert.equal(resumed.status,0,resumed.stderr);
+    const after = auditRows(dir);
+    assert.equal(after.filter(row => row.action === kind).length,1);
+    assert.ok(after.some(row => row.action === "reconcile" && row.originalAttemptId === write.attemptId &&
+      row.result === (kind === "merge" ? "merged" : "waiting")));
+    assert.deepEqual(readFileSync(join(dir,"writes"),"utf8").trim().split("\n"),["received"]);
+  });
+}
+
+for (const side of ["manual","timer"]) {
+  test(`a changed journal survives ${side} verification including its pending progress receipt`, t => {
+    const {dir,candidate,stub,save,invoke} = cliFixture(t);
+    save("pr.json", {...candidate,mergeStateStatus:"BEHIND"});
+    const initialGh = readFileSync(join(dir,"gh"),"utf8").replace("'pr merge')", "'api -X') echo update >> requests; exit 1 ;;\n'pr merge')");
+    stub("gh",initialGh);
+    assert.equal(invoke("manual",{},["--update-branch"]).status,1);
+    save("pr.json", {...candidate,headRefOid:H2});
+    const journal = join("state",readdirSync(join(dir,"state")).find(file => file.endsWith(".json")));
+    const old = JSON.parse(readFileSync(join(dir,journal)));
+    const next = {...old, intent:{kind:"merge",number:340,head:AUTHOR,taskId:T2,rejected:true,requestId:"AB:73",attemptId:T1},
+      pendingReport:{type:"document.create", projectId:T2, documentId:T1, operationId:DOC, title:"pending", body:"pending"}};
+    save("replacement",next);
+    stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') if [ -f seen ]; then mv replacement ${journal}; else touch seen; fi; cat pr.json ;;
+*) echo '{"sha":"${H2}","parents":[{"sha":"${H}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
+esac
+`);
+    invoke(side);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir,journal))),next);
+    stub("gh",initialGh);
+    save("pr.json",{...candidate,number:340,headRefOid:AUTHOR});
+    invoke(side);
+    const resumed = JSON.parse(readFileSync(join(dir,journal)));
+    assert.deepEqual(resumed.intent,next.intent);
+    assert.equal(resumed.pendingReport,null);
+    const reports = readFileSync(join(dir,"reports"),"utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(reports.filter(report => report.operationId === DOC).length,1);
+    assert.match(reports.at(-1).body,/已拒绝.*AB:73/);
+    assert.deepEqual(readFileSync(join(dir,"requests"),"utf8").trim().split("\n"),["update"]);
+  });
+}
+
+test("an explicit GitHub update refusal keeps only the reason and that response's ID", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'api -X') printf 'HTTP/2.0 422 Unprocessable Entity\\r\\nX-Github-Request-Id: AA:BB\\r\\n\\r\\nprivate-test-sentinel'; exit 1 ;;
+*) exit 2 ;;
+esac
+`);
+  assert.equal(invoke("manual", {}, ["--update-branch"]).status, 1);
+  const denied = auditRows(dir).find(row => row.action === "receipt" && row.originalAction === "update");
+  assert.equal(denied.result, "refused");
+  assert.deepEqual(denied.reasons, ["github-refused"]);
+  assert.equal(denied.requestId, "AA:BB");
+  assert.equal(denied.sent, true);
+  assert.ok(!readFileSync(auditFile(dir),"utf8").includes("private-test-sentinel"));
+});
+
+test("release owner archives just the matched update once without another GitHub write", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'api -X') echo update >> writes; exit 1 ;;
+'pr merge') echo merge >> writes; exit 1 ;;
+'pr view') cat pr.json ;;
+*) case "$2" in
+  */commits/${AUTHOR}) echo '{"sha":"${AUTHOR}","parents":[{"sha":"${H}"}],"commit":{"tree":{"sha":"${AUTHOR}"}}}' ;;
+  *) exit 2 ;;
+esac ;;
+esac
+`);
+  assert.equal(invoke("manual", {}, ["--update-branch"]).status, 1);
+  const attempt = auditRows(dir).find(row => row.action === "update");
+  assert.equal(attempt.sent, null);
+  const flags = ["--attempt", attempt.attemptId, "--head", H, "--current-head", AUTHOR,
+    "--base-head", M, "--disposition", "superseded", "--evidence", "a".repeat(64)];
+  const resolve = () => invoke("resolve-update", {}, flags);
+  assert.equal(resolve().status, 1, "cannot resolve an unchanged original head");
+  save("pr.json", {...candidate, headRefOid:AUTHOR, baseRefOid:H2});
+  assert.equal(resolve().status, 1, "different target head");
+  save("pr.json", {...candidate, headRefOid:AUTHOR});
+  const stateFile = join(dir,"state",readdirSync(join(dir,"state")).find(name => name.endsWith(".json")));
+  const before = JSON.parse(readFileSync(stateFile));
+  mkdirSync(stateFile + ".tmp");
+  assert.equal(resolve().status, 1, "cannot archive to an unwritable journal");
+  assert.deepEqual(JSON.parse(readFileSync(stateFile)), before);
+  rmSync(stateFile + ".tmp", {recursive:true});
+  const done = resolve();
+  assert.equal(done.status, 0, done.stderr);
+  const after = JSON.parse(readFileSync(stateFile));
+  assert.equal(after.intent, null);
+  assert.deepEqual(after.reports, before.reports);
+  assert.deepEqual(after.resolvedUpdates[0].intent, before.intent);
+  assert.equal(after.resolvedUpdates[0].resolution.evidence, "a".repeat(64));
+  assert.ok(after.resolvedUpdates[0].resolution.operator);
+  assert.equal(resolve().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile)), after);
+  assert.equal(invoke("manual").status, 1, "original acceptance cannot cover the author's new commit");
+  assert.deepEqual(readFileSync(join(dir,"writes"), "utf8").trim().split("\n"), ["update"]);
+  const archived = auditRows(dir).filter(row => row.action === "resolve");
+  assert.equal(archived.length, 1);
+  assert.equal(archived[0].originalAttemptId, attempt.attemptId);
+  assert.equal(archived[0].sent, false);
+});
+
+test("pinned comparison requires status, base, second parent and common ancestor to agree", () => {
+  for (const [parent, common, status, expected] of [
+    [M,M,"identical",true], [H,H,"behind",true], [H,M,"ahead",false], [H,H2,"diverged",false],
+    [H,H,"identical",null], [M,M,"behind",null], [H,M,"behind",null], [H,H,"ahead",null], [H,H,"diverged",null],
+  ]) {
+    const comparison = {status, base_commit:{sha:M}, merge_base_commit:{sha:common}};
+    const adapter = makeAdapters({repo:"one/test"}, (_gh, args) => {
+      assert.ok(args.includes(`repos/one/test/compare/${M}...${parent}`));
+      return JSON.stringify(comparison);
+    });
+    if (expected === null) assert.throws(() => adapter.onMain(parent,M), /比较结果/);
+    else assert.equal(adapter.onMain(parent,M), expected);
+  }
+});
+
+test("pinned update proof distinguishes a different tree, missing evidence, and moving snapshots", async () => {
+  for (const scenario of ["changed-tree", "tree-unavailable", "wrong-object", "moving-head", "moving-base", "changed-intent", "clean"]) {
+    const {adapter,journal,reports} = timerFixture();
+    const intent = {kind:"update", number:339, head:H, taskId:T2};
+    journal.remember(intent);
+    let reads = 0;
+    const view = adapter.prView(339);
+    adapter.prView = () => {
+      reads++;
+      return {...view, headRefOid:reads > 1 && scenario === "moving-head" ? AUTHOR : H2,
+        baseRefOid:reads > 1 && scenario === "moving-base" ? AUTHOR : M};
+    };
+    adapter.commit = () => ({sha:scenario === "wrong-object" ? H : H2, parents:[H,M], tree:H2});
+    adapter.onMain = (second,base) => { assert.equal(second,M); assert.equal(base,M); return true; };
+    adapter.cleanMergeTree = () => scenario === "tree-unavailable" ? null : scenario === "changed-tree" ? AUTHOR : H2;
+    journal.intentMatchesDisk = () => scenario !== "changed-intent";
+    if (scenario === "changed-tree") await assert.rejects(finishIntent(adapter,journal), /已改写.*干净合并树不符|已改写.*不符/);
+    else await finishIntent(adapter,journal);
+    assert.equal(journal.intent, scenario === "clean" ? null : intent);
+    if (scenario === "tree-unavailable" || scenario === "wrong-object") assert.match(reports.at(-1)[2], /证据不足/);
+    if (scenario === "changed-intent") assert.equal(reports.length, 0);
+    if (scenario.startsWith("moving")) assert.match(reports.at(-1)[2], /取证期间/);
+  }
+});
 
 test("actual merge and sweep re-read the signed review before sending a write", async t => {
   for (const [side, read, verdict] of [
