@@ -42,11 +42,18 @@ export const teamSchema = z.strictObject({
   notices: notices.optional(),
 }).superRefine(({ members, routes, roleRoutes, channels, notices }, ctx) => {
   const names = new Set(members.map(m => m.name));
-  for (const key of ["name", "actorId", "sessionId"] as const) {
+  for (const key of ["name", "sessionId"] as const) {
     const values = members.map(m => m[key]).filter(v => v !== undefined);
     if (new Set(values).size !== values.length)
       ctx.addIssue({ code: "custom", path: ["members"], message: "Duplicate " + key });
   }
+  // One identity may sign for several seats of one Role (two check Sessions, say): each such member is its own seat,
+  // so each needs its own Session. Any other repeat of an identity is a mistake.
+  const byActor = new Map<string, z.infer<typeof member>[]>();
+  for (const m of members) byActor.set(m.actorId, [...byActor.get(m.actorId) ?? [], m]);
+  for (const [actorId, seats] of byActor) if (seats.length > 1 &&
+      (new Set(seats.map(m => m.roleId)).size > 1 || seats.some(m => !m.sessionId)))
+    ctx.addIssue({ code: "custom", path: ["members"], message: `Identity ${actorId} is on several members: give them one Role and a Session each` });
   const roles = new Set(members.map(m => m.roleId));
   const primaries = members.filter(m => m.primary).map(m => m.roleId);
   if (new Set(primaries).size !== primaries.length)
