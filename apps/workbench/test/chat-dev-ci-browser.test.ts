@@ -313,6 +313,17 @@ test("developing by talking: the round's changes, its pull request, the images i
     assert.match(await reason.innerText(), /换一种格式再加一次。$/, "the whole reason is there");
     assert.ok(await reason.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && Number.parseFloat(getComputedStyle(node).fontSize) >= 13), "not cut off, not caption size");
     await failed.getByRole("button", { name: /^重传/ }).waitFor();
+    {
+      // The chips sit inside the box (ChatImages); the whole box, its send key included, stays on screen above anything fixed below it.
+      await page.waitForTimeout(400);
+      const geometry = await page.evaluate(() => {
+        const box = document.querySelector("[data-composer-inside]")!.parentElement!.getBoundingClientRect();
+        const below = [...document.querySelectorAll("nav, footer, [role=tablist]")].map(node => node.getBoundingClientRect()).filter(rect => rect.top >= box.top && rect.height > 0);
+        return { bottom: box.bottom, limit: Math.min(innerHeight, ...below.map(rect => rect.top)) };
+      });
+      assert.ok(geometry.bottom <= geometry.limit, `the box ends above what is below it: ${JSON.stringify(geometry)}`);
+      assert.ok(await failed.evaluate(node => !!node.closest("[data-composer-inside]")), "the chips are inside the box");
+    }
     await shot("upload-failed");
     await failed.getByRole("button", { name: /^去掉/ }).click();
     await failed.waitFor({ state: "detached" });

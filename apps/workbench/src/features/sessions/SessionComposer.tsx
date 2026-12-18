@@ -129,6 +129,25 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const acceptFiles = useRef<((files: File[]) => void) | null>(null);
   const guard = useFileGuard(acceptFiles);
   const uploads = useUploads(projectId, owned);
+  // A picture added (or a failure that makes its chip taller) grows the box: on a page that scrolls as a whole (the phone) the box is kept in view.
+  const host = useRef<HTMLDivElement | null>(null);
+  const hasChips = uploads.uploads.length > 0;
+  useEffect(() => {
+    const node = host.current;
+    if (!hasChips || !node) return;
+    // The nearest ancestor that scrolls for the reader (overflow hidden does not count: scrolling it would shift the conversation under its frame).
+    let page = node.parentElement;
+    while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+    if (!page) return;
+    const scroller = page;
+    const keep = () => {
+      const over = node.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+      if (over > 0) scroller.scrollBy({ top: over, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    };
+    const watch = new ResizeObserver(keep);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [hasChips]);
   // Long pastes kept beside the box (canvas ChatSend 8): they join the message when it is sent.
   const [pastes, setPastes] = useState<Array<{ id: string; text: string }>>([]);
   const [pasteOpen, setPasteOpen] = useState<string | null>(null);
@@ -590,7 +609,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const hasStatus = recovered !== null || (savedAt !== null && typing) || (state !== null && state.key !== "ready");
 
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}
+  return <div ref={host} className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}
     data-enter={sendAction ?? undefined} data-other={otherAction ?? undefined}>
     {/* On a short window the checklist folds to one line (and the box keeps one empty line while a checklist or queue sits above it), so the conversation keeps its room. */}
     {todo && <TodoList items={todo.items} note={todo.note || undefined} fold={shortWindow} className="max-compact:py-2" />}
@@ -613,10 +632,12 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       </span>
       <IconButton label="去掉引用" icon={<Icon name="x" size={15} />} compact onClick={() => onQuoteClear?.()} />
     </div>}
-    {uploads.uploads.length > 0 && sendAction === "post" && <p className="text-small text-text-secondary" data-upload-way="">
-      {direct.capability?.available ? direct.capability.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。" : "带图的话要它马上收到，它现在收不了；先只发文字，或等它空下来。"}</p>}
-    <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
     <Composer
+      inside={uploads.uploads.length > 0 ? <>
+        <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
+        {sendAction === "post" && <p className="m-0 text-small text-text-secondary" data-upload-way="">
+          {direct.capability?.available ? direct.capability.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。" : "带图的话要它马上收到，它现在收不了；先只发文字，或等它空下来。"}</p>}
+      </> : undefined}
       value={value}
       onChange={change}
       label="消息"

@@ -92,7 +92,7 @@ export function UploadChips({ uploads, onRemove, onRetry }: { uploads: readonly 
   if (!uploads.length) return null;
   return <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="要一起发的图和文件" data-upload-chips="">
     {uploads.map(item => <li key={item.id} data-upload={item.state}
-      className={cn("relative flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-lg border bg-raised py-1.5 pl-1.5 pr-1 animate-in fade-in-0 zoom-in-95 duration-(--duration-fast) motion-reduce:animate-none",
+      className={cn("relative flex min-w-0 max-w-full items-center gap-2.5 overflow-hidden rounded-lg border bg-field py-1.5 pl-1.5 pr-1 animate-in fade-in-0 zoom-in-95 duration-(--duration-fast) motion-reduce:animate-none",
         item.state === "failed" ? "max-w-[min(100%,28rem)] border-destructive/60" : "max-w-72 border-border")}>
       {item.preview ? <img src={item.preview} alt="" className="size-10 shrink-0 rounded-md object-cover" />
         : <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-field text-text-secondary"><Paperclip size={16} aria-hidden="true" /></span>}
