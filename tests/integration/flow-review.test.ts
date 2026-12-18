@@ -227,6 +227,33 @@ test("the author cannot give the verdict on their own Delivery, even as a member
   assert.equal(refused.code, "VERDICT_NOT_REVIEWER");
 });
 
+test("one identity on both a check step and the review step cannot leave the verdict out; a withdrawn review item no longer asks for one", async t => {
+  const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+    patchFlow: text => reviewOnNomination(text).replace("to: [check]", "to: [architecture]") });
+  const taskId = await p.createTask();
+  await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+    session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#7',now())`,
+  [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], taskId, (await p.task(taskId)).currentRevisionId]);
+  const first = await p.firstDelivery(taskId, "impl");
+  assert.deepEqual((await p.queue(first.deliveryId)).map(i => [i.check_id, i.recipient]), [["check", "architect"], ["review", "architect"]]);
+  const plain = { type: "observation.record", taskId, observer: "architect", observerKind: "agent", result: "used", evidence: "Read it", reason: "fine" };
+  assert.equal((await p.refuse({ ...plain, deliveryId: first.deliveryId }, p.actors["architecture"])).code, "VERDICT_REQUIRED");
+  // One observation with the verdict answers both items.
+  await p.apply({ ...plain, deliveryId: first.deliveryId, verdict: "pass" }, p.actors["architecture"]);
+  await p.apply(await p.closeCommand(taskId, first.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+
+  // A review item that was withdrawn asks for nothing.
+  const other = await p.createTask();
+  const second = await p.firstDelivery(other, "impl");
+  await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+    session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#8',now())`,
+  [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], other, (await p.task(other)).currentRevisionId]);
+  await p.pool.query("UPDATE delivery_acceptance_queue SET state='withdrawn',version=version+1 WHERE project_id=$1 AND delivery_id=$2 AND check_id='review'",
+    [p.projectId, second.deliveryId]);
+  await p.apply({ ...plain, taskId: other, deliveryId: second.deliveryId }, p.actors["architecture"]);
+});
+
 test("the checkers of a Delivery and its author talk about it inside the Task even where team channels list no pair", async t => {
   const p = await reviewProject(t);
   const taskId = await p.createTask();

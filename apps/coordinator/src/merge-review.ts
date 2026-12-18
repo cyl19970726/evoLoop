@@ -56,9 +56,10 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
     }
   }
   // A reviewer may also record the verdict directly on the reviewed Delivery (a Flow review step, migration 184): the
-  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer qualifies as for a line: an
-  // identity whose Session binding to the role was in place then, under a trial or active revision in effect then, of a
-  // role not merged or retired by then.
+  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer qualifies as for a line: one of
+  // the observer's seats in the team revision in effect then (members with that actorId) is a Session bound to the role by
+  // then (the binding's own actor_id is whoever bound it, not the seat), under a trial or active revision in effect then,
+  // of a role not merged or retired by then.
   const recorded = await pool.query<{
     task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
   }>(`
@@ -67,7 +68,12 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
            to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
     FROM consumer_observation o
     JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
-    JOIN role_session_binding b ON b.project_id=o.project_id AND b.actor_id=o.actor_id AND b.role_id=$2 AND b.created_at_utc<=o.created_at
+    CROSS JOIN LATERAL (
+      SELECT (m->>'sessionId')::uuid AS session_id FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+      WHERE t.project_id=o.project_id AND t.spec IS NOT NULL AND m->>'actorId'=o.actor_id AND m->>'sessionId' IS NOT NULL
+        AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=o.project_id AND x.at<=o.created_at)
+    ) seat
+    JOIN role_session_binding b ON b.project_id=o.project_id AND b.session_id=seat.session_id AND b.role_id=$2 AND b.created_at_utc<=o.created_at
     CROSS JOIN LATERAL (
       SELECT r.revision_id FROM role_revision r WHERE r.project_id=b.project_id AND r.role_id=b.role_id
         AND r.created_at_utc<=o.created_at AND r.state IN ('trial','active')

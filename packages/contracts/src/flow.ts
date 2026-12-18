@@ -123,7 +123,13 @@ export interface FlowReviewState {
 }
 
 /** One check step's queue item on one Delivery and the member picked for it. */
-export interface FlowCheckItem { checkId: string; recipient: string }
+export interface FlowCheckItem {
+  checkId: string; recipient: string;
+  /** The queue state; superseded, cancelled and withdrawn items are no longer open. */
+  state?: string;
+  /** Whether the recipient has already recorded a verdict on this Delivery (migration 184). */
+  verdictGiven?: boolean;
+}
 
 export interface FlowReader {
   /** The latest revision of every name, retired ones included (spec null). */

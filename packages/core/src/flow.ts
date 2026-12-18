@@ -66,7 +66,9 @@ export async function flowVerdictRequired(tx: Transaction, proposal: { flowName?
   if (!mine.length) return false;
   const flow = await tx.flows?.get(proposal.flowName, proposal.flowVersion);
   const verdictSteps = new Set(flow?.spec?.checks.filter(c => c.accept === "verdict").map(c => c.id) ?? []);
-  return mine.every(item => verdictSteps.has(item.checkId));
+  // Any open verdict item still waiting for this person's verdict: a plain observation would leave it unanswered.
+  const closed = new Set(["superseded", "cancelled", "withdrawn"]);
+  return mine.some(item => verdictSteps.has(item.checkId) && !closed.has(item.state ?? "") && !item.verdictGiven);
 }
 
 /**

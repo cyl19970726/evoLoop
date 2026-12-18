@@ -53,13 +53,16 @@ test("a verdict recorded on the reviewed Delivery counts for the PR and commit o
   await migrate(url);
   const pool = new pg.Pool({connectionString:url, max:1});
   t.after(() => pool.end());
-  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation"]) {
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","team_revision"]) {
     await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
   }
   const project = randomUUID(), role = "b14ec6d9-348a-4737-96c1-42047d023bd8", revision = randomUUID(), task = randomUUID();
   await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,'trial','2026-01-01Z')`,[project,role,revision]);
+  const seat = randomUUID();
+  // The binding records who bound the Session (requirements); the architect's seat comes from the team.
   await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
-    VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[project,randomUUID(),role,revision]);
+    VALUES($1,$2,$3,$4,'requirements','2026-01-02Z')`,[project,seat,role,revision]);
+  await seatTeam(pool, project, 1, "2026-01-02Z", seat, role);
   async function record(day: number, ref: string, head: string, verdict: string, actor = "architect") {
     const delivery = randomUUID();
     await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,artifact_ref,artifact_revision) VALUES($1,$2,$3,$4,$5)`,[project,delivery,task,ref,head]);
@@ -80,7 +83,7 @@ test("the gate reads marker lines and verdicts on the Delivery as one record: th
   await migrate(url);
   const pool = new pg.Pool({connectionString:url, max:1});
   t.after(() => pool.end());
-  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation"]) {
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","team_revision"]) {
     await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
   }
   const role = "b14ec6d9-348a-4737-96c1-42047d023bd8", revision = randomUUID(), session = randomUUID(), head = "f".repeat(40);
@@ -89,7 +92,8 @@ test("the gate reads marker lines and verdicts on the Delivery as one record: th
     const id = randomUUID(), task = randomUUID(), taskRevision = randomUUID();
     await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,'trial','2026-01-01Z')`,[id,role,revision]);
     await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
-      VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[id,session,role,revision]);
+      VALUES($1,$2,$3,$4,'requirements','2026-01-02Z')`,[id,session,role,revision]);
+    await seatTeam(pool, id, 1, "2026-01-02Z", session, role);
     // A marker line in the architect's own sealed submission (the old path).
     const line = async (at: string, verdict: string) => {
       const run = randomUUID(), delivery = randomUUID(), reviewTask = randomUUID();
@@ -147,15 +151,17 @@ test("a verdict on the Delivery counts only from a reviewer qualified as for a l
   await migrate(url);
   const pool = new pg.Pool({connectionString:url, max:1});
   t.after(() => pool.end());
-  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","role_trial_review"]) {
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","role_trial_review","team_revision"]) {
     await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
   }
   const role = "b14ec6d9-348a-4737-96c1-42047d023bd8";
   async function reviewed(revisionState: string, retiredAt: string | null) {
     const project = randomUUID(), revision = randomUUID(), task = randomUUID(), delivery = randomUUID();
     await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,$4,'2026-01-01Z')`,[project,role,revision,revisionState]);
+    const seat = randomUUID();
     await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
-      VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[project,randomUUID(),role,revision]);
+      VALUES($1,$2,$3,$4,'requirements','2026-01-02Z')`,[project,seat,role,revision]);
+    await seatTeam(pool, project, 1, "2026-01-02Z", seat, role);
     if (retiredAt) await pool.query(`INSERT INTO role_trial_review(project_id,review_id,role_id,revision_id,decision,effect_evidence,effect_evidence_refs,
       cost_evidence,cost_evidence_refs,baseline_comparison,actor_id,reason,created_at_utc) VALUES($1,$2,$3,$4,'retire','e','["r"]','c','["r"]','b','owner','retired',$5)`,
       [project,randomUUID(),role,revision,retiredAt]);
@@ -169,4 +175,45 @@ test("a verdict on the Delivery counts only from a reviewer qualified as for a l
   assert.equal(await reviewed("trial", "2026-01-04T00:00:00Z"), 0, "retired before the verdict");
   assert.equal(await reviewed("trial", "2026-01-06T00:00:00Z"), 1, "retired after the verdict");
   assert.equal(await reviewed("candidate", null), 0, "a revision never accepted");
+});
+
+/** One team revision whose architecture member signs as `architect` in the given Session. */
+async function seatTeam(pool: pg.Pool, project: string, version: number, at: string, sessionId: string, roleId: string) {
+  await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','seat',$4)",
+    [project, version, { members: [{ name: "architecture", actorId: "architect", roleId, sessionId }], routes: [] }, at]);
+}
+
+test("a verdict on the Delivery counts from the architect's seat at that time, whoever bound the Session; not after the seat moved to an unbound Session", async t => {
+  const url = process.env.TEST_DATABASE_URL;
+  assert.ok(url);
+  await migrate(url);
+  const pool = new pg.Pool({connectionString:url, max:1});
+  t.after(() => pool.end());
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","role_trial_review","team_revision"]) {
+    await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
+  }
+  const project = randomUUID(), role = "b14ec6d9-348a-4737-96c1-42047d023bd8", revision = randomUUID(), task = randomUUID();
+  const bound = randomUUID(), unbound = randomUUID();
+  await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,'trial','2026-01-01Z')`,[project,role,revision]);
+  await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
+    VALUES($1,$2,$3,$4,'requirements','2026-01-02Z')`,[project,bound,role,revision]);
+  await seatTeam(pool, project, 1, "2026-01-02Z", bound, role);
+  // On the 5th the team moves the architect to a Session no one bound to the role.
+  await seatTeam(pool, project, 2, "2026-01-05Z", unbound, role);
+  const record = async (day: number, head: string) => {
+    const delivery = randomUUID();
+    await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,artifact_ref,artifact_revision) VALUES($1,$2,$3,'https://github.com/team/repo/pull/6',$4)`,
+      [project,delivery,task,head]);
+    await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,actor_id,review_verdict,created_at)
+      VALUES($1,$2,$3,$4,'architect','architect','pass',$5)`,[project,randomUUID(),task,delivery,`2026-01-0${day}T12:00:00Z`]);
+  };
+  await record(4, "4".repeat(40));
+  await record(6, "6".repeat(40));
+  const facts = await mergeReviewFacts(pool,project,"team/repo",6,"leader");
+  assert.deepEqual(facts.reviews.map(r => [r.head[0], r.reviewer, r.sessionId]), [["4", "architect", bound]]);
+  // The binder is never the reviewer: a binding whose actor_id is the architect but whose Session is not its seat does not count.
+  const other = randomUUID();
+  await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
+    VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[project,other,role,revision]);
+  assert.equal((await mergeReviewFacts(pool,project,"team/repo",6,"leader")).reviews.length, 1);
 });
