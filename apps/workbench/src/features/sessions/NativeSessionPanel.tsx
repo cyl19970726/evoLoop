@@ -2,6 +2,7 @@
 // "questions"); progress and finished questions sit in the right column's details (section "diagnostics"). Only what
 // the observation proves is said: a stale or unread observation is the last record, never current work.
 import { useEffect, useRef, useState } from "react";
+import { placeInView } from "./placeInView";
 import { Button, Input, RadioGroup, RadioGroupItem, StatusTag, Textarea, cn, type StatusTone } from "@evoloop/ui";
 import { isUnconfirmed } from "../../shared/api";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -97,8 +98,9 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
     if (!complete) {
       setTriedEarly(true);
       const first = form.current?.querySelector<HTMLElement>(`[data-question="${CSS.escape(open[0]!.id)}"]`);
-      // The question's name, where 还没选 appears, goes to the middle: on a phone the whole question is taller than the conversation's view.
-      (first?.querySelector("legend") ?? first)?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      // The question's name, where 还没选 appears, goes to the middle of the conversation you can see (on a phone, not under the cards above it).
+      const name = first?.querySelector("legend") ?? first;
+      if (name) placeInView(name, { reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches });
       first?.querySelector<HTMLElement>("button[role=radio], textarea, input")?.focus({ preventScroll: true });
       return;
     }

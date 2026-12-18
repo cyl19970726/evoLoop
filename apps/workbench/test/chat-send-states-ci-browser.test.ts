@@ -43,7 +43,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let blocked = false, extra = false;
+  let blocked = false, extra = false, paged = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
@@ -62,9 +62,12 @@ test("send states in words: refused while not ready, a held queue, an ended link
       else if (url.pathname === `${root}/session-work`) value = { items: [owned(blocked), external], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 2, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: ext ? external : owned(blocked), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      // Paged: the first read has an older page behind it, which holds the message a link points at.
+      else if (paged && !ext && /\/session-work\/[^/]+\/timeline$/.test(url.pathname) && url.searchParams.get("cursor") === "older")
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: [timelineMessage("old1", "最早那次说的：先别动首屏体积。", { turnId: "turn-0" })] });
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = ext
         ? timelinePage(`external:${linkId}`, { title: "外部审稿", entries: [timelineMessage("x1", "这一版的说明请看一遍。", { occurredAt: stamp })] })
-        : timelinePage(`owned:${sessionId}`, { title: "前端实现",
+        : timelinePage(`owned:${sessionId}`, { title: "前端实现", nextCursor: paged ? "older" : null,
           entries: [
             // Round 1: a message said into it, answered after it.
             timelineMessage("m1", "把对话页的空态也改了。", { turnId: "turn-1" }),
@@ -149,6 +152,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
       await page.locator("[data-workspace-entry='message:m2'][data-jumped-to]").waitFor();
       // The ground fades in over 300ms.
       await page.waitForTimeout(350);
+      assert.ok(await page.locator("[data-workspace-entry='message:m2']").evaluate(node => { const box = node.getBoundingClientRect(); const list = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= Math.max(list.top, 0) + 24 && box.bottom <= Math.min(list.bottom, window.innerHeight); }), "the linked message is in the part of the conversation you can see");
       await shot("copied-link-opened");
     }
 
@@ -226,6 +230,26 @@ test("send states in words: refused while not ready, a held queue, an ended link
     await page.waitForTimeout(300);
     assert.equal(await line.count(), 0, "read to the end, nothing new");
     extra = false;
+
+    // 7. A link to a message older than what is loaded: the page reads back to it; one that is nowhere says so.
+    {
+      paged = true;
+      const at = (entry: string) => `${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}`, at: entry })}`;
+      const login = async () => {
+        if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) { await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click(); }
+        if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+      };
+      await page.goto(at("message:old1")); await login();
+      await page.locator("[data-workspace-entry='message:old1'][data-jumped-to]").waitFor();
+      assert.equal(await page.locator("[data-link-search]").count(), 0, "found: nothing to say");
+      await page.goto(at("message:gone")); await login();
+      const note = page.locator("[data-link-search=missing]");
+      await note.waitFor();
+      assert.match(await note.innerText(), /链接里的那条消息不在这段对话里/);
+      await page.waitForTimeout(300);
+      await shot("link-missing");
+      paged = false;
+    }
 
     assert.deepEqual(errors, []);
     await context.close();

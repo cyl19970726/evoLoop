@@ -145,6 +145,8 @@ test("native question stays bound to its Session and one exact operation, then d
   assert.match(await question.locator("[data-questions-open]").innerText(), /^还差 范围$/);
   await question.getByRole("button", { name: "确认回答" }).click();
   await question.locator("[data-question='scope'] [data-question-open]").waitFor();
+  await page.waitForTimeout(500);
+  assert.ok(await page.locator("[data-question='scope'] legend").evaluate(node => { const box = node.getBoundingClientRect(); const list = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= Math.max(list.top, 0) + 24 && box.bottom <= Math.min(list.bottom, window.innerHeight); }), "the first open question's name is in the part of the conversation you can see");
   assert.equal(await question.locator("[data-question='choice'] [data-question-open]").count(), 0, "an answered question is not marked");
   assert.equal(await question.locator("[data-question='scope']").getAttribute("aria-invalid"), "true");
   assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-question]")?.getAttribute("data-question")), "scope", "focus goes to the first open question");

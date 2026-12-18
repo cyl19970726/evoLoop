@@ -68,6 +68,7 @@ import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
 import { sessionHref } from "./SessionNavigation";
 import { readSeenEntry, saveSeenEntry } from "./seenAgents";
+import { placeInView } from "./placeInView";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
@@ -934,7 +935,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (!node || !target) return false;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     follow.current = false;
-    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    placeInView(target, { reduced });
     // As the drawing has it (ChatFlow 6): an amber bar on the left and an amber ground, gone after 1.6s. The ring carries the ground 8px past the
     // entry's other three sides; the bar sits on its left edge, where the conversation's own edge would cut anything further out. Nothing moves.
     const mark = ["bg-warning/10", "ring-8", "ring-warning/10", "before:absolute", "before:-inset-y-2", "before:left-0", "before:w-[3px]", "before:bg-warning"];
@@ -950,12 +951,27 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const values = new URLSearchParams(currentPath().split("?")[1] ?? "");
     wanted.current = { scope, at: values.get("session") === snapshot.session.key ? values.get("at") : null };
   }
+  // A message older than what is loaded: read earlier pages to reach it (up to five at a time), and say so when it is still not there.
+  const [linkSearch, setLinkSearch] = useState<{ scope: string; at: string; state: "seeking" | "missing" } | null>(null);
+  const seekPages = useRef(0);
   useEffect(() => {
     const at = wanted.current.at;
-    if (!at || !timeline.loaded || !facts.settled || !nodesSettled || !items.length) return;
-    const frame = window.requestAnimationFrame(() => { jumpTo(at); wanted.current = { scope, at: null }; });
+    if (!at || !timeline.loaded || !facts.settled || !nodesSettled || !items.length || timeline.moreBusy) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (jumpTo(at)) { wanted.current = { scope, at: null }; seekPages.current = 0; setLinkSearch(null); return; }
+      if (historyLeft && seekPages.current < 5) { seekPages.current++; setLinkSearch({ scope, at, state: "seeking" }); void more(); return; }
+      wanted.current = { scope, at: null }; seekPages.current = 0; setLinkSearch({ scope, at, state: "missing" });
+    });
     return () => window.cancelAnimationFrame(frame);
-  }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length, timeline.moreBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seekFurther = () => { if (!linkSearch) return; wanted.current = { scope, at: linkSearch.at }; seekPages.current = 0; setLinkSearch({ ...linkSearch, state: "seeking" }); void more(); };
+  const linkNote = linkSearch?.scope === scope && <div role="status" data-link-search={linkSearch.state}
+    className="flex flex-wrap items-center gap-x-3 gap-y-1 self-stretch rounded-lg border border-border bg-raised px-3 py-2 text-small text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
+    {linkSearch.state === "seeking" ? <><LoaderCircle size={15} className="animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />正在往前找链接里的那条消息…</>
+      : <><span className="min-w-0 flex-1">{historyLeft ? "链接里的那条消息在更早的记录里，还没读到。" : "链接里的那条消息不在这段对话里。"}</span>
+        {historyLeft && <Button variant="link" className="h-auto p-0 text-small" onClick={seekFurther} data-link-seek="">加载更早的，继续找</Button>}
+        <Button variant="link" className="h-auto p-0 text-small text-text-secondary" onClick={() => setLinkSearch(null)}>收起</Button></>}
+  </div>;
   const summaryFor = (id: string) => {
     const line = summaries.get(id);
     const delivered = line?.delivery
@@ -1138,6 +1154,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {!timeline.denied && children}
     </div>
     </div>
+    {linkNote && <div className="max-w-[720px] shrink-0">{linkNote}</div>}
     {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容{unseen > 0 && <span className="tabular-nums text-primary" data-unseen="">· {unseen} 条新的</span>}</Button>}
     {!timeline.denied && pinned}
     <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}
