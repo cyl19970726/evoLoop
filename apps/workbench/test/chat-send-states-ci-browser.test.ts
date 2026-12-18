@@ -18,13 +18,15 @@ const projectId = "97000001-0000-4000-8000-000000000001";
 const id = (n: number) => `97000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const sessionId = id(2), linkId = id(3);
 const stamp = new Date(Date.now() - 64_000).toISOString();
+// When the owned agent last moved; the test moves it on while the reader is on another agent's page.
+let progressAt = stamp;
 const metadata = { generatedAt: stamp, sourceObservedAt: stamp, partial: false, limitations: [] };
 const unavailable = { available: false, reason: "未开放" };
 const resources = Object.fromEntries(["configuredModel", "actualModel", "inputTokens", "outputTokens", "cost", "processMemory"]
   .map(key => [key, { value: null, unit: "", source: null, scope: "session", observedAt: null, interval: null, unavailableReason: "未记录" }]));
 const owned = (blocked: boolean) => ({ key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, aliases: [], title: "前端实现", profile: null, identity: null, kind: "owned",
   roles: [{ id: id(21), title: "前端实现", state: "active", roleClass: "business", templateKey: null, responsibility: "前端实现职责" }],
-  membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: stamp,
+  membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: progressAt,
   capabilities: { observe: { available: true, reason: null }, send: { available: true, reason: null, mode: "owned-conversation" }, open: { ...unavailable, ref: null }, interrupt: unavailable, close: unavailable,
     ordinaryExecution: blocked ? { state: "blocked", reasonCode: "SESSION_NEEDS_WAKE", reason: "此会话需要先唤醒。", observedAt: stamp } : { state: "unverified", reasonCode: "fixture", reason: "执行前仍须核验。", observedAt: stamp } },
   source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata });
@@ -37,7 +39,7 @@ const turn = (n: number, origin: string) => ({ id: `turn-${n}`, state: "complete
 const fact = (messageId: string, content: string, state: string) => ({ projectId, id: messageId, operationId: messageId, target: { kind: "owned", sessionId }, senderActorId: "reader", senderClass: "user",
   content, context: null, replyToMessageId: null, state, version: 1, blockedReason: null, readReceipt: stamp, createdAt: stamp, updatedAt: stamp });
 
-test("send states in words: refused while not ready, a held queue, an ended link, and what an interjection got", {
+test("send states in words: refused while not ready, a held queue, an ended link, what an interjection got, and news in the sidebar", {
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -146,6 +148,22 @@ test("send states in words: refused while not ready, a held queue, an ended link
     await mark.waitFor();
     assert.equal((await mark.innerText()).trim(), "接入已断开，收不到");
     await shot("link-ended");
+
+    // 5. 不在这一页也知道: the agent moved on while the reader was elsewhere; its sidebar row says 有新的 until its page is opened.
+    if (viewport.width >= 760) {
+      const row = page.locator(`a[href*="${encodeURIComponent(`owned:${sessionId}`)}"]`).first();
+      await row.waitFor();
+      assert.equal(await row.locator("[data-nav-news]").count(), 0, "nothing new yet");
+      progressAt = new Date().toISOString();
+      await open(`external:${linkId}`, "外部审稿");
+      await row.locator("[data-nav-news]").waitFor();
+      assert.match(await row.innerText(), /有新的/);
+      await shot("sidebar-news");
+      await row.click();
+      await page.getByRole("heading", { name: "前端实现" }).waitFor();
+      await row.locator("[data-nav-news]").waitFor({ state: "detached" });
+      progressAt = stamp;
+    }
 
     assert.deepEqual(errors, []);
     await context.close();
