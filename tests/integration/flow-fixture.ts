@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { cancelStaleAcceptance, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
+import { type AcceptanceRoute, cancelStaleAcceptance, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
@@ -214,9 +214,10 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     return { runId: runs[0]!.id, deliveryId: await deliver(taskId, runs[0]!.id, author) };
   };
 
-  /** One acceptance-queue tick with routes from the team's Sessions and the Flow sender, as the coordinator builds them. */
-  const tickChecks = async () => {
-    const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy: [],
+  /** One acceptance-queue tick with routes from the team's Sessions and the Flow sender, as the coordinator builds them,
+   * plus any old private automaticAcceptance routes. */
+  const tickChecks = async (legacy: AcceptanceRoute[] = []) => {
+    const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy,
       senders: [{ projectId, sender: checkSender.actorId }], leaderSenders: [] });
     const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [checkSender],
       canWrite: () => true, leaderSession: async () => sessions[options.leader]!, qualify: async () => null, capabilities: async () => [] });

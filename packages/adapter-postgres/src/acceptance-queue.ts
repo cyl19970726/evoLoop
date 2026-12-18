@@ -2,7 +2,12 @@ import type { Pool, PoolClient } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { AcceptanceArrangeInput, AcceptanceQueueChange, DeliveryAcceptanceTiming } from "@evoloop/contracts/acceptance-relay";
 
-export interface AcceptanceRoute { projectId: string; recipient: string; sessionId: string; sender: string }
+/**
+ * `scope`: which items of the recipient this route dispatches. `checks`: only Flow check items (a route made from a team
+ * member's Session); `declared`: only declared-consumer items (an old automaticAcceptance route beside a team route for
+ * the same recipient or Session); absent: both, as every route did before Flows.
+ */
+export interface AcceptanceRoute { projectId: string; recipient: string; sessionId: string; sender: string; scope?: "checks" | "declared" | undefined }
 export interface AcceptanceJob extends AcceptanceRoute {
   taskId: string; taskRevisionId: string; taskVersion: number; deliveryId: string; target: string | null;
   /** '' for a Task's declared consumer; the Flow check step otherwise. */
@@ -65,6 +70,9 @@ const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR (to_
   OR NOT EXISTS (SELECT 1 FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
     WHERE t.project_id=$1 AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=$1)
       AND m->>'actorId'=${q}.recipient AND (m->>'sessionId')::uuid=(to_jsonb(${q})->>'seat_session_id')::uuid))`;
+/** The items a route serves: its seat's (above) and of its scope. */
+const served = (route: AcceptanceRoute, q: string) => seat(q) +
+  (route.scope === "checks" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')<>''` : route.scope === "declared" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')=''` : "");
 
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
 export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promise<AcceptanceJob | null> {
@@ -79,7 +87,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       LEFT JOIN runtime_run author ON author.project_id=d.project_id AND author.run_id=d.run_id
       LEFT JOIN task_attention_follow_up f ON f.project_id=d.project_id AND f.task_id=d.task_id AND f.task_revision_id=d.task_revision_id
       JOIN automatic_acceptance_source source ON source.project_id=q.project_id AND source.message_id=q.message_id
-      WHERE q.project_id=$1 AND q.recipient=$2 AND q.state IN ('waiting','reserved') AND ${seat("q")}
+      WHERE q.project_id=$1 AND q.recipient=$2 AND q.state IN ('waiting','reserved') AND ${served(route, "q")}
         AND (source.obsolete OR q.state='reserved' OR ((q.retry_after IS NULL OR q.retry_after<=now()) AND source.ready))
       ORDER BY (q.state='reserved') DESC,q.position,q.delivery_id LIMIT 1 FOR UPDATE OF q`,
       [route.projectId, route.recipient, route.sessionId]);
@@ -236,16 +244,16 @@ export async function changeAcceptance(pool: Pool, input: AcceptanceQueueChange,
 export async function hasPendingAcceptance(pool: Pool, route: AcceptanceRoute): Promise<boolean> {
   // Most ticks are idle: avoid taking the project write lock unless this route has work.
   const queued = await pool.query(`SELECT 1 FROM delivery_acceptance_queue q WHERE project_id=$1 AND recipient=$2
-    AND state IN ('waiting','reserved') AND ${seat("q")} LIMIT 1`,[route.projectId,route.recipient,route.sessionId]);
+    AND state IN ('waiting','reserved') AND ${served(route, "q")} LIMIT 1`,[route.projectId,route.recipient,route.sessionId]);
   if (!queued.rowCount) return false;
   return transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[route.projectId]);
     await c.query(`UPDATE delivery_acceptance_queue q SET state='superseded',version=version+1,
       last_reason='已处理或交付已变更' FROM automatic_acceptance_source s WHERE q.project_id=$1 AND q.recipient=$2
-      AND q.state='waiting' AND ${seat("q")} AND s.project_id=q.project_id AND s.message_id=q.message_id AND s.obsolete`,
+      AND q.state='waiting' AND ${served(route, "q")} AND s.project_id=q.project_id AND s.message_id=q.message_id AND s.obsolete`,
       [route.projectId,route.recipient,route.sessionId]);
     const pending = await c.query(`SELECT 1 FROM delivery_acceptance_queue q JOIN automatic_acceptance_source s USING(project_id,message_id)
-      WHERE q.project_id=$1 AND q.recipient=$2 AND ${seat("q")} AND (q.state='reserved' OR
+      WHERE q.project_id=$1 AND q.recipient=$2 AND ${served(route, "q")} AND (q.state='reserved' OR
         (q.state='waiting' AND s.ready AND (q.retry_after IS NULL OR q.retry_after<=now()))) LIMIT 1`,
       [route.projectId,route.recipient,route.sessionId]);
     return !!pending.rowCount;
@@ -254,7 +262,7 @@ export async function hasPendingAcceptance(pool: Pool, route: AcceptanceRoute): 
 
 export async function noteAcceptanceRouteProblem(pool: Pool, route: AcceptanceRoute, problem: string) {
   await pool.query(`UPDATE delivery_acceptance_queue q SET last_reason=$4 WHERE project_id=$1 AND recipient=$2
-    AND state IN ('waiting','reserved') AND ${seat("q")} AND last_reason IS DISTINCT FROM $4`,[route.projectId,route.recipient,route.sessionId,problem]);
+    AND state IN ('waiting','reserved') AND ${served(route, "q")} AND last_reason IS DISTINCT FROM $4`,[route.projectId,route.recipient,route.sessionId,problem]);
 }
 
 export async function listAcceptanceQueue(pool: Pool, route: AcceptanceRoute) {
@@ -263,7 +271,8 @@ export async function listAcceptanceQueue(pool: Pool, route: AcceptanceRoute) {
   return (await pool.query(`SELECT delivery_id AS "deliveryId",task_id AS "taskId",COALESCE(to_jsonb(q)->>'check_id','') AS "checkId",
     state,version,last_reason AS "reason",enqueued_at AS "enqueuedAt"
     FROM delivery_acceptance_queue q WHERE project_id=$1 AND recipient=$2 AND state IN ('waiting','reserved','reconciliation_required')
-      AND ${seat("q")} ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient,route.sessionId])).rows;
+      AND ${served(route, "q")}
+      ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient,route.sessionId])).rows;
 }
 
 export async function deliveryAcceptanceTiming(pool: Pool, projectId: string, taskId: string): Promise<DeliveryAcceptanceTiming[]> {
