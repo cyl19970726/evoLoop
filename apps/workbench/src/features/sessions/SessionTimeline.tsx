@@ -954,7 +954,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const queuePosition = queuedOrder.indexOf(entry.id);
     const fact = round.fact;
     const receipt = input && entry.kind === "message" && fact && round.source.kind === "message" && round.source.from === "me" ? {
-      text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round) })],
+      text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round),
+        answeredAfter: round.body.slice(round.body.indexOf(entry) + 1).some(later => later.kind === "message" && later.role === "assistant") })],
       now: entry.id === lastMine } : null;
     return <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}

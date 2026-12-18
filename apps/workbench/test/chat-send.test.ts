@@ -83,6 +83,9 @@ test("the state under a bubble and the receipt under a saved message say how far
   assert.equal(reachedText[reachedOf(ended("cancelled", "cancelled"), null)], "撤回了，没有交给它");
   assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: true })], "插进了正在做的这一轮");
   assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: false })], "已回复");
+  assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: false, answeredAfter: true })], "已回复");
+  assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: false, answeredAfter: false })], "做完了，没有回话",
+    "a round that ended without answering after the interjection does not say 已回复");
 });
 
 test("every reason a Session cannot take a message is said in words, before sending and when a send is refused", () => {
