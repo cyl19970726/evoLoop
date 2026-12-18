@@ -175,6 +175,11 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     const bar = page.locator("[data-reader-selection]");
     await bar.waitFor();
     await shot("selection");
+    // From the keyboard: Tab goes to the bar (drawn away from the words), and the words stay selected.
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest("[data-reader-selection]")), true, "Tab goes to the bar");
+    assert.equal(await bar.count(), 1, "the bar stays while it has the focus");
+    assert.match(await page.evaluate(() => window.getSelection()?.toString() ?? ""), /提交后/);
     await bar.getByRole("button", { name: "引用着问它" }).click();
     const quote = page.locator("[data-composer-quote]");
     await quote.waitFor();

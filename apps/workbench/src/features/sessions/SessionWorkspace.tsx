@@ -32,6 +32,7 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { clearChatDrafts } from "./chatDraft";
+import { clearSeen } from "./seenAgents";
 import { useDuties } from "../../shared/duties";
 import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
@@ -96,7 +97,7 @@ function viewFromHash(sessionKey: string) {
   } : { filter: "important" as ActivityFilter, open: [] as string[], informationOpen: false };
 }
 // Signing out also takes the words people had written to agents but not sent (kept on this device) with it.
-export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); }
+export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); clearSeen(); }
 const wide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
 const shortTime = (value: string | null | undefined) => value ? date(value) : "时间未记录";
 

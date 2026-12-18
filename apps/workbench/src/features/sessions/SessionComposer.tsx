@@ -635,7 +635,9 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     <Composer
       inside={uploads.uploads.length > 0 ? <>
         <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
-        {sendAction === "post" && <p className="m-0 text-small text-text-secondary" data-upload-way="">
+        {/* Only with pictures and 排队 chosen: a hint bar at reading size, not a grey aside (the owner's rule for small grey sentences). */}
+        {sendAction === "post" && <p role="status" className="m-0 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" data-upload-way="">
+          <Icon name="help" size={16} className="mt-0.5 shrink-0 text-warning" />
           {direct.capability?.available ? direct.capability.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。" : "带图的话要它马上收到，它现在收不了；先只发文字，或等它空下来。"}</p>}
       </> : undefined}
       value={value}

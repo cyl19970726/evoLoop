@@ -43,7 +43,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let blocked = false, extra = false, paged = false;
+  let blocked = false, extra = false, paged = false, listReads = 0, snapReads = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
@@ -59,9 +59,9 @@ test("send states in words: refused while not ready, a held queue, an ended link
         value = { status: "rejected", operationId: command.operationId, code: "SESSION_NOT_READY", message: "此会话正在启动，暂不能接收消息。" };
       } else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
       else if (url.pathname.endsWith("/direct-input-capability")) value = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_STEER_DISABLED", observedAt: stamp };
-      else if (url.pathname === `${root}/session-work`) value = { items: [owned(blocked), external], nextCursor: null, observationCursor: "1", metadata,
+      else if (url.pathname === `${root}/session-work` && ++listReads) value = { items: [owned(blocked), external], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 2, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
-      else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: ext ? external : owned(blocked), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      else if (/\/session-work\/[^/]+$/.test(url.pathname) && ++snapReads) value = { session: ext ? external : owned(blocked), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
       // Paged: the first read has an older page behind it, which holds the message a link points at.
       else if (paged && !ext && /\/session-work\/[^/]+\/timeline$/.test(url.pathname) && url.searchParams.get("cursor") === "older")
         value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: [timelineMessage("old1", "最早那次说的：先别动首屏体积。", { turnId: "turn-0" })] });
@@ -186,9 +186,26 @@ test("send states in words: refused while not ready, a held queue, an ended link
       const row = page.locator(`a[href*="${encodeURIComponent(`owned:${sessionId}`)}"]`).first();
       await row.waitFor();
       assert.equal(await row.locator("[data-nav-news]").count(), 0, "nothing new yet");
+      // It finishes while you watch; its page reads it, you leave before the sidebar's list catches up: that is not news.
+      await open(`owned:${sessionId}`, "前端实现");
+      const before = listReads;
+      progressAt = new Date(Date.now() - 1000).toISOString();
+      // The page's own reading (every 2s) has it; the sidebar's list (every 10s) does not yet.
+      await page.waitForTimeout(2500);
+      assert.equal(listReads, before, "the list has not been read again yet");
+      await page.locator(`a[href*="${encodeURIComponent(`external:${linkId}`)}"]`).first().click();
+      await page.getByRole("heading", { name: "外部审稿" }).waitFor();
+      // The sidebar reads its list again (as it does on coming back to the tab): now it has the new time.
+      await page.waitForTimeout(300);
+      const reads = listReads;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      for (let tries = 0; listReads === reads && tries < 100; tries++) await page.waitForTimeout(50);
+      assert.ok(listReads > reads, "the list was read again");
+      await page.waitForTimeout(300);
+      assert.equal(await row.locator("[data-nav-news]").count(), 0, "seen on its page before leaving: not new after the list refreshes");
+      // It moves on while you are elsewhere: the row says 有新的 once the list has it.
       progressAt = new Date().toISOString();
-      await open(`external:${linkId}`, "外部审稿");
-      await row.locator("[data-nav-news]").waitFor();
+      await row.locator("[data-nav-news]").waitFor({ timeout: 15000 });
       assert.match(await row.innerText(), /有新的/);
       await shot("sidebar-news");
       await row.click();

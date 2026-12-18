@@ -11,7 +11,7 @@ import { isLeaderSession } from "./arrangementModel";
 import { leaderSeat, readStateOf } from "./arrangementPresentation";
 import { groupSessionsByClass, sessionClassLabel, sessionClassOrder } from "./sessionDirectoryPresentation";
 import { useAgentStatusOf } from "./useAgentStatusOf";
-import { markSeen, onSeenChange, unseen } from "./seenAgents";
+import { markSeen, onSeenChange, seenScope, unseen } from "./seenAgents";
 
 /** A link to one agent; `from` (the page of this project it is opened from, the reader, optionally that page's name)
  * gives the agent page its way back (shared/returnLink.ts). */
@@ -28,8 +28,8 @@ export const emptySessionNavigationState = (): SessionNavigationState => ({
   query: "", historyOpen: false, pages: { current: 1, historical: 1, unclassified: 1 }, scrollTop: 0,
 });
 
-export function SessionNavigation({ token, projectId, selectedId, onNavigate, state, onState }: {
-  token: string; projectId: string; selectedId?: string; onNavigate(): void;
+export function SessionNavigation({ token, actorId, projectId, selectedId, onNavigate, state, onState }: {
+  token: string; actorId: string; projectId: string; selectedId?: string; onNavigate(): void;
   state: SessionNavigationState; onState(update: (state: SessionNavigationState) => SessionNavigationState): void;
 }) {
   const { query, historyOpen } = state;
@@ -85,16 +85,17 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
   // 不在这一页也知道 (ChatFlow): a row whose agent has news since you were last on its page says 有新的; being on the page marks it seen.
   const listed = [...current.items, ...historical.items, ...unclassified.items];
   const [, setSeenTick] = useState(0);
-  useEffect(() => onSeenChange(projectId, () => setSeenTick(tick => tick + 1)), [projectId]);
+  const seen = seenScope(actorId, projectId);
+  useEffect(() => onSeenChange(seen, () => setSeenTick(tick => tick + 1)), [seen]);
   const selectedProgress = listed.find(session => session.key === selectedId)?.lastProgressAt ?? null;
   useEffect(() => {
     if (!selectedId) return;
-    const mark = () => { if (!document.hidden) markSeen(projectId, selectedId, selectedProgress); };
+    const mark = () => { if (!document.hidden) markSeen(seen, selectedId, selectedProgress); };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [projectId, selectedId, selectedProgress]);
-  const news = unseen(projectId, listed, selectedId ?? null);
+  }, [seen, selectedId, selectedProgress]);
+  const news = unseen(seen, listed, selectedId ?? null);
   const totals = current.page?.totals;
   const grouped = groupSessionsByClass(current.items);
   const historicalCount = (totals?.historical ?? 0) + (totals?.unclassified ?? 0);

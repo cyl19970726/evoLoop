@@ -216,6 +216,9 @@ test("developing by talking: the round's changes, its pull request, the images i
       // Who said it and the short time only: not the full moment kept for screen readers.
       assert.match(await quote.locator("span.truncate").innerText(), /^引用自 前端实现 · (\d{2}-\d{2} )?\d{1,2}:\d{2}$/);
       assert.match(await quote.innerText(), /最窄 12 个字宽/);
+      // The conversation keeps its own mark on the quoted words (the reading column's bar has another, so closing that column leaves this one).
+      assert.equal(await page.evaluate(() => { const mark = CSS.highlights.get("said-quote"); return mark ? [...mark].map(range => range.toString()).join("") : ""; }), "最窄 12 个字宽");
+      assert.equal(await page.evaluate(() => CSS.highlights.has("reader-quote")), false);
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "消息" || document.activeElement?.tagName === "TEXTAREA", null, { timeout: 2000 });
       await page.waitForTimeout(250);
       await shot("quote-in-box");

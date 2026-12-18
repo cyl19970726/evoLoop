@@ -67,7 +67,7 @@ import { MediaThumbs } from "./ChatMedia";
 import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
 import { sessionHref } from "./SessionNavigation";
-import { readSeenEntry, saveSeenEntry } from "./seenAgents";
+import { markSeen, readSeenEntry, saveSeenEntry, seenScope } from "./seenAgents";
 import { placeInView } from "./placeInView";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
@@ -719,7 +719,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const rows = useMemo(() => rowsWithNodes(roundRows, timeline.denied ? [] : nodeRead.nodes), [roundRows, nodeRead.nodes, timeline.denied]);
   // 你上次看到这里: read once per agent when its page opens (what you saw on the visit before), and drawn for the whole visit.
   const seenLineRef = useRef<{ key: string; id: string | null } | null>(null);
-  if (seenLineRef.current?.key !== snapshot.session.key) seenLineRef.current = { key: snapshot.session.key, id: readSeenEntry(context.projectId, snapshot.session.key) };
+  if (seenLineRef.current?.key !== snapshot.session.key) seenLineRef.current = { key: snapshot.session.key, id: readSeenEntry(seenScope(context.principal.actorId, context.projectId), snapshot.session.key) };
   const seenLine = seenLineRef.current;
   const lineIndex = seenLine.id ? items.findIndex(entry => entry.id === seenLine.id) : -1;
   const lineCount = lineIndex >= 0 ? newSince(items, seenLine.id) : 0;
@@ -851,6 +851,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (localSends.sends.length > sentCount.current && scroll.current) { follow.current = true; setNearBottom(true); scroll.current.scrollTop = scroll.current.scrollHeight; }
     sentCount.current = localSends.sends.length;
   }, [localSends.sends.length]);
+  // The sidebar's 有新的: while this page is open and in front, what the agent has done is seen, by the page's own latest reading of it (the
+  // sidebar's list can be a step behind: leaving just after the agent finished must not mark that as new on the next refresh).
+  const progressAt = snapshot.session.lastProgressAt;
+  useEffect(() => {
+    const seen = seenScope(context.principal.actorId, context.projectId);
+    const mark = () => { if (!document.hidden) markSeen(seen, snapshot.session.key, progressAt); };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => { mark(); document.removeEventListener("visibilitychange", mark); };
+  }, [context.principal.actorId, context.projectId, snapshot.session.key, progressAt]);
   // 看到哪里 moves on only once the reader has really reached the end: not while the page is still landing (nearBottom starts true and the
   // landing moves it), so opening on 你上次看到这里 and leaving without reading down keeps the line for the next visit. Checked when the
   // content changes and when a scroll (a smooth one included) arrives at the end.
@@ -859,7 +869,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const latest = items.at(-1)?.id;
     const node = scroll.current;
     const atEnd = !!node && !landing.current && !restore.current && node.scrollHeight - node.scrollTop - node.clientHeight < 90;
-    if (atEnd && latest && timeline.loaded && !document.hidden) saveSeenEntry(context.projectId, snapshot.session.key, latest);
+    if (atEnd && latest && timeline.loaded && !document.hidden) saveSeenEntry(seenScope(context.principal.actorId, context.projectId), snapshot.session.key, latest);
   };
   useEffect(() => { if (nearBottom) saveIfAtEnd.current(); }, [nearBottom, items, timeline.loaded, context.projectId, snapshot.session.key]);
   useEffect(() => {
@@ -966,11 +976,11 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length, timeline.moreBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   const seekFurther = () => { if (!linkSearch) return; wanted.current = { scope, at: linkSearch.at }; seekPages.current = 0; setLinkSearch({ ...linkSearch, state: "seeking" }); void more(); };
   const linkNote = linkSearch?.scope === scope && <div role="status" data-link-search={linkSearch.state}
-    className="flex flex-wrap items-center gap-x-3 gap-y-1 self-stretch rounded-lg border border-border bg-raised px-3 py-2 text-small text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
+    className="flex flex-wrap items-center gap-x-3 gap-y-1 self-stretch rounded-lg border border-border bg-raised px-3 py-2 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
     {linkSearch.state === "seeking" ? <><LoaderCircle size={15} className="animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />正在往前找链接里的那条消息…</>
       : <><span className="min-w-0 flex-1">{historyLeft ? "链接里的那条消息在更早的记录里，还没读到。" : "链接里的那条消息不在这段对话里。"}</span>
-        {historyLeft && <Button variant="link" className="h-auto p-0 text-small" onClick={seekFurther} data-link-seek="">加载更早的，继续找</Button>}
-        <Button variant="link" className="h-auto p-0 text-small text-text-secondary" onClick={() => setLinkSearch(null)}>收起</Button></>}
+        {historyLeft && <Button variant="link" className="h-auto p-0 text-body" onClick={seekFurther} data-link-seek="">加载更早的，继续找</Button>}
+        <Button variant="link" className="h-auto p-0 text-body text-text-secondary" onClick={() => setLinkSearch(null)}>收起</Button></>}
   </div>;
   const summaryFor = (id: string) => {
     const line = summaries.get(id);
@@ -1094,7 +1104,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
-    {onQuote && <SelectionBar root={scroll} quoting={!!quote} accept={saidText} sourceOf={saidSource} onQuote={onQuote} />}
+    {onQuote && <SelectionBar root={scroll} mark="said-quote" quoting={!!quote} accept={saidText} sourceOf={saidSource} onQuote={onQuote} />}
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
     <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
       onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}

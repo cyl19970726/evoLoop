@@ -2,7 +2,7 @@
 // gave in this conversation (a document of the instance, a ```html page of a reply, a step's whole output or its changes) as tabs, and nothing
 // opens by itself. The line between it and the conversation is dragged (snaps at either end), moved by the keyboard and reset by a double click;
 // 对话 / 并排 / 阅读 say the same thing from the header. Selecting words in it gives 引用着问它, which puts them above the composer.
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, Image as ImageIcon, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { Button, IconButton, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 import { pageDocument } from "../../shared/ui/HtmlPage";
@@ -154,6 +154,9 @@ export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, o
   const active = state.tabs.find(tab => tab.key === state.active) ?? null;
   const body = useRef<HTMLDivElement | null>(null);
   const tabRow = useRef<HTMLDivElement | null>(null);
+  // Kept the same between renders: a new function each time would take the selection bar's listeners off and on again.
+  const activeTitle = active?.title ?? "";
+  const sourceOf = useCallback((range: Range) => [activeTitle, headingBefore(body.current, range)].filter(Boolean).join(" · "), [activeTitle]);
   // A tab opened from the conversation is scrolled into the row, so the one on show is always seen.
   useEffect(() => { tabRow.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [state.active]);
   // The mark on the quoted words goes when the quote does: sent, taken off, or this pane closed.
@@ -185,7 +188,7 @@ export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, o
                 : active.kind === "page" ? <PageTab item={active} />
                   : <DiffTab item={active} wide={state.mode === "read"} />}
       </div> : <GivenList given={given} onOpen={onOpen} />}
-      <SelectionBar root={body} quoting={quoting} sourceOf={(range: Range) => [active?.title ?? "", headingBefore(body.current, range)].filter(Boolean).join(" · ")} onQuote={onQuote} />
+      <SelectionBar root={body} mark="reader-quote" quoting={quoting} sourceOf={sourceOf} onQuote={onQuote} />
     </div>
   </section>;
 }
