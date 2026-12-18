@@ -133,6 +133,8 @@ export interface FlowReader {
   checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
   /** The identities these member names stand for in the current team (or the given team revision). */
   stepActors(names: string[], teamVersion: number | null): Promise<string[]>;
+  /** The identities of these member names that have a seat bound to a Session in the current team. */
+  boundStepActors(names: string[]): Promise<string[]>;
   /** Whether a `when`/`accept` step applies to this Task and what verdict its members gave on this commit. */
   reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState>;
 }

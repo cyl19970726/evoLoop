@@ -31,6 +31,13 @@ export class PgFlows implements FlowTransaction {
     const { rows: [r] } = await this.client.query("SELECT flow_step_actors($1,$2,$3) AS actors", [this.projectId, names, teamVersion]);
     return r?.actors ?? [];
   }
+  async boundStepActors(names: string[]): Promise<string[]> {
+    const { rows } = await this.client.query(`SELECT DISTINCT m->>'actorId' AS actor FROM team_revision t
+      CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+      WHERE t.project_id=$1 AND t.version=(SELECT max(version) FROM team_revision WHERE project_id=$1 AND spec IS NOT NULL)
+        AND m->>'name'=ANY($2) AND m->>'sessionId' IS NOT NULL`, [this.projectId, names]);
+    return rows.map(r => r.actor);
+  }
   async pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null; preferred?: string | null }): Promise<string | null> {
     const { rows: [r] } = await this.client.query("SELECT flow_pick_member($1,$2,$3,$4,$6,NULL,$5) AS actor",
       [this.projectId, input.taskId, input.checkId, input.names, input.teamVersion, input.preferred ?? null]);

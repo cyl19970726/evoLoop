@@ -133,3 +133,37 @@ test("a new Task that names a check seat's identity is pinned too, keeps what it
   (error: { code?: string; message?: string }) => error.code === "ACCEPTANCE_FLOW_DISPATCHED" &&
     /流转 code-change/.test(error.message ?? "") && /check → dev-check/.test(error.message ?? ""));
 });
+
+test("writing the adopted values again keeps the pin; a different consumer releases it, visibly; a named consumer with no bound seat is not taken over", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+      { name: "check-2", actorId: "dev-check" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader",
+    flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+  });
+  const proposal = (taskId: string) => p.uow.read(p.projectId, reader => reader.getTaskProposal(taskId));
+  const update = async (taskId: string, fields: Record<string, unknown>) => {
+    const task = await p.task(taskId);
+    await p.apply({ type: "task.update", taskId, expectedVersion: task.version, title: task.title, content: task.content,
+      acceptance: task.acceptance, owner: task.owner, reason: "Write the acceptance as the Leader always does", ...fields });
+  };
+  // The Leader writes the acceptance the way it always has: the Flow's pin stays.
+  const kept = await p.createTask({ consumer: "dev-check", acceptanceTarget: "business_session" });
+  await update(kept, { consumer: "dev-check", acceptanceTarget: "business_session" });
+  assert.deepEqual([(await proposal(kept))?.flowName, (await proposal(kept))?.acceptanceTarget, (await proposal(kept))?.flowReleasedFrom],
+    ["code-change", "named_agent", undefined]);
+  // Another consumer releases the pin, and that revision says which Flow revision it left.
+  await update(kept, { consumer: "architect", acceptanceTarget: "named_agent" });
+  const released = await proposal(kept);
+  assert.deepEqual([released?.flowName, released?.consumer, released?.flowReleasedFrom?.flowName], [undefined, "architect", "code-change"]);
+  assert.equal(typeof released?.flowReleasedFrom?.flowVersion, "number");
+
+  // No seat of dev-check is bound to a Session: the pick would be someone else, so the Task is not taken over.
+  const { rows: [team] } = await p.pool.query("SELECT version,spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [p.projectId]);
+  await p.pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','unbind',now())",
+    [p.projectId, team.version + 1, { ...team.spec, members: team.spec.members.map((m: { actorId: string; sessionId?: string }) =>
+      m.actorId === "dev-check" ? { ...m, sessionId: undefined } : m) }]);
+  const unbound = await p.createTask({ consumer: "dev-check", acceptanceTarget: "business_session" });
+  assert.deepEqual([(await proposal(unbound))?.flowName, (await proposal(unbound))?.consumer, (await proposal(unbound))?.acceptanceTarget],
+    [undefined, "dev-check", "business_session"]);
+});

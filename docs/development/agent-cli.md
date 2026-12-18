@@ -154,7 +154,7 @@ evoloop flow show --project "$PROJECT"
 2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
 3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
 
-写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow；写了验收人、而验收人正是第一个检查步里某个成员的身份（验收对象 `named_agent`、`business_session` 或不写）的新 Task 也固定，原来写的记在 Task 详情的 `proposal.flowAdoptedFrom`。固定后的交付不能再人工安排验收（`ACCEPTANCE_FLOW_DISPATCHED`）。交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow；写了验收人、而验收人正是第一个检查步里某个成员的身份（验收对象 `named_agent`、`business_session` 或不写）的新 Task 也固定，原来写的记在 Task 详情的 `proposal.flowAdoptedFrom`；那个身份在团队里没有绑定 Session 的席位时不接管。以后 `task update` 再写同样的原值不会解除固定；写了别的验收人或验收对象才解除，那一版的 `proposal.flowReleasedFrom` 写着离开的流转。固定后的交付不能再人工安排验收（`ACCEPTANCE_FLOW_DISPATCHED`）。交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
 
 ```json
 { "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }

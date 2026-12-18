@@ -6,3 +6,8 @@ ALTER TABLE task_proposal ADD COLUMN flow_adopted_from jsonb
   CHECK (flow_adopted_from IS NULL OR (flow_name IS NOT NULL AND jsonb_typeof(flow_adopted_from)='object'
     AND jsonb_typeof(flow_adopted_from->'consumer')='string'
     AND COALESCE(flow_adopted_from->>'acceptanceTarget','') IN ('','named_agent','business_session')));
+-- A revision that drops a pin (task.update named another consumer or target) says which Flow revision it left:
+-- {"flowName": "...", "flowVersion": n}. Only on that one proposal; later revisions do not carry it.
+ALTER TABLE task_proposal ADD COLUMN flow_released_from jsonb
+  CHECK (flow_released_from IS NULL OR (flow_name IS NULL AND jsonb_typeof(flow_released_from->'flowName')='string'
+    AND jsonb_typeof(flow_released_from->'flowVersion')='number'));

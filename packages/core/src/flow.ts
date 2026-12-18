@@ -39,7 +39,11 @@ export async function flowPin(tx: Transaction, taskId: string, kind: string, nam
   const first = flow?.spec?.checks.find(c => c.required && !c.when);
   if (!flow || !first) return null;
   if (named !== undefined && !(await tx.flows!.stepActors(first.to, flow.teamVersion)).includes(named)) return null;
+  // A named consumer is taken over only as itself: with none of its seats bound to a Session, the Task stays as written
+  // (arranged by hand) rather than going to someone else.
+  if (named !== undefined && !(await tx.flows!.boundStepActors(first.to)).includes(named)) return null;
   const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion, preferred: named ?? null });
+  if (named !== undefined && consumer !== named) return null;
   return consumer ? { flowName: flow.name, flowVersion: flow.version, consumer } : null;
 }
 
