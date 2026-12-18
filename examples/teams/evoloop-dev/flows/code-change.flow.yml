@@ -1,18 +1,18 @@
-# Synthetic project ID. A delivery is checked by one check seat and by architecture at the same time;
-# either one's unused result goes straight back to the author.
+# Synthetic project ID. Every delivery is checked by one check seat. Architecture reviews only Tasks the Leader or
+# requirements nominated (要求架构审核), by a verdict on the delivery's commit; 要改 goes straight back to the author.
 apiVersion: evoloop/v1
 kind: Flow
 projectId: 10000000-0000-4000-8000-000000000301
 name: code-change
 expectedVersion: 0
-reason: 交付后同时排验收和架构，没通过直接回作者
+reason: 交付后排验收；点名的任务同时排架构，按提交给结论；没通过直接回作者
 spec:
   title: 代码改动
   for:
     taskKind: [implementation, defect]
   checks:
     - { id: check, to: [check, check-2], required: true }
-    - { id: review, to: [architecture], required: true }
+    - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
   onNotUsed: author
   escalate:
     notStarted: 30m

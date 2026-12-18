@@ -45,7 +45,12 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
     })));
     const senderParticipates = participants.some(p => p.actorId === request.sender);
     const receiverParticipates = participants.some(p => p.actorId === request.receiver && (!p.sessionId || p.sessionId === request.sessionId));
-    if (senderParticipates && receiverParticipates && (facts.taskChannel?.(request.sender, request.receiver) ?? true)) return "task";
+    // A Flow checker and the author of the Delivery it checks speak directly about it, whatever the team channels say.
+    const roles = (actor: string, session?: string) => new Set(participants.filter(p => p.flowRole && p.actorId === actor &&
+      (!session || !p.sessionId || p.sessionId === session)).map(p => p.flowRole));
+    const sender = roles(request.sender), receiver = roles(request.receiver, request.sessionId);
+    const flowPair = sender.has("checker") && receiver.has("author") || sender.has("author") && receiver.has("checker");
+    if (senderParticipates && receiverParticipates && (flowPair || (facts.taskChannel?.(request.sender, request.receiver) ?? true))) return "task";
   }
   return communicationDenied(request.taskId, facts.identityDiagnostic);
 }

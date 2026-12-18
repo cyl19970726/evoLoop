@@ -1,5 +1,5 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { flowSpecSchema, type FlowCheckItem, type FlowRevision, type FlowTransaction } from "@evoloop/contracts/flow";
+import { flowSpecSchema, type FlowCheckItem, type FlowReviewState, type FlowRevision, type FlowTransaction } from "@evoloop/contracts/flow";
 
 function revision(r: QueryResultRow): FlowRevision {
   return { projectId: r.project_id, name: r.name, version: r.version,
@@ -18,9 +18,15 @@ export class PgFlows implements FlowTransaction {
     return r ? revision(r) : null;
   }
   async checkItems(deliveryId: string): Promise<FlowCheckItem[]> {
-    const { rows } = await this.client.query(`SELECT check_id,recipient FROM delivery_acceptance_queue
-      WHERE project_id=$1 AND delivery_id=$2 AND check_id<>'' ORDER BY check_id`, [this.projectId, deliveryId]);
-    return rows.map(r => ({ checkId: r.check_id, recipient: r.recipient }));
+    const { rows } = await this.client.query(`SELECT q.check_id,q.recipient,q.state,EXISTS (SELECT 1 FROM consumer_observation o
+        WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.actor_id=q.recipient AND o.review_verdict IS NOT NULL) AS verdict_given
+      FROM delivery_acceptance_queue q WHERE q.project_id=$1 AND q.delivery_id=$2 AND q.check_id<>'' ORDER BY q.check_id`, [this.projectId, deliveryId]);
+    return rows.map(r => ({ checkId: r.check_id, recipient: r.recipient, state: r.state, verdictGiven: r.verdict_given }));
+  }
+  async reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState> {
+    const { rows: [r] } = await this.client.query("SELECT * FROM flow_review_state($1,$2,$3,$4,$5,$6)",
+      [this.projectId, input.taskId, input.commit, input.names, input.teamVersion, input.author]);
+    return { nominated: !!r?.nominated, verdict: r?.verdict ?? null, reviewers: r?.reviewers ?? [], verdictObservationId: r?.observation_id ?? null };
   }
   async pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null> {
     const { rows: [r] } = await this.client.query("SELECT flow_pick_member($1,$2,$3,$4,NULL,NULL,$5) AS actor",

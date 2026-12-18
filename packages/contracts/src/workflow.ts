@@ -135,6 +135,12 @@ export const workflowCommands = [
     observer: text,
     observerKind: z.enum(["human", "agent"]),
     result: z.enum(["used", "failed", "notUsed"]),
+    /**
+     * A reviewer's named verdict on this Delivery's commit, for a Task pinned to a Flow with an `accept: verdict` step
+     * the reviewer is a member of: pass (通过, result used), changes (要改) or reject (不通过) (result failed: rework to the
+     * author), owner (要使用者定, result notUsed: no rework, the Leader is told at once and the Task waits).
+     */
+    verdict: z.enum(["pass", "changes", "reject", "owner"]).optional(),
     evidence: text,
     reason: text,
   }),
@@ -351,6 +357,8 @@ export interface ConsumerObservation {
   actorId: string;
   /** The wording resolved by the service from the fixed Delivery revision. Older observations omit this field. */
   conditionReview?: ConditionReview;
+  /** A Flow review verdict on the Delivery's commit (see `observation.record`). */
+  reviewVerdict?: "pass" | "changes" | "reject" | "owner";
   createdAt: string;
 }
 export interface TaskClosure {
