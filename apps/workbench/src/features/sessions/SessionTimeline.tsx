@@ -64,6 +64,7 @@ import { textKey } from "../../shared/ui/readerContext";
 import { ReplyGiven } from "./ReaderCards";
 import { MediaThumbs } from "./ChatMedia";
 import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
+import { SelectionBar } from "./SelectionBar";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
@@ -604,7 +605,18 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, stopRequest = 0, children }: {
+/** What was said: a reply's or a message's text (not the buttons, steps or receipts around it). */
+const saidText = (node: Node) => !!(node instanceof Element ? node : node.parentElement)?.closest("[data-workspace-entry] .markdown-body, [data-workspace-entry] [data-said]");
+/** 引用自 前端实现 · 14:21, or 引用自 我说的 · 14:12. */
+const saidSource = (range: Range) => {
+  const entry = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest<HTMLElement>("[data-workspace-entry]");
+  if (!entry) return "对话";
+  const who = entry.getAttribute("aria-label") === "我发出的消息" ? "我说的" : entry.getAttribute("aria-label") ?? "对话";
+  const at = entry.querySelector("time")?.textContent?.trim();
+  return [who, at].filter(Boolean).join(" · ");
+};
+
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuote, onQuoteClear, stopRequest = 0, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
@@ -624,6 +636,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   /** Words chosen in the reading column for the next message (引用着问它), and taking them away. */
   quote?: ReaderQuote | null;
   onQuoteClear?(): void;
+  /** Words selected in what was said (引用着问它 in the conversation): put above the box, as from the reading column. */
+  onQuote?(quote: ReaderQuote): void;
   children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
@@ -1020,6 +1034,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
+    {onQuote && <SelectionBar root={scroll} quoting={!!quote} accept={saidText} sourceOf={saidSource} onQuote={onQuote} />}
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
     <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
       onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}

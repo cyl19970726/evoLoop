@@ -762,7 +762,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
     waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded} stopRequest={stopRequest}
-    onGiven={setGiven} quote={quote} onQuoteClear={() => setQuote(null)}>
+    onGiven={setGiven} quote={quote} onQuote={setQuote} onQuoteClear={() => setQuote(null)}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}

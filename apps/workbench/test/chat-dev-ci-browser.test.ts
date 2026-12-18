@@ -194,6 +194,41 @@ test("developing by talking: the round's changes, its pull request, the images i
       await page.locator("[data-reader-close]").click();
     }
 
+    // Words selected in what it said (not only in the reading column) bring 引用着问它 / 复制; the quote says who said it.
+    {
+      await page.evaluate(() => {
+        const said = [...document.querySelectorAll("[data-workspace-entry] .markdown-body")].find(node => /最窄 12 个字宽/.test(node.textContent ?? ""))!;
+        said.scrollIntoView({ block: "center" });
+        const walker = document.createTreeWalker(said, NodeFilter.SHOW_TEXT);
+        let text: Node | null = walker.nextNode();
+        while (text && !/最窄 12 个字宽/.test(text.textContent ?? "")) text = walker.nextNode();
+        const at = text!.textContent!.indexOf("最窄 12 个字宽");
+        const range = document.createRange(); range.setStart(text!, at); range.setEnd(text!, at + "最窄 12 个字宽".length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      const bar = page.locator("[data-reader-selection]");
+      await bar.waitFor();
+      await page.waitForTimeout(250);
+      await shot("quote-in-chat");
+      await bar.getByRole("button", { name: "引用着问它" }).click();
+      const quote = page.locator("[data-composer-quote]");
+      await quote.waitFor();
+      assert.match(await quote.innerText(), /前端实现/);
+      assert.match(await quote.innerText(), /最窄 12 个字宽/);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "消息" || document.activeElement?.tagName === "TEXTAREA", null, { timeout: 2000 });
+      await quote.getByRole("button", { name: "去掉引用" }).click();
+      await quote.waitFor({ state: "detached" });
+      // Selecting a button's words (not what was said) brings no bar.
+      await page.evaluate(() => {
+        const control = document.querySelector("[data-pr-card] button")!;
+        const range = document.createRange(); range.selectNodeContents(control);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      await page.waitForTimeout(100);
+      assert.equal(await bar.count(), 0, "no bar on the controls around what was said");
+      await page.evaluate(() => window.getSelection()!.removeAllRanges());
+    }
+
     // 2. The pull request it names: checks as dots, the verdict, and they update by themselves; a failed check opens on its log's tail.
     const pr = page.locator("[data-pr-card='742']");
     await pr.scrollIntoViewIfNeeded();
