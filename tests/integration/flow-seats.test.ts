@@ -3,7 +3,7 @@
 // goes back to the seat that saw the work.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listAcceptanceQueue } from "@evoloop/adapter-postgres/acceptance-queue";
+import { deferAcceptance, listAcceptanceQueue, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
 import { flowProject } from "./flow-fixture.js";
 
 test("two seats of one check identity share the Flow's checks, each in its own Session, and a rework returns to its seat", async t => {
@@ -174,4 +174,22 @@ test("a rework goes to the identity's other seat when the seat that saw it has i
     ON CONFLICT (project_id,session_id) DO UPDATE SET phase='blocked',version=session_recovery_gate.version+1`, [p.projectId, p.sessions["check"]]);
   const rework = await p.reworkDelivery(a, "impl");
   assert.equal((await p.checkItem(rework.deliveryId)).seat_session_id, p.sessions["check-2"]);
+});
+
+test("a reservation sent back to waiting keeps the stale seat: the identity's other seat can still take the item", async t => {
+  const p = await seatProject(t);
+  const a = await p.createTask();
+  const first = await p.firstDelivery(a, "impl");
+  assert.equal((await p.checkItem(first.deliveryId)).seat_session_id, p.sessions["check"]);
+  // check's Session is swapped: the item's seat is stale. The new Session reserves it, then the send is refused.
+  await p.reserveSeat("check-new", p.principal("dev-check"), p.roleId);
+  await p.reviseTeam(members => members.map(m => m.name === "check" ? { ...m, sessionId: p.sessions["check-new"] } : m));
+  const route = (sessionId: string) => ({ projectId: p.projectId, recipient: "dev-check", sessionId, sender: "owner" });
+  const job = await nextAcceptance(p.pool, route(p.sessions["check-new"]!) as never);
+  assert.equal(job?.deliveryId, first.deliveryId);
+  await deferAcceptance(p.pool, job!, "SESSION_UNAVAILABLE");
+  const item = await p.checkItem(first.deliveryId);
+  assert.deepEqual([item.state, item.seat_session_id], ["waiting", p.sessions["check"]]);
+  const listed = (await listAcceptanceQueue(p.pool, route(p.sessions["check-2"]!) as never)).map(i => i.deliveryId);
+  assert.ok(listed.includes(first.deliveryId), "check-2 can take it");
 });

@@ -95,6 +95,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       if (outcome === "committed") {
         await c.query("UPDATE delivery_acceptance_queue SET state='sent',version=version+1,last_reason=NULL WHERE project_id=$1 AND message_id=$2",
           at);
+        await adoptSeat(c,route.projectId,item.message_id);
         return null;
       }
       if (outcome === "unknown") {
@@ -136,10 +137,6 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       await c.query(`UPDATE delivery_acceptance_queue SET state='reserved',last_reason=NULL,session_id=$3,sender=$4,task_version=$5,
         version=version+1 WHERE project_id=$1 AND message_id=$2`,
         [...at, route.sessionId, route.sender, item.current_version]);
-      // A Session that takes an item whose seat left the team becomes its seat: a rework returns there, and its load counts there.
-      // Only where the column exists (183), like the reads above.
-      if (item.seat_session_id && item.seat_session_id !== route.sessionId.toLowerCase())
-        await c.query("UPDATE delivery_acceptance_queue SET seat_session_id=$3 WHERE project_id=$1 AND message_id=$2", [...at, route.sessionId]);
     }
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
       taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId,
@@ -151,6 +148,20 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
 export async function acceptanceSent(pool: Pool, job: AcceptanceJob) {
   await pool.query("UPDATE delivery_acceptance_queue SET state='sent',last_reason=NULL,version=version+1 WHERE project_id=$1 AND delivery_id=$2 AND state='reserved' AND operation_id=$3",
     [job.projectId, job.deliveryId, job.operationId]);
+  await adoptSeat(pool,job.projectId,job.messageId);
+}
+
+/**
+ * Once an item is sent, the Session it went to is its seat: an item whose seat had left the team (taken by another seat of
+ * the identity) now belongs to the Session that took it, so a rework returns there and its load counts there. Only at send:
+ * a reservation that goes back to waiting keeps the old seat, which still counts as no seat, so any seat can take it.
+ * Only where the column exists (183), like the reads above.
+ */
+async function adoptSeat(c: Pick<Pool, "query">, projectId: string, messageId: string) {
+  const { rows: [r] } = await c.query(`SELECT to_jsonb(q) ? 'seat_session_id' AS has FROM delivery_acceptance_queue q
+    WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
+  if (r?.has) await c.query(`UPDATE delivery_acceptance_queue SET seat_session_id=session_id WHERE project_id=$1 AND message_id=$2
+    AND state='sent' AND seat_session_id IS NOT NULL AND session_id IS NOT NULL AND seat_session_id<>session_id`, [projectId, messageId]);
 }
 
 // Only a definite refusal releases a reservation. Unknown outcomes retry with the original IDs.
