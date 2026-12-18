@@ -152,6 +152,13 @@ test("writing the adopted values again keeps the pin; a different consumer relea
   await update(kept, { consumer: "dev-check", acceptanceTarget: "business_session" });
   assert.deepEqual([(await proposal(kept))?.flowName, (await proposal(kept))?.acceptanceTarget, (await proposal(kept))?.flowReleasedFrom],
     ["code-change", "named_agent", undefined]);
+  // Under way (delivered), writing the original values again is no acceptance change: not refused, pin kept.
+  await p.firstDelivery(kept, "impl");
+  assert.notEqual((await p.task(kept)).state, "todo");
+  await update(kept, { consumer: "dev-check", acceptanceTarget: "business_session" });
+  assert.equal((await proposal(kept))?.flowName, "code-change");
+  const reopen = await p.task(kept);
+  await p.apply({ type: "task.reopen", taskId: kept, expectedVersion: reopen.version, reason: "Change who accepts" });
   // Another consumer releases the pin, and that revision says which Flow revision it left.
   await update(kept, { consumer: "architect", acceptanceTarget: "named_agent" });
   const released = await proposal(kept);
