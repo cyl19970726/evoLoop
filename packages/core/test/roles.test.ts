@@ -151,7 +151,8 @@ test("role.revise refuses a stale version, a missing Role, a closed Role, and a 
 });
 
 test("the bootstrapped first Role is revised without a first Task; every other Role still names one", async () => {
-  const { firstTaskId: _first, ...bootstrapped } = proposal;
+  const { firstTaskId: _first, ...rest } = proposal;
+  const bootstrapped = { ...rest, templateKey: "lead" as const, roleClass: "system" as const };
   let role: any = { projectId, id: roleId, version: 5, currentRevisionId: randomUUID(), state: "active", proposal: { ...bootstrapped, title: "Leader" },
     proposedBy: "owner", createdAtUtc: nowUtc, trialStartedAtUtc: nowUtc, reviewAtUtc: proposal.reviewAtUtc, mergeTargetRoleId: null };
   let taskReads = 0;
@@ -165,6 +166,14 @@ test("the bootstrapped first Role is revised without a first Task; every other R
   // The shape rules still apply to it.
   await assert.rejects(() => applyRole(store, principal, revise({ ...bootstrapped, reviewAtUtc: "2026-10-19T09:00:00.000Z" }), { nowUtc, nextId: randomUUID }),
     (error: unknown) => error instanceof RoleRuleError && error.code === "INVALID_TRIAL");
+  // Without a first Task the revision stays the system Lead: it cannot turn the Leader into a business Role.
+  for (const changed of [{ ...bootstrapped, roleClass: "business" }, { ...bootstrapped, templateKey: "architecture", roleClass: "business" },
+    { ...bootstrapped, templateKey: undefined, roleClass: undefined }])
+    await assert.rejects(() => applyRole(store, principal, revise(changed), { nowUtc, nextId: randomUUID }),
+      (error: unknown) => error instanceof RoleRuleError && error.code === "INVALID_BOOTSTRAP_ROLE");
+  // An empty firstTaskId is not a Task id: the command itself is refused.
+  await assert.rejects(() => applyRole(store, principal, revise({ ...bootstrapped, roleClass: "business", firstTaskId: "" }), { nowUtc, nextId: randomUUID }),
+    (error: unknown) => error instanceof RoleRuleError && error.code === "INVALID_COMMAND");
   // A Role that has a first Task cannot drop it in a revision.
   role = { ...role, proposal };
   await assert.rejects(() => applyRole(store, principal, revise(bootstrapped), { nowUtc, nextId: randomUUID }),

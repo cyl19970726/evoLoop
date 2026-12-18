@@ -43,9 +43,15 @@ export async function applyRole(tx: RoleTransaction, principal: Principal, input
     if (existing.version !== command.expectedVersion) return fail("VERSION_CONFLICT", "role revision changed", existing.version);
     if (existing.state !== "candidate" && existing.state !== "trial" && existing.state !== "active")
       return fail("INVALID_STATE", `only a candidate, trial or active role can be revised (state: ${existing.state})`);
-    // Only the bootstrapped first Role (its standing text has no first Task) may be revised without one.
-    if (!("firstTaskId" in command.proposal && command.proposal.firstTaskId) && "firstTaskId" in existing.proposal && existing.proposal.firstTaskId)
-      return fail("FIRST_TASK_REQUIRED", "a revision names the Role's first Task; only the project's bootstrapped first Role has none");
+    // Only the bootstrapped first Role (its standing text has no first Task) may be revised without one, and such a
+    // revision stays the system Lead: no first Task is the bootstrap's mark, so it cannot turn the Leader into a business Role.
+    const firstTask = (proposal: object) => (proposal as { firstTaskId?: string }).firstTaskId;
+    if (!firstTask(command.proposal)) {
+      if (firstTask(existing.proposal))
+        return fail("FIRST_TASK_REQUIRED", "a revision names the Role's first Task; only the project's bootstrapped first Role has none");
+      if (command.proposal.templateKey !== "lead" || command.proposal.roleClass !== "system")
+        return fail("INVALID_BOOTSTRAP_ROLE", "a revision without a first Task keeps the bootstrapped Role a system Lead (templateKey lead, roleClass system)");
+    }
     await checkProposal(tx, command.proposal, context.nowUtc);
     const revised: RoleRecord = { ...existing, version: existing.version + 1, currentRevisionId: context.nextId(), state: "candidate",
       proposal: command.proposal, reviewAtUtc: command.proposal.reviewAtUtc };

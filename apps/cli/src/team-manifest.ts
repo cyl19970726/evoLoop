@@ -60,6 +60,9 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
   if (bootstrap && !m.reason) throw new RequestInputError("A first Role (no firstTaskId) has expectedVersion 0 and a reason.");
   if (m.kind === "Role" && !bootstrap && !expectedVersion && m.reason) throw new RequestInputError("reason applies to a revision only.");
   if (m.kind === "Role" && expectedVersion && !m.reason) throw new RequestInputError("A Role revision needs a reason.");
+  // A revision without firstTaskId is only for the bootstrapped Leader, and keeps it the system Lead.
+  if (m.kind === "Role" && expectedVersion && !("firstTaskId" in m.spec) && (m.spec.templateKey !== "lead" || m.spec.roleClass !== "system"))
+    throw new RequestInputError("A Role revision without a firstTaskId keeps templateKey lead and roleClass system.");
   const intent = m.kind === "Team"
     ? { type: "team.configure", projectId, expectedVersion, spec: m.spec, reason: m.reason }
     : m.kind === "Flow" ? { type: "flow.configure", projectId, name: m.name, expectedVersion, spec: m.spec, reason: m.reason }

@@ -76,6 +76,10 @@ test("a changed Leader text plans role.revise without a first Task, since the bo
   assert.deepEqual(plan.changes.filter(c => c.kind === "Role").map(c => [c.action, c.fields]), [["update", ["goal"]]]);
   const command = plan.steps[0]!.command("00000000-0000-4000-8000-000000000997") as { type: string; expectedVersion: number; proposal: object };
   assert.deepEqual([plan.steps[0]!.label, command.type, command.expectedVersion, "firstTaskId" in command.proposal], ["role.revise", "role.revise", 5, false]);
+  // The file cannot turn the Leader into a business Role while leaving out the first Task.
+  await writeFile(file, (await readFile(file, "utf8")).replace("roleClass: system", "roleClass: business").replace("templateKey: lead", "templateKey: architecture"));
+  const business = (await readProjectDirectory(root)).files.filter(f => f.kind === "role" && (f.manifest.intent as { roleId: string }).roleId === intent.roleId);
+  assert.throws(() => projectPlan(business, applied(intent.proposal)), /keeps templateKey lead and roleClass system/);
   // A Role that has a first Task still has to name it in the file.
   assert.throws(() => projectPlan(files, applied({ ...intent.proposal, firstTaskId: "00000000-0000-4000-8000-000000000996" })), /needs a firstTaskId/);
 });
