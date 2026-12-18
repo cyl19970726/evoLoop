@@ -2,7 +2,7 @@
 // thumbnails that hold their place while they load and fade in; four at most, the rest behind +N. A press opens the image in the reading
 // column (the owner, 12-15: images open on the right like documents), where ←/→ move through the group. An image the service did not keep
 // says why, in its own tile, never as a broken picture.
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, Download, ImageOff, Maximize2, Minimize2 } from "lucide-react";
 import { Button, IconButton, cn } from "@evoloop/ui";
 import type { TimelineMediaRef } from "@evoloop/contracts/session-media";
@@ -26,9 +26,10 @@ export function useMediaAddress(projectId: string, sessionId: string, mediaId: s
   return state.key === key ? state : { key, url: null, error: null };
 }
 
-const tileHeight = 112;
+// 96px high: three screenshots and a fourth tile fit on one line of the 720px column, as the drawing has them (review #763).
+const tileHeight = 96;
 const tileWidth = (image: { width: number | null; height: number | null }) =>
-  image.width && image.height ? Math.round(Math.min(220, Math.max(84, tileHeight * image.width / image.height))) : 150;
+  image.width && image.height ? Math.round(Math.min(180, Math.max(72, tileHeight * image.width / image.height))) : 140;
 
 /**
  * The thumbnails of one entry. `align` puts them on the reader's side for an attached image. Nothing at all when no entry carries media,
@@ -86,9 +87,9 @@ function Thumb({ item, projectId, sessionId, onOpen }: { item: TimelineMediaRef;
 
 function SkippedTile({ item }: { item: TimelineMediaRef }) {
   return <div role="img" aria-label={`没有留下的图：${item.name}`} data-media-skipped={item.mediaId}
-    className="flex max-w-[calc(50vw-40px)] flex-col justify-center gap-1 rounded-lg border border-dashed border-line-strong px-3 text-caption text-text-secondary" style={{ width: 168, height: tileHeight }}>
+    className="flex max-w-[calc(50vw-40px)] flex-col justify-center gap-1 rounded-lg border border-dashed border-line-strong px-3 text-small text-text-secondary" style={{ width: 150, height: tileHeight }}>
     <span className="flex items-center gap-1.5 text-foreground"><ImageOff size={14} aria-hidden="true" /><span className="truncate">{item.name}</span></span>
-    <span className="line-clamp-3">{item.reason ?? "这张图没有留下"}</span>
+    <span className="line-clamp-2" title={item.reason ?? undefined}>{item.reason ?? "这张图没有留下"}</span>
   </div>;
 }
 
@@ -110,6 +111,9 @@ function FileChip({ item, projectId, sessionId }: { item: TimelineMediaRef; proj
 export function ImageTab({ item }: { item: ImageItem }) {
   const [index, setIndex] = useState(item.index);
   useEffect(() => setIndex(item.index), [item.index, item.key]);
+  // Opened from a thumbnail, the focus is still on that thumbnail: hand it to the stage so ←/→ work at once (review #763 item 1).
+  const stage = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { stage.current?.focus({ preventScroll: true }); }, [item.key, item.index]);
   const [full, setFull] = useState(false);
   const current = item.images[Math.min(index, item.images.length - 1)];
   const { url, error } = useMediaAddress(item.projectId, item.sessionId, current?.mediaId ?? null, "original");
@@ -133,7 +137,7 @@ export function ImageTab({ item }: { item: ImageItem }) {
       </span>
     </SubHead>
     {/* The stage takes the keys while it has the focus; it gets it when the tab opens, so ←/→ work at once. */}
-    <div tabIndex={0} onKeyDown={keys} ref={node => { if (node && document.activeElement === document.body) node.focus({ preventScroll: true }); }} aria-label="看图，左右键换一张"
+    <div tabIndex={0} onKeyDown={keys} ref={stage} aria-label="看图，左右键换一张"
       className={cn("relative flex min-h-0 flex-1 bg-background outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--primary)]", full ? "overflow-auto" : "items-center justify-center overflow-hidden p-6")} data-image-stage="">
       {error ? <p className="m-auto flex items-center gap-2 text-small text-text-secondary"><ImageOff size={16} aria-hidden="true" />{error}</p>
         : url ? <img key={current.mediaId} src={url} alt={current.name} onLoad={() => setLoaded(current.mediaId)} onClick={() => setFull(old => !old)}
