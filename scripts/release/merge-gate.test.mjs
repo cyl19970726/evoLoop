@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
 
+import { attemptLog, githubRequestId } from "./merge-attempt-log.mjs";
 import { sweep } from "./merge-worker.mjs";
 
 const T1 = "bcce4633-1111-4222-8333-444455556666"; // the #330 Task: delivered, never accepted
@@ -271,7 +272,7 @@ import { createHash } from "node:crypto";
     }, ${JSON.stringify(dir)});
   `);
   const invoke = extra => spawnSync(process.execPath, [runner, "merge", "--pr", "330", "--execute", ...extra], {
-    encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
+    encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: dir, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
   });
   for (const extra of [[], ["--no-task-reason", "my docs PR"]]) {
     const run = invoke(extra);
@@ -967,11 +968,102 @@ esac
     import {readFileSync} from "node:fs";
     await main(() => readFileSync("config", "utf8"), process.cwd());
   `);
-  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "manual" ? ["merge", "--pr", "339", ...flags] : ["sweep"]), "--execute"], {
+  const invoke = (side, env = {}, flags = []) => spawnSync(process.execPath, ["entry.mjs", ...(side === "timer" ? ["sweep", "--execute"] : [side === "check" ? "check" : "merge", "--pr", "339", ...flags, ...(side === "check" ? [] : ["--execute"])])], {
     cwd: dir, encoding: "utf8", env: {...process.env, ...env, PATH: dir + ":" + process.env.PATH, EVOLOOP_MERGE_CONFIG: "/etc/evoloop/merge-gate.json"},
   });
   return {dir, adapter, candidate, save, stub, invoke};
 }
+
+function auditFile(dir) {
+  const state = join(dir, "state");
+  const files = readdirSync(state).filter(name => name.endsWith(".attempts.jsonl"));
+  assert.equal(files.length, 1);
+  return join(state, files[0]);
+}
+
+function auditRows(dir) {
+  return readFileSync(auditFile(dir), "utf8").trim().split("\n").map(JSON.parse);
+}
+
+test("attempts are scoped by project, instance, repository and target branch", t => {
+  const stateDir = mkdtempSync(join(tmpdir(), "gate-scopes-"));
+  t.after(() => rmSync(stateDir, {recursive:true, force:true}));
+  const config = {project:T1, apiUrl:"https://fixture.test", repo:"one/test", baseBranch:"main", automation:{stateDir}};
+  for (const override of [{}, {repo:"ONE/TEST"}, {project:T2}, {apiUrl:"https://other.test"}, {repo:"two/test"}, {baseBranch:"release"}]) {
+    const scope = {...config, ...override};
+    const append = attemptLog(scope, () => scope.repo, "manual");
+    append({pr:339, head:H, action:"check", result:"allowed", reasons:[], requestId:null});
+  }
+  const counts = readdirSync(stateDir).map(name => readFileSync(join(stateDir,name), "utf8").trim().split("\n").length);
+  assert.deepEqual(counts.sort(), [1,1,1,1,2]);
+  assert.equal(githubRequestId("HTTP/2.0 200 OK\r\n\r\nx-github-request-id: AA:BB"), null);
+  assert.equal(githubRequestId("HTTP/2.0 200 OK\r\nx-github-request-id: private-test-sentinel\r\n\r\n"), null);
+});
+
+test("manual and timer append each request, retaining earlier refusals and only the GitHub header ID", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  const secret = "private-test-sentinel";
+  save("pr.json", {...candidate, title:secret, isDraft:true});
+  assert.equal(invoke("manual").status, 1);
+  const first = readFileSync(auditFile(dir), "utf8");
+  save("pr.json", {...candidate, mergeStateStatus:"BEHIND"});
+  assert.equal(invoke("check").status, 1);
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'api --paginate') echo 339 ;;
+'api -X') cp updated.json pr.json; printf 'HTTP/2.0 202 Accepted\\r\\nX-Github-Request-Id: AB:CD:EF\\r\\nSet-Cookie: ${secret}\\r\\n\\r\\n${secret}' ;;
+'pr merge') cp merged.json pr.json ;;
+*) case "$2" in
+  */commits/${H2}) echo '{"sha":"${H2}","parents":[{"sha":"${H}"},{"sha":"${M}"}],"commit":{"tree":{"sha":"${H2}"}}}' ;;
+  */commits/*) echo '{"sha":"${H}","parents":[],"commit":{"tree":{"sha":"${H}"}}}' ;;
+  */compare/*) echo '{"status":"behind"}' ;;
+  *) exit 2 ;;
+esac ;;
+esac
+`);
+  stub("git", readFileSync(join(dir, "git"), "utf8").replace("diff)", `merge-tree) echo ${H2} ;;\ndiff)`));
+  save("updated.json", {...candidate, headRefOid:H2});
+  save("merged.json", {...candidate, headRefOid:H2, state:"MERGED", mergedAt:"2026-12-18", mergeCommit:{oid:M}});
+  const tick = invoke("timer");
+  assert.equal(tick.status, 0, tick.stderr);
+  const file = readFileSync(auditFile(dir), "utf8");
+  assert.ok(file.startsWith(first));
+  assert.ok(!file.includes(secret));
+  const rows = auditRows(dir);
+  assert.ok(rows.every(row => row.pr === 339 && Number.isFinite(Date.parse(row.time))));
+  assert.deepEqual(rows.filter(row => row.action !== "reconcile").map(row => [row.entry,row.action,row.head,row.result]), [
+    ["manual","merge",H,"refused"], ["manual","check",H,"refused"], ["timer","check",H,"refused"],
+    ["timer","update",H,"submitted"], ["timer","merge",H2,"merged"],
+  ]);
+  assert.deepEqual(rows[0].reasons, ["draft"]);
+  assert.equal(rows.find(row => row.action === "update").requestId, "AB:CD:EF");
+  assert.ok(rows.some(row => row.action === "reconcile" && row.head === H && row.currentHead === H2 && row.result === "updated"));
+});
+
+test("audit failure reports a separate diagnostic and leaves the confirmed GitHub result intact", t => {
+  const {dir, candidate, invoke, save, stub} = cliFixture(t);
+  assert.equal(invoke("check").status, 0);
+  const file = auditFile(dir);
+  rmSync(file);
+  mkdirSync(file);
+  save("merged.json", {...candidate, state:"MERGED", mergedAt:"2026-12-18", mergeCommit:{oid:M}});
+  stub("gh", `#!/bin/sh
+case "$1 $2" in
+'pr view') cat pr.json ;;
+'pr merge') cp merged.json pr.json ;;
+*) exit 2 ;;
+esac
+`);
+  const run = invoke("manual");
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(readFileSync(join(dir,"reports"), "utf8"), /已合并/);
+  const closed = invoke("manual");
+  assert.equal(closed.status, 1);
+  assert.match(closed.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(closed.stdout, /不是打开状态/);
+});
 
 for (const first of ["manual", "timer"]) {
   test(`${first} sends first: both CLI entry points recover the same lost receipt across restarts`, t => {
@@ -1043,7 +1135,18 @@ esac
       const unproven = run(side);
       assert.match(unproven.stdout + unproven.stderr, /waiting|等待 GitHub/);
     }
-    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H}`]);
+    assert.deepEqual(lines("updates"), [`api -X PUT repos/example/project/pulls/339/update-branch -f expected_head_sha=${H} --include`]);
+    const pending = auditRows(dir);
+    assert.ok(pending.some(row => row.action === "update" && row.result === "unknown" && row.head === H));
+    assert.ok(pending.some(row => row.action === "reconcile" && row.result === "waiting" && row.currentHead === H));
+    // Confirmed author commit and missing ancestry evidence require different operator diagnostics.
+    stub("gh", readFileSync(join(dir,"gh"),"utf8").replace("*/commits/*)", `*/commits/${AUTHOR}) echo '{"sha":"${AUTHOR}","parents":[{"sha":"${H}"}],"commit":{"tree":{"sha":"${AUTHOR}"}}}' ;;\n  */commits/*)`));
+    const conflict = run(other);
+    assert.equal(conflict.status, 1);
+    assert.ok(conflict.stderr.includes(H) && conflict.stderr.includes(AUTHOR));
+    assert.match(conflict.stderr, /请发布负责人核对/);
+    assert.ok(auditRows(dir).some(row => row.action === "reconcile" && row.result === "conflict"));
+    assert.equal(lines("updates").length, 1);
     save("pr.json", {...candidate, headRefOid:H2});
     assert.match(run(other).stderr, /merge receipt lost/);
     save("pr.json", {...candidate, headRefOid:H2, state:"MERGED", mergedAt:"2026-12-14T05:00:00Z", mergeCommit:{oid:M}});

@@ -1,0 +1,125 @@
+// Only emit gate-owned fields. GitHub titles, Task reasons, CLI output and errors can contain secrets.
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+const fullHead = value => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value) ? value : null;
+export function githubRequestId(response) {
+  // gh api --include emits response headers followed by an empty line and the body.
+  const [header, body] = String(response ?? "").split(/\r?\n\r?\n/, 2);
+  if (body === undefined) return null;
+  if (!/^HTTP\/\S+ \d{3}\b/i.test(header)) return null;
+  return /^x-github-request-id:[ \t]*([0-9a-f]+(?::[0-9a-f]+)+)[ \t]*\r?$/im.exec(header)?.[1] ?? null;
+}
+
+export function attemptLog(config, repository, entry) {
+  const directory = config.automation?.stateDir ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "evoloop", "merge-gate");
+  return row => {
+    try {
+      if (!isAbsolute(directory)) throw Error("relative directory");
+      const scope = [config.project, config.apiUrl, repository().toLowerCase(), config.baseBranch];
+      const key = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+      mkdirSync(directory, {recursive: true, mode: 0o700});
+      appendFileSync(join(directory, key + ".attempts.jsonl"),
+        JSON.stringify({time: new Date().toISOString(), entry, ...row, head: fullHead(row.head)}) + "\n",
+        {mode: 0o600, flush: true});
+    } catch {
+      console.error("MERGE_AUDIT_WRITE_FAILED：逐次日志写入失败，请发布负责人检查日志目录与磁盘。");
+    }
+  };
+}
+
+function reasons(result) {
+  const categories = new Set();
+  for (const text of result?.reasons ?? []) {
+    if (/^缺架构|^无法读取开发实例|架构审核/.test(text)) categories.add("architecture-review");
+    else if (/^检查|^等待必需检查|^更新后的检查/.test(text)) categories.add("checks");
+    else if (/^已验收,但 PR 落后/.test(text)) categories.add("behind");
+    else if (/迁移号/.test(text)) categories.add("migration");
+    else if (/冲突/.test(text)) categories.add("conflict");
+    else if (/是草稿/.test(text)) categories.add("draft");
+    else if (/不是打开状态/.test(text)) categories.add("closed");
+    else if (/GitHub 尚未允许合并/.test(text)) categories.add("github-blocked");
+    else if (/目标分支|目标主干/.test(text)) categories.add("base");
+    else if (/头.*变|提交已变/.test(text)) categories.add("head-changed");
+    else if (/没有关联|不属于|还没有验收|交付|Task/.test(text)) categories.add("task-or-acceptance");
+    else if (/标题/.test(text)) categories.add("title");
+    else categories.add(result.unreadable ? "unreadable" : "gate-refused");
+  }
+  return [...categories];
+}
+
+// Each caller records one user or sweep request. An update nested in a merge is a distinct write.
+export async function auditRequest(adapter, action, number, work) {
+  if (!adapter.audit) return work(adapter);
+  let head = null;
+  let sent = false;
+  let confirmed = false;
+  let requestId = null;
+  const observed = Object.create(adapter);
+  observed.prView = n => {
+    const pr = adapter.prView(n);
+    if (n === number && pr.number === number) {
+      if (!sent) head = fullHead(pr.headRefOid);
+      else if (pr.state === "MERGED" && pr.headRefOid === head && pr.mergedAt && pr.mergeCommit?.oid) confirmed = true;
+    }
+    return pr;
+  };
+  observed.merge = (n, sha) => {
+    sent = true;
+    head = fullHead(sha);
+    const response = adapter.merge(n, sha);
+    requestId = githubRequestId(response);
+    return response;
+  };
+  observed.updateBranch = (n, sha) => {
+    const row = {pr: n, head: fullHead(sha), action: "update", result: "unknown", reasons: [], requestId: null};
+    try {
+      const response = adapter.updateBranch(n, sha);
+      row.result = "submitted";
+      row.requestId = githubRequestId(response);
+      return response;
+    } catch (error) {
+      row.requestId = githubRequestId(error.stdout);
+      if (error.syscall === "spawnSync gh" && ["ENOENT","EACCES"].includes(error.code)) row.result = "not-started";
+      throw error;
+    } finally {
+      adapter.audit(row);
+    }
+  };
+  let result;
+  let why = [];
+  try {
+    const out = await work(observed);
+    if (out.busy) {
+      result = "refused";
+      why = ["release-lock-busy"];
+    } else if (out.headMoved) {
+      result = "refused";
+      why = ["head-changed"];
+    } else if (out.waiting) {
+      result = "waiting";
+      why = ["original-intent"];
+    } else if (out.result?.verdict === "refuse") {
+      result = "refused";
+      why = reasons(out.result);
+    } else if (out.merged) {
+      result = out.confirmed ? "merged" : "submitted";
+    } else {
+      result = "allowed";
+    }
+    return out;
+  } catch (error) {
+    if (sent) {
+      result = confirmed ? "merged" : error.writeDidNotStart ? "not-started" : "unknown";
+      requestId ??= githubRequestId(error.stdout);
+    } else {
+      result = "refused";
+      why = [["head-changed", "original-intent"].includes(error.auditReason) ? error.auditReason : "gate-error"];
+    }
+    throw error;
+  } finally {
+    adapter.audit({pr: number, head, action, result, reasons: why, requestId});
+  }
+}

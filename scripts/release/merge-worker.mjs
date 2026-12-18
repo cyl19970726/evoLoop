@@ -1,4 +1,5 @@
 // One invocation is one timer tick. All writes run on the release host under the same lock as manual merges.
+import { auditRequest } from "./merge-attempt-log.mjs";
 import { buildLineage } from "./merge-lineage.mjs";
 import { notifyAwaitingReview } from "./architecture-review.mjs";
 import { execFileSync, spawn } from "node:child_process";
@@ -112,30 +113,46 @@ export async function finishIntent(adapter, journal) {
   if (!intent) return;
   const pr = adapter.prView(intent.number);
   if (pr.number !== intent.number || !/^[a-f0-9]{40}$/i.test(pr.headRefOid)) throw Error(`无法核对原 PR #${intent.number} 的完整头提交`);
+  const record = (result, reasons = []) => adapter.audit?.({
+    pr: intent.number, head: intent.head, currentHead: pr.headRefOid, action: "reconcile",
+    originalAction: intent.kind === "update" ? "update" : "merge", result, reasons, requestId: null,
+  });
   if (intent.kind === "update") {
     if (pr.state === "OPEN") {
       const lineage = pr.headRefOid === intent.head ? [] : await buildLineage(adapter, pr.headRefOid, {maxDepth: Infinity});
       if (!lineage.some(commit => commit.sha === intent.head)) {
-        const reason = lineage.at(-1)?.why || "仍见更新前的头";
+        const last = lineage.at(-1);
+        if (last?.divergent) {
+          const message = `PR #${intent.number} 原更新头 ${intent.head}，当前头 ${pr.headRefOid}。原头已被改写，${last.why}。请发布负责人核对 GitHub 分支更新记录及原请求回执，按原操作处置后重新核验当前头。`;
+          record("conflict", ["head-changed"]);
+          journal.publish(intent.number, intent.taskId, message);
+          throw Object.assign(Error(message), {auditReason: "head-changed"});
+        }
+        record("waiting", [last ? "lineage-unproven" : "original-intent"]);
+        const reason = last?.why || "仍见更新前的头";
         journal.publish(intent.number, intent.taskId,
           `PR #${intent.number} · ${intent.head} 原分支更新等待核对：${reason}。`);
         return;
       }
     } else if (!["MERGED", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次分支更新结果");
+    record(pr.state === "OPEN" ? "updated" : "closed");
     journal.remember(null);
     return;
   }
   if (pr.state === "MERGED") {
     if (pr.headRefOid !== intent.head || !pr.mergeCommit?.oid || !pr.mergedAt)
       throw Error("待记合并事实与 GitHub 头不一致，需发布方核对 PR #"+intent.number);
+    record("merged");
     journal.refresh(intent.number, pr.mergeCommit.oid);
     journal.publish(intent.number,intent.taskId,
       `PR #${intent.number} 已合并。\n\n头提交 ${intent.head}\n\n合并提交 ${pr.mergeCommit.oid}\n\n合并时间 ${pr.mergedAt}\n\n项目镜像已刷新。`);
   } else if (pr.state === "OPEN" && pr.headRefOid === intent.head) {
+    record("waiting", ["original-intent"]);
     const status = intent.submitted ? "已请求合并" : "原合并请求回执未知";
     journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} ${status}，等待 GitHub 确认。`);
     return;
   } else if (!["OPEN", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次合并结果");
+  if (pr.state !== "MERGED") record("refused", [pr.state === "CLOSED" ? "closed" : "head-changed"]);
   journal.remember(null);
   if (pr.state === "MERGED") return intent.number;
 }
@@ -151,7 +168,7 @@ export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr }) 
     const args = { adapter, number, baseBranch, options, taskIds: ids };
     let checked;
     try {
-      checked = await checkPr(args);
+      checked = await auditRequest(adapter, "check", number, observed => checkPr({...args, adapter:observed}));
     } catch (error) {
       journal.publish(number, null, `PR #${number} 无法核对候选：${String(error.message).split("\n")[0]}`);
       continue;
@@ -164,7 +181,8 @@ export async function sweep({ adapter, journal, baseBranch, checkPr, mergePr }) 
     if (result.verdict === "allow" || result.canUpdate) ready.push({args: {...args, previousReviewNotice: result.reviewNotice}, taskId});
   }
   for (const {args, taskId} of ready) {
-    const outcome = await mergeWithJournal({adapter, journal, mergePr, args, progressTaskId: taskId});
+    const outcome = await auditRequest(adapter, "merge", args.number, observed =>
+      mergeWithJournal({adapter:observed, journal, mergePr, args:{...args, adapter:observed}, progressTaskId:taskId}));
     if (outcome.merged || outcome.waiting || outcome.branchUpdated) return outcome;
   }
   return {merged: false};
@@ -195,8 +213,10 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
   }
   if (outcome.merged) {
     journal.remember({ ...journal.intent, submitted: true });
-    await finishIntent(adapter, journal);
+    const completed = await finishIntent(adapter, journal);
     if (journal.intent) return { ...outcome, merged: false, waiting: args.number };
+    if (completed === args.number) return {...outcome, confirmed:true};
+    return {...outcome, merged:false, result:{...outcome.result, verdict:"refuse", reasons:["GitHub 终态未确认原头合并。"]}};
   } else if (args.options.automatic) {
     const { result } = outcome;
     journal.publish(args.number, progressTaskId ?? result.accepted?.taskId ?? result.linkedTaskId ?? null,

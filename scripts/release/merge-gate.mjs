@@ -21,6 +21,7 @@ import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs
 
 import { automationProblems, finishIntent, mergeWithJournal, releaseState, sweep, withReleaseLock } from "./merge-worker.mjs";
 
+import { attemptLog, auditRequest } from "./merge-attempt-log.mjs";
 import { buildLineage } from "./merge-lineage.mjs";
 export { buildLineage };
 
@@ -288,6 +289,7 @@ export function makeAdapters(config, exec = execFileSync) {
   const api = (path, ...extra) => JSON.parse(gh("api", ...extra, `repos/${repo()}/${path}`));
   const fields = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,statusCheckRollup,mergeStateStatus,url,mergeCommit,mergedAt";
   return {
+    repository: repo,
     prView: number => JSON.parse(gh("pr", "view", String(number), ...repoArgs, "--json", `${fields},baseRefOid`)),
     prFiles: pr => {
       // Pinned trees include both names of renames, deletions and every path beyond GitHub's file-list cap.
@@ -312,14 +314,18 @@ export function makeAdapters(config, exec = execFileSync) {
     task: id => cli("task", id, "--project", config.project),
     commit: sha => { const data = api(`commits/${sha}`); return { sha: data.sha, parents: data.parents.map(parent => parent.sha), tree: data.commit.tree.sha }; },
     // A commit is on main when comparing main...commit says the commit is behind or identical.
-    onMain: sha => ["behind", "identical"].includes(api(`compare/${config.baseBranch ?? "main"}...${sha}`).status),
+    onMain: sha => {
+      const {status} = api(`compare/${config.baseBranch ?? "main"}...${sha}`);
+      if (!["behind", "identical", "ahead", "diverged"].includes(status)) throw Error("GitHub 没有返回可核对的提交关系");
+      return status === "behind" || status === "identical";
+    },
     // Clean merge of two commits computed locally (needs the objects); null when it cannot be computed or conflicts.
     cleanMergeTree: (first, second) => {
       try { run("git", ["-C", repoRoot, "fetch", "--quiet", "origin", first, second]); return run("git", ["-C", repoRoot, "merge-tree", "--write-tree", first, second]).trim().split("\n")[0]; } catch { return null; }
     },
     // The open PRs with their files and the base branch's migration files (fetched first), for the migration-number check.
     openMigrationState: () => { run("git", ["-C", repoRoot, "fetch", "--quiet", config.remote ?? "origin", config.baseBranch ?? "main"]); return readOpenPrState({ repo: config.repo, base: `${config.remote ?? "origin"}/${config.baseBranch ?? "main"}`, exec }); },
-    updateBranch: (number, head) => { gh("api", "-X", "PUT", `repos/${repo()}/pulls/${number}/update-branch`, "-f", `expected_head_sha=${head}`); },
+    updateBranch: (number, head) => gh("api", "-X", "PUT", `repos/${repo()}/pulls/${number}/update-branch`, "-f", `expected_head_sha=${head}`, "--include"),
     merge: (number, head) => gh("pr", "merge", String(number), ...repoArgs, `--${config.mergeMethod}`, "--match-head-commit", head),
   };
 }
@@ -406,7 +412,7 @@ export async function pendingMerges({ adapter, baseBranch = "main", now = Date.n
   const rows = [];
   for (const number of adapter.openNumbers()) {
     let checked;
-    try { checked = await checkPr({ adapter, number, baseBranch, taskIds:ids }); }
+    try { checked = await auditRequest(adapter, "check", number, observed => checkPr({adapter:observed, number, baseBranch, taskIds:ids})); }
     catch (error) {
       rows.push({ pr:number, title:"", branch:"", head:"",
         ready:false, needsUpdate:false, updatedSinceAcceptance:false, blockedBy:[error.message], task:null,
@@ -576,6 +582,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
       throw new Error("验收只信任开发实例的固定配置 " + deploymentConfigPath + "，请移除其他配置路径。");
     const config = loadConfig(readConfigFile(deploymentConfigPath, "utf8"), deploymentConfigPath);
     const adapter = makeAdapters(config);
+    adapter.audit = attemptLog(config, adapter.repository, command === "sweep" ? "timer" : "manual");
     const options = { noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
     if (command === "sweep") {
@@ -589,22 +596,23 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
       console.log(values.json ? JSON.stringify(rows, null, 2) : formatPending(rows));
     } else {
       const execute = command === "merge" && values.execute;
-      const run = async () => {
+      const run = async adapter => {
         const args = { adapter, number: Number(values.pr), options, baseBranch: config.baseBranch, execute };
         if (execute && config.automation?.stateDir) {
           const journal = releaseState(config, adapter);
           const completed = await finishIntent(adapter, journal);
           if (completed === args.number) {
             console.log(`已核对 PR #${completed} 的合并终态，项目镜像与合并记录已更新。`);
-            return {merged: true, result: {verdict: "allow"}};
+            return {merged: true, confirmed:true, result: {verdict: "allow"}};
           }
-          if (journal.intent) throw Error(`等待 GitHub 确认原${journal.intent.kind === "update" ? "分支更新" : "合并"}请求 #${journal.intent.number} · ${journal.intent.head}`);
+          if (journal.intent) throw Object.assign(Error(`等待 GitHub 确认原${journal.intent.kind === "update" ? "分支更新" : "合并"}请求 #${journal.intent.number} · ${journal.intent.head}`), {auditReason:"original-intent"});
           return mergeWithJournal({adapter, journal, mergePr, args});
         }
         if (execute && options.updateBranch) throw Error("更新分支需要配置持久的 automation.stateDir 与 mirror");
         return mergePr(args);
       };
-      const outcome = execute ? await withReleaseLock(lockDirectory, run) : await run();
+      const outcome = await auditRequest(adapter, execute ? "merge" : "check", Number(values.pr), observed =>
+        execute ? withReleaseLock(lockDirectory, () => run(observed)) : run(observed));
       if (outcome.busy) throw Error("发布主机正在合并或更新分支，请等待下一轮");
       if (outcome.result.verdict !== "allow" || outcome.headMoved) process.exit(1);
     }

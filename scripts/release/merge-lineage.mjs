@@ -13,23 +13,32 @@ export async function buildLineage(adapter, headSha, { maxDepth = 8 } = {}) {
     if (visited.has(current)) break;
     visited.add(current);
     let firstParent, safe = false, why = "";
+    let divergent = false;
     let evidence = `无法读取提交 ${current}`;
     try {
       const commit = await adapter.commit(current);
       firstParent = commit.parents[0];
       const second = commit.parents[1];
       evidence = `无法核对父提交 ${second} 与主干的关系`;
-      if (commit.parents.length !== 2) why = `${short(current)} 不是合并提交(${commit.parents.length} 个父提交),是作者的提交`;
-      else if (!await adapter.onMain(second)) why = `${short(current)} 的第二个父提交 ${short(second)} 不在 main 上`;
-      else {
+      const verifiedCommit = commit.sha === current && /^[a-f0-9]{40}$/i.test(commit.tree ?? "") &&
+        commit.parents.every(parent => /^[a-f0-9]{40}$/i.test(parent));
+      if (commit.parents.length !== 2) {
+        divergent = verifiedCommit;
+        why = `${short(current)} 不是合并提交(${commit.parents.length} 个父提交),是作者的提交`;
+      } else if (!await adapter.onMain(second)) {
+        divergent = verifiedCommit;
+        why = `${short(current)} 的第二个父提交 ${short(second)} 不在 main 上`;
+      } else {
         evidence = `无法重算提交 ${current} 的干净合并树`;
-        safe = Boolean(commit.tree && await adapter.cleanMergeTree(firstParent, second) === commit.tree);
+        const cleanTree = await adapter.cleanMergeTree(firstParent, second);
+        safe = Boolean(commit.tree && cleanTree === commit.tree);
+        divergent = verifiedCommit && !safe && /^[a-f0-9]{40}$/i.test(cleanTree ?? "");
         if (!safe) why = `${short(current)} 无法证明内容只是把 main 合进来（合并树不符或无法重算）`;
       }
     } catch {
       why = evidence;
     }
-    lineage.push({ sha: current, safe, why });
+    lineage.push({ sha: current, safe, why, ...(divergent && {divergent}) });
     if (!safe) break;
     current = firstParent;
   }
