@@ -80,8 +80,22 @@ export function sendStateText(send: Pick<LocalSend, "state" | "way" | "failure" 
 }
 
 /** The receipt line under a message of the reader's own that the timeline shows, from the record's state: what it has reached. */
-export type Reached = "delivered" | "read" | "working" | "replied" | "no-reply" | "failed";
-export function reachedOf(entry: Pick<Extract<WorkspaceEntry, { kind: "message" }>, "state">, facts: { readReceipt: boolean; replied: boolean | null; turnRunning: boolean } | null): Reached {
+export type Reached = "delivered" | "read" | "working" | "replied" | "no-reply" | "failed" | "cancelled" | "interjected";
+/**
+ * How far a saved message got. The service's `outcome` (once the message ended) is the answer when present: it alone tells a reply from a round
+ * that said nothing, and a queued message said into the running round (interjected) from one that was withdrawn (cancelled).
+ */
+export function reachedOf(entry: Pick<Extract<WorkspaceEntry, { kind: "message" }>, "state"> & { outcome?: Extract<WorkspaceEntry, { kind: "message" }>["outcome"] },
+  facts: { readReceipt: boolean; replied: boolean | null; turnRunning: boolean; /** Whether the round it was said into answered after it (interjected only). */ answeredAfter?: boolean } | null): Reached {
+  switch (entry.outcome) {
+    case "replied": return "replied";
+    case "completed_without_reply": return "no-reply";
+    case "failed": return "failed";
+    case "cancelled": return "cancelled";
+    // Said into a running round: once that round is over, whether it answered after the message tells 已回复 from 做完了，没有回话.
+    case "interjected": return facts?.turnRunning ? "interjected" : facts?.answeredAfter === false ? "no-reply" : "replied";
+    default: break;
+  }
   if (entry.state === "failed" || entry.state === "interrupted") return "failed";
   if (entry.state === "running") return "working";
   if (entry.state === "completed") return facts?.replied === false ? "no-reply" : "replied";
@@ -89,6 +103,7 @@ export function reachedOf(entry: Pick<Extract<WorkspaceEntry, { kind: "message" 
 }
 export const reachedText: Record<Reached, string> = {
   delivered: "已送达", read: "它已读到", working: "它开始做了", replied: "已回复", "no-reply": "做完了，没有回话", failed: "这一轮没做成",
+  cancelled: "撤回了，没有交给它", interjected: "插进了正在做的这一轮",
 };
 
 let counter = 0;

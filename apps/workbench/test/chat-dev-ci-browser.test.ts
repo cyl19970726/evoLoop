@@ -61,6 +61,7 @@ test("developing by talking: the round's changes, its pull request, the images i
   const uploads: Array<Record<string, unknown>> = [];
   const inputs: Array<Record<string, unknown>> = [];
   let prReads = 0, brokenReads = 0;
+  let starting = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname === "/pagehost/figure.html") {
@@ -98,7 +99,8 @@ test("developing by talking: the round's changes, its pull request, the images i
       else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
       else if (url.pathname === `${root}/session-work`) value = { items: [agent], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
-      else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: starting ? { ...agent, runtimeState: "creating",
+        capabilities: { ...agent.capabilities, ordinaryExecution: { state: "blocked", reasonCode: "SESSION_STARTING", reason: "此会话正在启动，就绪后即可发消息。", observedAt: stamp } } } : agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现",
         entries: [
           timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1" }),
@@ -275,6 +277,21 @@ test("developing by talking: the round's changes, its pull request, the images i
     await shot("upload-failed");
     await failed.getByRole("button", { name: /^去掉/ }).click();
     await failed.waitFor({ state: "detached" });
+
+    // 7. While it is starting, the mark by the box says so in words (not the service's sentence), and what happens to a message.
+    if (viewport.width >= 760) {
+      starting = true;
+      await page.reload();
+      if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
+        await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
+      }
+      const mark = page.locator("[data-reach-state]");
+      await mark.waitFor();
+      assert.equal((await mark.innerText()).trim(), "它在启动 · 好了就处理");
+      assert.ok(!/此会话/.test(await page.locator("main").innerText()), "the service's sentence is not on the page");
+      await shot("starting");
+      starting = false;
+    }
 
     assert.deepEqual(errors, []);
     await context.close();

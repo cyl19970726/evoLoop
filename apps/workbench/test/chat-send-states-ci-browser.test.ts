@@ -1,0 +1,153 @@
+// Opt-in built-app regression: build workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE.
+// The send states the service now names (canvas ChatSend / ChatError): a send refused with SESSION_NOT_READY is a red bubble that says why in words,
+// queued messages held by a blocked agent get a notice that says what happens to them, an outside agent whose link ended says it cannot receive,
+// and a message said into a running round reads 已回复 or 做完了，没有回话 once that round is over.
+// EVOLOOP_AGENT_SCREENSHOT_DIR saves a screenshot per state and width.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { timelineAssistant, timelineMessage, timelinePage } from "./session-timeline-fixtures";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const shots = process.env.EVOLOOP_AGENT_SCREENSHOT_DIR;
+const dist = resolve(import.meta.dirname, "../dist");
+const projectId = "97000001-0000-4000-8000-000000000001";
+const id = (n: number) => `97000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const sessionId = id(2), linkId = id(3);
+const stamp = new Date(Date.now() - 64_000).toISOString();
+const metadata = { generatedAt: stamp, sourceObservedAt: stamp, partial: false, limitations: [] };
+const unavailable = { available: false, reason: "未开放" };
+const resources = Object.fromEntries(["configuredModel", "actualModel", "inputTokens", "outputTokens", "cost", "processMemory"]
+  .map(key => [key, { value: null, unit: "", source: null, scope: "session", observedAt: null, interval: null, unavailableReason: "未记录" }]));
+const owned = (blocked: boolean) => ({ key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, aliases: [], title: "前端实现", profile: null, identity: null, kind: "owned",
+  roles: [{ id: id(21), title: "前端实现", state: "active", roleClass: "business", templateKey: null, responsibility: "前端实现职责" }],
+  membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: stamp,
+  capabilities: { observe: { available: true, reason: null }, send: { available: true, reason: null, mode: "owned-conversation" }, open: { ...unavailable, ref: null }, interrupt: unavailable, close: unavailable,
+    ordinaryExecution: blocked ? { state: "blocked", reasonCode: "SESSION_NEEDS_WAKE", reason: "此会话需要先唤醒。", observedAt: stamp } : { state: "unverified", reasonCode: "fixture", reason: "执行前仍须核验。", observedAt: stamp } },
+  source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata });
+const external = { key: `external:${linkId}`, target: { kind: "external", linkId }, aliases: [], title: "外部审稿", profile: null, identity: null, kind: "external",
+  roles: [], membership: "current", membershipReason: "fixture", runtimeState: null, busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: stamp,
+  capabilities: { observe: { available: true, reason: null }, send: { available: false, reason: "接入已断开。", reasonCode: "LINK_ENDED", mode: "external-relay" }, open: { ...unavailable, ref: null }, interrupt: unavailable, close: unavailable,
+    ordinaryExecution: null },
+  source: { kind: "external-link", id: linkId, revision: null, evidence: "project-record", href: "" }, metadata };
+const turn = (n: number, origin: string) => ({ id: `turn-${n}`, state: "completed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: origin, taskId: null, taskRevisionId: null, initiatingActorId: "reader" } });
+const fact = (messageId: string, content: string, state: string) => ({ projectId, id: messageId, operationId: messageId, target: { kind: "owned", sessionId }, senderActorId: "reader", senderClass: "user",
+  content, context: null, replyToMessageId: null, state, version: 1, blockedReason: null, readReceipt: stamp, createdAt: stamp, updatedAt: stamp });
+
+test("send states in words: refused while not ready, a held queue, an ended link, and what an interjection got", {
+  skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
+}, async t => {
+  const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+  let blocked = false;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url!, "http://127.0.0.1");
+    if (url.pathname.startsWith("/api/")) {
+      const root = `/api/projects/${projectId}`;
+      let value: unknown = { items: [], nextCursor: null, metadata }, status = 200;
+      const body = async () => { let text = ""; for await (const chunk of req) text += String(chunk); return JSON.parse(text) as Record<string, unknown>; };
+      const ext = url.pathname.includes("external");
+      if (url.pathname === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (url.pathname === root) value = { id: projectId, title: "发送测试项目", createdAt: stamp };
+      else if (url.pathname === "/api/commands" && req.method === "POST") {
+        const command = await body();
+        // The service's own sentence for a session that is not ready; the page must say it in its words.
+        value = { status: "rejected", operationId: command.operationId, code: "SESSION_NOT_READY", message: "此会话正在启动，暂不能接收消息。" };
+      } else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
+      else if (url.pathname.endsWith("/direct-input-capability")) value = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_STEER_DISABLED", observedAt: stamp };
+      else if (url.pathname === `${root}/session-work`) value = { items: [owned(blocked), external], nextCursor: null, observationCursor: "1", metadata,
+        totals: { current: 2, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
+      else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: ext ? external : owned(blocked), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
+      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = ext
+        ? timelinePage(`external:${linkId}`, { title: "外部审稿", entries: [timelineMessage("x1", "这一版的说明请看一遍。", { occurredAt: stamp })] })
+        : timelinePage(`owned:${sessionId}`, { title: "前端实现",
+          entries: [
+            // Round 1: a message said into it, answered after it.
+            timelineMessage("m1", "把对话页的空态也改了。", { turnId: "turn-1" }),
+            timelineMessage("m2", "顺便看一下 390 宽。", { turnId: "turn-1", outcome: "interjected" } as never),
+            timelineAssistant("r1", "两处都改了，390 宽也看过。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+            // Round 2: a message said into it after its last answer; the round ended without answering it.
+            timelineMessage("m3", "跑一遍单元测试。", { turnId: "turn-2" }),
+            timelineAssistant("r3", "单元测试全过。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+            timelineMessage("m4", "再跑一下浏览器测试。", { turnId: "turn-2", outcome: "interjected" } as never),
+          ],
+          pending: blocked ? [timelineMessage("q1", "等你醒了看一下首页。", { state: "pending", occurredAt: stamp })] : [],
+          turns: [turn(1, "m1"), turn(2, "m3")] });
+      else if (/\/session-work\/[^/]+\/messages$/.test(url.pathname)) value = { items: ext ? [] : [fact("m1", "把对话页的空态也改了。", "replied"), fact("m2", "顺便看一下 390 宽。", "replied"),
+        fact("m3", "跑一遍单元测试。", "replied"), fact("m4", "再跑一下浏览器测试。", "replied")], nextCursor: null, metadata };
+      else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null };
+      else if (url.pathname.endsWith("/recovery")) { status = 404; value = { message: "无恢复记录" }; }
+      else if (url.pathname === `${root}/runtime/runs` || url.pathname === `${root}/runtime/sessions` || url.pathname === `${root}/resident-queues` || url.pathname === `${root}/impacts`) value = [];
+      else if (url.pathname === `${root}/runtime`) value = { available: true, error: null, allowedCwds: [], grants: [] };
+      else if (url.pathname.startsWith(`${root}/work-management/tasks/`)) { status = 404; value = { message: "未登记" }; }
+      res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); return;
+    }
+    try {
+      const file = /^\/(?:$|p\/|ui$)/.test(url.pathname) ? "index.html" : url.pathname;
+      const content = await readFile(join(dist, file));
+      res.writeHead(200, { "content-type": ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css" } as Record<string, string>)[extname(file)] ?? "application/octet-stream" });
+      res.end(content);
+    } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const browser = await chromium.launch({ headless: true, ...(process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH ? { executablePath: process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH } : {}) });
+  t.after(() => browser.close());
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    blocked = false;
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    const open = async (key: string, heading: string) => {
+      await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: key })}`);
+      if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
+        await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
+      }
+      await page.getByRole("heading", { name: heading }).waitFor();
+      if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+    };
+    const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `send-${name}-${viewport.width}.png`) }); };
+
+    // 1. What a message said into a running round got, once the round is over.
+    await open(`owned:${sessionId}`, "前端实现");
+    await page.getByText("顺便看一下 390 宽。").waitFor();
+    const log = page.getByRole("log");
+    await page.waitForFunction(() => /做完了，没有回话/.test(document.querySelector("[role=log]")?.textContent ?? ""));
+    const logText = await log.innerText();
+    assert.match(logText, /已回复/, "the interjection that was answered says 已回复");
+    assert.match(logText, /做完了，没有回话/, "the one the round never answered says so");
+    await page.getByText("再跑一下浏览器测试。").scrollIntoViewIfNeeded();
+    await shot("interjected");
+
+    // 2. A send refused because it is not ready: a red bubble in words, never the code or the service's sentence.
+    const box = page.getByRole("combobox", { name: "消息" });
+    await box.fill("发版前再看一眼");
+    await box.press("Enter");
+    const failed = page.locator("[data-local-send=failed]");
+    await failed.waitFor();
+    assert.match(await failed.innerText(), /没发出去：它正在启动，好了再发/);
+    assert.ok(!/SESSION_NOT_READY|此会话/.test(await failed.innerText()), "neither the code nor the service's sentence is shown");
+    await shot("refused-not-ready");
+
+    // 3. The agent cannot take its queue: the notice says what happens to the messages that wait.
+    blocked = true;
+    await open(`owned:${sessionId}`, "前端实现");
+    const notice = page.getByText(/排着的消息都存着，它被叫醒后按顺序处理/);
+    await notice.waitFor();
+    await notice.scrollIntoViewIfNeeded();
+    await shot("queue-blocked");
+
+    // 4. An outside agent whose link ended: the mark by the box says it cannot receive.
+    await open(`external:${linkId}`, "外部审稿");
+    const mark = page.locator("[data-reach-state]");
+    await mark.waitFor();
+    assert.equal((await mark.innerText()).trim(), "接入已断开，收不到");
+    await shot("link-ended");
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
