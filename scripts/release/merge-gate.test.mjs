@@ -1063,6 +1063,14 @@ esac
   assert.equal(closed.status, 1);
   assert.match(closed.stderr, /MERGE_AUDIT_WRITE_FAILED/);
   assert.match(closed.stdout, /不是打开状态/);
+
+  save("pr.json", candidate);
+  save("merged.json", {...candidate, state:"CLOSED"});
+  const denied = invoke("manual");
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /MERGE_AUDIT_WRITE_FAILED/);
+  assert.match(denied.stderr + denied.stdout, /原头未合并/);
+  assert.doesNotMatch(denied.stderr + denied.stdout, /回执未知/);
 });
 
 for (const first of ["manual", "timer"]) {

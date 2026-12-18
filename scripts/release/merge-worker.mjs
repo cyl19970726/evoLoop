@@ -152,7 +152,11 @@ export async function finishIntent(adapter, journal) {
     journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} ${status}，等待 GitHub 确认。`);
     return;
   } else if (!["OPEN", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次合并结果");
-  if (pr.state !== "MERGED") record("refused", [pr.state === "CLOSED" ? "closed" : "head-changed"]);
+  if (pr.state !== "MERGED") {
+    record("refused", [pr.state === "CLOSED" ? "closed" : "head-changed"]);
+    journal.publish(intent.number, intent.taskId,
+      `PR #${intent.number} 原头 ${intent.head} 未合并。GitHub 状态 ${pr.state}，当前头 ${pr.headRefOid}。`);
+  }
   journal.remember(null);
   if (pr.state === "MERGED") return intent.number;
 }
@@ -216,7 +220,9 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
     const completed = await finishIntent(adapter, journal);
     if (journal.intent) return { ...outcome, merged: false, waiting: args.number };
     if (completed === args.number) return {...outcome, confirmed:true};
-    return {...outcome, merged:false, result:{...outcome.result, verdict:"refuse", reasons:["GitHub 终态未确认原头合并。"]}};
+    const reason = "GitHub 核对结果为原头未合并，原意图已结清。";
+    (args.log ?? console.log)(reason);
+    return {...outcome, merged: false, result: {...outcome.result, verdict: "refuse", reasons: [reason]}};
   } else if (args.options.automatic) {
     const { result } = outcome;
     journal.publish(args.number, progressTaskId ?? result.accepted?.taskId ?? result.linkedTaskId ?? null,
