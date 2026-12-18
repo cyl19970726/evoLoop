@@ -89,3 +89,19 @@ test("a Role three members share keeps its private queue actor unless the team m
   assert.equal(primary.report.roleActors[role(2)], "team");
   assert.throws(() => teamSchema.parse({ members: shared.map(m => m.roleId === role(2) ? { ...m, primary: true } : m), routes: [] }), /one primary/);
 });
+
+test("one identity may sign for several seats of one Role, each with its own Session; the channels reach each seat", () => {
+  const seats = (second: Record<string, unknown>) => teamSchema.safeParse({ routes: [], members: [
+    { name: "check", roleId: role(3), actorId: "check", sessionId: session(3) },
+    { name: "check-2", roleId: role(3), actorId: "check", sessionId: session(4), ...second },
+  ], channels: [{ from: ["lead"], to: "check" }, { from: ["lead", "owner"], to: "check-2" }] });
+  const shared = seats({});
+  assert.ok(shared.success, JSON.stringify(shared.error?.issues));
+  assert.equal(seats({ roleId: role(2) }).success, false, "one identity in two Roles");
+  assert.equal(seats({ sessionId: undefined }).success, false, "a shared identity on a member without a Session");
+  assert.equal(seats({ sessionId: session(3) }).success, false, "two seats on one Session");
+  const out = composeTeams(config(), [{ projectId: P, team: shared.data!, sessions: new Map([3, 4].map(n => [session(n), { cwd: "/work", roleId: role(3) }])) }]);
+  const reached = out.sessionMessages.grants.filter(g => g.projectId === P).map(g => `${g.senderActorId}>${g.sessionId.slice(-2)}`).sort();
+  assert.deepEqual(reached, ["flow-dispatcher>03", "flow-dispatcher>04", "lead>03", "lead>04", "owner>04"]);
+  assert.deepEqual(out.residentQueue.roleActors.filter(r => r.projectId === P && r.roleId === role(3)), [{ projectId: P, roleId: role(3), actorId: "check" }]);
+});

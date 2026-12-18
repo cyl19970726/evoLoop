@@ -57,7 +57,10 @@ test("Role and team plans work offline. Editing, retargeting or weakening a revi
     assert.equal(result.code, 2, result.err);
     assert.doesNotMatch(result.err, /never-echo/);
   }
-  for (const bad of [team.replace("demo-desk-a", "demo-desk-b"), team.replace("to: lead", "to: unknown"),
+  // One identity may sign for two seats of one Role (desk-a and desk-b), but not for seats of two Roles.
+  await writeFile(file, team.replace("demo-desk-a", "demo-desk-b"));
+  assert.equal((await run(["team", "plan", file])).code, 0);
+  for (const bad of [team.replace("demo-desk-a", "demo-lead"), team.replace("to: lead", "to: unknown"),
     team.replace("name: desk-a", "name: lead"), team.replace("via: direct", "via: wildcard"), team + "    - { from: lead, to: verify, via: direct }\n"]) {
     await writeFile(file, bad);
     assert.equal((await run(["team", "plan", file])).code, 2);
