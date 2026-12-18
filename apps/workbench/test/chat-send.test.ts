@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, clearChatDrafts, dropChatDraft, isEmptyDraft, readChatDraft, writeChatDraft } from "../src/features/sessions/chatDraft";
-import { directFailure, failureOf } from "../src/features/sessions/sendFailure";
+import { directFailure, failureOf, notReadyCode } from "../src/features/sessions/sendFailure";
+import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { reachedOf, reachedText, sendStateText, visibleSends, settledAfterMs, type LocalSend } from "../src/features/sessions/localSends";
-import { overLimit, pasteKeptApart, pasteLabel, reachState, withPastes, messageMaxLength } from "../src/features/sessions/composerPresentation";
+import { overLimit, pasteKeptApart, pasteLabel, plainCauses, queueAfter, reachState, withPastes, messageMaxLength } from "../src/features/sessions/composerPresentation";
 
 function fakeStorage() {
   const data = new Map<string, string>();
@@ -76,6 +77,31 @@ test("the state under a bubble and the receipt under a saved message say how far
   assert.equal(reachedText[reachedOf(entry("completed"), { readReceipt: true, replied: true, turnRunning: false })], "已回复");
   assert.equal(reachedText[reachedOf(entry("completed"), { readReceipt: true, replied: false, turnRunning: false })], "做完了，没有回话");
   assert.equal(reachedText[reachedOf(entry("failed"), null)], "这一轮没做成");
+  // The service's outcome, once the message ended, is the answer: a withdrawn one, one said into the running round, a round with no reply.
+  const ended = (state: string, outcome: string) => ({ state, outcome }) as never;
+  assert.equal(reachedText[reachedOf(ended("completed", "completed_without_reply"), { readReceipt: true, replied: true, turnRunning: false })], "做完了，没有回话");
+  assert.equal(reachedText[reachedOf(ended("cancelled", "cancelled"), null)], "撤回了，没有交给它");
+  assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: true })], "插进了正在做的这一轮");
+  assert.equal(reachedText[reachedOf(ended("completed", "interjected"), { readReceipt: true, replied: null, turnRunning: false })], "已回复");
+});
+
+test("every reason a Session cannot take a message is said in words, before sending and when a send is refused", () => {
+  const states: Array<[string, boolean]> = [["reserved", true], ["ready", false], ["creating", true], ["closing", true], ["closed", true], ["unknown", true], ["never-run", true]];
+  for (const [state, thread] of states) {
+    const block = sessionSendBlock(state, thread)!;
+    assert.ok(plainCauses[block.code], `${block.code} has words before sending`);
+    assert.equal(notReadyCode(block.reason), block.code, `${state}: the refusal's sentence reads back as ${block.code}`);
+    const failure = failureOf({ message: block.reason, detail: `SESSION_NOT_READY: ${block.reason}`, code: "SESSION_NOT_READY" }, "queue");
+    assert.ok(!/此会话/.test(failure.reason), `${block.code}: the service's sentence is not shown`);
+  }
+  assert.ok(plainCauses.LINK_ENDED);
+  const base = { kind: "owned" as const, disabledReason: null, held: null, running: false, runtimeState: "reserved", enter: "post" as const };
+  assert.equal(reachState({ ...base, runtimeState: "creating" })?.label, "它在启动 · 好了就处理");
+  assert.equal(reachState({ ...base, reasonCode: "SESSION_NEEDS_WAKE" })?.label, "它没开着 · 要先叫醒");
+  assert.equal(reachState({ ...base, kind: "external", reasonCode: "LINK_ENDED" })?.key, "unreachable");
+  assert.match(queueAfter("SESSION_STARTING"), /启动好就按顺序处理/);
+  assert.match(queueAfter("SESSION_CLOSED"), /撤回后发给接替它的智能体/);
+  assert.match(queueAfter("MESSAGE_GRANT_MISSING"), /运营值守/);
 });
 
 test("before sending, the box says whether the agent can take the message now", () => {

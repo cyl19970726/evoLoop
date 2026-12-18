@@ -29,7 +29,7 @@ import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
 import { withQuote, type ReaderQuote } from "./readerModel";
-import { composerPlan, executionReading, mentionCandidates, mentionedAgents, messageMaxLength, messageOutlook, messageWithSkill, overLimit, pasteKeptApart, pasteLabel, reachState, withPastes } from "./composerPresentation";
+import { composerPlan, executionReading, queueAfter, mentionCandidates, mentionedAgents, messageMaxLength, messageOutlook, messageWithSkill, overLimit, pasteKeptApart, pasteLabel, reachState, withPastes } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -575,7 +575,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const reading = executionReading(execution);
   const queueBlocked = queued.length > 0 && !grantBlocked && reading.state === "blocked";
 
-  const state = reachState({ kind: session.kind, disabledReason: plan.disabledReason, held: routing.held, running, runtimeState: session.kind === "owned" ? session.runtimeState : null, enter: plan.enter });
+  const state = reachState({ kind: session.kind, disabledReason: plan.disabledReason, held: routing.held, running, runtimeState: session.kind === "owned" ? session.runtimeState : null, enter: plan.enter,
+    reasonCode: execution?.reasonCode ?? session.capabilities.send.reasonCode ?? null });
   const status = <>
     {recovered !== null
       ? <><Icon name="clock" size={12} />恢复了 {shortTime(new Date(recovered).toISOString())} 没发的话
@@ -592,7 +593,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     {/* On a short window the checklist folds to one line (and the box keeps one empty line while a checklist or queue sits above it), so the conversation keeps its room. */}
     {todo && <TodoList items={todo.items} note={todo.note || undefined} fold={shortWindow} className="max-compact:py-2" />}
     {queueBlocked && <Notice tone="error" action={onMessageDetail ? <Button size="compact" onClick={() => onMessageDetail(queued[0]!.origin!.id)}>看受阻原因</Button> : undefined}>
-      {reading.cause ? `${reading.cause}。` : "它现在处理不了。"}排着的消息都存着，不会丢；请把消息详情交给运营值守，由值守恢复。</Notice>}
+      {reading.cause ? `${reading.cause}。` : "它现在处理不了。"}{queueAfter(execution?.reasonCode)}</Notice>}
     {/* Shown only once the page's own checks have not settled an unknown input: then the person is asked (核对结果), never sooner. */}
     {direct.pending && direct.checks >= 3 && direct.receipt}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-small text-destructive" : "text-small text-text-secondary"}>{outcome.text}</p>}
