@@ -87,6 +87,7 @@ test("an old private route beside the team's: a near one sends only declared ite
   assert.deepEqual(same.routes.filter(r => r.recipient === "dev-check").map(r => [r.sessionId, r.scope ?? "all"]), [[checkSession, "all"]]);
   assert.equal(await state(other.deliveryId, ""), "sent");
   assert.deepEqual((await messagesTo(checkSession)).at(-1), second);
+});
 
 test("a new Task that names a check seat's identity is pinned too, keeps what it wrote, and cannot be arranged a second time by hand", async t => {
   const p = await flowProject(t, {
