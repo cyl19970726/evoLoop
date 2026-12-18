@@ -76,7 +76,9 @@ test("send states in words: refused while not ready, a held queue, an ended link
             timelineMessage("m4", "再跑一下浏览器测试。", { turnId: "turn-2", outcome: "interjected" } as never),
             // What came after the reader's last visit.
             ...(extra ? [timelineAssistant("r5", "浏览器测试也跑完了，171 项全过。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
-              timelineAssistant("r6", "截图放在 PR 正文里了。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } })] : []),
+              timelineAssistant("r6", "截图放在 PR 正文里了。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+              // Ten more, so the new part is longer than the view: the line and the end are not on screen together.
+              ...Array.from({ length: 10 }, (_, index) => timelineAssistant(`r${7 + index}`, `第 ${index + 1} 项检查：通过。`, { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }))] : []),
           ],
           pending: blocked ? [timelineMessage("q1", "等你醒了看一下首页。", { state: "pending", occurredAt: stamp })] : [],
           turns: [turn(1, "m1"), turn(2, "m3")] });
@@ -202,11 +204,27 @@ test("send states in words: refused while not ready, a held queue, an ended link
     await open(`owned:${sessionId}`, "前端实现");
     const line = page.locator("[data-seen-line]");
     await line.waitFor();
-    assert.match(await line.innerText(), /你上次看到这里 · 之后有 2 条/);
+    assert.match(await line.innerText(), /你上次看到这里 · 之后有 12 条/);
     const inView = await line.evaluate(node => { const box = node.getBoundingClientRect(); const frame = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= frame.top && box.bottom <= frame.bottom; });
     assert.ok(inView, "the page opens on the line");
+    assert.match(await page.locator("[data-unseen]").innerText(), /\d+ 条新的/, "回到最新内容 counts what is below the view");
     await page.waitForTimeout(250);
     await shot("seen-line");
+    // Leaving without reading down keeps the line: what came is still unread.
+    await open(`external:${linkId}`, "外部审稿");
+    await open(`owned:${sessionId}`, "前端实现");
+    await line.waitFor();
+    assert.match(await line.innerText(), /之后有 12 条/, "not read down, still new");
+    await shot("seen-line-again");
+    // Reading down to the end moves 看到哪里 on: the next visit has no line.
+    await page.getByRole("button", { name: /回到最新内容/ }).click();
+    await page.getByRole("button", { name: /回到最新内容/ }).waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
+    await open(`external:${linkId}`, "外部审稿");
+    await open(`owned:${sessionId}`, "前端实现");
+    await page.getByText("第 10 项检查：通过。").waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await line.count(), 0, "read to the end, nothing new");
     extra = false;
 
     assert.deepEqual(errors, []);

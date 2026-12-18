@@ -829,10 +829,10 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       if (timeline.error || timeline.denied) landing.current = false;
       else if (items.length) {
         landing.current = false; anchor.current = null;
-        // Something came after what you last saw here: open on 你上次看到这里 (ChatFlow 2), with 回到最新内容 counting what is below.
+        // Something came after what you last saw here: open on 你上次看到这里 (ChatFlow 2), clear of the 32px top fade, with 回到最新内容 counting what is below.
         // A round running now still wins: what is happening is at the end (landOnLastReply).
         const line = node.querySelector(".workspace-tool.running, [data-running-tail]") ? null : node.querySelector<HTMLElement>("[data-seen-line]");
-        if (line) { node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 24; seenLast.current = seenLine.id; }
+        if (line) { node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 56; seenLast.current = seenLine.id; }
         else landOnLastReply(node);
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; setNearBottom(follow.current);
         if (!follow.current) readingPositions.set(scope, readingPosition(node, false));
@@ -850,12 +850,22 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (localSends.sends.length > sentCount.current && scroll.current) { follow.current = true; setNearBottom(true); scroll.current.scrollTop = scroll.current.scrollHeight; }
     sentCount.current = localSends.sends.length;
   }, [localSends.sends.length]);
-  useEffect(() => {
+  // 看到哪里 moves on only once the reader has really reached the end: not while the page is still landing (nearBottom starts true and the
+  // landing moves it), so opening on 你上次看到这里 and leaving without reading down keeps the line for the next visit. Checked when the
+  // content changes and when a scroll (a smooth one included) arrives at the end.
+  const saveIfAtEnd = useRef(() => {});
+  saveIfAtEnd.current = () => {
     const latest = items.at(-1)?.id;
-    if (nearBottom && latest && timeline.loaded && !document.hidden) saveSeenEntry(context.projectId, snapshot.session.key, latest);
-  }, [nearBottom, items, timeline.loaded, context.projectId, snapshot.session.key]);
+    const node = scroll.current;
+    const atEnd = !!node && !landing.current && !restore.current && node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+    if (atEnd && latest && timeline.loaded && !document.hidden) saveSeenEntry(context.projectId, snapshot.session.key, latest);
+  };
+  useEffect(() => { if (nearBottom) saveIfAtEnd.current(); }, [nearBottom, items, timeline.loaded, context.projectId, snapshot.session.key]);
   useEffect(() => {
-    if (nearBottom || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
+    // The state can still say "at the end" in the commit where the landing has just moved to 你上次看到这里: ask the list itself.
+    const node = scroll.current;
+    const atEnd = nearBottom && (!node || node.scrollHeight - node.scrollTop - node.clientHeight < 90);
+    if (atEnd || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
     setUnseen(newSince(items, seenLast.current));
   }, [nearBottom, items]);
   const lastAssistant = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id ?? null;
@@ -1090,6 +1100,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
       // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
       follow.current = left < 4; setNearBottom(near);
+      if (near) saveIfAtEnd.current();
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       if (!userScroll.current) scrollMemory.current.run = 0;
