@@ -94,6 +94,7 @@ test("the live status line names what runs now and how long, never a negative or
   assert.equal(elapsedText(new Date(now - 9_000).toISOString(), now), "9 秒");
   assert.equal(elapsedText(new Date(now - 7_380_000).toISOString(), now), "2 小时 3 分");
   assert.equal(elapsedText(null, now), null);
+  assert.equal(elapsedText(new Date(now - 1128 * 3_600_000).toISOString(), now), "超过 1 天", "a clock past a day is capped");
   assert.equal(elapsedText(new Date(now + 5_000).toISOString(), now), null);
 });
 

@@ -298,7 +298,9 @@ export function SpendCard({ view, tone }: { view: SpendView; tone: LitTone }) {
   </section>;
 }
 
-export interface ActionRow { key: string; label: string; state: "ok" | "off" | "danger"; text: string }
+export interface ActionRow { key: string; label: string; state: "ok" | "off" | "danger"; text: string;
+  /** What pressing the row does, when it can be done now (item 10: every way the card names is a way in, not a description). */
+  act?: { label: string; run(): void } | undefined }
 
 /** 你能对它做什么: each way, open or not, and what it does or why it is closed. */
 export function ActionsCard({ rows }: { rows: ActionRow[] }) {
@@ -307,7 +309,8 @@ export function ActionsCard({ rows }: { rows: ActionRow[] }) {
     <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-small">
       {rows.map(row => <div key={row.key} className="contents">
         <dt className={cn("font-semibold", row.state === "ok" ? "text-done" : row.state === "danger" ? "text-destructive" : "text-muted-foreground")}>{row.label}</dt>
-        <dd className="m-0 text-text-secondary [overflow-wrap:anywhere]">{row.text}</dd>
+        <dd className="m-0 text-text-secondary [overflow-wrap:anywhere]">{row.text}{row.act && <Button variant="link" className={cn("ml-1.5 h-auto align-baseline text-small", row.state === "danger" && "text-destructive")}
+          onClick={row.act.run} data-action-row={row.key}>{row.act.label}</Button>}</dd>
       </div>)}
     </dl>
   </section>;

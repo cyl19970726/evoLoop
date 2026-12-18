@@ -146,6 +146,7 @@ export function plainDuration(durationMs: number | null | undefined): string | u
   const minutes = Math.floor(seconds / 60), rest = Math.round(seconds - minutes * 60);
   if (minutes < 60) return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分`;
   const hours = Math.floor(minutes / 60), left = minutes - hours * 60;
+  if (hours >= 24) return "超过 1 天";
   return left ? `${hours} 小时 ${left} 分` : `${hours} 小时`;
 }
 
@@ -204,7 +205,7 @@ export function latestPlan(entries: readonly WorkspaceEntry[], turnId: string | 
   return plans.at(-1) ?? null;
 }
 
-/** 1 分 04 秒, 45 秒, 2 小时 3 分; unknown or negative time says nothing. */
+/** 1 分 04 秒, 45 秒, 2 小时 3 分, 超过 1 天 (a clock past a day says no more: the start was missed, not a day of work); unknown or negative time says nothing. */
 export function elapsedText(startedAt: string | null, now: number): string | null {
   if (!startedAt) return null;
   const seconds = Math.floor((now - Date.parse(startedAt)) / 1000);
@@ -212,6 +213,7 @@ export function elapsedText(startedAt: string | null, now: number): string | nul
   if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} 分 ${String(seconds % 60).padStart(2, "0")} 秒`;
+  if (minutes >= 24 * 60) return "超过 1 天";
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }
 

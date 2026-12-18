@@ -53,7 +53,7 @@ import {
 import { SessionIdentityMark } from "./SessionIdentityMark";
 import { SessionComposer, noQueueState, type ComposerHandle, type QueueActions, type QueueState, type SendActions } from "./SessionComposer";
 import { LocalSendBubble, QueuedBubble } from "./ChatBubbles";
-import { reachedOf, reachedText, useLocalSends, visibleSends } from "./localSends";
+import { newSince, reachedOf, reachedText, useLocalSends, visibleSends } from "./localSends";
 import { grantBlockText, grantBlockedNotice } from "./queuedMessagePresentation";
 import { LongMessage } from "./LongMessage";
 import { foldAtBlock } from "./longText";
@@ -604,7 +604,7 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, children }: {
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, stopRequest = 0, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
@@ -615,6 +615,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   onReach?(summary: ComposerSummary): void;
   /** The conversation is being read down (true after about 40px of scrolling down) or back up (false): the page folds its 现在 card to one line. */
   onReadingDown?(down: boolean): void;
+  /** Bumped by the page's 你能对它做什么 → 停止…: opens the stop confirmation, as the live line's own button does. */
+  stopRequest?: number;
   /** Pinned above the composer, outside the scrolling conversation: the agent's open decision request (对话与确认, ChatAsk). */
   pinned?: ReactNode;
   /** What it gave in this conversation (documents, pages, long outputs; newest first) and how many replies it wrote, for the reading column. */
@@ -673,6 +675,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   useEffect(() => { onRoundRef.current?.(latestStats); }, [statsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The stop dialog opens from the live line's 停止这一轮… (the composer holds it and says whether stopping is possible now).
   const [stopOpen, setStopOpen] = useState(false);
+  useEffect(() => { if (stopRequest) setStopOpen(true); }, [stopRequest]);
   // The turn the reader asked to stop: the live line says 正在停… until that turn has ended.
   const [stopAsked, setStopAsked] = useState<string | null>(null);
   const [reach, setReach] = useState<ComposerSummary | null>(null);
@@ -713,7 +716,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const [nearBottom, setNearBottom] = useState(true);
   // How much came in while the reader was reading higher up (list item 11: the way back says how many are waiting), and a mark on the tab when a reply
   // arrived while the reader was in another tab (item 18).
-  const seenCount = useRef(0);
+  /** The newest entry the reader had seen when they left the live end: only messages after it are new (earlier pages read in are not). */
+  const seenLast = useRef<string | null>(null);
   const [unseen, setUnseen] = useState(0);
   const scrollMemory = useRef({ top: 0, run: 0 });
   // Set by the reader's wheel, touch or keys, so scrolling the page does by itself (landing, following new text) never folds the card.
@@ -812,9 +816,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     sentCount.current = localSends.sends.length;
   }, [localSends.sends.length]);
   useEffect(() => {
-    if (nearBottom || !seenCount.current) seenCount.current = items.length;
-    setUnseen(nearBottom ? 0 : Math.max(0, items.length - seenCount.current));
-  }, [nearBottom, items.length]);
+    if (nearBottom || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
+    setUnseen(newSince(items, seenLast.current));
+  }, [nearBottom, items]);
   const lastAssistant = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id ?? null;
   const heardReply = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -1048,6 +1052,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       while (readingPositions.size > 2) readingPositions.delete(readingPositions.keys().next().value!);
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
+      {/* What this read could not reach sits where it is missing: at the top, above the earliest entry (item 13). */}
+      {readingLimits && <div className="self-center">{readingLimits}</div>}
       {!timeline.loaded && <p className="flex items-center gap-2 text-small text-muted-foreground" role="status"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在读取对话…</p>}
       {timeline.loaded && !timeline.error && !rows.length && !children && !activeTurn && <div className="session-conversation-empty flex flex-col items-center gap-1.5 py-10 text-center text-small text-muted-foreground"><MessageCircle size={25} aria-hidden="true" /><strong className="text-body font-medium text-foreground">{timeline.page?.partial ? "当前来源尚未提供可读的活动" : "从这里开始沟通"}</strong><span>{timeline.page?.partial ? "这不代表原来没有历史记录，可在读取范围中查看原因。" : "发送消息后，这个智能体的回复与工具活动会连续显示在这里。"}</span></div>}
       {rows.map((row, index) => {
@@ -1073,7 +1079,6 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     </div>
     </div>
     {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容{unseen > 0 && <span className="tabular-nums text-primary" data-unseen="">· {unseen} 条新的</span>}</Button>}
-    {readingLimits}
     {!timeline.denied && pinned}
     <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}
       sends={localSends} sendActions={sendActions} queueActions={queueActions} onQueueState={setQueueState} handle={composerHandle}

@@ -6,7 +6,7 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, clearChatDrafts, dropChatDraft, isEmptyDraft, readChatDraft, writeChatDraft } from "../src/features/sessions/chatDraft";
 import { directFailure, failureOf, notReadyCode } from "../src/features/sessions/sendFailure";
 import { sessionSendBlock } from "@evoloop/contracts/session-messages";
-import { reachedOf, reachedText, sendStateText, visibleSends, settledAfterMs, type LocalSend } from "../src/features/sessions/localSends";
+import { newSince, reachedOf, reachedText, sendStateText, visibleSends, settledAfterMs, type LocalSend } from "../src/features/sessions/localSends";
 import { overLimit, pasteKeptApart, pasteLabel, plainCauses, queueAfter, reachState, withPastes, messageMaxLength } from "../src/features/sessions/composerPresentation";
 
 function fakeStorage() {
@@ -105,6 +105,14 @@ test("every reason a Session cannot take a message is said in words, before send
   assert.match(queueAfter("SESSION_STARTING"), /启动好就按顺序处理/);
   assert.match(queueAfter("SESSION_CLOSED"), /撤回后发给接替它的智能体/);
   assert.match(queueAfter("MESSAGE_GRANT_MISSING"), /运营值守/);
+});
+
+test("回到最新内容 counts only the messages that came after the reader left the end, not the earlier pages read in", () => {
+  const list = (...ids: string[]) => ids.map(id => ({ id, kind: id.startsWith("t") ? "tool" : "message" }) as never);
+  assert.equal(newSince(list("m1", "m2", "m3"), "m3"), 0);
+  assert.equal(newSince(list("m0", "m-1", "m1", "m2", "m3"), "m3"), 0, "earlier pages read in above are not new");
+  assert.equal(newSince(list("m1", "m2", "m3", "t1", "m4", "m5"), "m3"), 2, "two messages after it; a step is not counted");
+  assert.equal(newSince(list("m1"), "gone"), 0);
 });
 
 test("before sending, the box says whether the agent can take the message now", () => {
