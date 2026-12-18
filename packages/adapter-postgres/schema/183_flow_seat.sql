@@ -2,16 +2,20 @@
 -- actorId and their own Sessions), so a check item is picked for a seat, not only an identity: the item keeps the
 -- picked member's Session and only that Session's route dispatches it. Items queued before this, and every declared
 -- consumer item, keep seat_session_id NULL and are dispatched by recipient exactly as before.
+-- A seat the current team no longer has for the item's identity (its Session swapped, the member removed) counts as no
+-- seat when routes look for work (acceptance-queue.ts), so the item is never stranded on a Session nobody routes.
 
 ALTER TABLE delivery_acceptance_queue ADD COLUMN seat_session_id uuid;
 CREATE INDEX delivery_acceptance_seat ON delivery_acceptance_queue(project_id, seat_session_id, state) WHERE seat_session_id IS NOT NULL;
 
 -- Pick one seat for one check step. Order as in 161, with the load counted per seat: the same step's seat on an
--- earlier Delivery of this Task (a rework returns to the checker who saw it), the preferred actor, a ready Session with
--- an open recovery gate, the fewest open items of that seat (waiting, reserved, or a sent check its identity has not
--- observed yet: the seat is still on it), the order written. Never the author while
--- anyone else is listed. With no listed member bound in the current team, the first name in the team revision the Flow
--- was checked against keeps the item visible until someone fixes the team.
+-- earlier Delivery of this Task while that seat is ready with an open recovery gate (a rework returns to the checker
+-- who saw it; otherwise another seat of the identity takes it), the preferred actor, a ready Session with an open
+-- recovery gate, the fewest open items of that seat (waiting, reserved, or a sent check of a Task's current Delivery
+-- its identity has not observed yet: the seat is still on it; a sent check of a replaced Delivery or a closed Task no
+-- longer counts), the order written. Never the author while anyone else is listed. With no listed member bound in the
+-- current team, the first name in the team revision the Flow was checked against keeps the item visible with no seat,
+-- so the identity's route takes it once someone fixes the team.
 CREATE FUNCTION flow_pick_seat(p_project uuid, p_task uuid, p_check text, p_names text[], p_preferred text,
   p_author text, p_team_version integer) RETURNS TABLE(actor text, session_id uuid) LANGUAGE sql STABLE AS $$
   WITH team AS (
@@ -31,20 +35,24 @@ CREATE FUNCTION flow_pick_seat(p_project uuid, p_task uuid, p_check text, p_name
     LEFT JOIN session_recovery_gate g ON g.project_id=p_project AND g.session_id=l.session_id
     LEFT JOIN previous p ON true
     ORDER BY (l.actor IS NOT DISTINCT FROM p_author),
-      COALESCE(l.actor=p.recipient AND (p.seat_session_id IS NULL OR p.seat_session_id=l.session_id), false) DESC,
+      COALESCE(l.actor=p.recipient AND (p.seat_session_id IS NULL OR p.seat_session_id=l.session_id)
+        AND s.state='ready' AND COALESCE(g.phase,'open')='open', false) DESC,
       COALESCE(l.actor=p_preferred,false) DESC,
       COALESCE(s.state='ready',false) DESC,
       COALESCE(g.phase,'open')='open' DESC,
       (SELECT count(*) FROM delivery_acceptance_queue w WHERE w.project_id=p_project AND w.recipient=l.actor
          AND (w.seat_session_id=l.session_id OR w.seat_session_id IS NULL)
          AND (w.state IN ('waiting','reserved') OR (w.state='sent' AND w.check_id<>'' AND NOT EXISTS (SELECT 1 FROM consumer_observation o
-           WHERE o.project_id=w.project_id AND o.delivery_id=w.delivery_id AND o.observer=w.recipient)))),
+           WHERE o.project_id=w.project_id AND o.delivery_id=w.delivery_id AND o.observer=w.recipient)
+           AND EXISTS (SELECT 1 FROM task t WHERE t.project_id=w.project_id AND t.task_id=w.task_id AND t.state NOT IN ('done','cancelled'))
+           AND w.delivery_id=(SELECT d.delivery_id FROM delivery d WHERE d.project_id=w.project_id AND d.task_id=w.task_id
+             ORDER BY d.created_at DESC, d.delivery_id DESC LIMIT 1)))),
       l.ord
     LIMIT 1
   )
   SELECT actor, session_id FROM picked
   UNION ALL
-  SELECT m->>'actorId', (m->>'sessionId')::uuid FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+  SELECT m->>'actorId', NULL::uuid FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
   WHERE NOT EXISTS (SELECT 1 FROM picked) AND t.project_id=p_project AND t.version=p_team_version AND m->>'name'=p_names[1]
   LIMIT 1
 $$;

@@ -243,7 +243,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     for (const m of team.members) if (m.sessionId)
       await reserveSeat(m.name, m.name === options.leader ? principal(m.actorId, ["task", "document", "session", "management"]) : principal(m.actorId), m.roleId, m.sessionId);
   };
-  return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, apply, refuse, task,
+  return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, apply, refuse, task, reserveSeat, principal,
     createTask, firstDelivery, reworkDelivery, tickChecks, queue, observe, closeCommand, notices, sessionMessages, settleMessages, withdrawStale,
     appliedState, applyDirectory, reserveMembers, createOperationId };
 }

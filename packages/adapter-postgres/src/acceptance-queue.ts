@@ -58,8 +58,12 @@ async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId:
  * A route serves its recipient's items that are not kept for another seat: a check item picked for one seat of an identity
  * that signs for several (183) is dispatched only by that seat's Session. `$3` is the route's Session in every query.
  */
-// Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches.
-const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR to_jsonb(${q})->>'seat_session_id'=$3::text)`;
+// Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches. A seat the current team no longer
+// has for this identity (its Session was swapped, or the member removed) counts as no seat: any route of the identity takes the item.
+const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR to_jsonb(${q})->>'seat_session_id'=$3::text
+  OR NOT EXISTS (SELECT 1 FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+    WHERE t.project_id=$1 AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=$1)
+      AND m->>'actorId'=${q}.recipient AND m->>'sessionId'=to_jsonb(${q})->>'seat_session_id'))`;
 
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
 export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promise<AcceptanceJob | null> {
