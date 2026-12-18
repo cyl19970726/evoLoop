@@ -20,6 +20,7 @@ import {
 import { errorText } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { ShortTime } from "../../shared/ui/ShortTime";
+import { shortTime } from "../../shared/shanghaiTime";
 import { dayLabel, fullTime, shanghaiDay } from "../../shared/shanghaiTime";
 import { StepStrip } from "./AgentPageParts";
 import { RunningTail, StepDetail, ThoughtBody, ThoughtLineView, ThoughtIcon, thoughtWords } from "./StepViews";
@@ -620,7 +621,8 @@ const saidSource = (range: Range) => {
   const entry = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest<HTMLElement>("[data-workspace-entry]");
   if (!entry) return "对话";
   const who = entry.getAttribute("aria-label") === "我发出的消息" ? "我说的" : entry.getAttribute("aria-label") ?? "对话";
-  const at = entry.querySelector("time")?.textContent?.trim();
+  // The short time only: the time element also carries the full moment for screen readers, and a prefix such as 发出.
+  const at = shortTime(entry.querySelector("time[datetime]")?.getAttribute("datetime"));
   return [who, at].filter(Boolean).join(" · ");
 };
 

@@ -213,9 +213,39 @@ test("developing by talking: the round's changes, its pull request, the images i
       await bar.getByRole("button", { name: "引用着问它" }).click();
       const quote = page.locator("[data-composer-quote]");
       await quote.waitFor();
-      assert.match(await quote.innerText(), /前端实现/);
+      // Who said it and the short time only: not the full moment kept for screen readers.
+      assert.match(await quote.locator("span.truncate").innerText(), /^引用自 前端实现 · (\d{2}-\d{2} )?\d{1,2}:\d{2}$/);
       assert.match(await quote.innerText(), /最窄 12 个字宽/);
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "消息" || document.activeElement?.tagName === "TEXTAREA", null, { timeout: 2000 });
+      await page.waitForTimeout(250);
+      await shot("quote-in-box");
+      // What goes out carries the same short source line.
+      const before = inputs.length;
+      await page.keyboard.type("这个宽度够吗");
+      await page.keyboard.press("Enter");
+      await quote.waitFor({ state: "detached" });
+      for (let tries = 0; inputs.length === before && tries < 40; tries++) await page.waitForTimeout(50);
+      assert.match(String(inputs.at(-1)!.content), /^> 引用自 前端实现 · (\d{2}-\d{2} )?\d{1,2}:\d{2}\n> 最窄 12 个字宽\n\n这个宽度够吗$/);
+      inputs.length = before;
+      // A line of your own is 我说的, with no 发出 before its time. Once the send has settled (until then the page follows the end).
+      await page.waitForFunction(() => document.querySelector("[data-local-send]")?.getAttribute("data-local-send") === "delivered");
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        const said = [...document.querySelectorAll("[data-workspace-entry] [data-said]")].find(node => /右栏还是挤/.test(node.textContent ?? ""))!;
+        said.scrollIntoView({ block: "center" });
+        const walker = document.createTreeWalker(said, NodeFilter.SHOW_TEXT);
+        let text: Node | null = walker.nextNode();
+        while (text && !/右栏还是挤/.test(text.textContent ?? "")) text = walker.nextNode();
+        const at = text!.textContent!.indexOf("右栏还是挤");
+        const range = document.createRange(); range.setStart(text!, at); range.setEnd(text!, at + "右栏还是挤".length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      await bar.waitFor();
+      await bar.getByRole("button", { name: "引用着问它" }).click();
+      await quote.waitFor();
+      assert.match(await quote.locator("span.truncate").innerText(), /^引用自 我说的 · (\d{2}-\d{2} )?\d{1,2}:\d{2}$/);
+      await page.waitForTimeout(250);
+      await shot("quote-mine");
       await quote.getByRole("button", { name: "去掉引用" }).click();
       await quote.waitFor({ state: "detached" });
       // Selecting a button's words (not what was said) brings no bar.
