@@ -19,7 +19,7 @@ import { notifyAwaitingReview, assessArchitecture, requestReview, reviewerRole }
 import { describeOpenPrConflicts, openPrMigrationConflicts } from "../lib/migration-numbers.mjs";
 import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs";
 
-import { automationProblems, finishIntent, mergeWithJournal, releaseState, sweep, withReleaseLock } from "./merge-worker.mjs";
+import { automationProblems, finishIntent, mergeWithJournal, releaseState, requiredCheckProblems, sweep, withReleaseLock } from "./merge-worker.mjs";
 
 import { reconcileUpdate, updateResolution } from "./merge-update-intent.mjs";
 import { attemptLog, auditRequest, githubRefused, githubRequestId } from "./merge-attempt-log.mjs";
@@ -320,9 +320,13 @@ export function makeAdapters(config, exec = execFileSync) {
       const {status} = comparison;
       if (!["behind", "identical", "ahead", "diverged"].includes(status)) throw Error("GitHub 没有返回可核对的提交关系");
       const ancestor = status === "behind" || status === "identical";
-      if (baseSha && (comparison.base_commit?.sha !== baseSha || !/^[0-9a-f]{40}$/i.test(comparison.merge_base_commit?.sha ?? "") ||
-          (comparison.merge_base_commit.sha === sha) !== ancestor))
-        throw Error("GitHub 比较结果与固定的目标提交不符");
+      if (baseSha) {
+        const common = comparison.merge_base_commit?.sha;
+        const expected = sha === baseSha ? "identical" : common === sha ? "behind" : common === baseSha ? "ahead" : "diverged";
+        if (comparison.base_commit?.sha !== baseSha || !/^[0-9a-f]{40}$/i.test(common ?? "") ||
+            status !== expected || (status === "identical" && common !== baseSha))
+          throw Error("GitHub 比较结果与固定的目标提交不符");
+      }
       return ancestor;
     },
     // Clean merge of two commits computed locally (needs the objects); null when it cannot be computed or conflicts.
@@ -405,6 +409,11 @@ export async function checkPr({ adapter, number, options = {}, baseBranch = "mai
   if (options.automatic) {
     const extra = automationProblems(pr, result);
     if (extra.length) { result.reasons.push(...extra); result.verdict = "refuse"; }
+  }
+  if (!options.automatic && (options.needsUpdateChecks?.(number, pr.headRefOid) ||
+      (options.requireUpdatedHeadChecks && result.accepted?.updated))) {
+    const missing = requiredCheckProblems(pr);
+    if (missing.length) { result.reasons.push(...missing); result.verdict = "refuse"; }
   }
   result.canUpdate = Boolean(result.needsUpdate && result.reasons.length === 1);
   return { pr, files, result };
@@ -602,7 +611,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
     const config = loadConfig(readConfigFile(deploymentConfigPath, "utf8"), deploymentConfigPath);
     const adapter = makeAdapters(config);
     adapter.audit = attemptLog(config, adapter.repository, command === "sweep" ? "timer" : "manual");
-    const options = { noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
+    const options = { requireUpdatedHeadChecks: true, noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
     if (command === "resolve-update") {
       const resolution = updateResolution(values);
@@ -634,7 +643,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
           const completed = await finishIntent(adapter, journal);
           if (completed === args.number) {
             console.log(`已核对 PR #${completed} 的合并终态，项目镜像与合并记录已更新。`);
-            return {merged: true, confirmed:true, result: {verdict: "allow"}};
+            return {merged: true, confirmed:true, recovered:true, result: {verdict: "allow"}};
           }
           if (journal.intent) throw Object.assign(Error(`等待 GitHub 确认原${journal.intent.kind === "update" ? "分支更新" : "合并"}请求 #${journal.intent.number} · ${journal.intent.head}`), {auditReason:"original-intent"});
           return mergeWithJournal({adapter, journal, mergePr, args});

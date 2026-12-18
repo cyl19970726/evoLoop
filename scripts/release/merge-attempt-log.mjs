@@ -72,55 +72,54 @@ function reasons(result) {
 export async function auditRequest(adapter, action, number, work) {
   if (!adapter.audit) return work(adapter);
   let head = null;
-  let sent = false;
-  let confirmed = false;
-  let requestId = null;
+  let wroteMerge = false;
+  let recovered = false;
   const observed = Object.create(adapter);
   const attemptId = randomUUID();
-  const updateId = randomUUID();
-  observed.attemptIds = {merge: attemptId, update: updateId};
+  observed.attemptIds = {merge: attemptId, update: randomUUID()};
   observed.prView = n => {
     const pr = adapter.prView(n);
-    if (n === number && pr.number === number) {
-      if (!sent) head = fullHead(pr.headRefOid);
-      else if (pr.state === "MERGED" && pr.headRefOid === head && pr.mergedAt && pr.mergeCommit?.oid) confirmed = true;
-    }
+    if (n === number && pr.number === number && !wroteMerge) head = fullHead(pr.headRefOid);
     return pr;
   };
-  observed.merge = (n, sha) => {
-    sent = true;
-    head = fullHead(sha);
-    const response = adapter.merge(n, sha);
-    requestId = githubRequestId(response);
-    return response;
-  };
-  observed.updateBranch = (n, sha) => {
-    const row = {attemptId: updateId, stage: "write", sent: null, pr: n, head: fullHead(sha), action: "update", result: "unknown", reasons: [], requestId: null};
+  // Append the logical write once, after the intent is durable and before gh can receive it.
+  // Losing the process after dispatch then loses only the receipt. Recovery references this attempt.
+  function send(kind, n, sha, invoke) {
+    const originalAttemptId = observed.attemptIds[kind];
+    const common = {pr: n, head: fullHead(sha), reasons: [], requestId: null};
+    adapter.audit({...common, attemptId: originalAttemptId, stage: "dispatch", action: kind, sent: null, result: "pending"});
+    const receipt = {...common, originalAttemptId, originalAction: kind, stage: "receipt", action: "receipt", sent: null, result: "unknown"};
     try {
-      const response = adapter.updateBranch(n, sha);
-      row.sent = true;
-      row.result = "submitted";
-      row.requestId = githubRequestId(response);
+      const response = invoke(n, sha);
+      receipt.sent = true;
+      receipt.result = "submitted";
+      receipt.requestId = githubRequestId(response);
       return response;
     } catch (error) {
-      row.requestId = githubRequestId(error.stdout);
-      if (githubRefused(error.stdout)) {
-        row.result = "refused";
-        row.reasons = ["github-refused"];
-        row.sent = true;
+      if (kind === "update") receipt.requestId = githubRequestId(error.stdout);
+      if (kind === "update" && githubRefused(error.stdout)) {
+        receipt.result = "refused";
+        receipt.reasons = ["github-refused"];
+        receipt.sent = true;
       } else if (error.syscall === "spawnSync gh" && ["ENOENT","EACCES"].includes(error.code)) {
-        row.result = "not-started";
-        row.sent = false;
+        receipt.result = "not-started";
+        receipt.sent = false;
       }
       throw error;
     } finally {
-      adapter.audit(row);
+      adapter.audit(receipt);
     }
+  }
+  observed.merge = (n, sha) => {
+    wroteMerge = true;
+    return send("merge", n, sha, adapter.merge.bind(adapter));
   };
+  observed.updateBranch = (n, sha) => send("update", n, sha, adapter.updateBranch.bind(adapter));
   let result;
   let why = [];
   try {
     const out = await work(observed);
+    recovered = Boolean(out.recovered);
     if (out.busy) {
       result = "refused";
       why = ["release-lock-busy"];
@@ -140,19 +139,13 @@ export async function auditRequest(adapter, action, number, work) {
     }
     return out;
   } catch (error) {
-    if (sent) {
-      if (confirmed) result = "merged";
-      else if (error.writeDidNotStart) result = "not-started";
-      else if (error.githubWriteRefused) { result = "refused"; why = ["github-refused"]; }
-      else result = "unknown";
-      requestId ??= error.githubWriteRequestId ?? null;
-    } else {
-      result = "refused";
-      why = [["head-changed", "original-intent"].includes(error.auditReason) ? error.auditReason : "gate-error"];
-    }
+    result = "refused";
+    why = [["head-changed", "original-intent", "state-changed"].includes(error.auditReason) ? error.auditReason : "gate-error"];
     throw error;
   } finally {
-    adapter.audit({attemptId, pr: number, head, action, stage: action === "check" ? "check" : "gate",
-      sent: sent && result === "unknown" ? null : sent && result !== "not-started", result, reasons: why, requestId});
+    if (!wroteMerge && !recovered) {
+      adapter.audit({attemptId, pr: number, head, action, stage: action === "check" ? "check" : "gate",
+        sent: false, result, reasons: why, requestId: null});
+    }
   }
 }

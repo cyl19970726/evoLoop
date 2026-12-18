@@ -28,12 +28,16 @@ export async function withReleaseLock(directory, work) {
 }
 
 const requiredChecks = ["app", "unit", "integration", "docs", "browser"];
-export function automationProblems(pr, result) {
+export function requiredCheckProblems(pr) {
   const issues = [];
   for (const name of requiredChecks) {
     const matches = (pr.statusCheckRollup ?? []).filter(c => (c.name ?? c.context) === name);
     if (!matches.length || matches.some(c => (c.conclusion || c.state) !== "SUCCESS")) issues.push("等待必需检查通过：" + name);
   }
+  return issues;
+}
+export function automationProblems(pr, result) {
+  const issues = requiredCheckProblems(pr);
   if (!["CLEAN","BEHIND"].includes(pr.mergeStateStatus)) issues.push("GitHub 尚未允许合并：" + pr.mergeStateStatus);
   if (!result.accepted) return issues;
   if (result.accepted.observer !== "dev-check") issues.push("缺少 dev-check 对当前交付的 used");
@@ -53,21 +57,29 @@ export function releaseState(config, adapter, {replayReport = true} = {}) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const scope = [config.project, config.apiUrl, config.repo, config.baseBranch];
   const file = join(stateDir, stableId(scope) + ".json");
-  let state;
-  try {
-    state = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    state = { reports: {}, intent: null, pendingReport: null };
+  function readSnapshot() {
+    try { return readFileSync(file, "utf8"); }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  }
+  let snapshot = readSnapshot();
+  let state = snapshot === null ? {reports: {}, intent: null, pendingReport: null} : JSON.parse(snapshot);
+  function requireSnapshot() {
+    if (readSnapshot() !== snapshot)
+      throw Object.assign(Error("持久意图已变化，本轮停止，下轮从磁盘重新核对。"), {auditReason:"state-changed"});
   }
   function save(next = state) {
-    writeFileSync(file + ".tmp", JSON.stringify(next), { mode: 0o600, flush: true });
+    requireSnapshot();
+    const bytes = JSON.stringify(next);
+    writeFileSync(file + ".tmp", bytes, {mode: 0o600, flush: true});
+    requireSnapshot();
     renameSync(file + ".tmp", file);
     state = next;
+    snapshot = bytes;
   }
   function writePendingReport() {
     const command = state.pendingReport;
     if (!command) return;
+    requireSnapshot();
     const receipt = adapter.write(command);
     if (receipt.status !== "applied" || receipt.operationId !== command.operationId ||
         receipt.entityId !== command.documentId || receipt.version !== (command.expectedVersion ?? 0) + 1)
@@ -83,8 +95,14 @@ export function releaseState(config, adapter, {replayReport = true} = {}) {
     repo: config.repo,
     get intent() { return state.intent; },
     intentMatchesDisk(intent) {
-      return state.intent === intent && JSON.stringify(JSON.parse(readFileSync(file, "utf8"))) === JSON.stringify(state);
+      return state.intent === intent && readSnapshot() === snapshot;
     },
+    finishUpdate(intent, currentHead) {
+      requireSnapshot();
+      if (state.intent !== intent) throw Error("待核更新意图已变");
+      save({...state, intent: null, updatedHeads: {...state.updatedHeads, [intent.number]: currentHead}});
+    },
+    needsUpdateChecks(number, head) { return state.updatedHeads?.[number] === head; },
     archiveUpdate(intent, resolution) {
       // Only the release identity that owns the private recovery directory can dispose an intent.
       const directory = statSync(stateDir);
@@ -155,9 +173,10 @@ export async function finishIntent(adapter, journal) {
     journal.publish(intent.number,intent.taskId,
       `PR #${intent.number} 已合并。\n\n头提交 ${intent.head}\n\n合并提交 ${pr.mergeCommit.oid}\n\n合并时间 ${pr.mergedAt}\n\n项目镜像已刷新。`);
   } else if (pr.state === "OPEN" && pr.headRefOid === intent.head) {
-    record("waiting", ["original-intent"]);
-    const status = intent.submitted ? "已请求合并" : "原合并请求回执未知";
-    journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} ${status}，等待 GitHub 确认。`);
+    record(intent.rejected ? "refused" : "waiting", [intent.rejected ? "github-refused" : "original-intent"]);
+    const status = intent.rejected ? `GitHub 已拒绝原合并请求（请求号 ${intent.requestId ?? "未知"}）`
+      : intent.submitted ? "已请求合并" : "原合并请求回执未知";
+    journal.publish(intent.number, intent.taskId, `PR #${intent.number} · ${intent.head} ${status}。${intent.rejected ? "保留原意图供发布负责人核对。" : "等待 GitHub 确认。"}`);
     return;
   } else if (!["OPEN", "CLOSED"].includes(pr.state)) throw Error("无法核对上一次合并结果");
   if (pr.state !== "MERGED") {
@@ -204,6 +223,7 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
   let outcome;
   try {
     outcome = await mergePr({ ...args, execute: true,
+      options: {...args.options, requireUpdatedHeadChecks: true, needsUpdateChecks: journal.needsUpdateChecks},
       beforeMerge: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.merge ?? null}),
       beforeUpdate: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.update ?? null}),
       writeSubmitted: response => journal.remember({...journal.intent, submitted: true, requestId: githubRequestId(response)}),

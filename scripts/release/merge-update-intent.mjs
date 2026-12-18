@@ -32,9 +32,9 @@ async function inspectUpdate(adapter, journal, intent, pr) {
   try {
     fresh = adapter.prView(intent.number);
     if (journal.intentMatchesDisk && !journal.intentMatchesDisk(intent))
-      return {status: "waiting", reason: "取证期间持久意图已变化，等待重新核对。"};
+      return {status: "waiting", stale: true, reason: "取证期间持久意图已变化，等待重新核对。"};
   } catch {
-    return {status: "waiting", reason: "证据不足：无法终读远端 PR 或持久意图，等待重新核对。"};
+    return {status: "waiting", stale: true, reason: "证据不足：无法终读远端 PR 或持久意图，等待重新核对。"};
   }
   if (journal.intent !== intent || fresh.number !== intent.number || fresh.state !== pr.state ||
       fresh.headRefOid !== pr.headRefOid || fresh.baseRefName !== base || fresh.baseRefOid !== pr.baseRefOid)
@@ -43,7 +43,7 @@ async function inspectUpdate(adapter, journal, intent, pr) {
 }
 
 export async function reconcileUpdate(adapter, journal, intent, pr, resolution) {
-  const {status, reason} = await inspectUpdate(adapter, journal, intent, pr);
+  const {status, reason, stale} = await inspectUpdate(adapter, journal, intent, pr);
   const audit = (action, result) => adapter.audit?.({
     action, stage: action, result, sent: false, pr: intent.number, head: intent.head, currentHead: sha(pr.headRefOid) ? pr.headRefOid : null,
     baseHead: sha(pr.baseRefOid) ? pr.baseRefOid : null, originalAction: "update", originalAttemptId: intent.attemptId ?? null,
@@ -62,7 +62,7 @@ export async function reconcileUpdate(adapter, journal, intent, pr, resolution) 
   if (status === "waiting") {
     const message = `${details} 原分支更新等待核对：${reason}`;
     console.error(message);
-    journal.publish(intent.number, intent.taskId, message);
+    if (!stale) journal.publish(intent.number, intent.taskId, message);
     return;
   }
   if (status === "conflict") {
@@ -71,7 +71,8 @@ export async function reconcileUpdate(adapter, journal, intent, pr, resolution) 
     throw Object.assign(Error(message), {auditReason: "head-changed"});
   }
   journal.publish(intent.number, intent.taskId, `${details} ${reason}。原更新回执：${intent.submitted ? "已受理" : intent.rejected ? "已拒绝" : "未知"}。`);
-  journal.remember(null);
+  if (status === "updated" && journal.finishUpdate) journal.finishUpdate(intent, pr.headRefOid);
+  else journal.remember(null);
 }
 
 export function updateResolution(values) {
