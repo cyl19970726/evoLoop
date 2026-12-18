@@ -145,6 +145,11 @@ test("developing by talking: the round's changes, its pull request, the images i
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    // The pull request reads this page makes, for the message if opening a failed check's log fails (see step 2).
+    const prTraffic: Array<{ at: number; line: string }> = [];
+    page.on("request", request => { if (request.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `sent ${new URL(request.url()).pathname}` }); });
+    page.on("response", response => { if (response.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `${response.status()} ${new URL(response.url()).pathname}` }); });
+    page.on("requestfailed", request => { if (request.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `failed ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? ""}` }); });
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `dev-${name}-${viewport.width}.png`) }); };
     await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}` })}`);
     if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
@@ -194,6 +199,74 @@ test("developing by talking: the round's changes, its pull request, the images i
       await page.locator("[data-reader-close]").click();
     }
 
+    // Words selected in what it said (not only in the reading column) bring 引用着问它 / 复制; the quote says who said it.
+    {
+      await page.evaluate(() => {
+        const said = [...document.querySelectorAll("[data-workspace-entry] .markdown-body")].find(node => /最窄 12 个字宽/.test(node.textContent ?? ""))!;
+        said.scrollIntoView({ block: "center" });
+        const walker = document.createTreeWalker(said, NodeFilter.SHOW_TEXT);
+        let text: Node | null = walker.nextNode();
+        while (text && !/最窄 12 个字宽/.test(text.textContent ?? "")) text = walker.nextNode();
+        const at = text!.textContent!.indexOf("最窄 12 个字宽");
+        const range = document.createRange(); range.setStart(text!, at); range.setEnd(text!, at + "最窄 12 个字宽".length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      const bar = page.locator("[data-reader-selection]");
+      await bar.waitFor();
+      await page.waitForTimeout(250);
+      await shot("quote-in-chat");
+      await bar.getByRole("button", { name: "引用着问它" }).click();
+      const quote = page.locator("[data-composer-quote]");
+      await quote.waitFor();
+      // Who said it and the short time only: not the full moment kept for screen readers.
+      assert.match(await quote.locator("span.truncate").innerText(), /^引用自 前端实现 · (\d{2}-\d{2} )?\d{1,2}:\d{2}$/);
+      assert.match(await quote.innerText(), /最窄 12 个字宽/);
+      // The conversation keeps its own mark on the quoted words (the reading column's bar has another, so closing that column leaves this one).
+      assert.equal(await page.evaluate(() => { const mark = CSS.highlights.get("said-quote"); return mark ? [...mark].map(range => range.toString()).join("") : ""; }), "最窄 12 个字宽");
+      assert.equal(await page.evaluate(() => CSS.highlights.has("reader-quote")), false);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "消息" || document.activeElement?.tagName === "TEXTAREA", null, { timeout: 2000 });
+      await page.waitForTimeout(250);
+      await shot("quote-in-box");
+      // What goes out carries the same short source line.
+      const before = inputs.length;
+      await page.keyboard.type("这个宽度够吗");
+      await page.keyboard.press("Enter");
+      await quote.waitFor({ state: "detached" });
+      for (let tries = 0; inputs.length === before && tries < 40; tries++) await page.waitForTimeout(50);
+      assert.match(String(inputs.at(-1)!.content), /^> 引用自 前端实现 · (\d{2}-\d{2} )?\d{1,2}:\d{2}\n> 最窄 12 个字宽\n\n这个宽度够吗$/);
+      inputs.length = before;
+      // A line of your own is 我说的, with no 发出 before its time. Once the send has settled (until then the page follows the end).
+      await page.waitForFunction(() => document.querySelector("[data-local-send]")?.getAttribute("data-local-send") === "delivered");
+      await page.waitForTimeout(300);
+      await page.evaluate(() => {
+        const said = [...document.querySelectorAll("[data-workspace-entry] [data-said]")].find(node => /右栏还是挤/.test(node.textContent ?? ""))!;
+        said.scrollIntoView({ block: "center" });
+        const walker = document.createTreeWalker(said, NodeFilter.SHOW_TEXT);
+        let text: Node | null = walker.nextNode();
+        while (text && !/右栏还是挤/.test(text.textContent ?? "")) text = walker.nextNode();
+        const at = text!.textContent!.indexOf("右栏还是挤");
+        const range = document.createRange(); range.setStart(text!, at); range.setEnd(text!, at + "右栏还是挤".length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      await bar.waitFor();
+      await bar.getByRole("button", { name: "引用着问它" }).click();
+      await quote.waitFor();
+      assert.match(await quote.locator("span.truncate").innerText(), /^引用自 我说的 · (\d{2}-\d{2} )?\d{1,2}:\d{2}$/);
+      await page.waitForTimeout(250);
+      await shot("quote-mine");
+      await quote.getByRole("button", { name: "去掉引用" }).click();
+      await quote.waitFor({ state: "detached" });
+      // Selecting a button's words (not what was said) brings no bar.
+      await page.evaluate(() => {
+        const control = document.querySelector("[data-pr-card] button")!;
+        const range = document.createRange(); range.selectNodeContents(control);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      });
+      await page.waitForTimeout(100);
+      assert.equal(await bar.count(), 0, "no bar on the controls around what was said");
+      await page.evaluate(() => window.getSelection()!.removeAllRanges());
+    }
+
     // 2. The pull request it names: checks as dots, the verdict, and they update by themselves; a failed check opens on its log's tail.
     const pr = page.locator("[data-pr-card='742']");
     await pr.scrollIntoViewIfNeeded();
@@ -215,8 +288,20 @@ test("developing by talking: the round's changes, its pull request, the images i
     await pr.getByRole("button", { name: /#742/ }).click();
     await pr.getByRole("button", { name: "现在读一次" }).click();
     await page.waitForFunction(() => /1 项没过/.test(document.querySelector("[data-pr-verdict]")?.textContent ?? ""));
+    // This step failed once in CI (#763, the log never showed; a rerun passed) and the cause is not known. Each stage is waited for on its own
+    // and a failure reports the card and the pull request reads around the click, so a repeat shows whether the check did not open, opened
+    // without its log, or was redrawn by a read that came back.
+    const clickedAt = Date.now();
     await pr.locator("[data-pr-check=failure]").click();
-    await pr.locator("[data-pr-log]").getByText("AssertionError: 180 >= 192").waitFor();
+    const explain = async (what: string) => {
+      const card = await pr.evaluate(node => node.outerHTML).catch(cause => `(card not readable: ${String(cause)})`);
+      const reads = prTraffic.slice(-12).map(entry => `  ${entry.at - clickedAt} ms  ${entry.line}`).join("\n");
+      return `${viewport.width}: ${what}\npull request reads, ms from the click:\n${reads}\ncard at the time:\n${card}`;
+    };
+    try { await pr.locator("[data-pr-check=failure][aria-expanded=true]").waitFor(); }
+    catch (cause) { throw new Error(await explain("the failed check did not open after the click"), { cause }); }
+    try { await pr.locator("[data-pr-log]").getByText("AssertionError: 180 >= 192").waitFor(); }
+    catch (cause) { throw new Error(await explain("the failed check opened but its log did not show"), { cause }); }
     await shot("pr-failed");
 
     // 3. The images it looked at: three thumbnails and the one it could not keep, with why; a press opens it in the column, ←/→ move.
@@ -288,6 +373,7 @@ test("developing by talking: the round's changes, its pull request, the images i
     await page.locator("[data-upload=uploading]").waitFor();
     await page.waitForTimeout(250); await shot("uploading");
     await page.locator("[data-upload=ready]").waitFor();
+    assert.equal(await page.locator("[data-upload-way]").count(), 0, "idle and able to take pictures: 发送 sends them, nothing to explain");
     await box.fill("这是现在的样子");
     await box.press("Enter");
     await page.locator("[data-send-uploads] img").waitFor();
@@ -313,6 +399,17 @@ test("developing by talking: the round's changes, its pull request, the images i
     assert.match(await reason.innerText(), /换一种格式再加一次。$/, "the whole reason is there");
     assert.ok(await reason.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && Number.parseFloat(getComputedStyle(node).fontSize) >= 13), "not cut off, not caption size");
     await failed.getByRole("button", { name: /^重传/ }).waitFor();
+    {
+      // The chips sit inside the box (ChatImages); the whole box, its send key included, stays on screen above anything fixed below it.
+      await page.waitForTimeout(400);
+      const geometry = await page.evaluate(() => {
+        const box = document.querySelector("[data-composer-inside]")!.parentElement!.getBoundingClientRect();
+        const below = [...document.querySelectorAll("nav, footer, [role=tablist]")].map(node => node.getBoundingClientRect()).filter(rect => rect.top >= box.top && rect.height > 0);
+        return { bottom: box.bottom, limit: Math.min(innerHeight, ...below.map(rect => rect.top)) };
+      });
+      assert.ok(geometry.bottom <= geometry.limit, `the box ends above what is below it: ${JSON.stringify(geometry)}`);
+      assert.ok(await failed.evaluate(node => !!node.closest("[data-composer-inside]")), "the chips are inside the box");
+    }
     await shot("upload-failed");
     await failed.getByRole("button", { name: /^去掉/ }).click();
     await failed.waitFor({ state: "detached" });

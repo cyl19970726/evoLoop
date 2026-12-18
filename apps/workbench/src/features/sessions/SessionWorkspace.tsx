@@ -32,6 +32,7 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { clearChatDrafts } from "./chatDraft";
+import { clearSeen } from "./seenAgents";
 import { useDuties } from "../../shared/duties";
 import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
@@ -96,7 +97,7 @@ function viewFromHash(sessionKey: string) {
   } : { filter: "important" as ActivityFilter, open: [] as string[], informationOpen: false };
 }
 // Signing out also takes the words people had written to agents but not sent (kept on this device) with it.
-export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); }
+export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); clearSeen(); }
 const wide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
 const shortTime = (value: string | null | undefined) => value ? date(value) : "时间未记录";
 
@@ -762,7 +763,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
     waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded} stopRequest={stopRequest}
-    onGiven={setGiven} quote={quote} onQuoteClear={() => setQuote(null)}>
+    onGiven={setGiven} quote={quote} onQuote={setQuote} onQuoteClear={() => setQuote(null)}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}

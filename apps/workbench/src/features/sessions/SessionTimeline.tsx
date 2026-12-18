@@ -20,6 +20,7 @@ import {
 import { errorText } from "../../shared/api";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { ShortTime } from "../../shared/ui/ShortTime";
+import { shortTime } from "../../shared/shanghaiTime";
 import { dayLabel, fullTime, shanghaiDay } from "../../shared/shanghaiTime";
 import { StepStrip } from "./AgentPageParts";
 import { RunningTail, StepDetail, ThoughtBody, ThoughtLineView, ThoughtIcon, thoughtWords } from "./StepViews";
@@ -64,6 +65,10 @@ import { textKey } from "../../shared/ui/readerContext";
 import { ReplyGiven } from "./ReaderCards";
 import { MediaThumbs } from "./ChatMedia";
 import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
+import { SelectionBar } from "./SelectionBar";
+import { sessionHref } from "./SessionNavigation";
+import { markSeen, readSeenEntry, saveSeenEntry, seenScope } from "./seenAgents";
+import { placeInView, reaim, travelling } from "./placeInView";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
@@ -388,6 +393,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
   const [bodyError, setBodyError] = useState("");
   const [bodyBusy, setBodyBusy] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const bodyScope = `${context.projectId}\0${item.id}`;
   const currentBodyScope = useRef(bodyScope); currentBodyScope.current = bodyScope;
   useEffect(() => () => { currentBodyScope.current = ""; }, [bodyScope]);
@@ -427,6 +433,11 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
     {assistant && body && <Button variant="link" className={lineAction} data-copy-reply="" onClick={() => {
       void navigator.clipboard.writeText(rawBody).then(() => { setCopiedReply(true); window.setTimeout(() => setCopiedReply(false), 1500); }, () => undefined);
     }}>{copiedReply ? "已复制" : "复制"}</Button>}
+    {/* 复制这一处的链接 (ChatFlow 6): the page opened from it stops on this message and marks it for a moment. */}
+    {item.kind === "message" && <Button variant="link" className={lineAction} data-copy-link="" onClick={() => {
+      const link = new URL(`${sessionHref(context.projectId, sessionKey)}&at=${encodeURIComponent(item.id)}`, window.location.href).href;
+      void navigator.clipboard.writeText(link).then(() => { setCopiedLink(true); window.setTimeout(() => setCopiedLink(false), 1500); }, () => undefined);
+    }}>{copiedLink ? "链接已复制" : "复制链接"}</Button>}
     {cutShort && <span className="text-text-secondary" data-reply-cut="">已显示前 {body.length.toLocaleString("zh-CN")} 字，后面还有内容</span>}
     {assistant && expandedBody && <span className="text-text-secondary" data-reply-full="">已读取完整回复，共 {expandedBody.body.length.toLocaleString("zh-CN")} 字</span>}
     {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
@@ -604,7 +615,19 @@ function MessageInspector({ id, context, snapshot, onApplied }: { id: string; co
   </div>;
 }
 
-export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuoteClear, stopRequest = 0, children }: {
+/** What was said: a reply's or a message's text (not the buttons, steps or receipts around it). */
+const saidText = (node: Node) => !!(node instanceof Element ? node : node.parentElement)?.closest("[data-workspace-entry] .markdown-body, [data-workspace-entry] [data-said]");
+/** 引用自 前端实现 · 14:21, or 引用自 我说的 · 14:12. */
+const saidSource = (range: Range) => {
+  const entry = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest<HTMLElement>("[data-workspace-entry]");
+  if (!entry) return "对话";
+  const who = entry.getAttribute("aria-label") === "我发出的消息" ? "我说的" : entry.getAttribute("aria-label") ?? "对话";
+  // The short time only: the time element also carries the full moment for screen readers, and a prefix such as 发出.
+  const at = shortTime(entry.querySelector("time[datetime]")?.getAttribute("datetime"));
+  return [who, at].filter(Boolean).join(" · ");
+};
+
+export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleOf: knownTitleOf, refresh = 0, reauthorizeVersion = 0, progress = null, waitingTurnIds, holdReason = null, onReadFiles, onRound, onReach, onReadingDown, pinned, onGiven, quote, onQuote, onQuoteClear, stopRequest = 0, children }: {
   context: MutationContext; snapshot: SessionSnapshot; onApplied(): void; taskHref(taskId: string): string; titleOf?(taskId: string): string | null; refresh?: number; reauthorizeVersion?: number;
   progress?: NativeProgressView | null; waitingTurnIds?: ReadonlySet<string>; holdReason?: string | null;
   /** The files the steps read back so far say they read (newest first), for the right column's 最近读过的文件. Called when they change. */
@@ -624,6 +647,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   /** Words chosen in the reading column for the next message (引用着问它), and taking them away. */
   quote?: ReaderQuote | null;
   onQuoteClear?(): void;
+  /** Words selected in what was said (引用着问它 in the conversation): put above the box, as from the reading column. */
+  onQuote?(quote: ReaderQuote): void;
   children?: ReactNode;
 }) {
   const timeline = useSessionTimeline(context.token, context.projectId, context.principal.actorId, snapshot.session.key, refresh, reauthorizeVersion);
@@ -692,6 +717,13 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   // The landing waits for the nodes too: they add lines between the rounds and move everything under them.
   const nodesSettled = !nodesEnabled || nodeRead.loaded || nodeRead.error;
   const rows = useMemo(() => rowsWithNodes(roundRows, timeline.denied ? [] : nodeRead.nodes), [roundRows, nodeRead.nodes, timeline.denied]);
+  // 你上次看到这里: read once per agent when its page opens (what you saw on the visit before), and drawn for the whole visit.
+  const seenLineRef = useRef<{ key: string; id: string | null } | null>(null);
+  if (seenLineRef.current?.key !== snapshot.session.key) seenLineRef.current = { key: snapshot.session.key, id: readSeenEntry(seenScope(context.principal.actorId, context.projectId), snapshot.session.key) };
+  const seenLine = seenLineRef.current;
+  const lineIndex = seenLine.id ? items.findIndex(entry => entry.id === seenLine.id) : -1;
+  const lineCount = lineIndex >= 0 ? newSince(items, seenLine.id) : 0;
+  const lineBefore = lineCount > 0 ? items.slice(lineIndex + 1).find(entry => entry.kind === "message")?.id ?? null : null;
   const deliveryFacts = useMemo(() => nodeRead.loaded && !nodeRead.error ? nodeRead.nodes.flatMap(item => item.node.kind === "delivered" && item.occurredAt
     ? [{ taskId: item.node.taskId, deliveryId: item.node.deliveryId, number: item.node.number, label: item.node.artifact.label, at: item.occurredAt }] : []) : null, [nodeRead]);
   const lastReply = useMemo(() => lastReplyId(rounds), [rounds]);
@@ -760,12 +792,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const [fillSettled, setFillSettled] = useState(0);
   /** Opening an agent lands on its last reply once; a saved reading position (coming back from a Task) wins. */
   const landing = useRef(false);
+  /** Coming back to an agent you left at its end: land at the end again, unless something new came after what you saw (then the line wins). */
+  const landAtEnd = useRef(false);
   useLayoutEffect(() => {
     historyFill.current = { scope, count: 0, busy: false };
     cacheGeneration.current = viewCacheGeneration;
     const saved = readingPositions.get(scope) ?? null;
-    landing.current = saved === null;
-    restore.current = saved; follow.current = saved?.follow ?? true;
+    // A place in the middle is put back as it was. Following the end is not a place: it goes through landing, so 你上次看到这里 can win.
+    landing.current = saved === null || saved.follow;
+    landAtEnd.current = !!saved?.follow;
+    restore.current = saved?.follow ? null : saved; follow.current = saved?.follow ?? true;
     inspectorTrigger.current = null; setInspector(null); setNearBottom(saved?.follow ?? true);
   }, [scope]);
   useEffect(() => { if (timeline.denied) { readingPositions.delete(scope); expandedTools.delete(scope); inspectorTrigger.current = null; setInspector(null); } }, [scope, timeline.denied]);
@@ -778,7 +814,10 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       if (node.clientHeight === 0) { hidden = true; return; }
       const position = readingPositions.get(scope);
       const changed = viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight;
-      if ((hidden || changed && !follow.current) && position) restorePosition(node, position);
+      // On the way to a message (a link, 还没选): the size change is the page's own doing (回到最新内容 appearing, the 现在 card folding), not a
+      // reason to put the old reading place back; aim at the message again from here.
+      if (travelling(node)) reaim(node);
+      else if ((hidden || changed && !follow.current) && position) restorePosition(node, position);
       viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
       hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
@@ -798,7 +837,13 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       if (timeline.error || timeline.denied) landing.current = false;
       else if (items.length) {
         landing.current = false; anchor.current = null;
-        landOnLastReply(node);
+        // Something came after what you last saw here: open on 你上次看到这里 (ChatFlow 2), clear of the 32px top fade, with 回到最新内容 counting what is below.
+        // A round running now still wins: what is happening is at the end (landOnLastReply).
+        const line = node.querySelector(".workspace-tool.running, [data-running-tail]") ? null : node.querySelector<HTMLElement>("[data-seen-line]");
+        if (line) { node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 56; seenLast.current = seenLine.id; }
+        else if (landAtEnd.current) node.scrollTop = node.scrollHeight;
+        else landOnLastReply(node);
+        landAtEnd.current = false;
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; setNearBottom(follow.current);
         if (!follow.current) readingPositions.set(scope, readingPosition(node, false));
       }
@@ -815,8 +860,32 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (localSends.sends.length > sentCount.current && scroll.current) { follow.current = true; setNearBottom(true); scroll.current.scrollTop = scroll.current.scrollHeight; }
     sentCount.current = localSends.sends.length;
   }, [localSends.sends.length]);
+  // The sidebar's 有新的: while this page is open and in front, what the agent has done is seen, by the page's own latest reading of it (the
+  // sidebar's list can be a step behind: leaving just after the agent finished must not mark that as new on the next refresh).
+  const progressAt = snapshot.session.lastProgressAt;
   useEffect(() => {
-    if (nearBottom || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
+    const seen = seenScope(context.principal.actorId, context.projectId);
+    const mark = () => { if (!document.hidden) markSeen(seen, snapshot.session.key, progressAt); };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => { mark(); document.removeEventListener("visibilitychange", mark); };
+  }, [context.principal.actorId, context.projectId, snapshot.session.key, progressAt]);
+  // 看到哪里 moves on only once the reader has really reached the end: not while the page is still landing (nearBottom starts true and the
+  // landing moves it), so opening on 你上次看到这里 and leaving without reading down keeps the line for the next visit. Checked when the
+  // content changes and when a scroll (a smooth one included) arrives at the end.
+  const saveIfAtEnd = useRef(() => {});
+  saveIfAtEnd.current = () => {
+    const latest = items.at(-1)?.id;
+    const node = scroll.current;
+    const atEnd = !!node && !landing.current && !restore.current && node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+    if (atEnd && latest && timeline.loaded && !document.hidden) saveSeenEntry(seenScope(context.principal.actorId, context.projectId), snapshot.session.key, latest);
+  };
+  useEffect(() => { if (nearBottom) saveIfAtEnd.current(); }, [nearBottom, items, timeline.loaded, context.projectId, snapshot.session.key]);
+  useEffect(() => {
+    // The state can still say "at the end" in the commit where the landing has just moved to 你上次看到这里: ask the list itself.
+    const node = scroll.current;
+    const atEnd = nearBottom && (!node || node.scrollHeight - node.scrollTop - node.clientHeight < 90);
+    if (atEnd || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
     setUnseen(newSince(items, seenLast.current));
   }, [nearBottom, items]);
   const lastAssistant = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "assistant")?.id ?? null;
@@ -878,16 +947,20 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const source = activeTurn?.origin;
   const limitations = [...new Set([...(timeline.page?.limitations ?? []), ...(timeline.live?.limitations ?? [])])];
   const mayReadOriginal = timeline.page?.capabilities.originalToolDetail ?? false;
-  /** Scrolls an entry of the conversation into the middle and marks it for a moment (the mark fades after 1.6s; none moves with reduced motion). */
+  /** Scrolls an entry of the conversation into the middle and marks it for a moment (the yellow mark fades after 1.6s; none moves with reduced motion). */
   const jumpTo = (entryId: string): boolean => {
     const node = scroll.current;
     const target = node ? [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === entryId) : null;
     if (!node || !target) return false;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     follow.current = false;
-    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-    target.classList.add("rounded-md", "ring-2", "ring-primary", "ring-offset-4", "ring-offset-background", "transition-shadow", "duration-300");
-    window.setTimeout(() => target.classList.remove("ring-2", "ring-primary", "ring-offset-4", "ring-offset-background"), 1600);
+    placeInView(target, { reduced });
+    // As the drawing has it (ChatFlow 6): an amber bar on the left and an amber ground, gone after 1.6s. The ring carries the ground 8px past the
+    // entry's other three sides; the bar sits on its left edge, where the conversation's own edge would cut anything further out. Nothing moves.
+    const mark = ["bg-warning/10", "ring-8", "ring-warning/10", "before:absolute", "before:-inset-y-2", "before:left-0", "before:w-[3px]", "before:bg-warning"];
+    target.classList.add("relative", "rounded-r-md", "transition-[background-color,box-shadow]", "duration-300", "motion-reduce:transition-none", ...mark);
+    target.dataset.jumpedTo = "";
+    window.setTimeout(() => { target.classList.remove(...mark); delete target.dataset.jumpedTo; }, 1600);
     return true;
   };
   const fillComposer = (text: string) => composerHandle.current?.fill(text);
@@ -897,12 +970,27 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const values = new URLSearchParams(currentPath().split("?")[1] ?? "");
     wanted.current = { scope, at: values.get("session") === snapshot.session.key ? values.get("at") : null };
   }
+  // A message older than what is loaded: read earlier pages to reach it (up to five at a time), and say so when it is still not there.
+  const [linkSearch, setLinkSearch] = useState<{ scope: string; at: string; state: "seeking" | "missing" } | null>(null);
+  const seekPages = useRef(0);
   useEffect(() => {
     const at = wanted.current.at;
-    if (!at || !timeline.loaded || !facts.settled || !nodesSettled || !items.length) return;
-    const frame = window.requestAnimationFrame(() => { jumpTo(at); wanted.current = { scope, at: null }; });
+    if (!at || !timeline.loaded || !facts.settled || !nodesSettled || !items.length || timeline.moreBusy) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (jumpTo(at)) { wanted.current = { scope, at: null }; seekPages.current = 0; setLinkSearch(null); return; }
+      if (historyLeft && seekPages.current < 5) { seekPages.current++; setLinkSearch({ scope, at, state: "seeking" }); void more(); return; }
+      wanted.current = { scope, at: null }; seekPages.current = 0; setLinkSearch({ scope, at, state: "missing" });
+    });
     return () => window.cancelAnimationFrame(frame);
-  }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length, timeline.moreBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seekFurther = () => { if (!linkSearch) return; wanted.current = { scope, at: linkSearch.at }; seekPages.current = 1; setLinkSearch({ ...linkSearch, state: "seeking" }); void more(); };
+  const linkNote = linkSearch?.scope === scope && <div role="status" data-link-search={linkSearch.state}
+    className="flex flex-wrap items-center gap-x-3 gap-y-1 self-stretch rounded-lg border border-border bg-raised px-3 py-2 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
+    {linkSearch.state === "seeking" ? <><LoaderCircle size={15} className="animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />正在往前找链接里的那条消息…</>
+      : <><span className="min-w-0 flex-1">{historyLeft ? "链接里的那条消息在更早的记录里，还没读到。" : "链接里的那条消息不在这段对话里。"}</span>
+        {historyLeft && <Button variant="link" className="h-auto p-0 text-body" onClick={seekFurther} data-link-seek="">加载更早的，继续找</Button>}
+        <Button variant="link" className="h-auto p-0 text-body text-text-secondary" onClick={() => setLinkSearch(null)}>收起</Button></>}
+  </div>;
   const summaryFor = (id: string) => {
     const line = summaries.get(id);
     const delivered = line?.delivery
@@ -961,12 +1049,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round),
         answeredAfter: round.body.slice(round.body.indexOf(entry) + 1).some(later => later.kind === "message" && later.role === "assistant") })],
       now: entry.id === lastMine } : null;
-    return <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
+    const view = <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
         && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
       queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges} prNumbers={prLatest.get(entry.id)}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
+    // 你上次看到这里 sits right above the first message that came after it, inside its round when the round went on.
+    return entry.id === lineBefore ? <Fragment key={key}><p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
+      className="flex items-center gap-3 text-caption text-warning before:h-px before:flex-1 before:bg-warning/50 after:h-px after:flex-1 after:bg-warning/50 animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
+      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p>{view}</Fragment> : view;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
   // ended keep the order the records give (their steps where they happened).
@@ -1014,12 +1106,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   </details> : null;
   const routing = { held: holdReason, replying: source?.kind === "message",
     taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? shownTaskTitle(snapshot.currentWork.title) : null };
-  return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" aria-label="活动与对话">
+  // overflow-clip, not hidden: a hidden box can still be scrolled by focus or scrollIntoView, which once left the whole column blank.
+  return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-clip" aria-label="活动与对话">
     {snapshot.session.kind === "external" && <p className="flex items-center gap-1.5 text-caption text-muted-foreground"><Info size={13} aria-hidden="true" />外部智能体 · 这里只显示已同步的内容，消息保存后需人工转交。</p>}
     {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>现在重试</Button>}>活动暂不可读取：{timeline.error}{items.length > 0 && timeline.page?.observedAt ? ` · 下面是 ${fullTime(timeline.page.observedAt)} 读到的，会自动重试` : ""}
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
     {grantNotice && <Notice tone="waiting"><span role="status" data-grant-blocked-notice="">有 {grantNotice.count} 条来自 {grantNotice.senders.join("、")} 的消息因缺少消息授权而受阻：补上授权前不会送达，它们没有占用队列，后面的消息照常处理。{grantNotice.reason}</span></Notice>}
     <div className="relative flex min-h-0 flex-1 flex-col">
+    {onQuote && <SelectionBar root={scroll} mark="said-quote" quoting={!!quote} accept={saidText} sourceOf={saidSource} onQuote={onQuote} />}
     {/* The conversation reads in a column of at most 720px from the left (the drawing's AgentE), 18px between entries; the scroll bar stays at the edge. */}
     <div ref={scroll} className={cn("session-conversation-scroll workspace-timeline-scroll flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto py-6 [mask-image:linear-gradient(to_bottom,transparent,black_32px)] pl-0 pr-[max(0px,calc(100%-720px))] outline-none focus-visible:shadow-[var(--focus-ring)] [&>:first-child]:mt-auto", timeline.error && items.length > 0 && !timeline.denied && "opacity-70 transition-opacity duration-150")} role="log" tabIndex={0} aria-label="消息与工具时间线" aria-live="off" aria-busy={!timeline.loaded}
       onWheel={markUserScroll} onTouchMove={markUserScroll} onKeyDown={() => { markUserScroll(); pressed(); }} onPointerDown={event => { if (event.target === event.currentTarget) markUserScroll(); pressed(); }}
@@ -1031,7 +1125,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
-      // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
+      // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again).
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
       // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).
@@ -1042,6 +1136,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Only a reader at the very end is following it. Stopping short, even by a little, is reading what is there: new content then lights
       // 回到最新内容 instead of pulling the list down under them (and under whatever they were about to press).
       follow.current = left < 4; setNearBottom(near);
+      if (near) saveIfAtEnd.current();
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       if (!userScroll.current) scrollMemory.current.run = 0;
@@ -1078,6 +1173,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       {!timeline.denied && children}
     </div>
     </div>
+    {linkNote && <div className="max-w-[720px] shrink-0">{linkNote}</div>}
     {!nearBottom && items.length > 0 && <Button size="compact" className="h-auto shrink-0 gap-1.5 self-center bg-raised px-3 py-1 text-caption font-normal hover:bg-selected" onClick={() => { if (scroll.current) scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); follow.current = true; setNearBottom(true); }}><ArrowDown size={15} aria-hidden="true" />回到最新内容{unseen > 0 && <span className="tabular-nums text-primary" data-unseen="">· {unseen} 条新的</span>}</Button>}
     {!timeline.denied && pinned}
     <SessionComposer context={context} snapshot={snapshot} entries={items} activeTurn={activeTurn} live={live} progress={progress} routing={routing} onApplied={applied}

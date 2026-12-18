@@ -11,6 +11,7 @@ import { isLeaderSession } from "./arrangementModel";
 import { leaderSeat, readStateOf } from "./arrangementPresentation";
 import { groupSessionsByClass, sessionClassLabel, sessionClassOrder } from "./sessionDirectoryPresentation";
 import { useAgentStatusOf } from "./useAgentStatusOf";
+import { markSeen, onSeenChange, seenScope, unseen } from "./seenAgents";
 
 /** A link to one agent; `from` (the page of this project it is opened from, the reader, optionally that page's name)
  * gives the agent page its way back (shared/returnLink.ts). */
@@ -27,8 +28,8 @@ export const emptySessionNavigationState = (): SessionNavigationState => ({
   query: "", historyOpen: false, pages: { current: 1, historical: 1, unclassified: 1 }, scrollTop: 0,
 });
 
-export function SessionNavigation({ token, projectId, selectedId, onNavigate, state, onState }: {
-  token: string; projectId: string; selectedId?: string; onNavigate(): void;
+export function SessionNavigation({ token, actorId, projectId, selectedId, onNavigate, state, onState }: {
+  token: string; actorId: string; projectId: string; selectedId?: string; onNavigate(): void;
   state: SessionNavigationState; onState(update: (state: SessionNavigationState) => SessionNavigationState): void;
 }) {
   const { query, historyOpen } = state;
@@ -81,6 +82,20 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
     scrolledTo.current = selectedId;
     row.scrollIntoView({ block: "center" });
   });
+  // 不在这一页也知道 (ChatFlow): a row whose agent has news since you were last on its page says 有新的; being on the page marks it seen.
+  const listed = [...current.items, ...historical.items, ...unclassified.items];
+  const [, setSeenTick] = useState(0);
+  const seen = seenScope(actorId, projectId);
+  useEffect(() => onSeenChange(seen, () => setSeenTick(tick => tick + 1)), [seen]);
+  const selectedProgress = listed.find(session => session.key === selectedId)?.lastProgressAt ?? null;
+  useEffect(() => {
+    if (!selectedId) return;
+    const mark = () => { if (!document.hidden) markSeen(seen, selectedId, selectedProgress); };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
+  }, [seen, selectedId, selectedProgress]);
+  const news = unseen(seen, listed, selectedId ?? null);
   const totals = current.page?.totals;
   const grouped = groupSessionsByClass(current.items);
   const historicalCount = (totals?.historical ?? 0) + (totals?.unclassified ?? 0);
@@ -112,7 +127,10 @@ export function SessionNavigation({ token, projectId, selectedId, onNavigate, st
         {short && <span className="session-nav-short shrink-0 text-caption font-normal text-muted-foreground">{short}</span>}
         {closed && <span className="session-nav-closed shrink-0 text-caption font-normal text-muted-foreground" aria-hidden="true">已关闭</span>}</span>
       <span className="sr-only" data-nav-status="">，{status.text}</span>
-      {status.waitingOnMe && <span className="shrink-0 text-caption font-normal text-warning" aria-hidden="true" data-nav-waiting="">等你</span>}
+      {status.waitingOnMe ? <span className="shrink-0 text-caption font-normal text-warning" aria-hidden="true" data-nav-waiting="">等你</span>
+        : news.has(session.key) && <><span className="sr-only">，有你没看过的新内容</span>
+          <span className="flex shrink-0 items-center gap-1 text-caption font-normal text-primary animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" aria-hidden="true" data-nav-news="">
+            <span className="size-1.5 rounded-full bg-primary" />有新的</span></>}
     </a>;
   }
   // A fixed position of the system layer nobody holds (DEC-055): a dashed seat and what is true of it, never a made-up agent.

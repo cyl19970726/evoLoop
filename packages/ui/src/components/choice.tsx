@@ -24,18 +24,33 @@ Checkbox.displayName = "Checkbox";
 
 export type RadioGroupProps = React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Root>;
 
+/** When an arrow key last moved within a group: the item it lands on is chosen. */
+const ArrowMoved = React.createContext<React.MutableRefObject<number> | null>(null);
+const arrows = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+
 /** One choice out of several (role radiogroup). Arrow keys move and choose, Tab leaves the group, as with native radios. */
-export const RadioGroup = React.forwardRef<React.ComponentRef<typeof RadioGroupPrimitive.Root>, RadioGroupProps>(({ className, ...props }, ref) => (
-  <RadioGroupPrimitive.Root ref={ref} className={cn("flex flex-col gap-1.5", className)} {...props} />
-));
+export const RadioGroup = React.forwardRef<React.ComponentRef<typeof RadioGroupPrimitive.Root>, RadioGroupProps>(({ className, onKeyDown, ...props }, ref) => {
+  // Radix chooses on an arrow only while the key is still down when focus lands; a quick press has let go by then and only moved focus.
+  const arrowAt = React.useRef(0);
+  return <ArrowMoved.Provider value={arrowAt}>
+    <RadioGroupPrimitive.Root ref={ref} className={cn("flex flex-col gap-1.5", className)} {...props}
+      onKeyDown={event => { if (arrows.includes(event.key)) arrowAt.current = performance.now(); onKeyDown?.(event); }} />
+  </ArrowMoved.Provider>;
+});
 RadioGroup.displayName = "RadioGroup";
 
 export type RadioGroupItemProps = React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Item>;
 
 /** One option of a RadioGroup (role radio, aria-checked); `value` is what the group's `onValueChange` receives. */
-export const RadioGroupItem = React.forwardRef<React.ComponentRef<typeof RadioGroupPrimitive.Item>, RadioGroupItemProps>(({ className, ...props }, ref) => (
-  <RadioGroupPrimitive.Item ref={ref} className={cn(mark, "rounded-full", className)} {...props}>
+export const RadioGroupItem = React.forwardRef<React.ComponentRef<typeof RadioGroupPrimitive.Item>, RadioGroupItemProps>(({ className, onFocus, ...props }, ref) => {
+  const arrowAt = React.useContext(ArrowMoved);
+  return <RadioGroupPrimitive.Item ref={ref} className={cn(mark, "rounded-full", className)} {...props}
+    onFocus={event => {
+      onFocus?.(event);
+      const target = event.currentTarget;
+      if (arrowAt && performance.now() - arrowAt.current < 500 && target.getAttribute("aria-checked") !== "true") { arrowAt.current = 0; target.click(); }
+    }}>
     <RadioGroupPrimitive.Indicator className="block size-1.5 rounded-full bg-primary-foreground" />
-  </RadioGroupPrimitive.Item>
-));
+  </RadioGroupPrimitive.Item>;
+});
 RadioGroupItem.displayName = "RadioGroupItem";

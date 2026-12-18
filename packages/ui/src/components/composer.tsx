@@ -141,6 +141,8 @@ export interface ComposerProps {
   tools?: React.ReactNode | undefined;
   /** Always in the tool row before the send key, never moved up beside the label on a short window (so it adds no line there): the paperclip. */
   lead?: React.ReactNode | undefined;
+  /** Inside the box, above the text: what goes with the message (the pictures and files being sent), as the drawing has them (ChatImages). */
+  inside?: React.ReactNode | undefined;
 }
 
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
@@ -148,7 +150,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, agentStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
-  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools, lead,
+  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools, lead, inside,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
   const keepInputRow = splitSend && onQueue;
@@ -325,6 +327,7 @@ export function Composer({
       <div data-file-drag={fileDrag === "accept" ? "accept" : fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag === "accept" ? "border-dashed border-primary bg-accent/30" : fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
         {fileDrag === "accept" ? <p role="status" data-file-drag-label="" className="m-0 text-label text-primary">松手就加上，和这条消息一起发</p>
           : fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
+        {inside && <div data-composer-inside="" className="-ml-2 mb-0.5 flex min-w-0 flex-col gap-1.5">{inside}</div>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
             move up to this line too. The textarea can share the send row when there is room for it. */}
         {(heading || attachments.length > 0 || tools || status) && (

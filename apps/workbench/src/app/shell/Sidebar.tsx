@@ -148,7 +148,7 @@ export function Sidebar(props: SidebarProps) {
     <div className={scrolls} data-rail-list="">
       {route.section === "team" ? <TeamRail projectId={projectId} token={props.token} onNavigate={onNavigate} />
         : space === "team" && listsAgents(route)
-        ? <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} projectId={projectId} selectedId={selectedSession}
+        ? <SessionNavigation key={`${props.actor}:${projectId}`} token={props.token} actorId={props.actor} projectId={projectId} selectedId={selectedSession}
           onNavigate={onNavigate} state={props.sessionState} onState={props.onSessionState} />
         : <>
           {onToday && <TodayRail projectId={projectId} onNavigate={onNavigate} />}

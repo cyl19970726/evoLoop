@@ -1,7 +1,8 @@
 // Native questions and native progress of one owned agent. Questions sit at the end of the conversation (section
 // "questions"); progress and finished questions sit in the right column's details (section "diagnostics"). Only what
 // the observation proves is said: a stale or unread observation is the last record, never current work.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { placeInView } from "./placeInView";
 import { Button, Input, RadioGroup, RadioGroupItem, StatusTag, Textarea, cn, type StatusTone } from "@evoloop/ui";
 import { isUnconfirmed } from "../../shared/api";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -84,11 +85,25 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
   const [problem, setProblem] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  useEffect(() => { setAnswers({}); setOther({}); setProblem(""); setUncertain(false); setSubmitted(false); }, [projectId, request.sessionId, request.id]);
-  const complete = request.questions.length > 0 && request.questions.every(item => !!answers[item.id]?.trim());
+  // 提问表单说清还差哪一题 (ChatFlow): pressing 确认回答 with a gap marks every question still open and takes you to the first.
+  const [triedEarly, setTriedEarly] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => { setAnswers({}); setOther({}); setProblem(""); setUncertain(false); setSubmitted(false); setTriedEarly(false); }, [projectId, request.sessionId, request.id]);
+  const open = request.questions.filter(item => !answers[item.id]?.trim());
+  const complete = request.questions.length > 0 && open.length === 0;
+  const nameOf = (item: NativeQuestionView["questions"][number]) => item.header || `第 ${request.questions.indexOf(item) + 1} 题`;
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || uncertain || submitted || !readHealthy || request.state !== "pending" || !request.canReply || !complete) return;
+    if (busy || uncertain || submitted || !readHealthy || request.state !== "pending" || !request.canReply) return;
+    if (!complete) {
+      setTriedEarly(true);
+      const first = form.current?.querySelector<HTMLElement>(`[data-question="${CSS.escape(open[0]!.id)}"]`);
+      // The question's name, where 还没选 appears, goes to the middle of the conversation you can see (on a phone, not under the cards above it).
+      const name = first?.querySelector("legend") ?? first;
+      if (name) placeInView(name, { reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+      first?.querySelector<HTMLElement>("button[role=radio], textarea, input")?.focus({ preventScroll: true });
+      return;
+    }
     setBusy(true); setProblem("");
     try {
       const payload = Object.fromEntries(request.questions.map(item => {
@@ -106,7 +121,9 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
   const state = questionState(request, submitted, request.canReply && readHealthy && !uncertain);
   const source = request.sourceKind === "run" ? "来源：任务运行" : request.sourceKind === "message" ? "来源：普通消息" : "暂未关联业务来源";
   const responder = request.respondedBy && !recordId.test(request.respondedBy) ? request.respondedBy : null;
-  const choice = "group flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-muted px-3 py-2.5 text-left text-small text-text-secondary transition-colors duration-150 hover:bg-field has-[[data-state=checked]]:bg-accent has-[[data-state=checked]]:text-foreground has-[:focus-visible]:shadow-[var(--focus-ring)] has-[:disabled]:cursor-default has-[:disabled]:hover:bg-muted";
+  // relative: the visually hidden radio inside sits in its own label. Without it the radio is placed against a far ancestor, and focusing it on a
+  // click scrolled the conversation's clipped column out of sight (the column went blank, the box with it).
+  const choice = "group relative flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-muted px-3 py-2.5 text-left text-small text-text-secondary transition-colors duration-150 hover:bg-field has-[[data-state=checked]]:bg-accent has-[[data-state=checked]]:text-foreground has-[:focus-visible]:shadow-[var(--focus-ring)] has-[:disabled]:cursor-default has-[:disabled]:hover:bg-muted";
   const letter = "flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-field text-caption font-semibold text-text-secondary group-has-[[data-state=checked]]:bg-primary group-has-[[data-state=checked]]:text-primary-foreground";
   return <article className={cn("native-question-card flex min-w-0 flex-col gap-3", compact ? "border-t border-border pt-3 first:border-t-0 first:pt-0" : "rounded-xl bg-raised p-4 shadow-md")}>
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -116,8 +133,10 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
     <p className={mutedText}>{source} · 请求于 {date(request.requestedAt)} · {request.isBlocking ? "这一轮在等回答" : "不阻塞这一轮"}{request.taskId && <> · <a className="text-primary hover:underline" href={taskHref(request.taskId)}>关联任务</a></>}</p>
     {request.respondedBy && <p className={mutedText}>{responder ? `答复者 ${responder}` : "已有人答复（答复者见完整标识）"} · {date(request.respondedAt ?? undefined)}；此记录不表示模型已采用答案。</p>}
     {request.responseOutcome === "unknown" && <p className={warning}>原生发送结果未确认。请核对原请求状态，不要重复回答。</p>}
-    <form className="flex flex-col gap-3" onSubmit={event => void submit(event)}>{request.questions.map((item, questionIndex) => <fieldset key={item.id} disabled={locked} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
-      <legend className="mb-1 p-0 text-label font-semibold text-text-secondary">{item.header || "需要你的回答"}</legend>
+    <form ref={form} className="flex flex-col gap-3" noValidate onSubmit={event => void submit(event)}>{request.questions.map((item, questionIndex) => <fieldset key={item.id} disabled={locked} data-question={item.id}
+      aria-invalid={triedEarly && open.includes(item) ? true : undefined} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="mb-1 flex items-center gap-2 p-0 text-label font-semibold text-text-secondary">{item.header || "需要你的回答"}
+        {triedEarly && open.includes(item) && <span className="font-normal text-warning animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" data-question-open="">{item.options.length ? "还没选" : "还没写"}</span>}</legend>
       <p className="text-small text-foreground [overflow-wrap:anywhere]">{item.prompt}</p>
       {item.options.length ? <><RadioGroup name={`${request.id}:${item.id}`} value={other[item.id] ? otherChoice : answers[item.id] || null}
         onValueChange={next => { const isOther = next === otherChoice; setOther(old => ({ ...old, [item.id]: isOther })); setAnswers(old => ({ ...old, [item.id]: isOther ? "" : next })); }}>
@@ -140,8 +159,9 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
       {submitted && <p className={warning}>回答已保存；请回读原请求状态，不重复发送。</p>}
       {problem && <p className={warning} role="alert">{problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <small className={mutedText}>回答会先保存，再尝试返回原生请求；以回读状态为准。</small>
-        {request.state === "pending" && <Button type="submit" variant="primary" className="ml-auto" disabled={!request.canReply || !readHealthy || uncertain || submitted || busy || !complete}>{busy ? "保存中…" : submitted ? "等待回读" : "确认回答"}</Button>}
+        {request.state === "pending" && !locked && !complete && request.questions.length > 1 && <span role="status" className={cn("text-label", triedEarly ? "text-warning" : "text-text-secondary")} data-questions-open="">
+          还差 {open.map(nameOf).join("、")}</span>}
+        {request.state === "pending" && <Button type="submit" variant="primary" className="ml-auto" disabled={!request.canReply || !readHealthy || uncertain || submitted || busy}>{busy ? "保存中…" : submitted ? "等待回读" : "确认回答"}</Button>}
       </div>
     </form>
     <FullIdentifiers rows={[
