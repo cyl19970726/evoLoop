@@ -50,15 +50,48 @@ export async function flowRecipients(tx: Transaction, proposal: { flowName?: str
 }
 
 /** Whether a `when`/`accept` step applies to this Delivery's Task and the verdict on its commit. */
-function reviewState(tx: Transaction, flow: FlowRevision, check: FlowCheck,
-  delivery: { taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
+type ReviewedDelivery = { taskId: string; artifactRevision: string; submittedByActorId?: string | null; actorId?: string | null };
+/** The author of a Delivery, the same way everywhere: who submitted it, else who recorded it. */
+const deliveryAuthor = (delivery: ReviewedDelivery) => delivery.submittedByActorId ?? delivery.actorId ?? null;
+function reviewState(tx: Transaction, flow: FlowRevision, check: FlowCheck, delivery: ReviewedDelivery) {
   return tx.flows!.reviewState({ taskId: delivery.taskId, commit: delivery.artifactRevision, names: check.to,
-    teamVersion: flow.teamVersion, author: delivery.submittedByActorId ?? null });
+    teamVersion: flow.teamVersion, author: deliveryAuthor(delivery) });
+}
+
+/**
+ * Whether this observer's only check items on the Delivery are `accept: verdict` steps: then plain use would never
+ * settle the step, so the observation must carry a verdict.
+ */
+export async function flowVerdictRequired(tx: Transaction, proposal: { flowName?: string; flowVersion?: number } | null,
+  deliveryId: string, observer: string) {
+  if (!proposal?.flowName) return false;
+  const mine = (await tx.flows?.checkItems(deliveryId) ?? []).filter(item => item.recipient === observer);
+  if (!mine.length) return false;
+  const flow = await tx.flows?.get(proposal.flowName, proposal.flowVersion);
+  const verdictSteps = new Set(flow?.spec?.checks.filter(c => c.accept === "verdict").map(c => c.id) ?? []);
+  return mine.every(item => verdictSteps.has(item.checkId));
+}
+
+/**
+ * A nominated commit delivered again while its latest verdict (recorded on a Delivery) is 要改 or 不通过: the review is
+ * not queued again, so the author gets the rework that verdict asked for, reusing its observation. Gate lines have no
+ * observation to point at; they only decide queueing and closing.
+ */
+export async function flowReturnedCommitObservation(tx: Transaction, proposal: { flowName?: string; flowVersion?: number } | null,
+  delivery: ReviewedDelivery) {
+  if (!proposal?.flowName) return null;
+  const flow = await tx.flows?.get(proposal.flowName, proposal.flowVersion);
+  for (const check of flow?.spec?.checks.filter(c => c.accept === "verdict") ?? []) {
+    const state = await reviewState(tx, flow!, check, delivery);
+    if ((check.when !== "nominated" || state.nominated) && (state.verdict === "changes" || state.verdict === "reject") && state.verdictObservationId)
+      return { id: state.verdictObservationId, verdict: state.verdict };
+  }
+  return null;
 }
 
 /** The identities that may give a verdict on this Delivery: members of an `accept: verdict` step of the pinned Flow, the author left out. */
 export async function flowVerdictReviewers(tx: Transaction, proposal: { flowName?: string; flowVersion?: number } | null,
-  delivery: { taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
+  delivery: ReviewedDelivery) {
   if (!proposal?.flowName) return [];
   const flow = await tx.flows?.get(proposal.flowName, proposal.flowVersion);
   const reviewers = new Set<string>();
@@ -72,7 +105,7 @@ export async function flowVerdictReviewers(tx: Transaction, proposal: { flowName
  * recipient's own latest observation of the Delivery is an independent agent `used`.
  */
 export async function requireFlowChecksUsed(tx: Transaction, proposal: { flowName?: string; flowVersion?: number },
-  delivery: { id: string; taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
+  delivery: ReviewedDelivery & { id: string }) {
   const flow = await tx.flows?.get(proposal.flowName!, proposal.flowVersion);
   if (!flow?.spec) fail("FLOW_UNAVAILABLE", "The pinned Flow revision cannot be read");
   const items = await tx.flows!.checkItems(delivery.id);
