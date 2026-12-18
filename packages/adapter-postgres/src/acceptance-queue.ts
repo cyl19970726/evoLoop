@@ -12,6 +12,8 @@ export interface AcceptanceJob extends AcceptanceRoute {
   taskId: string; taskRevisionId: string; taskVersion: number; deliveryId: string; target: string | null;
   /** '' for a Task's declared consumer; the Flow check step otherwise. */
   checkId: string;
+  /** The step is settled by a verdict (`accept: verdict`): its message says how to give one. */
+  verdictStep?: boolean;
   operationId: string; relayId: string; messageId: string; messageOperationId: string;
   acceptance: string; artifactRef: string; publicationRef: string | null;
 }
@@ -146,8 +148,10 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
         version=version+1 WHERE project_id=$1 AND message_id=$2`,
         [...at, route.sessionId, route.sender, item.current_version]);
     }
+    // Only a Flow check item can be a verdict step (184); a declared item never asks the database, so an older schema still dispatches.
+    const verdictStep = checkId ? (await c.query("SELECT flow_check_accepts_verdict($1,$2,$3) AS v", [route.projectId,item.delivery_id,checkId])).rows[0].v === true : false;
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
-      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId,
+      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId, verdictStep,
       operationId: item.operation_id, relayId: item.relay_id, messageId: item.message_id, messageOperationId: item.message_operation_id,
       acceptance: item.acceptance, artifactRef: item.artifact_ref, publicationRef: item.publication_ref };
   });
