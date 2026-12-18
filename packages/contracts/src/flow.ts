@@ -118,6 +118,8 @@ export interface FlowReviewState {
   verdict: FlowVerdict | null;
   /** The identities the step's member names stand for, the author left out. */
   reviewers: string[];
+  /** The observation the latest verdict was recorded in (null: none, or it came from a gate line). */
+  verdictObservationId?: string | null;
 }
 
 /** One check step's queue item on one Delivery and the member picked for it. */

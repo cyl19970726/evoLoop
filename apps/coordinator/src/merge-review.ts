@@ -56,17 +56,32 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
     }
   }
   // A reviewer may also record the verdict directly on the reviewed Delivery (a Flow review step, migration 184): the
-  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer is an identity bound to the role then.
+  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer qualifies as for a line: an
+  // identity whose Session binding to the role was in place then, under a trial or active revision in effect then, of a
+  // role not merged or retired by then.
   const recorded = await pool.query<{
     task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
   }>(`
     SELECT DISTINCT ON (o.observation_id) o.task_id, d.artifact_revision AS head, o.review_verdict AS verdict, o.delivery_id,
-           o.actor_id AS reviewer, b.session_id, b.role_revision_id,
+           o.actor_id AS reviewer, b.session_id, effective.revision_id AS role_revision_id,
            to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
     FROM consumer_observation o
     JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
     JOIN role_session_binding b ON b.project_id=o.project_id AND b.actor_id=o.actor_id AND b.role_id=$2 AND b.created_at_utc<=o.created_at
+    CROSS JOIN LATERAL (
+      SELECT r.revision_id FROM role_revision r WHERE r.project_id=b.project_id AND r.role_id=b.role_id
+        AND r.created_at_utc<=o.created_at AND r.state IN ('trial','active')
+        AND (r.revision_id=b.role_revision_id OR EXISTS (SELECT 1 FROM role_decision a
+          WHERE (a.project_id,a.role_id,a.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND a.decision='accept-trial' AND a.created_at_utc<=o.created_at)
+          OR EXISTS (SELECT 1 FROM role_trial_review v
+          WHERE (v.project_id,v.role_id,v.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND v.decision IN ('activate','continue-trial') AND v.created_at_utc<=o.created_at))
+      ORDER BY r.version DESC LIMIT 1
+    ) effective
     WHERE o.project_id=$1 AND o.review_verdict IS NOT NULL AND o.observer=o.actor_id
+      AND NOT EXISTS (SELECT 1 FROM role_trial_review v WHERE v.project_id=b.project_id AND v.role_id=b.role_id
+        AND v.decision IN ('merge','retire') AND v.created_at_utc<=o.created_at)
       AND right(lower(rtrim(d.artifact_ref,'/')),length($3))=$3
       AND d.artifact_revision ~ '^[0-9a-f]{40}$'
     ORDER BY o.observation_id, b.created_at_utc DESC

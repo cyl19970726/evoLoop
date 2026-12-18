@@ -154,6 +154,79 @@ test("only a 要使用者定 verdict skips the rework: a check seat's plain notU
   assert.equal((await p.notices("review_needs_owner")).length, 1);
 });
 
+test("the review step's message says how to give the verdict, and plain use without one is refused; the check seat's plain use stands", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.settleMessages(p.sessions["architecture"]!);
+  await p.tickChecks();
+  const sent = (await p.pool.query(`SELECT session_id,content FROM session_message WHERE project_id=$1 AND context_task_id=$2
+    AND content LIKE '请独立验收%'`, [p.projectId, taskId])).rows as { session_id: string; content: string }[];
+  const toArchitecture = sent.find(m => m.session_id === p.sessions["architecture"])!, toCheck = sent.find(m => m.session_id === p.sessions["check"])!;
+  assert.match(toArchitecture.content, /带 verdict/);
+  assert.doesNotMatch(toCheck.content, /verdict/);
+  // The receipt check builds the very same text (a different one would be held as a receipt conflict).
+  const expected = (await p.pool.query(`SELECT acceptance_dispatch_content($1,$2,'architect',flow_check_accepts_verdict($3,$2,'review')) AS a,
+    acceptance_dispatch_content($1,$2,'dev-check',flow_check_accepts_verdict($3,$2,'check')) AS c`, [taskId, first.deliveryId, p.projectId])).rows[0];
+  assert.deepEqual([toArchitecture.content, toCheck.content], [expected.a, expected.c]);
+  const plain = { type: "observation.record", taskId, deliveryId: first.deliveryId, observerKind: "agent", result: "used",
+    evidence: "Read it", reason: "fine" };
+  const refused = await p.refuse({ ...plain, observer: "architect" }, p.actors["architecture"]);
+  assert.equal(refused.code, "VERDICT_REQUIRED");
+  assert.match(refused.message, /pass 配 result used/);
+  await p.apply({ ...plain, observer: "dev-check" }, p.actors["check"]);
+});
+
+test("the same commit delivered again after 要改 is not reviewed again: it goes back to the author, and the Task cannot close", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.verdict(taskId, first.deliveryId, "changes");
+  await p.withdrawStale("check");
+  await p.withdrawStale("architecture");
+  await p.settleMessages(p.sessions["architecture"]!);
+  const commit = (await p.pool.query("SELECT artifact_revision FROM delivery WHERE project_id=$1 AND delivery_id=$2", [p.projectId, first.deliveryId])).rows[0].artifact_revision;
+  // The author sends the very same commit back.
+  const again = await p.reworkDelivery(taskId, "impl", { artifactRevision: commit });
+  assert.deepEqual(await p.checks(again.deliveryId), ["check"], "the commit already has a verdict: no review item");
+  const reworks = (await p.pool.query(`SELECT rework_delivery_id FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'`,
+    [p.projectId, taskId])).rows.map(r => r.rework_delivery_id);
+  assert.deepEqual(reworks.sort(), [first.deliveryId, again.deliveryId].sort(), "the 要改 goes back to the author for the new Delivery too");
+  await p.observe("check", taskId, again.deliveryId, "used");
+  assert.match(((await p.close(taskId, again.deliveryId)) as { message: string }).message, /review \(要改/);
+  // A new commit is reviewed again.
+  const fixed = await p.reworkDelivery(taskId, "impl");
+  assert.deepEqual(await p.checks(fixed.deliveryId), ["check", "review"]);
+});
+
+test("the same commit delivered again while it waits for 要使用者定 tells the Leader again", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Needs one more case" }]);
+  await p.verdict(taskId, first.deliveryId, "owner");
+  await p.withdrawStale("architecture");
+  await p.settleMessages(p.sessions["architecture"]!);
+  const commit = (await p.pool.query("SELECT artifact_revision FROM delivery WHERE project_id=$1 AND delivery_id=$2", [p.projectId, first.deliveryId])).rows[0].artifact_revision;
+  const again = await p.reworkDelivery(taskId, "impl", { artifactRevision: commit });
+  assert.deepEqual(await p.checks(again.deliveryId), ["check"]);
+  assert.equal((await p.notices("review_needs_owner")).length, 2);
+});
+
+test("the author cannot give the verdict on their own Delivery, even as a member of the review step", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const own = await p.firstDelivery(taskId, "architecture");
+  const refused = await p.refuse({ type: "observation.record", taskId, deliveryId: own.deliveryId, observer: "architect", observerKind: "agent",
+    result: "used", verdict: "pass", evidence: "Mine", reason: "pass" }, p.actors["architecture"]);
+  assert.equal(refused.code, "VERDICT_NOT_REVIEWER");
+});
+
 test("the checkers of a Delivery and its author talk about it inside the Task even where team channels list no pair", async t => {
   const p = await reviewProject(t);
   const taskId = await p.createTask();

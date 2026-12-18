@@ -378,6 +378,9 @@ class PgReader implements Reader {
       ), flow_check AS (
         SELECT to_jsonb(q) j FROM delivery_acceptance_queue q JOIN latest_delivery d ON d.delivery_id=q.delivery_id
         WHERE q.project_id=$1 AND COALESCE(to_jsonb(q)->>'check_id','')<>''
+          -- Only while the check is open: queued or sent and its checker has not recorded an observation on it yet.
+          AND q.state IN ('waiting','reserved','sent') AND NOT EXISTS (SELECT 1 FROM consumer_observation o
+            WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.observer=q.recipient)
       ), flow_people(actor_id,session_id,flow_role) AS (
         -- The checkers a Flow queued on the current Delivery and that Delivery's author talk about it directly.
         SELECT j->>'recipient', COALESCE(j->>'session_id',j->>'seat_session_id')::uuid, 'checker' FROM flow_check

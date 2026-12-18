@@ -25,7 +25,7 @@ export class PgFlows implements FlowTransaction {
   async reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState> {
     const { rows: [r] } = await this.client.query("SELECT * FROM flow_review_state($1,$2,$3,$4,$5,$6)",
       [this.projectId, input.taskId, input.commit, input.names, input.teamVersion, input.author]);
-    return { nominated: !!r?.nominated, verdict: r?.verdict ?? null, reviewers: r?.reviewers ?? [] };
+    return { nominated: !!r?.nominated, verdict: r?.verdict ?? null, reviewers: r?.reviewers ?? [], verdictObservationId: r?.observation_id ?? null };
   }
   async pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null> {
     const { rows: [r] } = await this.client.query("SELECT flow_pick_member($1,$2,$3,$4,NULL,NULL,$5) AS actor",

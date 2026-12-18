@@ -140,3 +140,33 @@ test("the gate reads marker lines and verdicts on the Delivery as one record: th
     assert.equal(tied.result.blockingVerdicts.length, 1);
   }
 });
+
+test("a verdict on the Delivery counts only from a reviewer qualified as for a line: not after the role is retired, nor under a revision not in effect", async t => {
+  const url = process.env.TEST_DATABASE_URL;
+  assert.ok(url);
+  await migrate(url);
+  const pool = new pg.Pool({connectionString:url, max:1});
+  t.after(() => pool.end());
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation","role_trial_review"]) {
+    await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
+  }
+  const role = "b14ec6d9-348a-4737-96c1-42047d023bd8";
+  async function reviewed(revisionState: string, retiredAt: string | null) {
+    const project = randomUUID(), revision = randomUUID(), task = randomUUID(), delivery = randomUUID();
+    await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,$4,'2026-01-01Z')`,[project,role,revision,revisionState]);
+    await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
+      VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[project,randomUUID(),role,revision]);
+    if (retiredAt) await pool.query(`INSERT INTO role_trial_review(project_id,review_id,role_id,revision_id,decision,effect_evidence,effect_evidence_refs,
+      cost_evidence,cost_evidence_refs,baseline_comparison,actor_id,reason,created_at_utc) VALUES($1,$2,$3,$4,'retire','e','["r"]','c','["r"]','b','owner','retired',$5)`,
+      [project,randomUUID(),role,revision,retiredAt]);
+    await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,artifact_ref,artifact_revision) VALUES($1,$2,$3,'https://github.com/team/repo/pull/4',$4)`,
+      [project,delivery,task,"9".repeat(40)]);
+    await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,actor_id,review_verdict,created_at)
+      VALUES($1,$2,$3,$4,'architect','architect','pass','2026-01-05T12:00:00Z')`,[project,randomUUID(),task,delivery]);
+    return (await mergeReviewFacts(pool,project,"team/repo",4,"leader")).reviews.length;
+  }
+  assert.equal(await reviewed("trial", null), 1);
+  assert.equal(await reviewed("trial", "2026-01-04T00:00:00Z"), 0, "retired before the verdict");
+  assert.equal(await reviewed("trial", "2026-01-06T00:00:00Z"), 1, "retired after the verdict");
+  assert.equal(await reviewed("candidate", null), 0, "a revision never accepted");
+});

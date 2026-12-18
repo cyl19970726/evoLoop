@@ -27,13 +27,13 @@ $$;
 -- 3. Every verdict on one Task, from both sources, newest first. A tie puts a non-passing verdict first (conservative).
 CREATE VIEW flow_review_verdicts AS
 SELECT o.project_id, o.task_id, d.artifact_revision AS commit, o.actor_id AS reviewer, o.review_verdict AS verdict,
-  o.created_at AS at, o.delivery_id, o.observation_id AS source_id
+  o.created_at AS at, o.delivery_id, o.observation_id AS source_id, 'observation'::text AS source
 FROM consumer_observation o JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
 WHERE o.review_verdict IS NOT NULL AND o.actor_id=o.observer AND o.observer_kind='agent'
 UNION ALL
 SELECT d.project_id, (m)[2]::uuid, (m)[3], d.submitted_by_actor_id,
   CASE (m)[4] WHEN '通过' THEN 'pass' WHEN '要改' THEN 'changes' WHEN '不通过' THEN 'reject' ELSE 'owner' END,
-  d.created_at, d.delivery_id, d.delivery_id
+  d.created_at, d.delivery_id, d.delivery_id, 'line'::text
 FROM delivery d
 JOIN ordinary_run_submission s ON s.project_id=d.project_id AND s.delivery_id=d.delivery_id AND s.state='sealed'
 CROSS JOIN LATERAL regexp_matches(d.technical_evidence,
@@ -41,10 +41,16 @@ CROSS JOIN LATERAL regexp_matches(d.technical_evidence,
 WHERE strpos(d.technical_evidence, '架构审核 ')>0 AND d.submitted_by_actor_id IS NOT NULL
   AND (d.technical_result='passed' OR (m)[4]<>'通过');  -- as the gate: 通过 counts only from a passed Delivery
 
--- The latest verdict by these reviewers on this commit of this Task (null: none yet).
-CREATE FUNCTION flow_verdict(p_project uuid, p_task uuid, p_commit text, p_reviewers text[]) RETURNS text LANGUAGE sql STABLE AS $$
-  SELECT verdict FROM flow_review_verdicts WHERE project_id=p_project AND task_id=p_task AND commit=p_commit AND reviewer=ANY(p_reviewers)
+-- The latest verdict by these reviewers on this commit of this Task, and the observation it was recorded in (null for a
+-- gate line). No row: no verdict yet.
+CREATE FUNCTION flow_latest_verdict(p_project uuid, p_task uuid, p_commit text, p_reviewers text[])
+RETURNS TABLE(verdict text, observation_id uuid) LANGUAGE sql STABLE AS $$
+  SELECT verdict, CASE WHEN source='observation' THEN source_id END FROM flow_review_verdicts
+  WHERE project_id=p_project AND task_id=p_task AND commit=p_commit AND reviewer=ANY(p_reviewers)
   ORDER BY at DESC, (verdict='pass') LIMIT 1
+$$;
+CREATE FUNCTION flow_verdict(p_project uuid, p_task uuid, p_commit text, p_reviewers text[]) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT verdict FROM flow_latest_verdict(p_project, p_task, p_commit, p_reviewers)
 $$;
 
 -- Nominated: the Leader or requirements asked for architecture review of this Task, or these reviewers gave a verdict on it.
@@ -55,10 +61,19 @@ $$;
 
 -- Whether one step of a Flow revision applies to this Delivery now, and whether it still needs an item.
 CREATE FUNCTION flow_step_wanted(f flow_revision, step jsonb, d delivery) RETURNS boolean LANGUAGE sql STABLE AS $$
-  WITH a AS (SELECT flow_step_actors(f.project_id, ARRAY(SELECT jsonb_array_elements_text(step->'to')), f.team_version) AS actors)
+  WITH a AS (SELECT array_remove(flow_step_actors(f.project_id, ARRAY(SELECT jsonb_array_elements_text(step->'to')), f.team_version),
+    COALESCE(d.submitted_by_actor_id, d.actor_id)) AS actors)
   SELECT (step->>'when' IS DISTINCT FROM 'nominated' OR flow_task_nominated(d.project_id, d.task_id, a.actors))
      AND (step->>'accept' IS DISTINCT FROM 'verdict' OR flow_verdict(d.project_id, d.task_id, d.artifact_revision, a.actors) IS NULL)
   FROM a
+$$;
+
+-- The verdict a nominated step already has on this Delivery's commit (null: not nominated, or none yet).
+CREATE FUNCTION flow_verdict_again(f flow_revision, step jsonb, d delivery) RETURNS text LANGUAGE sql STABLE AS $$
+  WITH a AS (SELECT array_remove(flow_step_actors(f.project_id, ARRAY(SELECT jsonb_array_elements_text(step->'to')), f.team_version),
+    COALESCE(d.submitted_by_actor_id, d.actor_id)) AS actors)
+  SELECT CASE WHEN step->>'when' IS DISTINCT FROM 'nominated' OR flow_task_nominated(d.project_id, d.task_id, a.actors)
+    THEN flow_verdict(d.project_id, d.task_id, d.artifact_revision, a.actors) END FROM a
 $$;
 
 -- 4. Queue one check item for one step of one Delivery (shared by the Delivery and nomination triggers).
@@ -100,6 +115,11 @@ BEGIN
   FOR step IN SELECT * FROM jsonb_array_elements(flow.spec->'checks') LOOP
     IF flow_step_wanted(flow, step, NEW) THEN
       PERFORM flow_enqueue_step(flow, step, NEW, CASE WHEN step->>'id'=first_required THEN NULLIF(p.consumer,'') END);
+    ELSIF step->>'accept'='verdict' AND flow_verdict_again(flow, step, NEW)='owner' THEN
+      -- The same commit delivered again while it waits for 要使用者定: the Leader is told again (a 要改 / 不通过 commit
+      -- goes back to the author from delivery.record, which reuses the verdict's observation for the rework).
+      PERFORM enqueue_leader_result_notice(NEW.project_id,'review_needs_owner',NEW.delivery_id,NEW.task_id,
+        NEW.task_revision_id,NULL,COALESCE(NEW.submitted_by_actor_id,NEW.actor_id),'flow-review-again:'||NEW.delivery_id,NEW.created_at);
     END IF;
   END LOOP;
   RETURN NEW;
@@ -170,6 +190,7 @@ BEGIN
           WHERE r->>'result'='failed') c
     WHERE (SELECT count(*) FROM consumer_observation o CROSS JOIN LATERAL jsonb_array_elements(o.condition_review->'results') x
            WHERE o.project_id=NEW.project_id AND o.task_id=NEW.task_id AND o.result IN ('failed','notUsed')
+             AND o.review_verdict IS DISTINCT FROM 'owner'
              AND x->>'result'='failed' AND x->>'number'=c.number
              AND x->>'condition' IS NOT DISTINCT FROM c.condition) = same;
     IF reached IS NOT NULL THEN
@@ -213,7 +234,40 @@ END $$;
 
 -- 9. One query for the engine: does a step apply to this Task, who may give its verdict, and what is the verdict on this commit.
 CREATE FUNCTION flow_review_state(p_project uuid, p_task uuid, p_commit text, p_names text[], p_team_version integer, p_author text)
-RETURNS TABLE(nominated boolean, verdict text, reviewers text[]) LANGUAGE sql STABLE AS $$
+RETURNS TABLE(nominated boolean, verdict text, reviewers text[], observation_id uuid) LANGUAGE sql STABLE AS $$
   WITH a AS (SELECT array_remove(flow_step_actors(p_project, p_names, p_team_version), p_author) AS actors)
-  SELECT flow_task_nominated(p_project, p_task, a.actors), flow_verdict(p_project, p_task, p_commit, a.actors), a.actors FROM a
+  SELECT flow_task_nominated(p_project, p_task, a.actors), v.verdict, a.actors, v.observation_id
+  FROM a LEFT JOIN LATERAL flow_latest_verdict(p_project, p_task, p_commit, a.actors) v ON true
 $$;
+
+-- 10. The dispatch message of an `accept: verdict` step says how to give the verdict, so the reviewer does not record plain
+-- use that never settles the step. The receipt check compares against the same text.
+CREATE FUNCTION flow_check_accepts_verdict(p_project uuid, p_delivery uuid, p_check text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT p_check<>'' AND EXISTS (SELECT 1 FROM jsonb_array_elements((flow_of_delivery(p_project, p_delivery)).spec->'checks') s
+    WHERE s->>'id'=p_check AND s->>'accept'='verdict')
+$$;
+CREATE FUNCTION acceptance_dispatch_content(task_id uuid, delivery_id uuid, recipient text, verdict boolean)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT format('请独立验收任务 %s 的固定交付 %s。从任务的交付记录打开该成果，按固定修订的验收条件核对，再以 %s 在该交付上登记使用观察。',
+    task_id, delivery_id, recipient) || CASE WHEN verdict THEN
+    '这一步要给结论：记观察时带 verdict（pass 配 result used，changes 或 reject 配 failed，owner 配 notUsed），不带 verdict 会被拒。' ELSE '' END
+$$;
+CREATE FUNCTION acceptance_direct_post_hash(sender text, project_id uuid, task_id uuid, revision_id uuid,
+    delivery_id uuid, recipient text, session_id uuid, operation_id uuid, message_id uuid, verdict boolean)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT encode(sha256(convert_to(format(
+    '{"actorId":%s,"command":{"content":%s,"context":{"taskId":"%s","taskRevisionId":"%s"},"messageId":"%s","operationId":"%s","projectId":"%s","target":{"kind":"owned","sessionId":"%s"},"type":"session.message.post"}}',
+    to_json(sender), to_json(acceptance_dispatch_content(task_id,delivery_id,recipient,verdict)), task_id,revision_id,message_id,operation_id,project_id,session_id
+  ),'UTF8')),'hex')
+$$;
+CREATE OR REPLACE VIEW automatic_acceptance_reservation_outcome AS
+SELECT q.project_id,q.delivery_id,CASE
+  WHEN q.state='reconciliation_required' THEN 'conflict'
+  WHEN e.outcome='unwritten' AND j.operation_id IS NOT NULL AND (j.result->>'code'='OPERATION_REUSED' OR q.target IS DISTINCT FROM 'named_agent'
+    OR j.command_hash IS DISTINCT FROM acceptance_direct_post_hash(q.sender,q.project_id,q.task_id,d.task_revision_id,
+      q.delivery_id,q.recipient,q.session_id,q.message_operation_id,q.message_id,flow_check_accepts_verdict(q.project_id,q.delivery_id,q.check_id))) THEN 'conflict'
+  ELSE e.outcome END AS outcome, q.check_id
+FROM delivery_acceptance_queue q
+JOIN delivery d USING(project_id,delivery_id)
+JOIN automatic_acceptance_write_evidence e ON e.project_id=q.project_id AND e.delivery_id=q.delivery_id AND e.check_id=q.check_id
+LEFT JOIN operation_journal j ON j.project_id=q.project_id AND j.operation_id=q.message_operation_id;
