@@ -5,6 +5,8 @@ import test from "node:test";
 import pg from "pg";
 import { migrate } from "../../packages/adapter-postgres/src/index.js";
 import { mergeReviewFacts } from "../../apps/coordinator/src/merge-review.js";
+// @ts-expect-error The gate is plain JavaScript.
+import { assessArchitecture } from "../../scripts/release/architecture-review.mjs";
 
 test("reviews require a binding at signing time and preserve ordered verdicts", async t => {
   const url = process.env.TEST_DATABASE_URL;
@@ -70,4 +72,71 @@ test("a verdict recorded on the reviewed Delivery counts for the PR and commit o
   await record(6,"https://github.com/team/repo/pull/2","d".repeat(40),"pass","someone-else");
   const facts = await mergeReviewFacts(pool,project,"team/repo",2,"leader");
   assert.deepEqual(facts.reviews.map(r => [r.taskId,r.head[0],r.verdict,r.passed]), [[task,"b","通过",true],[task,"a","要改",false]]);
+});
+
+test("the gate reads marker lines and verdicts on the Delivery as one record: the latest on the commit decides, opposite ones at the same time block", async t => {
+  const url = process.env.TEST_DATABASE_URL;
+  assert.ok(url);
+  await migrate(url);
+  const pool = new pg.Pool({connectionString:url, max:1});
+  t.after(() => pool.end());
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation"]) {
+    await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
+  }
+  const role = "b14ec6d9-348a-4737-96c1-42047d023bd8", revision = randomUUID(), session = randomUUID(), head = "f".repeat(40);
+  const files = ["packages/core/src/index.ts"];
+  async function project() {
+    const id = randomUUID(), task = randomUUID(), taskRevision = randomUUID();
+    await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,'trial','2026-01-01Z')`,[id,role,revision]);
+    await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
+      VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[id,session,role,revision]);
+    // A marker line in the architect's own sealed submission (the old path).
+    const line = async (at: string, verdict: string) => {
+      const run = randomUUID(), delivery = randomUUID(), reviewTask = randomUUID();
+      await pool.query(`INSERT INTO runtime_run(project_id,run_id,session_id,task_id,task_revision_id) VALUES($1,$2,$3,$4,$5)`,[id,run,session,reviewTask,taskRevision]);
+      await pool.query(`INSERT INTO delivery(project_id,run_id,delivery_id,task_id,actor_id,submitted_by_actor_id,technical_result,technical_evidence)
+        VALUES($1,$2,$3,$4,'architect','architect','passed',$5)`,[id,run,delivery,reviewTask,`架构审核 team/repo#3 ${task} ${head} ${verdict}`]);
+      await pool.query(`INSERT INTO ordinary_run_submission(project_id,run_id,session_id,task_id,task_revision_id,delivery_id,submission_id,submitted_by,state,created_at_utc)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'architect','sealed',$8)`,[id,run,session,reviewTask,taskRevision,delivery,randomUUID(),at]);
+    };
+    // A verdict recorded on the reviewed Delivery itself (the Flow path, 184).
+    const observation = async (at: string, verdict: string) => {
+      const delivery = randomUUID();
+      await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,artifact_ref,artifact_revision) VALUES($1,$2,$3,'https://github.com/team/repo/pull/3',$4)`,[id,delivery,task,head]);
+      await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,actor_id,review_verdict,created_at)
+        VALUES($1,$2,$3,$4,'architect','architect',$5,$6)`,[id,randomUUID(),task,delivery,verdict,at]);
+    };
+    const gate = async () => {
+      const facts = await mergeReviewFacts(pool,id,"team/repo",3,"leader");
+      return { facts, result: assessArchitecture({ files, facts, chain:[{ sha:head, safe:true }], acceptedTask:task, linked:[] }) };
+    };
+    return { line, observation, gate };
+  }
+
+  // An old line says 通过, a later verdict on the Delivery says 要改: the merge is blocked.
+  const a = await project();
+  await a.line("2026-01-03T12:00:00Z","通过");
+  await a.observation("2026-01-04T12:00:00Z","changes");
+  const blocked = await a.gate();
+  assert.deepEqual(blocked.facts.reviews.map((r: { verdict: string }) => r.verdict), ["要改","通过"]);
+  assert.equal(blocked.result.missing.length, 1);
+  assert.match(blocked.result.blockingVerdicts[0], /要改/);
+
+  // The other way round: a line says 要改, a later verdict on the Delivery says 通过. The latest on the commit decides, as for two lines.
+  const b = await project();
+  await b.line("2026-01-03T12:00:00Z","要改");
+  await b.observation("2026-01-04T12:00:00Z","pass");
+  const passed = await b.gate();
+  assert.deepEqual(passed.facts.reviews.map((r: { verdict: string }) => r.verdict), ["通过","要改"]);
+  assert.deepEqual([passed.result.missing, passed.result.blockingVerdicts], [[], []]);
+
+  // Opposite verdicts from the two sources at the same time block, whichever way round.
+  for (const [lineVerdict, observed] of [["通过","changes"],["要改","pass"]]) {
+    const c = await project();
+    await c.line("2026-01-05T12:00:00Z",lineVerdict!);
+    await c.observation("2026-01-05T12:00:00Z",observed!);
+    const tied = await c.gate();
+    assert.equal(tied.result.missing.length, 1, `${lineVerdict} + ${observed}`);
+    assert.equal(tied.result.blockingVerdicts.length, 1);
+  }
 });
