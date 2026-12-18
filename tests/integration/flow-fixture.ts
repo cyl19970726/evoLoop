@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { cancelStaleAcceptance, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
+import { type AcceptanceRoute, cancelStaleAcceptance, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
@@ -152,10 +152,12 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
       owner: roleId, kind: "implementation", ...fields });
     return taskId;
   };
-  const deliver = async (taskId: string, runId: string, author: string) => {
+  /** What a Delivery may set besides the defaults: its PR, its commit (default: a commit of its own), its evidence. */
+  type DeliveryFields = { artifactRef?: string; artifactRevision?: string; technicalEvidence?: string };
+  const deliver = async (taskId: string, runId: string, author: string, fields: DeliveryFields = {}) => {
     const operationId = randomUUID(), version = (await task(taskId)).version;
-    const intent = { artifactRef: `fixture:${runId}`, artifactRevision: "v1", contentHash: hash(runId), technicalResult: "passed" as const,
-      technicalEvidence: `#999 ${runId.slice(0, 8)} focused tests`, reason: "Record the change" };
+    const intent = { artifactRef: `fixture:${runId}`, artifactRevision: hash(runId).slice(0, 40), contentHash: hash(runId), technicalResult: "passed" as const,
+      technicalEvidence: `#999 ${runId.slice(0, 8)} focused tests`, reason: "Record the change", ...fields };
     await seedSealingWorkerSubmission(pool, projectId, taskId, runId, actors[author]!.actorId, operationId, version, intent);
     const result = await apply({ type: "delivery.record", operationId, taskId, runId, expectedVersion: version, ...intent }, actors[author]);
     return result.revisionId!;
@@ -167,7 +169,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "Fixed result", { completedAtUtc: new Date().toISOString() });
   };
   /** The author's first Run and Delivery, started directly (the line entry is appended and removed, as a Leader would). */
-  const firstDelivery = async (taskId: string, author: string) => {
+  const firstDelivery = async (taskId: string, author: string, fields: DeliveryFields = {}) => {
     await apply({ type: "line.append", sessionId: sessions[author], taskId, expectedTaskVersion: (await task(taskId)).version, reason: "Author's line" }, lineDispatcher);
     const entry = (await workflow.listSessionLineEntries(owner, projectId, sessions[author]!)).find(item => item.taskId === taskId)!;
     await apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Run directly" }, lineDispatcher);
@@ -175,7 +177,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     const runId = randomUUID();
     await apply({ type: "runtime.run.reserve", runId, taskId, sessionId: sessions[author], expectedVersion: (await task(taskId)).version, input: "Do it." }, lineDispatcher);
     await finishRun(runId);
-    return { runId, deliveryId: await deliver(taskId, runId, author) };
+    return { runId, deliveryId: await deliver(taskId, runId, author, fields) };
   };
 
   const messages = new SessionMessageService({ ...deps, grantFor: async (item, session) => ({
@@ -196,7 +198,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
       await cancelStaleAcceptance(pool, projectId, m.id);
   };
   /** A returned Delivery's rework entry run the way the Session line runs it: confirmation, acknowledgement, Run, Delivery. */
-  const reworkDelivery = async (taskId: string, author: string) => {
+  const reworkDelivery = async (taskId: string, author: string, fields: DeliveryFields = {}) => {
     const pump = new SessionLinePump({ workflow, credentials: async () => [lineDispatcher], enabled: async () => true, canWrite: () => true,
       pollIntervalMs: 1000, onError: error => { throw error; }, recipientActorId: async () => actors[author]!.actorId, retryBackoffMs: () => 0 });
     const before = new Set((await uow.read(projectId, reader => reader.listRuntimeRuns(taskId))).map(r => r.id));
@@ -211,12 +213,13 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     const runs = (await uow.read(projectId, reader => reader.listRuntimeRuns(taskId))).filter(r => !before.has(r.id));
     assert.equal(runs.length, 1, "the line starts exactly one rework Run");
     await finishRun(runs[0]!.id);
-    return { runId: runs[0]!.id, deliveryId: await deliver(taskId, runs[0]!.id, author) };
+    return { runId: runs[0]!.id, deliveryId: await deliver(taskId, runs[0]!.id, author, fields) };
   };
 
-  /** One acceptance-queue tick with routes from the team's Sessions and the Flow sender, as the coordinator builds them. */
-  const tickChecks = async () => {
-    const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy: [],
+  /** One acceptance-queue tick with routes from the team's Sessions and the Flow sender, as the coordinator builds them,
+   * plus any old private automaticAcceptance routes. */
+  const tickChecks = async (legacy: AcceptanceRoute[] = []) => {
+    const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy,
       senders: [{ projectId, sender: checkSender.actorId }], leaderSenders: [] });
     const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [checkSender],
       canWrite: () => true, leaderSession: async () => sessions[options.leader]!, qualify: async () => null, capabilities: async () => [] });
@@ -243,7 +246,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     for (const m of team.members) if (m.sessionId)
       await reserveSeat(m.name, m.name === options.leader ? principal(m.actorId, ["task", "document", "session", "management"]) : principal(m.actorId), m.roleId, m.sessionId);
   };
-  return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, apply, refuse, task,
+  return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, run, apply, refuse, task, reserveSeat, principal,
     createTask, firstDelivery, reworkDelivery, tickChecks, queue, observe, closeCommand, notices, sessionMessages, settleMessages, withdrawStale,
     appliedState, applyDirectory, reserveMembers, createOperationId };
 }

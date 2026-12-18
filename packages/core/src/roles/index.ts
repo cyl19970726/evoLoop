@@ -1,6 +1,6 @@
 import { hasDecisionAuthority, hasPermission, type Principal } from "@evoloop/contracts";
 import { roleCommandSchema } from "@evoloop/contracts/roles";
-import type { RoleCommand, RoleDecision, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
+import type { RoleCommand, RoleDecision, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
 
 export class RoleRuleError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) { super(message); this.name = "RoleRuleError"; }
@@ -43,6 +43,15 @@ export async function applyRole(tx: RoleTransaction, principal: Principal, input
     if (existing.version !== command.expectedVersion) return fail("VERSION_CONFLICT", "role revision changed", existing.version);
     if (existing.state !== "candidate" && existing.state !== "trial" && existing.state !== "active")
       return fail("INVALID_STATE", `only a candidate, trial or active role can be revised (state: ${existing.state})`);
+    // Only the bootstrapped first Role (its standing text has no first Task) may be revised without one, and such a
+    // revision stays the system Lead: no first Task is the bootstrap's mark, so it cannot turn the Leader into a business Role.
+    const firstTask = (proposal: object) => (proposal as { firstTaskId?: string }).firstTaskId;
+    if (!firstTask(command.proposal)) {
+      if (firstTask(existing.proposal))
+        return fail("FIRST_TASK_REQUIRED", "a revision names the Role's first Task; only the project's bootstrapped first Role has none");
+      if (command.proposal.templateKey !== "lead" || command.proposal.roleClass !== "system")
+        return fail("INVALID_BOOTSTRAP_ROLE", "a revision without a first Task keeps the bootstrapped Role a system Lead (templateKey lead, roleClass system)");
+    }
     await checkProposal(tx, command.proposal, context.nowUtc);
     const revised: RoleRecord = { ...existing, version: existing.version + 1, currentRevisionId: context.nextId(), state: "candidate",
       proposal: command.proposal, reviewAtUtc: command.proposal.reviewAtUtc };
@@ -189,8 +198,9 @@ export async function applyRoleBootstrap(tx: RoleTransaction, principal: Princip
 }
 
 /** The rules a proposal must meet to enter or re-enter the decision: class/template, a bounded trial, an open first Task. */
-async function checkProposal(tx: RoleTransaction, proposal: RoleProposal, nowUtc: string): Promise<void> {
+async function checkProposal(tx: RoleTransaction, proposal: StoredRoleProposal, nowUtc: string): Promise<void> {
   checkProposalShape(proposal, nowUtc);
+  if (!proposal.firstTaskId) return; // a bootstrapped first Role's revision (role.revise checked it is one)
   const first = await tx.getTask(proposal.firstTaskId);
   if (!first || first.state === "done" || first.state === "cancelled") return fail("INVALID_FIRST_TASK", "first trial task must exist and remain open");
 }

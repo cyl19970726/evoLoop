@@ -11,12 +11,18 @@ export interface AutomaticAcceptanceDeps {
   qualify(input: {projectId:string; taskId:string; taskRevisionId:string; session:RuntimeSessionRecord; senderActorId:string; receiverActorId:string}): Promise<string | null>;
 }
 
+/** The dispatch message; the receipt check (184 `acceptance_dispatch_content`) builds the very same text. */
+export function acceptanceDispatchContent(job: Pick<AcceptanceJob, "taskId"|"deliveryId"|"recipient"|"verdictStep">) {
+  return `请独立验收任务 ${job.taskId} 的固定交付 ${job.deliveryId}。从任务的交付记录打开该成果，按固定修订的验收条件核对，再以 ${job.recipient} 在该交付上登记使用观察。` +
+    (job.verdictStep ? "这一步要给结论：记观察时带 verdict（pass 配 result used，changes 或 reject 配 failed，owner 配 notUsed），不带 verdict 会被拒。" : "");
+}
+
 export async function dispatchAcceptance(job: AcceptanceJob, sender: Principal, deps: Pick<AutomaticAcceptanceDeps, "workflow"|"relay">) {
   if (job.target === "named_agent") {
     const result = await deps.workflow.execute(sender, {type:"session.message.post",projectId:job.projectId,
       operationId:job.messageOperationId,messageId:job.messageId,target:{kind:"owned",sessionId:job.sessionId},
       context:{taskId:job.taskId,taskRevisionId:job.taskRevisionId},
-      content:`请独立验收任务 ${job.taskId} 的固定交付 ${job.deliveryId}。从任务的交付记录打开该成果，按固定修订的验收条件核对，再以 ${job.recipient} 在该交付上登记使用观察。`});
+      content:acceptanceDispatchContent(job)});
     if (result.status !== "applied") throw new DomainError(result.code,result.message);
     return;
   }
