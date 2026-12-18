@@ -1,5 +1,7 @@
 # Synthetic names and IDs. Replace them with approved Roles, actual signers and ready Sessions.
 # The three implementation seats and the two check seats share one Role; names tell them apart.
+# check and check-2 are one identity with two seats: the same signer in two Sessions. A check item is kept for the seat
+# it was picked for, and a rework goes back to the seat that saw the work (migration 183).
 apiVersion: evoloop/v1
 kind: Team
 projectId: 10000000-0000-4000-8000-000000000101
@@ -24,7 +26,7 @@ spec:
       roleId: 20000000-0000-4000-8000-000000000102
       sessionId: 30000000-0000-4000-8000-000000000104
     - name: check-2
-      actorId: demo-dev-check-2
+      actorId: demo-dev-check
       roleId: 20000000-0000-4000-8000-000000000102
       sessionId: 30000000-0000-4000-8000-000000000105
     - name: architecture
