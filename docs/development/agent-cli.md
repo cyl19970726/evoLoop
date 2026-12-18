@@ -170,7 +170,7 @@ checks:
   - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
 ```
 
-统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
+统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
 
 ### 用一个目录组成团队
 

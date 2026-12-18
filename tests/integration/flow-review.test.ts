@@ -138,6 +138,22 @@ test("要使用者定 tells the Leader at once, sends nothing back to the author
   await p.apply(await p.closeCommand(taskId, first.deliveryId));
 });
 
+test("only a 要使用者定 verdict skips the rework: a check seat's plain notUsed on the same kind of Task still goes back to the author", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.verdict(taskId, first.deliveryId, "owner");
+  const reworks = async () => (await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'",
+    [p.projectId, taskId])).rows[0].n;
+  assert.equal(await reworks(), 0);
+  // The check seat's notUsed carries no verdict: the existing rule applies, one rework item and the observation notice.
+  await p.observe("check", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "failed", reason: "Not usable as delivered" }]);
+  assert.equal(await reworks(), 1);
+  assert.deepEqual((await p.notices("observation_failed")).map(n => n.source_actor_id), ["dev-check"]);
+  assert.equal((await p.notices("review_needs_owner")).length, 1);
+});
+
 test("the checkers of a Delivery and its author talk about it inside the Task even where team channels list no pair", async t => {
   const p = await reviewProject(t);
   const taskId = await p.createTask();
