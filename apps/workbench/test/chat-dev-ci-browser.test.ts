@@ -145,6 +145,11 @@ test("developing by talking: the round's changes, its pull request, the images i
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    // The pull request reads this page makes, for the message if opening a failed check's log fails (see step 2).
+    const prTraffic: Array<{ at: number; line: string }> = [];
+    page.on("request", request => { if (request.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `sent ${new URL(request.url()).pathname}` }); });
+    page.on("response", response => { if (response.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `${response.status()} ${new URL(response.url()).pathname}` }); });
+    page.on("requestfailed", request => { if (request.url().includes("/pull-requests/")) prTraffic.push({ at: Date.now(), line: `failed ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? ""}` }); });
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `dev-${name}-${viewport.width}.png`) }); };
     await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}` })}`);
     if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
@@ -283,8 +288,20 @@ test("developing by talking: the round's changes, its pull request, the images i
     await pr.getByRole("button", { name: /#742/ }).click();
     await pr.getByRole("button", { name: "现在读一次" }).click();
     await page.waitForFunction(() => /1 项没过/.test(document.querySelector("[data-pr-verdict]")?.textContent ?? ""));
+    // This step failed once in CI (#763, the log never showed; a rerun passed) and the cause is not known. Each stage is waited for on its own
+    // and a failure reports the card and the pull request reads around the click, so a repeat shows whether the check did not open, opened
+    // without its log, or was redrawn by a read that came back.
+    const clickedAt = Date.now();
     await pr.locator("[data-pr-check=failure]").click();
-    await pr.locator("[data-pr-log]").getByText("AssertionError: 180 >= 192").waitFor();
+    const explain = async (what: string) => {
+      const card = await pr.evaluate(node => node.outerHTML).catch(cause => `(card not readable: ${String(cause)})`);
+      const reads = prTraffic.slice(-12).map(entry => `  ${entry.at - clickedAt} ms  ${entry.line}`).join("\n");
+      return `${viewport.width}: ${what}\npull request reads, ms from the click:\n${reads}\ncard at the time:\n${card}`;
+    };
+    try { await pr.locator("[data-pr-check=failure][aria-expanded=true]").waitFor(); }
+    catch (cause) { throw new Error(await explain("the failed check did not open after the click"), { cause }); }
+    try { await pr.locator("[data-pr-log]").getByText("AssertionError: 180 >= 192").waitFor(); }
+    catch (cause) { throw new Error(await explain("the failed check opened but its log did not show"), { cause }); }
     await shot("pr-failed");
 
     // 3. The images it looked at: three thumbnails and the one it could not keep, with why; a press opens it in the column, ←/→ move.
