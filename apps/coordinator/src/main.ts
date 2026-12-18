@@ -787,8 +787,9 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
   senderAuthorized: async (projectId, actorId, sessionId) => (await currentIdentity()).some(p =>
     p.actorId===actorId && mayAccessSession(p,projectId,sessionId)),
   usability: sessionUsability });
-// Routes from team members' Sessions (kind: Flow) plus the old private automaticAcceptance routes; the Flow wins where both
-// name a recipient or Session, logged once per change.
+// Routes from team members' Sessions (kind: Flow; they send only Flow check items) plus the old private automaticAcceptance
+// routes (beside a team route of the same recipient or Session they send only declared-consumer items; the very same route
+// sends both). Both existing in a project is logged once per change.
 let flowRouteLog = "";
 const acceptanceRoutes = async () => {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
