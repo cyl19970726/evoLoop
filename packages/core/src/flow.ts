@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import { flowProblems, type FlowCommand } from "@evoloop/contracts/flow";
+import { flowProblems, flowVerdictWords, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -34,7 +34,7 @@ export async function applyFlow(tx: Transaction, principal: Principal, c: FlowCo
  */
 export async function flowPin(tx: Transaction, taskId: string, kind: string) {
   const flow = (await tx.flows?.current() ?? []).find(f => f.spec?.for.taskKind.some(k => k === kind));
-  const first = flow?.spec?.checks.find(c => c.required);
+  const first = flow?.spec?.checks.find(c => c.required && !c.when);
   if (!flow || !first) return null;
   const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion });
   return consumer ? { flowName: flow.name, flowVersion: flow.version, consumer } : null;
@@ -46,18 +46,45 @@ export async function flowRecipients(tx: Transaction, proposal: { flowName?: str
   return (await tx.flows?.checkItems(deliveryId) ?? []).map(item => item.recipient);
 }
 
+/** Whether a `when`/`accept` step applies to this Delivery's Task and the verdict on its commit. */
+function reviewState(tx: Transaction, flow: FlowRevision, check: FlowCheck,
+  delivery: { taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
+  return tx.flows!.reviewState({ taskId: delivery.taskId, commit: delivery.artifactRevision, names: check.to,
+    teamVersion: flow.teamVersion, author: delivery.submittedByActorId ?? null });
+}
+
+/** The identities that may give a verdict on this Delivery: members of an `accept: verdict` step of the pinned Flow, the author left out. */
+export async function flowVerdictReviewers(tx: Transaction, proposal: { flowName?: string; flowVersion?: number } | null,
+  delivery: { taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
+  if (!proposal?.flowName) return [];
+  const flow = await tx.flows?.get(proposal.flowName, proposal.flowVersion);
+  const reviewers = new Set<string>();
+  for (const check of flow?.spec?.checks.filter(c => c.accept === "verdict") ?? [])
+    for (const actor of (await reviewState(tx, flow!, check, delivery)).reviewers) reviewers.add(actor);
+  return [...reviewers];
+}
+
 /**
  * Closure of a pinned Task: every required check of the pinned revision has an item on this Delivery, and that item's
  * recipient's own latest observation of the Delivery is an independent agent `used`.
  */
 export async function requireFlowChecksUsed(tx: Transaction, proposal: { flowName?: string; flowVersion?: number },
-  delivery: { id: string; taskId: string; submittedByActorId?: string | null }) {
+  delivery: { id: string; taskId: string; artifactRevision: string; submittedByActorId?: string | null }) {
   const flow = await tx.flows?.get(proposal.flowName!, proposal.flowVersion);
   if (!flow?.spec) fail("FLOW_UNAVAILABLE", "The pinned Flow revision cannot be read");
   const items = await tx.flows!.checkItems(delivery.id);
   const observations = (await tx.listObservations(delivery.taskId)).filter(o => o.deliveryId === delivery.id);
   const missing: string[] = [];
   for (const check of flow.spec.checks.filter(c => c.required)) {
+    if (check.when || check.accept) {
+      const state = await reviewState(tx, flow, check, delivery);
+      if (check.when === "nominated" && !state.nominated) continue;
+      if (check.accept === "verdict") {
+        // Only 通过 on the commit of this Delivery settles it; an older commit's verdict does not carry over.
+        if (state.verdict !== "pass") missing.push(`${check.id} (${state.verdict ? flowVerdictWords[state.verdict] : "还没有结论"} @ ${delivery.artifactRevision.slice(0, 12)})`);
+        continue;
+      }
+    }
     const item = items.find(i => i.checkId === check.id);
     const latest = item && observations.filter(o => o.observer === item.recipient && o.actorId === item.recipient).at(-1);
     if (!item || latest?.result !== "used" || latest.observerKind !== "agent" || !delivery.submittedByActorId ||

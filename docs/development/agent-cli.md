@@ -162,6 +162,16 @@ evoloop flow show --project "$PROJECT"
 
 不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
 
+架构这一步可以只对点名的任务存在、按结论判：
+
+```yaml
+checks:
+  - { id: check, to: [check, check-2], required: true }
+  - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
+```
+
+统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
+
 ### 用一个目录组成团队
 
 一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。

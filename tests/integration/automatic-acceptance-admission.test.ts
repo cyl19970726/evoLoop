@@ -342,7 +342,9 @@ for (const evidence of ["unwritten", "posted and claimed", "unmatched post recei
       WHERE q.project_id=s.project_id AND q.delivery_id=s.delivery_id AND s.obsolete AND q.state='reserved'`);
     assert.equal(retired.rowCount, 1);
     await f.command({type:"task.acceptancePrecondition.void", taskId, deliveryId, reason:"release withdrawn"});
-    const observations = () => f.pool.query("SELECT * FROM consumer_observation").then(result => result.rows);
+    // Columns later migrations add (184's review_verdict) are not part of the rows that must stay unchanged.
+    const observations = () => f.pool.query("SELECT * FROM consumer_observation").then(result =>
+      result.rows.map(({ review_verdict: _added, ...row }) => row));
     const processing = () => f.pool.query("SELECT * FROM session_message_processing").then(result => result.rows);
     const priorObservations = await observations();
     const priorProcessing = await processing();

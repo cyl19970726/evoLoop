@@ -44,3 +44,30 @@ test("reviews require a binding at signing time and preserve ordered verdicts", 
     ["要使用者定",false,revision],["要改",false,revision],["通过",true,revision],
   ]);
 });
+
+test("a verdict recorded on the reviewed Delivery counts for the PR and commit of that Delivery", async t => {
+  const url = process.env.TEST_DATABASE_URL;
+  assert.ok(url);
+  await migrate(url);
+  const pool = new pg.Pool({connectionString:url, max:1});
+  t.after(() => pool.end());
+  for (const table of ["ordinary_run_submission","runtime_run","delivery","role_session_binding","role_revision","consumer_observation"]) {
+    await pool.query(`CREATE TEMP TABLE ${table} AS SELECT * FROM public.${table} WITH NO DATA`);
+  }
+  const project = randomUUID(), role = "b14ec6d9-348a-4737-96c1-42047d023bd8", revision = randomUUID(), task = randomUUID();
+  await pool.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,created_at_utc) VALUES($1,$2,$3,1,'trial','2026-01-01Z')`,[project,role,revision]);
+  await pool.query(`INSERT INTO role_session_binding(project_id,session_id,role_id,role_revision_id,actor_id,created_at_utc)
+    VALUES($1,$2,$3,$4,'architect','2026-01-02Z')`,[project,randomUUID(),role,revision]);
+  async function record(day: number, ref: string, head: string, verdict: string, actor = "architect") {
+    const delivery = randomUUID();
+    await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,artifact_ref,artifact_revision) VALUES($1,$2,$3,$4,$5)`,[project,delivery,task,ref,head]);
+    await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,actor_id,review_verdict,created_at)
+      VALUES($1,$2,$3,$4,$5,$5,$6,$7)`,[project,randomUUID(),task,delivery,actor,verdict,`2026-01-0${day}T12:00:00Z`]);
+  }
+  await record(3,"https://github.com/Team/Repo/pull/2","a".repeat(40),"changes");
+  await record(4,"https://github.com/team/repo/pull/2/","b".repeat(40),"pass");
+  await record(5,"https://github.com/team/repo/pull/22","c".repeat(40),"pass");
+  await record(6,"https://github.com/team/repo/pull/2","d".repeat(40),"pass","someone-else");
+  const facts = await mergeReviewFacts(pool,project,"team/repo",2,"leader");
+  assert.deepEqual(facts.reviews.map(r => [r.taskId,r.head[0],r.verdict,r.passed]), [[task,"b","通过",true],[task,"a","要改",false]]);
+});

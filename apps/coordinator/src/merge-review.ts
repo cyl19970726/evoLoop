@@ -55,6 +55,29 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
       });
     }
   }
+  // A reviewer may also record the verdict directly on the reviewed Delivery (a Flow review step, migration 184): the
+  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer is an identity bound to the role then.
+  const recorded = await pool.query<{
+    task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
+  }>(`
+    SELECT DISTINCT ON (o.observation_id) o.task_id, d.artifact_revision AS head, o.review_verdict AS verdict, o.delivery_id,
+           o.actor_id AS reviewer, b.session_id, b.role_revision_id,
+           to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+    FROM consumer_observation o
+    JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
+    JOIN role_session_binding b ON b.project_id=o.project_id AND b.actor_id=o.actor_id AND b.role_id=$2 AND b.created_at_utc<=o.created_at
+    WHERE o.project_id=$1 AND o.review_verdict IS NOT NULL AND o.observer=o.actor_id
+      AND right(lower(rtrim(d.artifact_ref,'/')),length($3))=$3
+      AND d.artifact_revision ~ '^[0-9a-f]{40}$'
+    ORDER BY o.observation_id, b.created_at_utc DESC
+  `, [projectId, reviewerRole, "/" + repository.toLowerCase() + "/pull/" + pr]);
+  const words: Record<string,string> = {pass:"通过", changes:"要改", reject:"不通过", owner:"要使用者定"};
+  for (const row of recorded.rows) reviews.push({
+    taskId:row.task_id, head:row.head, verdict:words[row.verdict]!, passed:row.verdict === "pass",
+    deliveryId:row.delivery_id, reviewer:row.reviewer, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
+  });
+  // Newest first across both sources, as the gate reads them.
+  reviews.sort((a, b) => b.at.localeCompare(a.at));
   return { projectId, repository, pr, roleId:reviewerRole, leaderActorId, nominations:nominations.rows,
     nominatedTasks:[...new Set(nominations.rows.map(row => row.taskId))], reviews };
 }
