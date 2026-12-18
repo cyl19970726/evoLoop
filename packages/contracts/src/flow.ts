@@ -129,12 +129,14 @@ export interface FlowReader {
   get(name: string, version?: number): Promise<FlowRevision | null>;
   /** The check items queued for a Delivery of a pinned Task (empty for a Task without a pin). */
   checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
+  /** The identities these member names stand for in the current team (or the given team revision). */
+  stepActors(names: string[], teamVersion: number | null): Promise<string[]>;
   /** Whether a `when`/`accept` step applies to this Task and what verdict its members gave on this commit. */
   reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState>;
 }
 export interface FlowTransaction extends FlowReader {
   configure(revision: FlowRevision): Promise<void>;
   /** The member a check step goes to now, by the same rule the queue uses at delivery (null: nobody listed is bound). */
-  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null>;
+  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null; preferred?: string | null }): Promise<string | null>;
 }
 export type { TaskKind };

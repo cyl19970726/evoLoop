@@ -668,7 +668,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **引擎怎么用它（迁移 161）。**
 
-- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者或验收对象的 Task 从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定；它从不补固定，所以 Flow 启用或改版前登记的 Task 永远照旧。
+- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者、验收对象是 `named_agent`、`business_session` 或没写，而这个消费者正是第一个必需检查步里某个成员的身份时，也固定（迁移 185）：先选这个身份的席位，验收对象改写成 `named_agent`，原来写的消费者和验收对象记在 `task_proposal.flow_adopted_from`（Task 详情的 `proposal.flowAdoptedFrom`），后续修订沿用固定时一起带上。验收对象是人、Leader 或 `decision`，或者消费者不在那一步里的，从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定；它从不补固定，所以 Flow 启用或改版前登记的 Task 永远照旧。
 - **选谁（迁移 183 起按席位选）。** 数据库函数 `flow_pick_seat` 在一步的成员名单里选一个席位（身份和它的 Session）：同一 Task 同一步上次选过的席位优先，但只在那一席 Session 就绪、恢复门打开时（返工回到看过的人；那一席关了或恢复门没开，就给同一身份的其他席位）；第一个必需步再优先登记时补上的验收人；再按 Session 就绪、恢复门打开、这一席手上没做完的项少（待派、已预留，或已发出、属于 Task 当前交付、本身份还没记观察的；交付被替换或 Task 已关闭的不算）、名单顺序；作者本人排最后。不同身份的成员之间也按这套顺序挑，所以和第一版的挑法不完全相同。名单里没人绑定 Session 时，排队项记 Flow 版本所核团队里第一个成员的身份、不记席位，团队修好后这个身份的路由就派它。排队项记下选中的席位 `seat_session_id`，只有这一席 Session 的路由派它；当前团队里这个身份已经没有这一席（换了 Session 或删了成员）时，算没记席位，这个身份的任何一席路由都接手。没记席位的旧项和声明验收人项照旧按身份派。`flow_pick_member` 保留，只返回身份，登记任务补验收人时用。
 - **并行排队。** 技术检查通过的交付，按固定的 Flow 版本每个检查步排一项，同时进各自检查人的队伍。待派队列 `delivery_acceptance_queue` 多了 `check_id`（旧 Task 是空串），主键是 `(project_id, delivery_id, check_id)`；派发、预留、回执核对和旧的自动验收共用同一套代码，每项按自己的 `message_id` 推进。
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
@@ -682,6 +682,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
   - **要改、不通过** 照常给作者建返工项；**要使用者定** 不建返工，给 Leader 加一条立即级 `review_needs_owner`（不再另加 `observation_failed`），Task 等人决定后同一提交再记“通过”。
   - 合并闸门的结论读取（`apps/coordinator/src/merge-review.ts`）照旧读结论行，另加读观察上的结论：观察人是审核职责绑定的身份、交付的 `artifact_ref` 指向这个 PR，提交取交付的 `artifact_revision`。
 - **检查人和作者直接说话。** 当前交付上有 Flow 检查项时，这些检查人（含排给的席位 Session）和交付作者（含交付那次 Run 的 Session）算这个 Task 的参与者，标 `flowRole`（`checker`／`author`）。检查人和作者之间在这个 Task 内互发消息不受 `team.yml` 的 `channels` 限制；其余成员之间照旧按团队通道。
+- **不重复派。** 固定了 Flow 的 Task，交付由 Flow 派给检查席位；对同一份交付再人工安排验收（验收接力 `arrange`）拒绝 `ACCEPTANCE_FLOW_DISPATCHED`，原因里列出 Flow 名和每一步派给的身份与会话。
 - **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。团队成员 Session 建出的路由只派 Flow 的检查项（`check_id` 非空），从不派没固定 Flow 的 Task 的声明验收人项：所以启用 Flow 前登记的 Task 一项也不会被自动派出，照旧由 Leader 安排，`business_session` 那种发件人没有安排权的项也不会被反复重排。私有 `automaticAcceptance` 的路由照旧派声明验收人项；同一接收身份或同一 Session 两边都配了时各派各的，启动和改动时日志各记一行。“启用前登记的 Task 不受影响”有两个例外，都是私有路由本来的行为：
   - 私有路由和某个成员路由完全相同（同一接收身份、同一 Session、同一发件人，常见于私有路由正好写的是成员自己的 Session、又没配 `flowCheckSenders`，发件人回落成私有路由的）时，两条合成一条、两种项都派：启用前登记、写了这个验收人的 Task 的交付，仍会自动派到这个 Session。
   - 有 Flow 时，私有路由与成员路由的身份或 Session 有一项相同，第一版会丢掉私有路由；现在保留它，只派声明验收人项。也就是说第一版启用 Flow 时停掉的私有路由，这一版恢复派声明验收人项。

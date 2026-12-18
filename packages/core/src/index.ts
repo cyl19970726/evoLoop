@@ -619,14 +619,22 @@ export class WorkflowService {
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           throw new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)");
         // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
-        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery.
-        const pin = decisionOnly || !command.kind || command.consumer !== undefined || command.acceptanceTarget !== undefined
-          ? null : await flowPin(tx, task.id, command.kind);
+        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
+        // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
+        // proposal keeps what was written (flowAdoptedFrom). A human, Leader or decision target never is.
+        const adoptable = !!command.consumer && (command.acceptanceTarget === undefined || command.acceptanceTarget === null ||
+          command.acceptanceTarget === "named_agent" || command.acceptanceTarget === "business_session");
+        const pin = decisionOnly || !command.kind ? null
+          : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, task.id, command.kind)
+          : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
+        const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
+          acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
           stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
           acceptanceTarget: pin ? "named_agent" : createdTarget,
           ...(pin && { flowName: pin.flowName, flowVersion: pin.flowVersion }),
+          ...(adoptedFrom && { flowAdoptedFrom: adoptedFrom }),
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
@@ -801,7 +809,8 @@ export class WorkflowService {
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
-              acceptanceMode === priorProposal.acceptanceMode && { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion }),
+              acceptanceMode === priorProposal.acceptanceMode && { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion,
+                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }) }),
             evidence, stopCondition, createdAt: now });
         }
         if (stageChanged && tx.getTaskStage) {
