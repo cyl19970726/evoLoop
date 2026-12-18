@@ -41,8 +41,9 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
       if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
       if (!mayAccessSession(request.principal,projectId,sessionId)) throw new DomainError("FORBIDDEN","Session access required");
       await workflow.getRuntimeSession(request.principal,projectId,sessionId);
-      const route = (await queue.routes()).find(r => r.projectId === projectId && r.sessionId === sessionId);
-      return {configured:!!route,items:route ? await listAcceptanceQueue(queue.pool,route) : []};
+      // A Session can have a team route (Flow checks) and an old route (declared consumers) side by side.
+      const routes = (await queue.routes()).filter(r => r.projectId === projectId && r.sessionId === sessionId);
+      return {configured:routes.length > 0,items:(await Promise.all(routes.map(route => listAcceptanceQueue(queue.pool,route)))).flat()};
     });
     app.get("/api/projects/:projectId/acceptance-queue/:deliveryId", async request => {
       const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
