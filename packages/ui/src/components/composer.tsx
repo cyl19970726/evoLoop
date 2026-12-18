@@ -139,6 +139,8 @@ export interface ComposerProps {
   rows?: number | undefined;
   /** Small controls in the row under the text, left of the send button, for example 关联一项任务. Only controls that work belong here. */
   tools?: React.ReactNode | undefined;
+  /** Always in the tool row before the send key, never moved up beside the label on a short window (so it adds no line there): the paperclip. */
+  lead?: React.ReactNode | undefined;
 }
 
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
@@ -146,7 +148,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, agentStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
-  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools,
+  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools, lead,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
   const keepInputRow = splitSend && onQueue;
@@ -386,6 +388,7 @@ export function Composer({
               <Icon name="plus" size={20} />
             </button>
           )}
+          {lead && <span data-composer-lead="" className="-ml-1.5 mr-1.5 flex shrink-0 items-center">{lead}</span>}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
           <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
           {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
