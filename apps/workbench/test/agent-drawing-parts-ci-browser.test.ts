@@ -122,7 +122,7 @@ test("the agent page draws the activity card, the composer card, one header band
     const link = composer.getByRole("button", { name: "关联当前任务" });
     assert.equal(await link.count(), 1);
     assert.equal(await link.getAttribute("aria-pressed"), "true", "the current Task is linked by default, as the chip says");
-    assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 0, "no attach or image button: files cannot be sent from this page");
+    assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 1, "one paperclip: images and files go with the message (segment 4)");
     // One send key at the right end, the 排队 / 插话 switch before it (对话与确认, ChatAsk; replaces b411de20's two buttons).
     const ways = composer.getByRole("radiogroup", { name: "发送方式" });
     const send = composer.getByRole("button", { name: "发送（排队）", exact: true });
