@@ -34,7 +34,8 @@ test("native question stays bound to its Session and one exact operation, then d
   let command: Record<string, unknown> | null = null;
   const nativeInput = () => ({ id: requestId, sessionId: wrongSession ? "other-session" : sessionId, version,
     turnId: "turn-1", itemId: "item-1", questions: [{ id: "choice", header: "方式", question: "请选择处理方式",
-      isOther: true, options: [{ label: "采用当前布局", description: "按已确认布局继续" }, { label: "重新设计", description: "先调整预览" }] }],
+      isOther: true, options: [{ label: "采用当前布局", description: "按已确认布局继续" }, { label: "重新设计", description: "先调整预览" }] },
+      { id: "scope", header: "范围", question: "这次改到哪里", isOther: false, options: [{ label: "只改对话页", description: "" }, { label: "连今天页一起", description: "" }] }],
     isBlocking: true, state, source: { kind: "run", runId: "93000004-0000-4000-8000-000000000004",
       operationId: "93000005-0000-4000-8000-000000000005", actorId: "operator",
       taskId: "93000006-0000-4000-8000-000000000006", taskRevisionId: "93000007-0000-4000-8000-000000000007" },
@@ -109,11 +110,23 @@ test("native question stays bound to its Session and one exact operation, then d
   assert.equal(await page.locator(".native-question-history").count(), 1,
     "an unsupported zero-question record remains visible without hiding the replyable question");
   assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth), true, "mobile workspace has no horizontal overflow");
+  // The form says which questions are still open; pressing 确认回答 early marks them and sends nothing.
+  assert.match(await question.locator("[data-questions-open]").innerText(), /还差 方式、范围/);
   await question.getByText("采用当前布局").click();
+  assert.match(await question.locator("[data-questions-open]").innerText(), /^还差 范围$/);
+  await question.getByRole("button", { name: "确认回答" }).click();
+  await question.locator("[data-question='scope'] [data-question-open]").waitFor();
+  assert.equal(await question.locator("[data-question='choice'] [data-question-open]").count(), 0, "an answered question is not marked");
+  assert.equal(await question.locator("[data-question='scope']").getAttribute("aria-invalid"), "true");
+  assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-question]")?.getAttribute("data-question")), "scope", "focus goes to the first open question");
+  assert.equal(postCount, 0, "nothing is sent while a question is open");
+  if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-open-390.png") });
+  await question.getByText("只改对话页").click();
+  await question.locator("[data-question-open]").waitFor({ state: "detached" });
   await question.getByRole("button", { name: "确认回答" }).click();
   await question.getByText("答复已保存").waitFor();
   assert.equal(postCount, 1, "one operation submits the exact native answer");
-  assert.deepEqual((command?.answers as Record<string, string[]>), { choice: ["采用当前布局"] });
+  assert.deepEqual((command?.answers as Record<string, string[]>), { choice: ["采用当前布局"], scope: ["只改对话页"] });
   assert.equal(command?.inputRequestId, requestId);
   assert.equal(command?.expectedVersion, 1);
   assert.equal(await question.getByRole("button", { name: "确认回答" }).count(), 0, "saved reply cannot be sent again");
@@ -145,6 +158,7 @@ test("native question stays bound to its Session and one exact operation, then d
   await page.getByRole("button", { name: "重新读取" }).click();
   await question.getByText("请选择处理方式").waitFor();
   await question.getByText("采用当前布局").click();
+  await question.getByText("只改对话页").click();
   await question.getByRole("button", { name: "确认回答" }).click();
   await question.getByText("连接中断或超时", { exact: false }).waitFor();
   assert.equal(await question.getByRole("button", { name: "确认回答" }).isDisabled(), true,
