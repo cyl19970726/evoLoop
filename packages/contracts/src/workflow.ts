@@ -135,6 +135,12 @@ export const workflowCommands = [
     observer: text,
     observerKind: z.enum(["human", "agent"]),
     result: z.enum(["used", "failed", "notUsed"]),
+    /**
+     * A reviewer's named verdict on this Delivery's commit, for a Task pinned to a Flow with an `accept: verdict` step
+     * the reviewer is a member of: pass (通过, result used), changes (要改) or reject (不通过) (result failed: rework to the
+     * author), owner (要使用者定, result notUsed: no rework, the Leader is told at once and the Task waits).
+     */
+    verdict: z.enum(["pass", "changes", "reject", "owner"]).optional(),
     evidence: text,
     reason: text,
   }),
@@ -282,6 +288,13 @@ export interface TaskProposal {
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;
   flowVersion?: number;
+  /**
+   * Present when the creator named a consumer the Flow took over (migration 185): what was written before the Flow
+   * rewrote the acceptance to its own seat. Carried with the pin by later revisions.
+   */
+  flowAdoptedFrom?: { consumer: string; acceptanceTarget: "named_agent" | "business_session" | null };
+  /** On the revision that dropped a pin (migration 185): the Flow revision the Task left. */
+  flowReleasedFrom?: { flowName: string; flowVersion: number };
   evidence: string;
   stopCondition: string;
   createdAt: string;
@@ -351,6 +364,8 @@ export interface ConsumerObservation {
   actorId: string;
   /** The wording resolved by the service from the fixed Delivery revision. Older observations omit this field. */
   conditionReview?: ConditionReview;
+  /** A Flow review verdict on the Delivery's commit (see `observation.record`). */
+  reviewVerdict?: "pass" | "changes" | "reject" | "owner";
   createdAt: string;
 }
 export interface TaskClosure {

@@ -619,14 +619,22 @@ export class WorkflowService {
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           throw new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)");
         // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
-        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery.
-        const pin = decisionOnly || !command.kind || command.consumer !== undefined || command.acceptanceTarget !== undefined
-          ? null : await flowPin(tx, task.id, command.kind);
+        // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
+        // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
+        // proposal keeps what was written (flowAdoptedFrom). A human, Leader or decision target never is.
+        const adoptable = !!command.consumer && (command.acceptanceTarget === undefined || command.acceptanceTarget === null ||
+          command.acceptanceTarget === "named_agent" || command.acceptanceTarget === "business_session");
+        const pin = decisionOnly || !command.kind ? null
+          : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, task.id, command.kind)
+          : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
+        const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
+          acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
           stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
           acceptanceTarget: pin ? "named_agent" : createdTarget,
           ...(pin && { flowName: pin.flowName, flowVersion: pin.flowVersion }),
+          ...(adoptedFrom && { flowAdoptedFrom: adoptedFrom }),
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
@@ -676,16 +684,24 @@ export class WorkflowService {
           if (domain.state !== "active") throw new DomainError("DOMAIN_RETIRED", "Task requires an active domain");
         }
         const priorProposal = await tx.getTaskProposal(task.id);
+        // What the command asks of the acceptance. Writing again the consumer or target a Flow adopted the Task from
+        // (flowAdoptedFrom) asks for nothing new, so the pin stays; only a different value releases it.
+        const adopted = priorProposal?.flowName ? priorProposal.flowAdoptedFrom : undefined;
+        const asked = {
+          consumer: adopted && command.consumer === adopted.consumer ? undefined : command.consumer,
+          acceptanceTarget: adopted && command.acceptanceTarget !== undefined && command.acceptanceTarget !== "decision" &&
+            (command.acceptanceTarget ?? null) === adopted.acceptanceTarget ? undefined : command.acceptanceTarget,
+        };
         // A decision-only Task stays one only by not naming a target; an accepted Task cannot become decision-only.
-        if (command.acceptanceTarget === "decision" && priorProposal?.acceptanceMode)
+        if (asked.acceptanceTarget === "decision" && priorProposal?.acceptanceMode)
           throw new DomainError("ACCEPTANCE_POLICY", "a Task under acceptance cannot become decision-only; create a cognition research Task for a decision");
         // The stored mode follows the target whenever the command names one, exactly as on create: human means the named human,
         // any other target or null (no named target) an Agent other than the author. Left out, it stays what it was.
-        const acceptanceMode = command.acceptanceTarget === undefined || command.acceptanceTarget === "decision" ? priorProposal?.acceptanceMode ?? null
-          : command.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
+        const acceptanceMode = asked.acceptanceTarget === undefined || asked.acceptanceTarget === "decision" ? priorProposal?.acceptanceMode ?? null
+          : asked.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
         // undefined keeps the declared target; null clears it. `decision` is never stored as a target.
-        const acceptanceTarget = command.acceptanceTarget === "decision" ? null
-          : command.acceptanceTarget !== undefined ? command.acceptanceTarget : priorProposal?.acceptanceTarget ?? null;
+        const acceptanceTarget = asked.acceptanceTarget === "decision" ? null
+          : asked.acceptanceTarget !== undefined ? asked.acceptanceTarget : priorProposal?.acceptanceTarget ?? null;
         const acceptancePrecondition = command.acceptancePrecondition !== undefined ? command.acceptancePrecondition : priorProposal?.acceptancePrecondition ?? null;
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
@@ -694,29 +710,29 @@ export class WorkflowService {
         const purposeChanged = acceptancePurpose !== (priorProposal?.acceptancePurpose ?? null);
         if (purposeChanged && !hasDecisionAuthority(principal, command.projectId, "task"))
           throw new DomainError("FORBIDDEN", "Changing the acceptance purpose requires Task decision authority");
-        const effectiveConsumer = command.consumer !== undefined ? command.consumer : priorProposal?.consumer ?? null;
+        const effectiveConsumer = asked.consumer !== undefined ? asked.consumer : priorProposal?.consumer ?? null;
         if (acceptanceTarget === "named_agent" && !effectiveConsumer)
           throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
         // The acceptance convention changes under the same rule as the other acceptance fields: review permission, Task still todo.
-        const conventionChanged = command.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null) ||
+        const conventionChanged = asked.acceptanceTarget !== undefined && acceptanceTarget !== (priorProposal?.acceptanceTarget ?? null) ||
           command.acceptancePrecondition !== undefined && command.acceptancePrecondition !== (priorProposal?.acceptancePrecondition ?? null);
         if (conventionChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance target and acceptance precondition changes require Task decision authority");
           if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing its acceptance target or acceptance precondition");
         }
         if (priorProposal?.acceptanceMode === "human_required" &&
-          (acceptanceMode !== "human_required" || command.consumer !== undefined && command.consumer !== priorProposal.consumer) &&
+          (acceptanceMode !== "human_required" || asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) &&
           (principal.identityKind !== "human" || principal.actorId !== priorProposal.consumer))
           throw new DomainError("TRUSTED_HUMAN_REQUIRED", "changing human acceptance requires the current human consumer");
         if (acceptanceMode !== (priorProposal?.acceptanceMode ?? null)) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance mode changes require Task decision authority");
           if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance mode");
         }
-        if (priorProposal?.acceptanceMode && command.consumer !== undefined && command.consumer !== priorProposal.consumer) {
+        if (priorProposal?.acceptanceMode && asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "changing the acceptance consumer requires Task decision authority");
           if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance consumer");
         }
-        if (acceptanceMode === "human_required" && !(command.consumer === null ? "" : command.consumer ?? priorProposal?.consumer))
+        if (acceptanceMode === "human_required" && !(asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer))
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
         const priorStageId = priorProposal?.stageId ?? null;
         const stageId = command.stageId === undefined ? priorStageId : command.stageId;
@@ -727,7 +743,7 @@ export class WorkflowService {
           const stage = required(await tx.getStage(stageId), "Stage");
           if (stage.state !== "active") throw new DomainError("INVALID_STAGE", "Only an active stage can receive a Task");
         }
-        const consumer = command.consumer === null ? "" : command.consumer ?? priorProposal?.consumer ?? "";
+        const consumer = asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer ?? "";
         const evidence = command.evidence ?? priorProposal?.evidence ?? "";
         const stopCondition = command.stopCondition ?? priorProposal?.stopCondition ?? "";
         if (command.stageId !== undefined && stageId !== null &&
@@ -740,7 +756,7 @@ export class WorkflowService {
           throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its method");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
-          command.consumer !== undefined && command.consumer !== priorProposal?.consumer ||
+          asked.consumer !== undefined && asked.consumer !== priorProposal?.consumer ||
           acceptanceMode !== (priorProposal?.acceptanceMode ?? null) ||
           conventionChanged || purposeChanged ||
           command.evidence !== undefined && command.evidence !== priorProposal?.evidence ||
@@ -793,15 +809,19 @@ export class WorkflowService {
         await tx.updateTask({ ...task, version: revision.version, currentRevisionId: revisionId,
           title: revision.title, content: revision.content, contentRevisionId, kind, domainId, acceptance: revision.acceptance,
           owner: revision.owner }, task.version);
-        if (priorProposal || stageChanged || command.consumer || command.evidence || command.stopCondition || command.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined) {
+        const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
+          acceptanceMode === priorProposal.acceptanceMode;
+        if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
-            ...(priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
-              acceptanceMode === priorProposal.acceptanceMode && { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion }),
+            ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
+                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }) }
+              // Dropping the pin is visible on the revision that did it.
+              : priorProposal?.flowName ? { flowReleasedFrom: { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion! } } : {}),
             evidence, stopCondition, createdAt: now });
         }
         if (stageChanged && tx.getTaskStage) {

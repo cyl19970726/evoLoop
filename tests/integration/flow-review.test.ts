@@ -1,0 +1,274 @@
+// Dedicated PostgreSQL only. A Flow review step that applies only to nominated Tasks and is settled by a named verdict
+// on the Delivery's commit (flow YAML round 2, gaps 2 and 5): an unnominated Delivery closes on the check alone; a
+// nomination before or after the Delivery queues a review of it; each new commit needs its own 通过; a commit that
+// already has a verdict is not queued again; 要使用者定 tells the Leader and sends nothing back. The checkers and the
+// author of a Delivery may talk about it inside its Task even when team channels do not list them.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { communicationRule } from "@evoloop/core";
+import { flowProject } from "./flow-fixture.js";
+
+const seats = [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+  { name: "architecture", actorId: "architect" }, { name: "other", actorId: "dev-other" }];
+const reviewOnNomination = (text: string) => text
+  .replace("to: [check, check-2]", "to: [check]")
+  .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict");
+
+async function reviewProject(t: Parameters<typeof flowProject>[0]) {
+  const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+    patchFlow: reviewOnNomination });
+  /** What the Leader's `要求架构审核` message does: one nomination row, which also posts the message to architecture. */
+  const nominate = async (taskId: string, pr = 7) => {
+    const task = await p.task(taskId);
+    await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+      session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,$7,now())`,
+    [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], taskId, task.currentRevisionId, `要求架构审核 team/repo#${pr}`]);
+  };
+  const verdict = (taskId: string, deliveryId: string, value: "pass" | "changes" | "reject" | "owner", as = "architecture") =>
+    p.apply({ type: "observation.record", taskId, deliveryId, observer: p.actors[as]!.actorId, observerKind: "agent",
+      result: { pass: "used", changes: "failed", reject: "failed", owner: "notUsed" }[value], verdict: value,
+      evidence: "Read the change at its commit", reason: value }, p.actors[as]);
+  const checks = async (deliveryId: string) => (await p.queue(deliveryId)).map(i => i.check_id);
+  const close = async (taskId: string, deliveryId: string) => p.run(await p.closeCommand(taskId, deliveryId), p.owner);
+  return { ...p, nominate, verdict, checks, close };
+}
+
+test("an unnominated Delivery closes on its check alone; a nomination after it queues the review of that Delivery", async t => {
+  const p = await reviewProject(t);
+  const low = await p.createTask();
+  const first = await p.firstDelivery(low, "impl");
+  assert.deepEqual(await p.checks(first.deliveryId), ["check"]);
+  await p.observe("check", low, first.deliveryId, "used");
+  await p.apply(await p.closeCommand(low, first.deliveryId));
+  assert.equal((await p.task(low)).state, "done");
+
+  // Nominated after the Delivery: the review step exists from then on, for the Delivery on the table.
+  const late = await p.createTask();
+  const delivered = await p.firstDelivery(late, "impl");
+  await p.observe("check", late, delivered.deliveryId, "used");
+  assert.deepEqual(await p.checks(delivered.deliveryId), ["check"]);
+  await p.nominate(late);
+  assert.deepEqual(await p.checks(delivered.deliveryId), ["check", "review"]);
+  assert.deepEqual((await p.queue(delivered.deliveryId)).find(i => i.check_id === "review")?.recipient, "architect");
+  const refused = await p.close(late, delivered.deliveryId);
+  assert.equal(refused.status, "rejected");
+  assert.match((refused as { message: string }).message, /review \(还没有结论/);
+  // Only a member of the review step gives a verdict, and the result must say the same thing.
+  assert.equal((await p.refuse({ type: "observation.record", taskId: late, deliveryId: delivered.deliveryId, observer: "dev-check",
+    observerKind: "agent", result: "used", verdict: "pass", evidence: "x", reason: "x" }, p.actors["check"])).code, "VERDICT_NOT_REVIEWER");
+  assert.equal((await p.refuse({ type: "observation.record", taskId: late, deliveryId: delivered.deliveryId, observer: "architect",
+    observerKind: "agent", result: "failed", verdict: "pass", evidence: "x", reason: "x" }, p.actors["architecture"])).code, "VERDICT_RESULT_MISMATCH");
+  await p.verdict(late, delivered.deliveryId, "pass");
+  await p.apply(await p.closeCommand(late, delivered.deliveryId));
+  assert.equal((await p.task(late)).state, "done");
+  // A second nomination of a closed Task queues nothing.
+  await p.nominate(late, 8);
+  assert.deepEqual(await p.checks(delivered.deliveryId), ["check", "review"]);
+});
+
+test("nominated before delivery: every new commit is reviewed again, 要改 goes back to the author, an old 通过 does not carry over", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  // The nomination message itself is not a review item: nothing is queued before there is a Delivery.
+  assert.equal((await p.pool.query("SELECT count(*)::int n FROM delivery_acceptance_queue WHERE project_id=$1 AND task_id=$2", [p.projectId, taskId])).rows[0].n, 0);
+  const first = await p.firstDelivery(taskId, "impl");
+  assert.deepEqual(await p.checks(first.deliveryId), ["check", "review"]);
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.verdict(taskId, first.deliveryId, "changes");
+  await p.withdrawStale("check");
+  await p.withdrawStale("architecture");
+  await p.settleMessages(p.sessions["architecture"]!);
+
+  // 要改 returned the Delivery to the author's Session; the rework is a new commit and gets its own review item.
+  const rework = await p.reworkDelivery(taskId, "impl");
+  assert.deepEqual(await p.checks(rework.deliveryId), ["check", "review"]);
+  await p.observe("check", taskId, rework.deliveryId, "used");
+  const waiting = await p.close(taskId, rework.deliveryId);
+  assert.match((waiting as { message: string }).message, /review \(还没有结论/);
+  await p.verdict(taskId, rework.deliveryId, "pass");
+  await p.apply(await p.closeCommand(taskId, rework.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+});
+
+test("a commit that already has a verdict is not queued again, and the gate's marker line counts as one", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  const commit = "c".repeat(40);
+  const first = await p.firstDelivery(taskId, "impl", { artifactRef: "https://github.com/team/repo/pull/7", artifactRevision: commit });
+  await p.observe("check", taskId, first.deliveryId, "used");
+  // Architecture signed the commit the way the merge gate reads it, in a Delivery of its own review Task.
+  const review = await p.createTask({ kind: "validation", title: "Review team/repo#7" });
+  const signed = await p.firstDelivery(review, "architecture", { technicalEvidence: `读过改动\n架构审核 team/repo#7 ${taskId} ${commit} 通过` });
+  // The gate reads marker lines from a business Session's sealed Run submission; record that the review Delivery came that way.
+  const zero = "0".repeat(64);
+  const submission = randomUUID();
+  await p.pool.query(`INSERT INTO ordinary_run_submission(project_id,submission_id,run_id,task_id,session_id,task_revision_id,run_input_hash,
+      operation_id,command_hash,delivery_operation_id,delivery_intent,submitted_by,state,version,created_at_utc,updated_at_utc)
+    SELECT d.project_id,$3,d.run_id,d.task_id,u.session_id,u.task_revision_id,u.input_hash,$5,$4,$6,
+      jsonb_build_object('artifactRef',d.artifact_ref,'artifactRevision',d.artifact_revision,'contentHash',$4::text,'technicalResult','passed',
+        'technicalEvidence',d.technical_evidence,'reason','review'),'architect','submitted',1,now(),now()
+    FROM delivery d JOIN runtime_run u ON u.project_id=d.project_id AND u.run_id=d.run_id WHERE d.project_id=$1 AND d.delivery_id=$2`,
+  [p.projectId, signed.deliveryId, submission, zero, randomUUID(), randomUUID()]);
+  await p.pool.query(`UPDATE ordinary_run_submission SET state='sealing',version=2,expected_task_version=1,terminal_run_version=1,
+    sealed_by='fixture-sealer',delivery_command_hash=$3,updated_at_utc=now() WHERE project_id=$1 AND submission_id=$2`, [p.projectId, submission, zero]);
+  await p.pool.query(`UPDATE ordinary_run_submission SET state='sealed',version=3,delivery_id=$3,updated_at_utc=now()
+    WHERE project_id=$1 AND submission_id=$2`, [p.projectId, submission, signed.deliveryId]);
+  await p.nominate(taskId);
+  assert.deepEqual(await p.checks(first.deliveryId), ["check"], "the commit already has 通过: no review item");
+  await p.apply(await p.closeCommand(taskId, first.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+});
+
+test("要使用者定 tells the Leader at once, sends nothing back to the author, and the Task waits", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.verdict(taskId, first.deliveryId, "owner");
+  assert.deepEqual((await p.notices("review_needs_owner")).map(n => [n.kind, n.level, n.source_actor_id]), [["review_needs_owner", "immediate", "architect"]]);
+  assert.deepEqual(await p.notices("observation_failed"), []);
+  const lines = await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'", [p.projectId, taskId]);
+  assert.equal(lines.rows[0].n, 0);
+  assert.match(((await p.close(taskId, first.deliveryId)) as { message: string }).message, /review \(要使用者定/);
+  // Once decided, the same commit can still be passed.
+  await p.verdict(taskId, first.deliveryId, "pass");
+  await p.apply(await p.closeCommand(taskId, first.deliveryId));
+});
+
+test("only a 要使用者定 verdict skips the rework: a check seat's plain notUsed on the same kind of Task still goes back to the author", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.verdict(taskId, first.deliveryId, "owner");
+  const reworks = async () => (await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'",
+    [p.projectId, taskId])).rows[0].n;
+  assert.equal(await reworks(), 0);
+  // The check seat's notUsed carries no verdict: the existing rule applies, one rework item and the observation notice.
+  await p.observe("check", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "failed", reason: "Not usable as delivered" }]);
+  assert.equal(await reworks(), 1);
+  assert.deepEqual((await p.notices("observation_failed")).map(n => n.source_actor_id), ["dev-check"]);
+  assert.equal((await p.notices("review_needs_owner")).length, 1);
+});
+
+test("the review step's message says how to give the verdict, and plain use without one is refused; the check seat's plain use stands", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.settleMessages(p.sessions["architecture"]!);
+  await p.tickChecks();
+  const sent = (await p.pool.query(`SELECT session_id,content FROM session_message WHERE project_id=$1 AND context_task_id=$2
+    AND content LIKE '请独立验收%'`, [p.projectId, taskId])).rows as { session_id: string; content: string }[];
+  const toArchitecture = sent.find(m => m.session_id === p.sessions["architecture"])!, toCheck = sent.find(m => m.session_id === p.sessions["check"])!;
+  assert.match(toArchitecture.content, /带 verdict/);
+  assert.doesNotMatch(toCheck.content, /verdict/);
+  // The receipt check builds the very same text (a different one would be held as a receipt conflict).
+  const expected = (await p.pool.query(`SELECT acceptance_dispatch_content($1,$2,'architect',flow_check_accepts_verdict($3,$2,'review')) AS a,
+    acceptance_dispatch_content($1,$2,'dev-check',flow_check_accepts_verdict($3,$2,'check')) AS c`, [taskId, first.deliveryId, p.projectId])).rows[0];
+  assert.deepEqual([toArchitecture.content, toCheck.content], [expected.a, expected.c]);
+  const plain = { type: "observation.record", taskId, deliveryId: first.deliveryId, observerKind: "agent", result: "used",
+    evidence: "Read it", reason: "fine" };
+  const refused = await p.refuse({ ...plain, observer: "architect" }, p.actors["architecture"]);
+  assert.equal(refused.code, "VERDICT_REQUIRED");
+  assert.match(refused.message, /pass 配 result used/);
+  await p.apply({ ...plain, observer: "dev-check" }, p.actors["check"]);
+});
+
+test("the same commit delivered again after 要改 is not reviewed again: it goes back to the author, and the Task cannot close", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.verdict(taskId, first.deliveryId, "changes");
+  await p.withdrawStale("check");
+  await p.withdrawStale("architecture");
+  await p.settleMessages(p.sessions["architecture"]!);
+  const commit = (await p.pool.query("SELECT artifact_revision FROM delivery WHERE project_id=$1 AND delivery_id=$2", [p.projectId, first.deliveryId])).rows[0].artifact_revision;
+  // The author sends the very same commit back.
+  const again = await p.reworkDelivery(taskId, "impl", { artifactRevision: commit });
+  assert.deepEqual(await p.checks(again.deliveryId), ["check"], "the commit already has a verdict: no review item");
+  const reworks = (await p.pool.query(`SELECT rework_delivery_id FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'`,
+    [p.projectId, taskId])).rows.map(r => r.rework_delivery_id);
+  assert.deepEqual(reworks.sort(), [first.deliveryId, again.deliveryId].sort(), "the 要改 goes back to the author for the new Delivery too");
+  await p.observe("check", taskId, again.deliveryId, "used");
+  assert.match(((await p.close(taskId, again.deliveryId)) as { message: string }).message, /review \(要改/);
+  // A new commit is reviewed again.
+  const fixed = await p.reworkDelivery(taskId, "impl");
+  assert.deepEqual(await p.checks(fixed.deliveryId), ["check", "review"]);
+});
+
+test("the same commit delivered again while it waits for 要使用者定 tells the Leader again", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Needs one more case" }]);
+  await p.verdict(taskId, first.deliveryId, "owner");
+  await p.withdrawStale("architecture");
+  await p.settleMessages(p.sessions["architecture"]!);
+  const commit = (await p.pool.query("SELECT artifact_revision FROM delivery WHERE project_id=$1 AND delivery_id=$2", [p.projectId, first.deliveryId])).rows[0].artifact_revision;
+  const again = await p.reworkDelivery(taskId, "impl", { artifactRevision: commit });
+  assert.deepEqual(await p.checks(again.deliveryId), ["check"]);
+  assert.equal((await p.notices("review_needs_owner")).length, 2);
+});
+
+test("the author cannot give the verdict on their own Delivery, even as a member of the review step", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const own = await p.firstDelivery(taskId, "architecture");
+  const refused = await p.refuse({ type: "observation.record", taskId, deliveryId: own.deliveryId, observer: "architect", observerKind: "agent",
+    result: "used", verdict: "pass", evidence: "Mine", reason: "pass" }, p.actors["architecture"]);
+  assert.equal(refused.code, "VERDICT_NOT_REVIEWER");
+});
+
+test("one identity on both a check step and the review step cannot leave the verdict out; a withdrawn review item no longer asks for one", async t => {
+  const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+    patchFlow: text => reviewOnNomination(text).replace("to: [check]", "to: [architecture]") });
+  const taskId = await p.createTask();
+  await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+    session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#7',now())`,
+  [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], taskId, (await p.task(taskId)).currentRevisionId]);
+  const first = await p.firstDelivery(taskId, "impl");
+  assert.deepEqual((await p.queue(first.deliveryId)).map(i => [i.check_id, i.recipient]), [["check", "architect"], ["review", "architect"]]);
+  const plain = { type: "observation.record", taskId, observer: "architect", observerKind: "agent", result: "used", evidence: "Read it", reason: "fine" };
+  assert.equal((await p.refuse({ ...plain, deliveryId: first.deliveryId }, p.actors["architecture"])).code, "VERDICT_REQUIRED");
+  // One observation with the verdict answers both items.
+  await p.apply({ ...plain, deliveryId: first.deliveryId, verdict: "pass" }, p.actors["architecture"]);
+  await p.apply(await p.closeCommand(taskId, first.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+
+  // A review item that was withdrawn asks for nothing.
+  const other = await p.createTask();
+  const second = await p.firstDelivery(other, "impl");
+  await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+    session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#8',now())`,
+  [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], other, (await p.task(other)).currentRevisionId]);
+  await p.pool.query("UPDATE delivery_acceptance_queue SET state='withdrawn',version=version+1 WHERE project_id=$1 AND delivery_id=$2 AND check_id='review'",
+    [p.projectId, second.deliveryId]);
+  await p.apply({ ...plain, taskId: other, deliveryId: second.deliveryId }, p.actors["architecture"]);
+});
+
+test("the checkers of a Delivery and its author talk about it inside the Task even where team channels list no pair", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask();
+  await p.nominate(taskId);
+  const first = await p.firstDelivery(taskId, "impl");
+  const participants = await p.uow.read(p.projectId, reader => reader.openTaskCommunicationParticipants!(taskId));
+  assert.deepEqual(participants.filter(x => x.flowRole).map(x => [x.actorId, x.flowRole]).sort(),
+    [["architect", "checker"], ["dev-check", "checker"], ["dev-impl", "author"]]);
+  const say = (sender: string, receiver: string, sessionId: string) => p.uow.read(p.projectId, reader => communicationRule(reader,
+    { projectId: p.projectId, sender, receiver, sessionId, taskId, action: "message" },
+    { senderClass: "member", receiverClass: "member", explicitMessageGrant: false, taskChannel: () => false }));
+  assert.equal(await say("architect", "dev-impl", p.sessions["impl"]!), "task");
+  assert.equal(await say("dev-impl", "architect", p.sessions["architecture"]!), "task");
+  assert.equal(await say("dev-check", "dev-impl", p.sessions["impl"]!), "task");
+  await assert.rejects(say("dev-other", "dev-impl", p.sessions["impl"]!), /COMMUNICATION_TASK_REQUIRED|规则三/);
+  await assert.rejects(say("architect", "dev-check", p.sessions["check"]!), /COMMUNICATION_TASK_REQUIRED|规则三/);
+  void first;
+});

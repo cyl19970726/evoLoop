@@ -13,6 +13,24 @@ async function run(args: string[], env: Record<string,string> = {}) {
   const code = await runCli(args, env, { stdout: s => out += s, stderr: s => err += s });
   return { code, data: out && JSON.parse(out), err };
 }
+test("one Leader file without a first Task plans role.revise above version 0; it cannot become a business Role", async t => {
+  const root = await mkdtemp(join(tmpdir(), "lead-plan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const http = mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  t.after(() => http.mock.restore());
+  const lead = fileURLToPath(new URL("../../../examples/teams/evoloop-dev/roles/lead.role.yml", import.meta.url));
+  const text = (await readFile(lead, "utf8")).replace(/expectedVersion: \d+/, "expectedVersion: 5").replace(/\nreason: .*/, "") + "reason: let the Flow dispatch checks\n";
+  const file = join(root, "lead.role.yml");
+  await writeFile(file, text);
+  const plan = await run(["role", "plan", file]);
+  assert.equal(plan.code, 0, plan.err);
+  assert.deepEqual([plan.data.intent.type, plan.data.intent.expectedVersion, "firstTaskId" in plan.data.intent.proposal], ["role.revise", 5, false]);
+  await writeFile(file, text.replace("roleClass: system", "roleClass: business").replace("templateKey: lead", "templateKey: architecture"));
+  const business = await run(["role", "plan", file]);
+  assert.equal(business.code, 2);
+  assert.match(business.err, /keeps templateKey lead and roleClass system/);
+});
+
 test("Role and team plans work offline. Editing, retargeting or weakening a reviewed file fails before HTTP", async t => {
   const root = await mkdtemp(join(tmpdir(), "team-plan-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -39,7 +57,10 @@ test("Role and team plans work offline. Editing, retargeting or weakening a revi
     assert.equal(result.code, 2, result.err);
     assert.doesNotMatch(result.err, /never-echo/);
   }
-  for (const bad of [team.replace("demo-desk-a", "demo-desk-b"), team.replace("to: lead", "to: unknown"),
+  // One identity may sign for two seats of one Role (desk-a and desk-b), but not for seats of two Roles.
+  await writeFile(file, team.replace("demo-desk-a", "demo-desk-b"));
+  assert.equal((await run(["team", "plan", file])).code, 0);
+  for (const bad of [team.replace("demo-desk-a", "demo-lead"), team.replace("to: lead", "to: unknown"),
     team.replace("name: desk-a", "name: lead"), team.replace("via: direct", "via: wildcard"), team + "    - { from: lead, to: verify, via: direct }\n"]) {
     await writeFile(file, bad);
     assert.equal((await run(["team", "plan", file])).code, 2);

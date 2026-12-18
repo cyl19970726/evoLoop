@@ -55,6 +55,50 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
       });
     }
   }
+  // A reviewer may also record the verdict directly on the reviewed Delivery (a Flow review step, migration 184): the
+  // commit is that Delivery's artifact_revision and the PR its artifact_ref. The reviewer qualifies as for a line: one of
+  // the observer's seats in the team revision in effect then (members with that actorId) is a Session bound to the role by
+  // then (the binding's own actor_id is whoever bound it, not the seat), under a trial or active revision in effect then,
+  // of a role not merged or retired by then.
+  const recorded = await pool.query<{
+    task_id:string; head:string; verdict:string; delivery_id:string; reviewer:string; at:string; session_id:string; role_revision_id:string;
+  }>(`
+    SELECT DISTINCT ON (o.observation_id) o.task_id, d.artifact_revision AS head, o.review_verdict AS verdict, o.delivery_id,
+           o.actor_id AS reviewer, b.session_id, effective.revision_id AS role_revision_id,
+           to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
+    FROM consumer_observation o
+    JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
+    CROSS JOIN LATERAL (
+      SELECT (m->>'sessionId')::uuid AS session_id FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+      WHERE t.project_id=o.project_id AND t.spec IS NOT NULL AND m->>'actorId'=o.actor_id AND m->>'sessionId' IS NOT NULL
+        AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=o.project_id AND x.at<=o.created_at)
+    ) seat
+    JOIN role_session_binding b ON b.project_id=o.project_id AND b.session_id=seat.session_id AND b.role_id=$2 AND b.created_at_utc<=o.created_at
+    CROSS JOIN LATERAL (
+      SELECT r.revision_id FROM role_revision r WHERE r.project_id=b.project_id AND r.role_id=b.role_id
+        AND r.created_at_utc<=o.created_at AND r.state IN ('trial','active')
+        AND (r.revision_id=b.role_revision_id OR EXISTS (SELECT 1 FROM role_decision a
+          WHERE (a.project_id,a.role_id,a.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND a.decision='accept-trial' AND a.created_at_utc<=o.created_at)
+          OR EXISTS (SELECT 1 FROM role_trial_review v
+          WHERE (v.project_id,v.role_id,v.revision_id)=(r.project_id,r.role_id,r.revision_id)
+            AND v.decision IN ('activate','continue-trial') AND v.created_at_utc<=o.created_at))
+      ORDER BY r.version DESC LIMIT 1
+    ) effective
+    WHERE o.project_id=$1 AND o.review_verdict IS NOT NULL AND o.observer=o.actor_id
+      AND NOT EXISTS (SELECT 1 FROM role_trial_review v WHERE v.project_id=b.project_id AND v.role_id=b.role_id
+        AND v.decision IN ('merge','retire') AND v.created_at_utc<=o.created_at)
+      AND right(lower(rtrim(d.artifact_ref,'/')),length($3))=$3
+      AND d.artifact_revision ~ '^[0-9a-f]{40}$'
+    ORDER BY o.observation_id, b.created_at_utc DESC
+  `, [projectId, reviewerRole, "/" + repository.toLowerCase() + "/pull/" + pr]);
+  const words: Record<string,string> = {pass:"通过", changes:"要改", reject:"不通过", owner:"要使用者定"};
+  for (const row of recorded.rows) reviews.push({
+    taskId:row.task_id, head:row.head, verdict:words[row.verdict]!, passed:row.verdict === "pass",
+    deliveryId:row.delivery_id, reviewer:row.reviewer, at:row.at, sessionId:row.session_id, roleRevisionId:row.role_revision_id,
+  });
+  // Newest first across both sources, as the gate reads them.
+  reviews.sort((a, b) => b.at.localeCompare(a.at));
   return { projectId, repository, pr, roleId:reviewerRole, leaderActorId, nominations:nominations.rows,
     nominatedTasks:[...new Set(nominations.rows.map(row => row.taskId))], reviews };
 }

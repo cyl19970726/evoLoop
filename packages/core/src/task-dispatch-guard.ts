@@ -139,12 +139,15 @@ export interface ObservationReworkInput {
 export async function appendObservationRework(input: ObservationReworkInput): Promise<SessionLineEntry | null> {
   const { tx, task, delivery, observation, now, nextId } = input;
   if (observation.result !== "failed" && observation.result !== "notUsed") return null;
+  // 要使用者定: the author has nothing to change until someone decides; the Leader is told instead.
+  if (observation.reviewVerdict === "owner") return null;
   if (delivery.taskRevisionId !== task.currentRevisionId) return null;
   const deliveries = await tx.listDeliveries(task.id);
   if (deliveries.at(-1)?.id !== delivery.id) return null;
   const proposal = await tx.getTaskProposal(task.id);
   // The declared consumer, or for a pinned Task any member its Flow queued a check for on this Delivery.
-  if (!proposal?.consumer || proposal.consumer !== observation.observer &&
+  // A Flow verdict (要改 / 不通过) was checked against the step's members when it was recorded.
+  if (!proposal?.consumer || proposal.consumer !== observation.observer && !observation.reviewVerdict &&
       !(await flowRecipients(tx, proposal, delivery.id)).includes(observation.observer)) return null;
   if (!delivery.runId) return null;
   const sourceRun = await tx.getRuntimeRun(delivery.runId);
