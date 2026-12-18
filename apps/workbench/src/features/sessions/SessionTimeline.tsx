@@ -65,6 +65,7 @@ import { ReplyGiven } from "./ReaderCards";
 import { MediaThumbs } from "./ChatMedia";
 import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
+import { sessionHref } from "./SessionNavigation";
 import { readSeenEntry, saveSeenEntry } from "./seenAgents";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
@@ -390,6 +391,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
   const [bodyError, setBodyError] = useState("");
   const [bodyBusy, setBodyBusy] = useState(false);
   const [copiedReply, setCopiedReply] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const bodyScope = `${context.projectId}\0${item.id}`;
   const currentBodyScope = useRef(bodyScope); currentBodyScope.current = bodyScope;
   useEffect(() => () => { currentBodyScope.current = ""; }, [bodyScope]);
@@ -429,6 +431,11 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
     {assistant && body && <Button variant="link" className={lineAction} data-copy-reply="" onClick={() => {
       void navigator.clipboard.writeText(rawBody).then(() => { setCopiedReply(true); window.setTimeout(() => setCopiedReply(false), 1500); }, () => undefined);
     }}>{copiedReply ? "已复制" : "复制"}</Button>}
+    {/* 复制这一处的链接 (ChatFlow 6): the page opened from it stops on this message and marks it for a moment. */}
+    {item.kind === "message" && <Button variant="link" className={lineAction} data-copy-link="" onClick={() => {
+      const link = new URL(`${sessionHref(context.projectId, sessionKey)}&at=${encodeURIComponent(item.id)}`, window.location.href).href;
+      void navigator.clipboard.writeText(link).then(() => { setCopiedLink(true); window.setTimeout(() => setCopiedLink(false), 1500); }, () => undefined);
+    }}>{copiedLink ? "链接已复制" : "复制链接"}</Button>}
     {cutShort && <span className="text-text-secondary" data-reply-cut="">已显示前 {body.length.toLocaleString("zh-CN")} 字，后面还有内容</span>}
     {assistant && expandedBody && <span className="text-text-secondary" data-reply-full="">已读取完整回复，共 {expandedBody.body.length.toLocaleString("zh-CN")} 字</span>}
     {(expandedBody?.truncated ?? item.truncated) && <Button variant="link" className={lineAction} disabled={bodyBusy} onClick={() => void expandBody()}>{bodyBusy ? "读取完整内容中…" : `读取完整${assistant ? "回复" : "内容"}`}</Button>}
@@ -908,7 +915,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const source = activeTurn?.origin;
   const limitations = [...new Set([...(timeline.page?.limitations ?? []), ...(timeline.live?.limitations ?? [])])];
   const mayReadOriginal = timeline.page?.capabilities.originalToolDetail ?? false;
-  /** Scrolls an entry of the conversation into the middle and marks it for a moment (the mark fades after 1.6s; none moves with reduced motion). */
+  /** Scrolls an entry of the conversation into the middle and marks it for a moment (the yellow mark fades after 1.6s; none moves with reduced motion). */
   const jumpTo = (entryId: string): boolean => {
     const node = scroll.current;
     const target = node ? [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === entryId) : null;
@@ -916,8 +923,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     follow.current = false;
     target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-    target.classList.add("rounded-md", "ring-2", "ring-primary", "ring-offset-4", "ring-offset-background", "transition-shadow", "duration-300");
-    window.setTimeout(() => target.classList.remove("ring-2", "ring-primary", "ring-offset-4", "ring-offset-background"), 1600);
+    // As the drawing has it (ChatFlow 6): an amber bar on the left and an amber ground, gone after 1.6s. The ring carries the ground 8px past the
+    // entry's other three sides; the bar sits on its left edge, where the conversation's own edge would cut anything further out. Nothing moves.
+    const mark = ["bg-warning/10", "ring-8", "ring-warning/10", "before:absolute", "before:-inset-y-2", "before:left-0", "before:w-[3px]", "before:bg-warning"];
+    target.classList.add("relative", "rounded-r-md", "transition-[background-color,box-shadow]", "duration-300", "motion-reduce:transition-none", ...mark);
+    target.dataset.jumpedTo = "";
+    window.setTimeout(() => { target.classList.remove(...mark); delete target.dataset.jumpedTo; }, 1600);
     return true;
   };
   const fillComposer = (text: string) => composerHandle.current?.fill(text);

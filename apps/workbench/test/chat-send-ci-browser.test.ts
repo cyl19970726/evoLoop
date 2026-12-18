@@ -210,8 +210,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     assert.match(await page.getByRole("combobox", { name: "消息" }).inputValue(), /为什么没做成/, "the question is put into the box, not sent");
     assert.equal(commands.filter(command => command.type === "session.message.post").length, posted, "nothing was sent by a button that only fills the box");
     await exits.getByRole("button", { name: "看失败的那一步" }).click();
-    await page.waitForFunction(() => document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"));
-    await page.waitForFunction(() => !document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"), undefined, { timeout: 4000 });
+    await page.waitForFunction(() => document.querySelector("[data-workspace-entry=tool-bad]")?.hasAttribute("data-jumped-to"));
+    await page.waitForFunction(() => !document.querySelector("[data-workspace-entry=tool-bad]")?.hasAttribute("data-jumped-to"), undefined, { timeout: 4000 });
     // The 现在在做 card folds to one line once the reader leaves the live end, and opens again at the live end.
     const log = page.getByRole("log");
     await log.hover();

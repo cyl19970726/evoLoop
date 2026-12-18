@@ -104,6 +104,8 @@ test("send states in words: refused while not ready, a held queue, an ended link
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     blocked = false;
     const context = await browser.newContext({ viewport });
+    // The page's own clipboard writes are recorded (CI's Chrome may refuse to read the clipboard back).
+    await context.addInitScript("Object.defineProperty(navigator, \"clipboard\", { configurable: true, value: { writeText: text => { window.__copied = text; return Promise.resolve(); } } });");
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     const open = async (key: string, heading: string) => {
@@ -126,6 +128,27 @@ test("send states in words: refused while not ready, a held queue, an ended link
     assert.match(logText, /做完了，没有回话/, "the one the round never answered says so");
     await page.getByText("再跑一下浏览器测试。").scrollIntoViewIfNeeded();
     await shot("interjected");
+
+    // 复制链接 on a message: the address opens this agent on that message and marks it for a moment.
+    {
+      const mine = page.locator("[data-workspace-entry='message:m2']");
+      await mine.getByText("顺便看一下 390 宽。").hover();
+      await mine.locator("[data-copy-link]").click();
+      await mine.getByText("链接已复制").waitFor();
+      const link = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? "");
+      const address = new URL(link);
+      assert.equal(address.searchParams.get("session"), `owned:${sessionId}`);
+      assert.equal(address.searchParams.get("at"), "message:m2");
+      await page.goto(link);
+      if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
+        await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
+      }
+      if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+      await page.locator("[data-workspace-entry='message:m2'][data-jumped-to]").waitFor();
+      // The ground fades in over 300ms.
+      await page.waitForTimeout(350);
+      await shot("copied-link-opened");
+    }
 
     // 2. A send refused because it is not ready: a red bubble in words, never the code or the service's sentence.
     const box = page.getByRole("combobox", { name: "消息" });
