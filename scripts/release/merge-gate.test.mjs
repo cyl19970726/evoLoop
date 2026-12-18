@@ -1304,7 +1304,7 @@ test("merge-boundary Task uses the newest delivery's PR and full revision on aut
 
 test("both merge-boundary entry points require the current accepted delivery and clean tree evidence at each step", async () => {
   const url = "https://github.com/example/repo/pull/339";
-  const accepted = delivery({ artifactRef: url + "/files?view=split#diff-abc", artifactRevision: H, technicalResult: "passed", taskRevisionId: "revision-1" });
+  const accepted = delivery({ artifactRef: url + "/changes/" + M + "?view=split#diff-abc", artifactRevision: H, technicalResult: "passed", taskRevisionId: "revision-1" });
   const signed = obs({ actorId: "requirements-claude-agent" });
   const data = taskData(T2, [accepted], [obs({result: "failed", createdAt: "2026-11-12T00:00:00Z"}), signed]);
   data.proposal.completionBoundary = "merged";

@@ -1,7 +1,7 @@
 /** Canonical PR address used by fixed deliveries and by the standalone merge gate. */
 export function pullRequestUrl(ref: string): string | null {
   const address = ref.trim().split(/[?#]/, 1)[0]!;
-  const match = /^(https?:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*)(?:\/files)?\/?$/i.exec(address);
+  const match = /^(https?:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*)(?:\/(?:files|changes|commits)(?:\/[0-9a-f]{40})?)?\/?$/i.exec(address);
   if (!match || !URL.canParse(match[1]!)) return null;
   const parsed = new URL(match[1]!);
   if (!/^\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/i.test(parsed.pathname)) return null;

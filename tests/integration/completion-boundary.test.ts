@@ -54,18 +54,18 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   yes(await run(owner, { ...base, taskId, completionBoundary: "merged" }));
   yes(await run(owner, { type: "task.start", taskId, expectedVersion: 1, reason: "Start" }));
   const prUrl = "https://github.com/owner/repo/pull/12";
-  const first = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: 2, artifactRef: prUrl, artifactRevision: firstHead,
+  const firstLink = prUrl + "/files/" + firstHead + "#diff-abcdR1";
+  const first = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: 2, artifactRef: firstLink, artifactRevision: firstHead,
     contentHash: "b".repeat(64), technicalResult: "passed", technicalEvidence: "First candidate", reason: "Delivered" }));
   yes(await run(consumer, { type: "observation.record", taskId, deliveryId: first.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "Used first head", reason: "Checked" }));
   const originalInput = (await service.getTask(owner, projectId, taskId)).task.contentRevisionId;
   git("checkout", "-q", "feature"); const headSha = commit("revised"); git("checkout", "-q", "main");
-  const fileLink = prUrl + "/files?diff=split#diff-abcd";
-  const delivered = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: first.version, artifactRef: fileLink, artifactRevision: headSha, contentHash: "c".repeat(64),
+  const delivered = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: first.version, artifactRef: prUrl, artifactRevision: headSha, contentHash: "c".repeat(64),
     technicalResult: "passed", technicalEvidence: "CI green", reason: "Delivered" }));
   const revised = await service.getTask(owner, projectId, taskId);
   assert.equal(revised.task.contentRevisionId, originalInput);
   assert.deepEqual(revised.deliveries?.map(d => d.artifactRevision), [firstHead, headSha]);
-  assert.equal(revised.deliveries?.at(-1)?.artifactRef, fileLink);
+  assert.deepEqual(revised.deliveries?.map(d => d.artifactRef), [firstLink, prUrl]);
   const deliveryId = delivered.revisionId!;
   observationTime = "2026-12-12T10:00:00Z";
   yes(await run(consumer, { type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "notUsed", evidence: "First read", reason: "Incomplete check" }));
