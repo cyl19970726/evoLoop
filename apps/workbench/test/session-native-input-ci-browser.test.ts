@@ -131,7 +131,20 @@ test("native question stays bound to its Session and one exact operation, then d
     assert.equal(await column.evaluate(node => node.scrollTop), 0, why);
     assert.equal(await box.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.bottom > 0 && rect.top < window.innerHeight; }), true, `${why}: the box is still in sight`);
   };
+  // Where a question's name sits against the part of the conversation you can see (below the cards on top and the list's fade).
+  const nameAt = (name: string) => page.locator(`[data-question='${name}'] legend`).evaluate(node => {
+    const box = node.getBoundingClientRect(), list = node.closest(".session-conversation-scroll")!.getBoundingClientRect();
+    return { top: Math.round(box.top), bottom: Math.round(box.bottom), seenTop: Math.round(Math.max(list.top, 0) + 24), seenBottom: Math.round(Math.min(list.bottom, window.innerHeight)) };
+  });
+  const nameInSight = async (name: string, why: string) => { const at = await nameAt(name); assert.ok(at.top >= at.seenTop && at.bottom <= at.seenBottom, `${why}: ${JSON.stringify(at)}`); };
   assert.match(await question.locator("[data-questions-open]").innerText(), /还差 方式、范围/);
+  // Nothing answered, 确认回答 pressed: the first question's name comes into sight (default motion; the move must not be cut short).
+  await question.getByRole("button", { name: "确认回答" }).click();
+  await question.locator("[data-question='choice'] [data-question-open]").waitFor();
+  await page.waitForTimeout(1400);
+  await nameInSight("choice", "nothing answered: the first question's name is in sight");
+  if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-none-answered-390.png") });
+  assert.equal(postCount, 0, "nothing is sent while a question is open");
   await question.getByText("重新设计").click();
   await steady("a click on a choice");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-clicked-390.png") });
@@ -145,8 +158,8 @@ test("native question stays bound to its Session and one exact operation, then d
   assert.match(await question.locator("[data-questions-open]").innerText(), /^还差 范围$/);
   await question.getByRole("button", { name: "确认回答" }).click();
   await question.locator("[data-question='scope'] [data-question-open]").waitFor();
-  await page.waitForTimeout(500);
-  assert.ok(await page.locator("[data-question='scope'] legend").evaluate(node => { const box = node.getBoundingClientRect(); const list = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= Math.max(list.top, 0) + 24 && box.bottom <= Math.min(list.bottom, window.innerHeight); }), "the first open question's name is in the part of the conversation you can see");
+  await page.waitForTimeout(1400);
+  await nameInSight("scope", "the first open question's name is in the part of the conversation you can see");
   assert.equal(await question.locator("[data-question='choice'] [data-question-open]").count(), 0, "an answered question is not marked");
   assert.equal(await question.locator("[data-question='scope']").getAttribute("aria-invalid"), "true");
   assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-question]")?.getAttribute("data-question")), "scope", "focus goes to the first open question");

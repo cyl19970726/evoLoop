@@ -237,7 +237,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await page.getByRole("combobox", { name: "消息" }).fill("");
     await page.waitForTimeout(700);
 
-    // 6b. A picture while a round runs and 排队 is chosen: a hint at reading size says what 发送 will do instead; without the picture it is gone.
+    // 6b. A picture where the agent cannot take it now: a hint at reading size says what 发送 can do; without the picture it is gone.
     {
       const box = page.getByRole("combobox", { name: "消息" });
       await box.fill("顺便看这张");
@@ -251,7 +251,9 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       });
       const hint = page.locator("[data-upload-way]");
       await hint.waitFor();
-      assert.match(await hint.innerText(), /带图的话/);
+      // Here the round has ended (it failed) and the agent cannot take input directly: the words say only that, nothing about waiting for it
+      // to be free or about a round.
+      assert.equal((await hint.innerText()).trim(), "带图的话要它马上收到，它现在收不了；先只发文字。");
       const size = (selector: string) => page.locator(selector).first().evaluate(node => getComputedStyle(node).fontSize);
       assert.equal(await size("[data-upload-way]"), await size("textarea"), "the hint is at the size of what you type, not a small aside");
       await page.waitForTimeout(250); await shot("picture-while-running");

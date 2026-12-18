@@ -543,6 +543,11 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const sendAction = steering ? "steer" as const : pair ? queueAction : plan.enter === "steer" ? null : plan.enter;
   // ⌘/Ctrl+Enter is the switch's other way; where the round cannot take 插话 both keys queue.
   const otherAction = pair ? (steering ? queueAction : steerOk ? "steer" as const : queueAction) : plan.modEnter;
+  const directOk = !!direct.capability?.available;
+  const uploadWay = sendAction !== "post" ? null
+    : pair ? (directOk ? direct.capability!.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。"
+      : "带图的话不排队，要它马上收到，它这一轮里收不了；先只发文字，或等这一轮做完。")
+    : directOk ? null : "带图的话要它马上收到，它现在收不了；先只发文字。";
   const placeholder = !pair || plan.disabledReason ? plan.placeholder : steering ? "插进这一轮，它这一轮里就能看到…" : "发消息，排在这一轮之后…";
   const sendLabel = session.kind === "external" ? "保存" : steering ? "发送（插话）" : pair ? "发送（排队）" : "发送";
   const sendButton = session.kind === "external"
@@ -635,10 +640,12 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     <Composer
       inside={uploads.uploads.length > 0 ? <>
         <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
-        {/* Only with pictures and 排队 chosen: a hint bar at reading size, not a grey aside (the owner's rule for small grey sentences). */}
-        {sendAction === "post" && <p role="status" className="m-0 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" data-upload-way="">
+        {/* Pictures never wait in a queue; they go to the agent at once. A bar at reading size (not a grey aside: the owner's rule for small grey
+            sentences) says what 发送 does with them where that is not what the switch says: a round runs and 排队 is chosen, or the agent cannot
+            take them now. Idle and able to take them, 发送 simply sends them: nothing to say. */}
+        {uploadWay && <p role="status" className="m-0 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" data-upload-way="">
           <Icon name="help" size={16} className="mt-0.5 shrink-0 text-warning" />
-          {direct.capability?.available ? direct.capability.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。" : "带图的话要它马上收到，它现在收不了；先只发文字，或等它空下来。"}</p>}
+          {uploadWay}</p>}
       </> : undefined}
       value={value}
       onChange={change}

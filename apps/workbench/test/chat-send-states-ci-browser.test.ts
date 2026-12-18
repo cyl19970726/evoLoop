@@ -43,7 +43,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let blocked = false, extra = false, paged = false, listReads = 0, snapReads = 0;
+  let blocked = false, extra = false, padded = false, paged = 0, listReads = 0, snapReads = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
@@ -62,13 +62,19 @@ test("send states in words: refused while not ready, a held queue, an ended link
       else if (url.pathname === `${root}/session-work` && ++listReads) value = { items: [owned(blocked), external], nextCursor: null, observationCursor: "1", metadata,
         totals: { current: 2, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname) && ++snapReads) value = { session: ext ? external : owned(blocked), observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
-      // Paged: the first read has an older page behind it, which holds the message a link points at.
-      else if (paged && !ext && /\/session-work\/[^/]+\/timeline$/.test(url.pathname) && url.searchParams.get("cursor") === "older")
-        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", entries: [timelineMessage("old1", "最早那次说的：先别动首屏体积。", { turnId: "turn-0" })] });
+      // Paged: the first read has `paged` older pages behind it, eight messages each (old-<page>-<n>), each page earlier than the one before.
+      else if (paged && !ext && /\/session-work\/[^/]+\/timeline$/.test(url.pathname) && url.searchParams.get("cursor")?.startsWith("older-")) {
+        const back = Number(url.searchParams.get("cursor")!.slice("older-".length));
+        value = timelinePage(`owned:${sessionId}`, { title: "前端实现", nextCursor: back < paged ? `older-${back + 1}` : null,
+          entries: Array.from({ length: 8 }, (_, n) => timelineMessage(`old-${back}-${n}`, `往前第 ${back} 页的第 ${n + 1} 条：${"之前的讨论。".repeat(6)}`,
+            { turnId: `turn-old-${back}`, occurredAt: new Date(Date.parse("2026-11-01T12:00:00.000Z") - back * 3_600_000 + n * 60_000).toISOString() })) });
+      }
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = ext
         ? timelinePage(`external:${linkId}`, { title: "外部审稿", entries: [timelineMessage("x1", "这一版的说明请看一遍。", { occurredAt: stamp })] })
-        : timelinePage(`owned:${sessionId}`, { title: "前端实现", nextCursor: paged ? "older" : null,
+        : timelinePage(`owned:${sessionId}`, { title: "前端实现", nextCursor: paged ? "older-1" : null,
           entries: [
+            // Padded: an earlier round long enough that the conversation scrolls at 1440 too.
+            ...(padded ? Array.from({ length: 6 }, (_, index) => timelineMessage(`p${index}`, `更早的第 ${index + 1} 段：${"先把对话页的布局和数据对一遍，再看两种宽度。".repeat(3)}`, { turnId: "turn-0" })) : []),
             // Round 1: a message said into it, answered after it.
             timelineMessage("m1", "把对话页的空态也改了。", { turnId: "turn-1" }),
             timelineMessage("m2", "顺便看一下 390 宽。", { turnId: "turn-1", outcome: "interjected" } as never),
@@ -81,7 +87,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
             ...(extra ? [timelineAssistant("r5", "浏览器测试也跑完了，171 项全过。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
               timelineAssistant("r6", "截图放在 PR 正文里了。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
               // Ten more, so the new part is longer than the view: the line and the end are not on screen together.
-              ...Array.from({ length: 10 }, (_, index) => timelineAssistant(`r${7 + index}`, `第 ${index + 1} 项检查：通过。`, { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }))] : []),
+              ...Array.from({ length: 10 }, (_, index) => timelineAssistant(`r${7 + index}`, `第 ${index + 1} 项检查：通过。这一段写得长一点，好让一条消息占两三行：看过的文件、跑过的命令和结果都列在这里，宽窄两种屏幕都看过。`, { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }))] : []),
           ],
           pending: blocked ? [timelineMessage("q1", "等你醒了看一下首页。", { state: "pending", occurredAt: stamp })] : [],
           turns: [turn(1, "m1"), turn(2, "m3")] });
@@ -113,6 +119,12 @@ test("send states in words: refused while not ready, a held queue, an ended link
     await context.addInitScript("Object.defineProperty(navigator, \"clipboard\", { configurable: true, value: { writeText: text => { window.__copied = text; return Promise.resolve(); } } });");
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+    // Where an entry sits against the part of the conversation you can see (below the list's 32px top fade, above the window's bottom).
+    const place = (entry: string) => page.locator(`[data-workspace-entry='${entry}']`).evaluate(node => {
+      const box = node.getBoundingClientRect(), frame = node.closest(".session-conversation-scroll")!.getBoundingClientRect();
+      return { top: Math.round(box.top), bottom: Math.round(box.bottom), seenTop: Math.round(Math.max(frame.top, 0) + 32), seenBottom: Math.round(Math.min(frame.bottom, window.innerHeight)) };
+    });
+    const inSight = async (entry: string) => { const at = await place(entry); return at.top >= at.seenTop - 2 && at.bottom <= at.seenBottom + 2; };
     const open = async (key: string, heading: string) => {
       await page.goto(`${base}/p/${projectId}/sessions?${new URLSearchParams({ session: key })}`);
       if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
@@ -150,9 +162,9 @@ test("send states in words: refused while not ready, a held queue, an ended link
       }
       if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
       await page.locator("[data-workspace-entry='message:m2'][data-jumped-to]").waitFor();
-      // The ground fades in over 300ms.
-      await page.waitForTimeout(350);
-      assert.ok(await page.locator("[data-workspace-entry='message:m2']").evaluate(node => { const box = node.getBoundingClientRect(); const list = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= Math.max(list.top, 0) + 24 && box.bottom <= Math.min(list.bottom, window.innerHeight); }), "the linked message is in the part of the conversation you can see");
+      // The move is smooth (default motion) and ends within 1.2s; then it must be in sight.
+      await page.waitForTimeout(1400);
+      assert.ok(await inSight("message:m2"), `${viewport.width}: the linked message is in sight: ${JSON.stringify(await place("message:m2"))}`);
       await shot("copied-link-opened");
     }
 
@@ -220,6 +232,40 @@ test("send states in words: refused while not ready, a held queue, an ended link
     await page.getByText("再跑一下浏览器测试。").waitFor();
     await page.waitForTimeout(300);
     assert.equal(await page.locator("[data-seen-line]").count(), 0, "no line on a visit with nothing new");
+    // In the page: away through the sidebar and back the same way (the usual way, no reload). Left at the end, with 12 new since: the line
+    // wins over going back to the end, it is in sight, and what was seen is not moved on.
+    {
+      padded = true;
+      await open(`owned:${sessionId}`, "前端实现");
+      await page.getByText("更早的第 1 段").waitFor();
+      const go = async (key: string, heading: string) => {
+        if (viewport.width < 760) await page.getByRole("button", { name: "打开项目导航" }).click();
+        await page.locator(`a[href*="${encodeURIComponent(key)}"]`).first().click();
+        await page.getByRole("heading", { name: heading }).waitFor();
+        if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
+      };
+      const seenKey = `evoloop.seen.v1:entry:reader:${projectId}:owned:${sessionId}`;
+      // Read down to the very end first, as one does before switching away.
+      await page.locator(".session-conversation-scroll").hover();
+      await page.mouse.wheel(0, 20_000);
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator(".session-conversation-scroll").evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight < 4), true, "left at the end");
+      const seenBefore = await page.evaluate(key => localStorage.getItem(key), seenKey);
+      extra = true;
+      await go(`external:${linkId}`, "外部审稿");
+      await go(`owned:${sessionId}`, "前端实现");
+      const back = page.locator("[data-seen-line]");
+      await back.waitFor();
+      await page.waitForTimeout(600);
+      assert.match(await back.innerText(), /之后有 12 条/);
+      const at = await back.evaluate(node => { const box = node.getBoundingClientRect(), frame = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return { top: Math.round(box.top), bottom: Math.round(box.bottom), seenTop: Math.round(Math.max(frame.top, 0)), seenBottom: Math.round(Math.min(frame.bottom, window.innerHeight)) }; });
+      assert.ok(at.top >= at.seenTop && at.bottom <= at.seenBottom, `${viewport.width}: back through the sidebar, the line is in sight: ${JSON.stringify(at)}`);
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), seenKey), seenBefore, "coming back does not count the new ones as seen");
+      await shot("seen-line-sidebar-back");
+      // Back to how the step below starts: seen up to before the 12 again, on the other agent's page.
+      extra = false; padded = false;
+      await page.evaluate(([key, value]) => { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }, [seenKey, seenBefore] as const);
+    }
     extra = true;
     await open(`external:${linkId}`, "外部审稿");
     await open(`owned:${sessionId}`, "前端实现");
@@ -248,24 +294,46 @@ test("send states in words: refused while not ready, a held queue, an ended link
     assert.equal(await line.count(), 0, "read to the end, nothing new");
     extra = false;
 
-    // 7. A link to a message older than what is loaded: the page reads back to it; one that is nowhere says so.
+    // 7. A link to a message older than what is loaded: the page reads back to it and brings it into sight (default motion); further back
+    // than five pages it says so and 加载更早的，继续找 goes on; one that is nowhere says so.
     {
-      paged = true;
+      paged = 4;
       const at = (entry: string) => `${base}/p/${projectId}/sessions?${new URLSearchParams({ session: `owned:${sessionId}`, at: entry })}`;
       const login = async () => {
         if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) { await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click(); }
         if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
       };
-      await page.goto(at("message:old1")); await login();
-      await page.locator("[data-workspace-entry='message:old1'][data-jumped-to]").waitFor();
+      const settled = async (entry: string, what: string) => {
+        await page.locator(`[data-workspace-entry='${entry}'][data-jumped-to]`).waitFor();
+        await page.waitForTimeout(1400);
+        assert.ok(await inSight(entry), `${viewport.width}: ${what}: ${JSON.stringify(await place(entry))}`);
+      };
+      await page.goto(at("message:old-4-3")); await login();
+      await settled("message:old-4-3", "four pages back, the linked message is in sight");
       assert.equal(await page.locator("[data-link-search]").count(), 0, "found: nothing to say");
+      await shot("link-4-pages-back");
+      paged = 11;
+      await page.goto(at("message:old-11-2")); await login();
+      // Five pages a round, so 继续找 is offered at least once; reading near the top can bring a page sooner, so press it while it is offered.
+      const further = page.locator("[data-link-search=missing] [data-link-seek]");
+      const found = page.locator("[data-workspace-entry='message:old-11-2'][data-jumped-to]");
+      let presses = 0;
+      for (; presses < 3; presses++) {
+        await further.or(found).first().waitFor();
+        if (await found.count()) break;
+        await further.click();
+      }
+      assert.ok(presses >= 1, "eleven pages back is beyond the first five: 继续找 was offered");
+      await settled("message:old-11-2", `eleven pages back, after 继续找 ${presses} time(s), the linked message is in sight`);
+      await shot("link-11-pages-back");
+      paged = 4;
       await page.goto(at("message:gone")); await login();
       const note = page.locator("[data-link-search=missing]");
       await note.waitFor();
       assert.match(await note.innerText(), /链接里的那条消息不在这段对话里/);
       await page.waitForTimeout(300);
       await shot("link-missing");
-      paged = false;
+      paged = 0;
     }
 
     assert.deepEqual(errors, []);

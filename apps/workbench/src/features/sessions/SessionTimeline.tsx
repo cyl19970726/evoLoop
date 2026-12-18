@@ -68,7 +68,7 @@ import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
 import { sessionHref } from "./SessionNavigation";
 import { markSeen, readSeenEntry, saveSeenEntry, seenScope } from "./seenAgents";
-import { placeInView } from "./placeInView";
+import { placeInView, reaim, travelling } from "./placeInView";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
@@ -792,12 +792,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const [fillSettled, setFillSettled] = useState(0);
   /** Opening an agent lands on its last reply once; a saved reading position (coming back from a Task) wins. */
   const landing = useRef(false);
+  /** Coming back to an agent you left at its end: land at the end again, unless something new came after what you saw (then the line wins). */
+  const landAtEnd = useRef(false);
   useLayoutEffect(() => {
     historyFill.current = { scope, count: 0, busy: false };
     cacheGeneration.current = viewCacheGeneration;
     const saved = readingPositions.get(scope) ?? null;
-    landing.current = saved === null;
-    restore.current = saved; follow.current = saved?.follow ?? true;
+    // A place in the middle is put back as it was. Following the end is not a place: it goes through landing, so 你上次看到这里 can win.
+    landing.current = saved === null || saved.follow;
+    landAtEnd.current = !!saved?.follow;
+    restore.current = saved?.follow ? null : saved; follow.current = saved?.follow ?? true;
     inspectorTrigger.current = null; setInspector(null); setNearBottom(saved?.follow ?? true);
   }, [scope]);
   useEffect(() => { if (timeline.denied) { readingPositions.delete(scope); expandedTools.delete(scope); inspectorTrigger.current = null; setInspector(null); } }, [scope, timeline.denied]);
@@ -810,7 +814,10 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       if (node.clientHeight === 0) { hidden = true; return; }
       const position = readingPositions.get(scope);
       const changed = viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight;
-      if ((hidden || changed && !follow.current) && position) restorePosition(node, position);
+      // On the way to a message (a link, 还没选): the size change is the page's own doing (回到最新内容 appearing, the 现在 card folding), not a
+      // reason to put the old reading place back; aim at the message again from here.
+      if (travelling(node)) reaim(node);
+      else if ((hidden || changed && !follow.current) && position) restorePosition(node, position);
       viewportSize.current = { width: node.clientWidth, height: node.clientHeight };
       hidden = false;
       // Reflow changes scrollHeight; retain the reader's prior follow intention.
@@ -834,7 +841,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         // A round running now still wins: what is happening is at the end (landOnLastReply).
         const line = node.querySelector(".workspace-tool.running, [data-running-tail]") ? null : node.querySelector<HTMLElement>("[data-seen-line]");
         if (line) { node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 56; seenLast.current = seenLine.id; }
+        else if (landAtEnd.current) node.scrollTop = node.scrollHeight;
         else landOnLastReply(node);
+        landAtEnd.current = false;
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; setNearBottom(follow.current);
         if (!follow.current) readingPositions.set(scope, readingPosition(node, false));
       }
@@ -974,7 +983,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     });
     return () => window.cancelAnimationFrame(frame);
   }, [scope, timeline.loaded, facts.settled, nodesSettled, items.length, timeline.moreBusy]); // eslint-disable-line react-hooks/exhaustive-deps
-  const seekFurther = () => { if (!linkSearch) return; wanted.current = { scope, at: linkSearch.at }; seekPages.current = 0; setLinkSearch({ ...linkSearch, state: "seeking" }); void more(); };
+  const seekFurther = () => { if (!linkSearch) return; wanted.current = { scope, at: linkSearch.at }; seekPages.current = 1; setLinkSearch({ ...linkSearch, state: "seeking" }); void more(); };
   const linkNote = linkSearch?.scope === scope && <div role="status" data-link-search={linkSearch.state}
     className="flex flex-wrap items-center gap-x-3 gap-y-1 self-stretch rounded-lg border border-border bg-raised px-3 py-2 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
     {linkSearch.state === "seeking" ? <><LoaderCircle size={15} className="animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />正在往前找链接里的那条消息…</>
@@ -1116,7 +1125,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!node.clientHeight || timeline.denied || cacheGeneration.current !== viewCacheGeneration) return;
-      // A resize may scroll the viewport before ResizeObserver restores its prior reading position.
+      // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again).
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
       // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).

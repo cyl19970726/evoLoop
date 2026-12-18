@@ -373,6 +373,7 @@ test("developing by talking: the round's changes, its pull request, the images i
     await page.locator("[data-upload=uploading]").waitFor();
     await page.waitForTimeout(250); await shot("uploading");
     await page.locator("[data-upload=ready]").waitFor();
+    assert.equal(await page.locator("[data-upload-way]").count(), 0, "idle and able to take pictures: 发送 sends them, nothing to explain");
     await box.fill("这是现在的样子");
     await box.press("Enter");
     await page.locator("[data-send-uploads] img").waitFor();
