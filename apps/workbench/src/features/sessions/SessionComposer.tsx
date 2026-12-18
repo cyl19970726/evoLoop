@@ -619,7 +619,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       heading={`发给${agentDisplayName(session)}`}
       status={hasStatus ? status : undefined}
       rows={shortWindow && (todo || queued.length > 0) ? 1 : 2}
-      tools={attach || linkTask ? <>{attach}{linkTask}</> : undefined}
+      tools={linkTask ?? undefined}
+      lead={attach ?? undefined}
       maxLength={messageMaxLength}
       placeholder={placeholder}
       disabled={!!plan.disabledReason && !(direct.canRestoreDraft && canWriteSession)}
