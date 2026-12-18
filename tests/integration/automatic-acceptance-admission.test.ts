@@ -360,6 +360,8 @@ for (const evidence of ["unwritten", "posted and claimed", "unmatched post recei
     await migrate(process.env.TEST_DATABASE_URL!, f.schema);
     await tickAcceptanceQueue(f.deps);
     const final = await f.entry(deliveryId);
+    // Migration 183 ran over this existing item: it is still a declared-consumer item with no seat, dispatched by recipient.
+    assert.deepEqual([final.check_id, final.seat_session_id], ["", null]);
     const messages = (await f.pool.query("SELECT message_id,operation_id,session_id FROM session_message")).rows;
     if (evidence === "unwritten" || evidence === "posted and claimed") {
       assert.equal(final.state, "sent");
