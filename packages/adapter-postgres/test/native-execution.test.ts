@@ -91,7 +91,8 @@ test('036 retires 035 cold admission without rewriting historical epoch or bypas
     'SELECT to_jsonb(p) AS row FROM session_message_processing p WHERE processing_id=$1',
     [oldProcessing])).rows[0]?.row;
   const { pre_turn_proof, role_context, interrupt_actor_id, interrupt_attempted_at, interrupt_operation_id,
-    interrupt_reason, interrupt_requested_at, failure_category, response_kind, ...historicalProcessing } = processingAfterMigration;
+    interrupt_reason, interrupt_requested_at, failure_category, response_kind, native_start_observed_at, ...historicalProcessing } = processingAfterMigration;
+  assert.equal(native_start_observed_at, null, 'legacy processing has no observed native start time');
   assert.equal(failure_category, null, 'legacy processing receives no inferred failure category');
   assert.equal(response_kind, 'native', 'legacy processing defaults to native response source');
   assert.equal(pre_turn_proof, null, 'legacy processing receives no inferred writer refusal');
@@ -101,8 +102,12 @@ test('036 retires 035 cold admission without rewriting historical epoch or bypas
   assert.deepEqual([interrupt_actor_id, interrupt_attempted_at, interrupt_operation_id,
     interrupt_reason, interrupt_requested_at], [null, null, null, null, null],
     'migration adds no interrupt request to historical processing');
-  assert.deepEqual((await client.query('SELECT to_jsonb(g) AS row FROM session_recovery_gate g WHERE session_id=$1',
-    [oldSession])).rows[0]?.row, before.gate, 'migration preserves the unresolved recovery gate');
+  const upgradedGate = (await client.query('SELECT to_jsonb(g) AS row FROM session_recovery_gate g WHERE session_id=$1',
+    [oldSession])).rows[0]?.row;
+  assert.ok(upgradedGate);
+  const { blocked_since, ...historicalGate } = upgradedGate;
+  assert.equal(blocked_since, null, 'migration does not infer when the historical gate became blocked');
+  assert.deepEqual(historicalGate, before.gate, 'migration preserves the unresolved recovery gate');
   const triggers = (await client.query(`SELECT tgname FROM pg_trigger WHERE tgrelid IN
     ('runtime_session'::regclass,'runtime_run'::regclass,'session_message_processing'::regclass)
     AND NOT tgisinternal`)).rows.map(row => row.tgname);

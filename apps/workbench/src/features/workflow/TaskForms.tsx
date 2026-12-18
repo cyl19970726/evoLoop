@@ -81,7 +81,12 @@ export function Fact({ label, children, className }: { label: string; children: 
   </div>;
 }
 
-/** A short muted line. */
+/** A short muted line of data (who, when, how many). */
 export function Fine({ children, className }: { children: ReactNode; className?: string }) {
   return <p className={cn("text-caption text-muted-foreground", className)}>{children}</p>;
+}
+
+/** A body-size line for what blocks or limits the reader (cannot act, not read, paused): the rule keeps 12px for data. */
+export function Say({ children, className }: { children: ReactNode; className?: string }) {
+  return <p className={cn("text-small text-text-secondary", className)}>{children}</p>;
 }

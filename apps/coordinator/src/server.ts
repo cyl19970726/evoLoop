@@ -1,3 +1,5 @@
+import type { SessionStallVisibility } from "./session-attention/pump.js";
+import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
@@ -14,6 +16,7 @@ import { sessionPreparationHints } from "@evoloop/contracts/session-preparation"
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
 import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
 import { z } from "zod";
 import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection";
@@ -33,6 +36,7 @@ import { registerAllocationRelationRoutes } from "./allocation-relations/routes.
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
+import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
 import { registerConnectorRouteReads, type ConnectorRouteReader, type ConnectorDeliveryReader,
   type ConnectorSourceReader } from "./message-connectors/routes.js";
@@ -52,7 +56,7 @@ import type { DeliveryStore } from "@evoloop/contracts/delivery";
 import type { ScheduleGrant, SchedulingPump } from "./scheduling/pump.js";
 import { registerKnowledgeRoutes, type KnowledgeRouteOptions } from "./knowledge/routes.js";
 import { registerWorkManagementRoutes } from "./work-management/routes.js";
-import { registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
+import { type AcceptanceQueueRoutes, currentAcceptancePrincipal, registerAcceptanceRelayRoutes } from "./acceptance-relay/routes.js";
 import { registerMilestoneRoutes } from "./milestones/index.js";
 import { registerDrainRoutes } from "./drain/routes.js";
 import type { DrainControl } from "./drain/service.js";
@@ -132,6 +136,7 @@ async function dispatchOfSessions(judge: BuildServerOptionsUsability | undefined
 }
 
 export async function buildServer(options: {
+  observeAcceptanceIdentity?(challenge: string, principal: Principal): void;
   service: WorkflowService; credentials: AuthConfig; webRoot?: string; canWrite?: () => boolean;
   runtime?: RuntimeRunner; allowedRuntimeCwds?: (projectId: string) => string[];
   compaction?: CompactionMaintenance;
@@ -141,6 +146,10 @@ export async function buildServer(options: {
   /** Who sent a message, as the receiving Session is told: the page shows the same class (Task bedd0ef3). */
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
+  /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
+  chatMedia?: ChatMediaRoutes;
+  /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
+  pagesOrigin?: string | null;
   connectorRoutes?: ConnectorRouteReader;
   connectorDeliveries?: ConnectorDeliveryReader;
   connectorBlockage?: Parameters<typeof registerConnectorRouteReads>[7];
@@ -182,7 +191,7 @@ export async function buildServer(options: {
     options?:Array<{model:string;supportedReasoningEfforts:string[];defaultReasoningEffort:string|null}>;
     error:string|null;observedAtUtc:string}>;
   /** Send-time check of the ordinary-message grant for a post to this owned Session; null when the sender may send. */
-  messageSendAuthority?: (principal: Principal, projectId: string, sessionId: string) => Promise<{ code: "MESSAGE_GRANT_MISSING"; message: string } | null>;
+  messageSendAuthority?: (principal: Principal, projectId: string, sessionId: string, taskId?: string) => Promise<{ code: string; message: string } | null>;
   sessionPreparation?: (input:{projectId:string;sessionId:string;roleId:string;sessionActorId:string;
     cwd:string;authorizationScope:string;model:string|null}) => Promise<{runtimeAvailable:boolean;grantReady:boolean;
     cwdReady:boolean;materialCli:{actorId:string;command:string;ready:boolean;exact?:boolean;writer?:boolean}|null;roleActorId:string|null;
@@ -212,9 +221,10 @@ export async function buildServer(options: {
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
   /** Where each repeated-cause attention item went (delivered, blocked with its reason, skipped for lack of a requirements Session). */
-  sessionAttention?: (projectId: string) => Promise<unknown>;
+  sessionAttention?: (projectId: string, visibility?: SessionStallVisibility) => Promise<unknown>;
   /** Whether each Session can start work now: shown on `list sessions`, the Session directory and snapshot, and the work board. Without it nothing is judged and nothing claims usable. */
   sessionUsability?: (projectId: string, sessionIds: string[]) => Promise<Map<string, { usable: boolean; reasons: Array<{ code: string; reason: string }> }>>;
+  acceptanceQueue?: AcceptanceQueueRoutes;
   acceptanceRelay?: AcceptanceRelayService;
   acceptanceRelayCredentials?: () => Promise<AuthConfig>;
   /** The deployed checkout: serves GET /api/version (public) and the project version and ladder reads from its build-info.json. */
@@ -222,8 +232,15 @@ export async function buildServer(options: {
   /** Drain mode (docs/architecture/deployment.md §2): the control and who counts as an instance maintainer. */
   drain?: { control: DrainControl; isMaintainer(principal: Principal): Promise<boolean> };
   leaderNotices?: LeaderNoticeReader;
+  ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
+  isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
-  decisionsForMe?: (projectId: string, actorId: string, canDecide: boolean) => Promise<unknown>;
+  decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
+  /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
+  decisionRequest?: (projectId: string, principal: Principal, requestId: string) => Promise<DecisionRequestView | null>;
+  decisionRequestsWaitingAt?: (projectId: string, principal: Principal, query: DecisionRequestsWaitingQuery) => Promise<DecisionRequestsWaitingAt | null>;
+  /** Called after a command was applied, so a background loop can act on it now instead of at its next poll. Must not throw. */
+  onCommandApplied?: (command: Command, principal: Principal) => void;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
   taskAttentionPool?: Pool;
@@ -246,7 +263,7 @@ export async function buildServer(options: {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "no-referrer");
-    reply.header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    reply.header("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; frame-src 'self' blob:${options.pagesOrigin ? ` ${options.pagesOrigin}` : ""}; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`);
     if (!request.url.startsWith("/api/")) return;
     // The version is as public as /health: the commit, the build time and the start time only.
     if (options.milestones && request.method === "GET" && request.url.split("?")[0] === "/api/version") return;
@@ -321,10 +338,12 @@ export async function buildServer(options: {
     try { return await options.listRuntimeModels(provider); }
     catch { return {status:"unavailable" as const,models:[] as string[],error:"模型目录读取失败或超时",observedAtUtc:new Date().toISOString()}; }
   };
-  const requireActiveModel = async (model:string|null, provider:import("@evoloop/contracts/runtime").RuntimeProvider) => {
+  const requireActiveModel = async (model:string|null, provider:import("@evoloop/contracts/runtime").RuntimeProvider, effort?:string) => {
     const current=await catalog(provider);
     if(current.status==="unavailable")throw new DomainError("MODEL_CATALOG_UNAVAILABLE","模型目录读取失败或超时，未创建会话或运行。请稍后重试。");
     if(current.status==="empty")throw new DomainError("MODEL_CATALOG_EMPTY","当前模型目录为空，未创建会话或运行。");
+    const efforts=current.options?.find(entry=>entry.model===model)?.supportedReasoningEfforts;
+    if(effort&&!efforts?.includes(effort))throw new DomainError("REASONING_EFFORT_UNSUPPORTED","模型不支持所选初始思考强度。");
     if(model && !current.models.includes(model))throw new DomainError("MODEL_NOT_ACTIVE",`模型 ${model} 当前不在 App Server 可用目录中，未创建会话或运行。`);
   };
   const callerSchedulingGrants = (projectId: string, actorId: string) =>
@@ -335,9 +354,16 @@ export async function buildServer(options: {
     sourceConfiguration: options.sourceConfiguration?.(principal) ?? {git: false, wiki: false},
   });
   app.get("/health", async () => ({ status: options.canWrite?.() === false ? "unavailable" : "ok", capabilities: currentCapabilities() }));
-  app.get("/api/session", async request => ({ principal: who(request.principal), capabilities: currentCapabilities(request.principal) }));
+  app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
+    const principal = who(request.principal);
+    if (options.observeAcceptanceIdentity && typeof request.query.acceptanceChallenge === "string" && !request.workerIdentity) {
+      const current = await currentAcceptancePrincipal(request,options.acceptanceRelayCredentials);
+      if (current) options.observeAcceptanceIdentity(request.query.acceptanceChallenge, current);
+    }
+    return { principal, capabilities: currentCapabilities(principal) };
+  });
   app.post("/api/commands", async (request, reply) => {
-    const command = commandSchema.parse(request.body);
+    const command = isManifestCommand(request.body) ? manifestCommandSchema.parse(request.body) : commandSchema.parse(request.body);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);
@@ -354,7 +380,7 @@ export async function buildServer(options: {
       const principal = who(request.principal);
       // A replay of an operation already journaled goes through execute's own actor/hash check.
       if (!await options.service.getOperation(principal, command.projectId, command.operationId)) {
-        const problem = await options.messageSendAuthority(principal, command.projectId, command.target.sessionId);
+        const problem = await options.messageSendAuthority(principal, command.projectId, command.target.sessionId, command.context?.taskId);
         if (problem) throw new DomainError(problem.code, problem.message);
       }
     }
@@ -423,24 +449,31 @@ export async function buildServer(options: {
           !await options.allowedRuntimeCwd?.(command.projectId, command.cwd)) {
           throw new DomainError("FORBIDDEN", "执行职责、范围、目录与权限须与项目授权完全一致。");
         }
-        if(!dynamic)await requireActiveModel(command.model!,
-          await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId));
+        if(command.reasoningEffort){
+          if(!await options.service.getOperation(principal,command.projectId,command.operationId))
+            await requireActiveModel(command.model ?? null,await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId),command.reasoningEffort);
+        }else if(!dynamic){
+          await requireActiveModel(command.model!,await options.service.roleRuntimeProvider(principal,command.projectId,command.roleId));
+        }
         // Judged last, after authorization, and only for a new request: a replay of a journalled reservation was decided when it was first made.
         // The gate asks about the replay only once it knows the rules are on, so with no staffing section this path reads nothing more than before.
         if(!dynamic&&options.staffingGate)
           bypassedStaffingChecks = await options.staffingGate(principal,command,async()=>Boolean(await options.service.getOperation(principal,command.projectId,command.operationId)));
       }
       // Closing is a reviewer request; the runner archives under the original Session grant.
-      if (command.type === "runtime.session.executionProfile.revise" && command.reasoningEffort &&
+      if (command.type === "runtime.session.executionProfile.revise" &&
         !await options.service.getOperation(principal,command.projectId,command.operationId)) {
-        if(!options.runtime)throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
-        await options.runtime.preflightExecutionProfileRevision(principal,command);
-        const current=await catalog(sessionProvider(await options.service.getRuntimeSession(principal,command.projectId,command.sessionId)));
-        // A catalog that is empty, unreadable or does not list the model cannot say what the model supports, so it does not block the
-        // change (the requester names the effort the model declares). A catalog that does list the model is binding.
-        const listed=current.status==="available"?current.options?.find(option=>option.model===command.model):undefined;
-        if(listed&&listed.supportedReasoningEfforts.length&&!listed.supportedReasoningEfforts.includes(command.reasoningEffort??""))
-          throw new DomainError("REASONING_EFFORT_UNSUPPORTED","该模型当前未列出所选思考强度，未保存新配置。");
+        const session=await options.service.getRuntimeSession(principal,command.projectId,command.sessionId);
+        if(command.reasoningEffort || session.executionProfile?.revision.model!==command.model){
+          if(!options.runtime)throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
+          await options.runtime.preflightExecutionProfileRevision(principal,command);
+        }
+        if(command.reasoningEffort){
+          const current=await catalog(sessionProvider(session));
+          const listed=current.status==="available"?current.options?.find(option=>option.model===command.model):undefined;
+          if(listed&&listed.supportedReasoningEfforts.length&&!listed.supportedReasoningEfforts.includes(command.reasoningEffort))
+            throw new DomainError("REASONING_EFFORT_UNSUPPORTED","该模型当前未列出所选思考强度，未保存新配置。");
+        }
       }
       if (command.type === "runtime.run.reserve") {
         const session = await options.service.getRuntimeSession(principal, command.projectId, command.sessionId);
@@ -475,11 +508,16 @@ export async function buildServer(options: {
     const result = command.type === "session.message.manualStop"
       ? await options.manualStop!.execute(who(request.principal),command)
       : await options.service.execute(who(request.principal), command, bypassedStaffingChecks);
+    if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
   app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
   app.get("/api/projects/:projectId/team", request =>
     options.service.getTeam(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/flows", request =>
+    options.service.getFlows(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/role-settings", request =>
+    options.service.getRoleSettings(who(request.principal), params(request.params).projectId!));
   const handoffLimit = z.coerce.number().int().min(1).max(100).default(50);
   app.get("/api/projects/:projectId/handoffs/inbox", request => {
     const { cursor, limit } = z.strictObject({ cursor: idSchema.optional(), limit: handoffLimit }).parse(request.query);
@@ -506,11 +544,47 @@ export async function buildServer(options: {
     const events = await options.service.listSessionLineEvents(who(request.principal), p.projectId, q.after, q.limit, q.sessionId);
     return { events, nextAfter: events.at(-1)?.seq ?? q.after };
   });
+  const sessionStallVisibility = async (principal: Principal, projectId: string): Promise<SessionStallVisibility | undefined> => {
+    if (principal.identityKind === "human" && hasPermission(principal, projectId, "session") &&
+        await options.isSessionAttentionOwner?.(projectId, principal.actorId)) {
+      return { sessionIds: principal.sessionIds };
+    }
+    return undefined;
+  };
   if (options.decisionsForMe) app.get("/api/projects/:projectId/decisions-for-me", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);
     const principal = who(request.principal);
     await options.service.getProject(principal, p.projectId);
-    return options.decisionsForMe!(p.projectId, principal.actorId, hasAnyDecisionAuthority(principal, p.projectId));
+    const decisions = await options.decisionsForMe!(p.projectId, principal, hasAnyDecisionAuthority(principal, p.projectId));
+    // A Turn waiting on a question is blocked until it is answered; answering uses session.input.reply, as on the Session's own page.
+    const waiting = options.nativeInputs ? await options.nativeInputs.sessionQuestions(principal, p.projectId) : [];
+    const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
+    const visibility = await sessionStallVisibility(principal, p.projectId);
+    if (visibility && options.ownerSessionAttention) {
+      return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
+    }
+    return withQuestions;
+  });
+  if (options.decisionRequestsWaitingAt) app.get("/api/projects/:projectId/decision-requests/waiting-at", async request => {
+    const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
+    const query = z.strictObject({ asOf: z.iso.datetime({ offset: true }), requestedBy: z.string().trim().min(1).max(240),
+      requestedFrom: z.string().trim().min(1).max(240), after: idSchema.optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(request.query);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, projectId);
+    if (Date.parse(query.asOf) > Date.now()) throw new DomainError("INVALID_WINDOW", "The cutoff must have passed");
+    const { after, ...window } = query;
+    const found = await options.decisionRequestsWaitingAt!(projectId, principal, { ...window, ...(after ? { after } : {}) });
+    if (!found) throw new DomainError("NOT_FOUND", "Decision requests were not found");
+    return found;
+  });
+  if (options.decisionRequest) app.get("/api/projects/:projectId/decision-requests/:requestId", async request => {
+    const p = z.strictObject({ projectId: idSchema, requestId: idSchema }).parse(request.params);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, p.projectId);
+    const found = await options.decisionRequest!(p.projectId, principal, p.requestId);
+    if (!found) throw new DomainError("NOT_FOUND", "Decision request was not found");
+    return found;
   });
   if (options.messageGroups) app.get("/api/projects/:projectId/message-groups", async request => {
     const p = z.strictObject({ projectId: idSchema }).parse(request.params);
@@ -710,8 +784,9 @@ export async function buildServer(options: {
   }
   if (options.sessionAttention) app.get("/api/projects/:projectId/session-attention", async request => {
     const projectId = params(request.params).projectId!;
-    await options.service.getProject(who(request.principal), projectId);
-    return options.sessionAttention!(projectId);
+    const principal = who(request.principal);
+    await options.service.getProject(principal, projectId);
+    return options.sessionAttention!(projectId, await sessionStallVisibility(principal, projectId));
   });
   app.get("/api/projects/:projectId/runtime/sessions", async request => {
     const projectId = params(request.params).projectId!;
@@ -788,6 +863,7 @@ export async function buildServer(options: {
     ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
+  if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
     options.canActivateConnectorRoute, options.connectorBlockage);
@@ -1027,7 +1103,7 @@ export async function buildServer(options: {
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
   if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
-    options.workIndex, options.acceptanceRelayCredentials);
+    options.workIndex, options.acceptanceRelayCredentials, options.acceptanceQueue);
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);

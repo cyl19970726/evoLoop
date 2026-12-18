@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type BasisSet, type Command, type EvaluationFixedRef, type Principal, type RuntimeRunRecord,
   type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
-import type { RuntimeBinding, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
+import type { RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { BlobStore } from "@evoloop/contracts/sources";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -164,6 +164,8 @@ export class RuntimeRunner {
   private unsubscribeApproval: (() => void) | null = null;
   private workspaceRuntime: ManagedRuntime | null = null;
   private unsubscribeWorkspaceUpdate: (() => void) | null = null;
+  private unsubscribeRuntimeEvent: (() => void) | null = null;
+  private readonly runtimeEvents = new Set<(event: RuntimeEvent) => void>();
   private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
   private readonly workspaceDisconnects = new Set<(reason: string) => void>();
 
@@ -303,8 +305,6 @@ export class RuntimeRunner {
   }
   async preflightExecutionProfileRevision(principal:Principal,
     command:Extract<Command,{type:"runtime.session.executionProfile.revise"}>):Promise<void> {
-    // Legacy model/policy-only activation uses a different native path.
-    if(!command.reasoningEffort)return;
     if(!hasDecisionAuthority(principal,command.projectId,"session")||
       !mayAccessSession(principal,command.projectId,command.sessionId)||principal.actorId.startsWith("worker-"))
       throw new DomainError("FORBIDDEN","执行配置修订需要本项目复核者的写入与复核权限。");
@@ -321,13 +321,7 @@ export class RuntimeRunner {
       !await this.deps.allowedCwd(session.projectId,session.cwd))
       throw new DomainError("FORBIDDEN","原 Session 的目标配置或目录没有当前精确授权。");
     const head=session.executionProfile.revision;
-    if(this.effortAppliesNextTurn(session)){
-      // Only the effort changes and this runtime applies it with each turn/start: there is nothing to activate or read back first.
-      if(head.model===command.model&&head.sandbox===command.sandbox&&head.approvalPolicy===command.approvalPolicy)return;
-      // Any model change that carries an effort needs the native in-place switch this runtime does not have: refused here, nothing saved.
-      if(head.model!==command.model)
-        throw new DomainError("EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED",MODEL_CHANGE_UNSUPPORTED_MESSAGE);
-    }
+    if(!command.reasoningEffort&&head.model===command.model)return;
     if(!this.runtime.isReady())throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
     try {
       const binding=bindingOf(session);
@@ -348,8 +342,16 @@ export class RuntimeRunner {
       if((status==="idle"||status==="notLoaded")&&this.runtime.hasFreshStartProof?.(binding))
         throw unsupported();
       try {
-        const turns=await this.runtime.listTurns(binding);
-        if(turns.data.length===0)throw unsupported();
+        let cursor:string|undefined;
+        const seen=new Set<string>();
+        for(;;){
+          const page=await this.runtime.listTurns(binding,cursor);
+          if(page.data.some(turn=>turn.status==="completed"))break;
+          if(!page.nextCursor)throw unsupported();
+          if(seen.has(page.nextCursor))throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生回合分页重复，无法核实首轮。");
+          seen.add(page.nextCursor);
+          cursor=page.nextCursor;
+        }
       }
       catch(error) {
         // Even an idle new Thread can have no rollout. Checking history for
@@ -360,9 +362,18 @@ export class RuntimeRunner {
         throw error;
       }
     } catch(error) { throw this.readFailure(error); }
+    if(command.reasoningEffort&&this.effortAppliesNextTurn(session)){
+      // Any model change that carries an effort needs the native in-place switch this runtime does not have: refused here, nothing saved.
+      if(head.model!==command.model)
+        throw new DomainError("EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED",MODEL_CHANGE_UNSUPPORTED_MESSAGE);
+    }
   }
   onWorkspaceUpdate(listener:(event:WorkspaceRuntimeUpdate)=>void):()=>void {
     this.workspaceUpdates.add(listener); return () => { this.workspaceUpdates.delete(listener); };
+  }
+  /** Raw native events (image views, finished replies, Turn diffs) for the media and diff recorders; observers cannot affect the transport. */
+  onRuntimeEvent(listener: (event: RuntimeEvent) => void): () => void {
+    this.runtimeEvents.add(listener); return () => { this.runtimeEvents.delete(listener); };
   }
   onWorkspaceDisconnect(listener:(reason:string)=>void):()=>void {
     this.workspaceDisconnects.add(listener); return () => { this.workspaceDisconnects.delete(listener); };
@@ -373,6 +384,7 @@ export class RuntimeRunner {
   private detachWorkspaceRuntime():void {
     this.workspaceRuntime=null;
     this.unsubscribeWorkspaceUpdate?.();this.unsubscribeWorkspaceUpdate=null;
+    this.unsubscribeRuntimeEvent?.();this.unsubscribeRuntimeEvent=null;
   }
   async workspaceBinding(principal:Principal,projectId:string,sessionId:string):Promise<RuntimeBinding>{
     const session=await this.deps.workflow.getRuntimeSession(principal,projectId,sessionId);
@@ -502,6 +514,10 @@ export class RuntimeRunner {
     this.unsubscribeWorkspaceUpdate=runtime.onWorkspaceUpdate?.(event=>{
       if(this.workspaceRuntime!==runtime||this.stopped||!this.available)return;
       for(const listener of this.workspaceUpdates)try{listener(event)}catch{/* observers cannot break transport */}
+    })??null;
+    this.unsubscribeRuntimeEvent=runtime.onEvent?.(event=>{
+      if(this.workspaceRuntime!==runtime||this.stopped)return;
+      for(const listener of this.runtimeEvents)try{listener(event)}catch{/* observers cannot break transport */}
     })??null;
     this.unsubscribeDisconnect = runtime.onDisconnect(reason => {
       if (this.stopped||this.workspaceRuntime!==runtime) return;

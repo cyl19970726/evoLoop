@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
-import type { SchedEvent, SchedEventsPage, WorkBoardMetrics } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardMetrics, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "../src/work-board/hub.ts";
 import { registerWorkBoardRoutes } from "../src/work-board/routes.ts";
 
@@ -13,14 +13,25 @@ const event = (seq: number): SchedEvent => ({ seq, at: new Date(Date.UTC(2026, 1
   sessionId: null, taskId: null, subject: { kind: "queue_entry", id: randomUUID(), title: null, link: null }, prior: null, next: "queued" });
 
 /** A scripted event table: seqs 1..head, with a purge floor. Counts the reads the routes and the hub make. */
-function fixture(initial: { head: number; floor?: number; makeEvent?: (seq: number) => SchedEvent }) {
+function fixture(initial: { head: number; floor?: number; makeEvent?: (seq: number) => SchedEvent; recovery?: WorkBoardRecoveryEpisode[] }) {
   const state = { head: initial.head, floor: initial.floor ?? 0, reads: 0, heads: 0 };
   const reads = {
     board: async () => { throw new Error("not used"); },
-    events: async (_p: string, query: { after?: number; limit: number }): Promise<SchedEventsPage> => {
+    waitingMessages: async (_p: string, _cutoff: string): Promise<Pick<WorkBoardMetrics["messageQueueWait"], "waitingAtEnd" | "longestWaitingAtEnd">> => ({ waitingAtEnd: 0, longestWaitingAtEnd: null }),
+    recovery: async () => ({ episodes: initial.recovery ?? [], truncated: false }),
+    recoveryDecision: async (_p: string, id: string) => initial.recovery?.find(e => e.recovery?.id === id)?.recovery ?? null,
+    events: async (_p: string, query: { after?: number; limit: number; from?: string; to?: string; category?: string }): Promise<SchedEventsPage> => {
       state.reads++;
       const after = query.after ?? 0;
-      if (query.after !== undefined && (query.after < state.floor || query.after > state.head)) return { items: [], cursor: state.head, head: state.head, resetRequired: true, more: false };
+      if (!query.from && !query.to && query.after !== undefined && (query.after < state.floor || query.after > state.head)) return { items: [], cursor: state.head, head: state.head, resetRequired: true, more: false };
+      if (query.from || query.to || query.category) {
+        const matches = Array.from({ length: Math.max(0, state.head - after) }, (_, i) => (initial.makeEvent ?? event)(after + i + 1))
+          .filter(row => (!query.from || Date.parse(row.at) >= Date.parse(query.from))
+            && (!query.to || Date.parse(row.at) < Date.parse(query.to))
+            && (!query.category || row.category === query.category));
+        const items = matches.slice(0, query.limit);
+        return { items, cursor: items.at(-1)?.seq ?? after, head: state.head, resetRequired: false, more: matches.length > query.limit };
+      }
       const items = Array.from({ length: Math.max(0, Math.min(query.limit, state.head - after)) }, (_, i) => (initial.makeEvent ?? event)(after + i + 1));
       return { items, cursor: items.at(-1)?.seq ?? after, head: state.head, resetRequired: false, more: after + items.length < state.head };
     },
@@ -33,7 +44,7 @@ async function build(f: ReturnType<typeof fixture>, permitted = true) {
   app.decorateRequest("principal", null);
   app.addHook("onRequest", async request => { request.principal = { actorId: "reader", projectIds: [projectId], permissions: [] } as never; });
   app.setErrorHandler((error, _request, reply) => { reply.code(403).send({ code: error.message }); });
-  registerWorkBoardRoutes(app, { service: { getProject: async () => { if (!permitted) throw new Error("FORBIDDEN"); } }, reads: f.reads as never, hub: f.hub, keepAliveMs: 50 });
+  registerWorkBoardRoutes(app, { service: { getProject: async () => { if (!permitted) throw new Error("FORBIDDEN"); } }, reads: f.reads, hub: f.hub, keepAliveMs: 50 });
   await app.listen({ port: 0, host: "127.0.0.1" });
   return { app, base: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/projects/${projectId}/work-board` };
 }
@@ -57,9 +68,36 @@ test("no read permission: nothing is returned", async () => {
   const f = fixture({ head: 3 });
   const { app, base } = await build(f, false);
   try {
-    for (const path of ["/events", "/metrics", ""]) assert.equal((await fetch(`${base}${path}`)).status, 403, path);
+    for (const path of ["/events", "/metrics", `/recovery-decisions/${randomUUID()}`, ""]) assert.equal((await fetch(`${base}${path}`)).status, 403, path);
     assert.equal(f.state.reads, 0);
   } finally { await app.close(); }
+});
+
+test("work metrics clips recovery evidence and counts distinct Sessions at each moment", async t => {
+  const time = (s: number) => new Date(Date.UTC(2026, 10, 12, 0, 0, s)).toISOString();
+  const episode = (sessionId: string, start: number | null, end: number | null, seq: number): WorkBoardRecoveryEpisode => {
+    const id = randomUUID(), causeId = randomUUID();
+    return { sessionId, roleTitle: null, causeId,
+      start: start === null ? null : { kind: "event", seq, at: time(start) },
+      recovery: end === null ? null : { id, sessionId, causeId, at: time(end), kind: "resume",
+        actorId: "reviewer", link: `/api/projects/${projectId}/work-board/recovery-decisions/${id}` } };
+  };
+  const a = episode("a", 5, 25, 1), duplicate = episode("a", 15, 22, 2);
+  const b = episode("b", 19, 25, 3), c = episode("c", 25, null, 4), missing = episode("d", null, 29, 5);
+  const f = fixture({ head: 0, recovery: [a, duplicate, b, c, missing] });
+  const { app, base } = await build(f);
+  t.after(() => app.close());
+  const { recoveryBlocking: result } = await (await fetch(`${base}/metrics?from=${time(10)}&to=${time(35)}`)).json() as WorkBoardMetrics;
+  assert.deepEqual(result.sessions.map(({ sessionId, blockedSeconds }) => [sessionId, blockedSeconds]), [["a", 15], ["b", 6], ["c", 10]]);
+  assert.equal(result.sessionSeconds, 31);
+  assert.equal(result.unionSeconds, 25);
+  assert.equal(result.peakSessions, 2);
+  assert.deepEqual(result.longest, { from: time(10), to: time(35), seconds: 25, sessionIds: ["a", "b", "c"] });
+  assert.deepEqual(result.intervals.find(row => row.sessionId === "c"), {
+    ...c, from: time(25), to: time(35), seconds: 10, waitingAtEnd: true,
+  });
+  assert.deepEqual(result.missingStarts, [missing]);
+  assert.deepEqual(await (await fetch(new URL(a.recovery!.link, base))).json(), a.recovery);
 });
 
 test("work metrics follows event pages and its message references open the original events", async t => {
@@ -93,6 +131,33 @@ test("work metrics follows event pages and its message references open the origi
     assert.deepEqual(original.items, [send(ref.seq)]);
     assert.equal(original.items[0]?.at, ref.at);
   }
+});
+
+test("work metrics exposes the longest unfinished wait and its original enqueue at the cutoff", async t => {
+  const f = fixture({ head: 1, makeEvent: seq => ({
+    ...event(seq), at: "2026-11-12T00:00:01.125Z", category: "message", kind: "message.queued",
+    subject: { kind: "message", id: "private-carry-in", title: null, link: "/internal" },
+  }) });
+  const queued = { seq: 1, at: "2026-11-12T00:00:01.125Z" };
+  const cutoffAt = "2026-11-12T00:00:40.000Z";
+  let observedCutoff: string | undefined;
+  const reads = { ...f.reads, waitingMessages: async (_p: string, cutoff: string) => {
+    observedCutoff = cutoff;
+    return { waitingAtEnd: 1, longestWaitingAtEnd: { waitSeconds: 38.875, queued, cutoffAt: cutoff } };
+  } };
+  const { app, base } = await build({ ...f, reads });
+  t.after(() => app.close());
+  const response = await fetch(`${base}/metrics?from=2026-11-12T00:00:10Z&to=${cutoffAt}`);
+  const raw = await response.text();
+  assert.doesNotMatch(raw, /private-carry-in|internal/);
+  const result = JSON.parse(raw) as WorkBoardMetrics;
+  assert.equal(result.events, 0);
+  assert.deepEqual(result.messageQueueWait.longestWaitingAtEnd, { waitSeconds: 38.875, queued, cutoffAt });
+  assert.equal(result.messageQueueWait.waitingAtEnd, 1);
+  assert.equal(result.messageQueueWait.count, 0);
+  assert.equal(observedCutoff, cutoffAt);
+  const original = await (await fetch(`${base}/events?after=${queued.seq - 1}&limit=1&category=message`)).json() as SchedEventsPage;
+  assert.deepEqual({ seq: original.items[0]?.seq, at: original.items[0]?.at }, queued);
 });
 
 test("long poll returns at once with news, waits on the shared hub without its own query, and wakes for a new event", async () => {

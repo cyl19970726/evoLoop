@@ -68,7 +68,7 @@ export function CollapsibleRow({ summary, children, defaultOpen, open, onOpenCha
         {summary}
       </CollapsiblePrimitive.Trigger>
       {!isOpen && folded}
-      <CollapsiblePrimitive.Content className="pl-[18px]">{children}</CollapsiblePrimitive.Content>
+      <CollapsiblePrimitive.Content className="fold-motion pl-[18px]">{children}</CollapsiblePrimitive.Content>
     </CollapsiblePrimitive.Root>
   );
 }

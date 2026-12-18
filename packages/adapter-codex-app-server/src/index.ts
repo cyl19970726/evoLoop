@@ -96,68 +96,8 @@ const effortRevisionOnly = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const safeModelIdentity = (value:unknown):string|null => typeof value==="string"&&
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value)?value:null;
-const safeProviderCode = (value: unknown): string | null => typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : null;
-/** Native classification first: the App Server reports typed errors in codexErrorInfo, not as an HTTP status in the text. */
-const contextWindowExceeded = (info: unknown): boolean =>
-  info === "contextWindowExceeded" || (!!object(info) && Object.hasOwn(object(info)!, "contextWindowExceeded"));
-/** The variant name of a typed codexErrorInfo (a bare string or a one-key object) and the HTTP status it carries, if any. */
-function nativeInfo(info: unknown): { kind: string | null; status: number | null } {
-  const validStatus = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
-  if (typeof info === "string") return { kind: info, status: null };
-  const entry = object(info) ? Object.entries(object(info)!)[0] : undefined;
-  if (!entry) return { kind: null, status: null };
-  return { kind: entry[0], status: validStatus(object(entry[1])?.httpStatusCode) };
-}
-/**
- * An HTTP status stated as a line of its own ("402 Payment Required: …"), never a number found anywhere in the text: a
- * request ID, a hex string or "Requested 401." in a rate-limit message is not a status.
- */
-function leadingStatus(text: string): number | null {
-  const found = /^\s*(?:HTTP\/?\d*(?:\.\d)?\s+)?(402\s+Payment Required|401\s+Unauthorized|403\s+Forbidden|429\s+Too Many Requests)\b/im.exec(text);
-  return found ? Number(found[1]!.slice(0, 3)) : null;
-}
-export function turnFailure(value: unknown, completedAt?: Date | null): RuntimeTurnFailure | undefined {
-  const native = object(value);
-  if (!native) return undefined;
-  if (contextWindowExceeded(native.codexErrorInfo))
-    return { category: "context_window_exceeded", providerCode: null, httpStatus: null,
-      summary: "Context exceeded the model window; retry on the same Session after native compaction" };
-  const info = nativeInfo(native.codexErrorInfo);
-  const raw = typeof native.message === "string" ? native.message : "";
-  let parsed: Record<string, unknown> | null = null;
-  try { parsed = object(JSON.parse(raw.replace(/^\s*(?:402 Payment Required|429 Too Many Requests):\s*/i, ""))); } catch { /* Native error text is not necessarily JSON. */ }
-  const provider = object(parsed?.error);
-  const providerMessage = typeof provider?.message === "string" ? provider.message : "";
-  const envelopeStatus = typeof parsed?.status === "number" && Number.isInteger(parsed.status) && parsed.status >= 100 && parsed.status <= 599 ? parsed.status : null;
-  const providerCode = safeProviderCode(provider?.type) ?? safeProviderCode(provider?.code);
-  const unsupportedModel = /model is not supported.{0,100}ChatGPT account/i.test(providerMessage);
-  const text = `${raw} ${providerMessage}`;
-  // Structured evidence first (typed variant, its httpStatusCode, the JSON envelope), then only an explicit status line.
-  const status = info.status ?? envelopeStatus ?? leadingStatus(raw);
-  const insufficientQuota = providerCode === "insufficient_quota" || providerCode === "usage_limit_reached" || info.kind === "usageLimitExceeded";
-  const authenticationFacts = info.kind === "unauthorized" || status === 401 ||
-    providerCode === "invalid_api_key" || providerCode === "authentication_error" || /invalid[\s_-]?api[\s_-]?key/i.test(providerMessage || raw);
-  // A rate limit (429) is never a balance problem unless the provider says so by code: "quota exceeded" in a per-minute limit
-  // would otherwise become a provider-wide pause that only a person can lift.
-  const rateLimited = status === 429 && !insufficientQuota;
-  const quota = insufficientQuota || (!rateLimited && (status === 402 ||
-    /payment required|insufficient[\s_-]?(?:balance|quota|funds|credits?)|out of credits?|billing[\s_-]?hard[\s_-]?limit/i.test(providerMessage || raw)));
-  const connection = /connection (?:closed|reset|refused|lost|error)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|stream (?:closed|disconnected|ended)|socket hang up|network (?:error|unreachable)/i.test(text) ||
-    info.kind === "responseStreamDisconnected" || info.kind === "httpConnectionFailed" || info.kind === "responseStreamConnectionFailed";
-  const category: RuntimeTurnFailure["category"] = unsupportedModel ? "unsupported_model" : quota ? "quota_exhausted"
-    : authenticationFacts ? "authentication_failed" : rateLimited ? "rate_limited"
-    : info.kind === "serverOverloaded" || (status !== null && status >= 500) ? "provider_unavailable"
-    : status !== null && status >= 400 ? "provider_rejected"
-    : connection ? "connection_lost" : "native_failure";
-  const summary = category === "unsupported_model" ? "Configured model is not supported with this Codex ChatGPT account"
-    : category === "quota_exhausted" ? "Model provider quota or balance exhausted"
-    : category === "authentication_failed" ? "Model provider authentication failed; the account owner must re-authorize"
-    : category === "connection_lost" ? "Connection to the model provider was lost"
-    : category === "rate_limited" ? "Model provider rate limit" : category === "provider_unavailable" ? "Model provider unavailable"
-    : category === "provider_rejected" ? "Model provider rejected the request" : "Native turn failed";
-  return { category, providerCode, httpStatus: status, summary,
-    ...(category === "quota_exhausted" ? quotaResetEvidence(provider?.resets_at, providerMessage || raw, completedAt) : {}) };
-}
+import { turnFailure } from "./turn-failure.js";
+export { turnFailure };
 function runtimeTurn(value: unknown): RuntimeTurn | null {
   const turn = object(value);
   if (!nonempty(turn?.id) || !nonempty(turn.status)) return null;
@@ -181,6 +121,8 @@ export type RuntimeCompactionPreflightStage = "request_validation" | "owner_resu
  * cause distinguish this from a lost compaction acknowledgement.
  */
 const CODEX_REASONING_EFFORTS: readonly string[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+/** Text first, then each image as a `localImage` item (Codex App Server UserInput). */
+const userInput=(text:string,images?:string[])=>[{type:'text',text},...(images??[]).map(path=>({type:'localImage',path}))];
 export class RuntimeCompactionPreflightError extends RuntimeProtocolError {
   readonly code: string;
   constructor(readonly stage: RuntimeCompactionPreflightStage, cause: unknown) {
@@ -234,6 +176,8 @@ export interface NativeChildDiagnostic {
  * the host it is kept. `recentProtocol` is the last protocol lines in both directions with their method names and ids only, never their parameters or results.
  */
 export interface NativeChildExitDetail {
+  purpose?: 'capability_probe';
+  firstLossDetail?: string | null;
   startId: string;
   pid: number | null;
   startedAtUtc: string;
@@ -389,6 +333,9 @@ export class CodexAppServerAdapter implements RuntimePort {
   private connectionId: string | null = null;
   private childStartedAtUtc: string | null = null;
   private childDiagnostics: NativeChildDiagnostic[] = [];
+  private readonly childLossDetails = new WeakMap<ChildProcess, string>();
+  private capabilityProbe: CodexAppServerAdapter | null = null;
+  private openingCapabilityProbe: Promise<CodexAppServerAdapter> | null = null;
   /** The current child's last protocol lines (see NativeChildExitDetail); replaced for each child. */
   private protocolTail: NativeChildExitDetail['recentProtocol'] | null = null;
   private childDiagnosticListeners = new Set<(diagnostic:NativeChildDiagnostic)=>void|Promise<void>>();
@@ -456,7 +403,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     return {
       provider: "codex", process: "shared",
       delivery: { midTurnInput: this.features.midTurnInput, idleTurnStart: modern,
-        callerAssignedTurnKey: false, callerAssignedSessionId: false },
+        callerAssignedTurnKey: false, callerAssignedSessionId: false, imageInput: this.features.imageInput },
       errors: { notSent: true, rejected: true },
       compaction: { autoCompacts: true, mode: this.features.compaction ? "owned_request" : "unavailable" },
       history: { workTrace: true, workspace: this.options.workspaceExperimental === true && this.features.workspace },
@@ -546,6 +493,37 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!this.isReady()) throw new RuntimeProtocolError("App Server not ready");
     if (!this.features.capabilityLists) throw new RuntimeProtocolError("capability lists require a newer Codex protocol");
     if (!cwd.startsWith("/") || resolve(cwd) !== cwd) throw new RuntimeProtocolError("invalid cwd");
+    const probe = await this.getCapabilityProbe();
+    return probe.readCapabilities(cwd, options);
+  }
+
+  private async getCapabilityProbe(): Promise<CodexAppServerAdapter> {
+    if (this.openingCapabilityProbe) return this.openingCapabilityProbe;
+    if (this.capabilityProbe?.isReady()) return this.capabilityProbe;
+    this.openingCapabilityProbe = this.openCapabilityProbe().finally(() => { this.openingCapabilityProbe = null; });
+    return this.openingCapabilityProbe;
+  }
+
+  private async openCapabilityProbe(): Promise<CodexAppServerAdapter> {
+    // Wait for a lost probe's exit before opening another one. The catalog
+    // child uses the same configuration and pin, without Turn ownership hooks.
+    if (this.capabilityProbe) await this.capabilityProbe.close();
+    if (this.closed || !this.isReady()) throw new RuntimeProtocolError("App Server not ready");
+    const probe = new CodexAppServerAdapter({
+      executable: this.executable, environment: this.environment, expectedVersion: this.expectedVersion,
+      protocolCheck: this.protocolCheck, minimumVersion: this.minimumVersion, blockedVersions: this.blockedVersions,
+      ...(this.options.clientVersion === undefined ? {} : { clientVersion: this.options.clientVersion }),
+      ...(this.options.spawnArgs === undefined ? {} : { spawnArgs: this.options.spawnArgs }),
+      maxLineBytes: this.maxLineBytes, requestTimeoutMs: this.timeout, initializationTimeoutMs: this.initializationTimeout,
+      onChildDetail: detail => this.options.onChildDetail?.({ ...detail, purpose: 'capability_probe' }),
+    });
+    this.capabilityProbe = probe;
+    await probe.open();
+    return probe;
+  }
+
+  private async readCapabilities(cwd: string, options: { skillsOnly?: boolean }): Promise<RuntimeCapabilityListing> {
+    if (!this.features.capabilityLists) throw new RuntimeProtocolError("capability lists require a newer Codex protocol");
     const timeout = Math.min(this.timeout, CAPABILITY_LIST_TIMEOUT_MS);
     const listed = object(await this.request("skills/list", { cwds: [cwd], forceReload: true }, timeout, undefined, undefined, true));
     if (!Array.isArray(listed?.data)) throw new RuntimeProtocolError("invalid skills/list response");
@@ -709,6 +687,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const diagnostic=this.childDiagnostics.find(entry=>entry.startId===startId);
       try{this.options.onChildDetail({startId,pid:Number.isSafeInteger(child.pid)?child.pid!:null,startedAtUtc:diagnostic?.startedAtUtc??this.childStartedAtUtc??exitInfo.at,
         exitedAtUtc:exitInfo.at,exitCode:exitInfo.code,exitSignal:exitInfo.signal,firstLossReason:diagnostic?.firstLossReason??null,stopReason:diagnostic?.stopReason??null,
+        firstLossDetail:this.childLossDetails.get(child)??null,
         stderrTail:stderrTail.toString("utf8"),stderrTruncated,recentProtocol:[...protocol]});}catch{/* a diagnostics sink cannot break transport */}
     };
     // After stdio closed the stderr tail is complete; if a grandchild keeps the pipes open, send what there is shortly after the exit.
@@ -1105,6 +1084,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     const wasConnected = this.ready || !!this.child;
     if(this.child&&this.connectionId&&this.childStartedAtUtc){
       const observedAtUtc=new Date().toISOString();
+      this.childLossDetails.set(this.child, reason);
       this.childDiagnostics.push({startId:this.connectionId,
         pid:Number.isSafeInteger(this.child.pid)?this.child.pid!:null,
         startedAtUtc:this.childStartedAtUtc,observedAtUtc,firstLossAtUtc:observedAtUtc,
@@ -1186,8 +1166,9 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!nonempty(spec.sessionId) || !nonempty(spec.roleId) || !nonempty(spec.projectId) || !nonempty(spec.authorizationScope) || !spec.cwd.startsWith("/") || resolve(spec.cwd) !== spec.cwd) throw new RuntimeProtocolError("invalid session scope or cwd");
     if(!nativeProfile(spec,this.expectedVersion))throw new RuntimeProtocolError('new Session requires full policy or an exact alpha.6 connector receiver read-only/never scope');
     if(connectorReceiver(spec)&&!nonempty(spec.actorId))throw new RuntimeProtocolError('connector receiver requires a fixed actor before native creation');
-    // thread/start carries no effort; a requested effort would otherwise be silently dropped.
-    if(spec.reasoningEffort!=null)throw new RuntimeProtocolError('reasoning effort can only be set by execution profile activation');
+    // thread/start does not carry effort. The immutable reservation binds it to the first turn/start.
+    if(spec.reasoningEffort!=null&&(!spec.actorId||!spec.executionProfileRevisionId||!fullProfile(spec)||!CODEX_REASONING_EFFORTS.includes(spec.reasoningEffort)))
+      throw new RuntimeProtocolError('reasoning effort requires an immutable full execution profile activation or reservation');
     if (this.pendingCreate) throw new RuntimeProtocolError("another thread creation is pending");
     this.pendingCreate = { ...spec };
     const connectionId=this.connectionId;
@@ -1210,7 +1191,7 @@ export class CodexAppServerAdapter implements RuntimePort {
         throw new RuntimeUnknownError('thread/start',null,'Session creation acknowledgement did not confirm exact native policy');
       const binding: RuntimeBinding = { sessionId: spec.sessionId, roleId: spec.roleId, projectId: spec.projectId, authorizationScope: spec.authorizationScope, cwd: spec.cwd, nativeThreadId: thread.id, nativeSessionId: thread.sessionId, owner: OWNER,
         observedModel:safeModelIdentity(result.model),observedProvider:safeModelIdentity(result.modelProvider),
-        ...(spec.actorId ? {resumeProfile:{actorId:spec.actorId,model:spec.model??null,sandbox:spec.sandbox,
+        ...(spec.actorId ? {resumeProfile:{actorId:spec.actorId,model:spec.model??null,...(spec.reasoningEffort?{reasoningEffort:spec.reasoningEffort}:{}),sandbox:spec.sandbox,
           approvalPolicy:spec.approvalPolicy,...(spec.executionProfileRevisionId?
             {executionProfileRevisionId:spec.executionProfileRevisionId}:{})}} : {}) };
       this.rememberBinding(binding);
@@ -1534,7 +1515,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   /** Caller first persists the ordinary message dispatch; one operation gets one native start. */
-  async startConversationTurn(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>{
+  async startConversationTurn(binding:RuntimeBinding,input:string,operationId:string,extra?:{images?:string[]}):Promise<RuntimeTurn>{
+    if(extra?.images?.length&&!this.features.imageInput)throw new RuntimeProtocolError('the pinned Codex protocol has no image input');
     this.owned(binding);
     if(!nonempty(input)||!nonempty(operationId)||!binding.resumeProfile||!fullProfile(binding.resumeProfile))
       throw new RuntimeProtocolError('full Session profile, input and durable operation ID required');
@@ -1578,7 +1560,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       let started:Record<string,unknown>|null;
       try{
         started=object(await this.request('turn/start',{
-          threadId,input:[{type:'text',text:input}],clientUserMessageId:operationId,
+          threadId,input:userInput(input,extra?.images),clientUserMessageId:operationId,
           cwd:binding.cwd,...(prior.model!=null?{model:prior.model}:{}),
           ...(profile.reasoningEffort?{effort:profile.reasoningEffort}:{}),
           summary:this.options.reasoningSummary??'auto',sandboxPolicy:FULL_POLICY,approvalPolicy:'never',
@@ -1617,7 +1599,8 @@ export class CodexAppServerAdapter implements RuntimePort {
 
   /** Add input to exactly the active Turn. An acknowledgement confirms enqueue only, not consumption. */
   async steerTurn(binding:RuntimeBinding,expectedTurnId:string,content:string,
-    inputId:string):Promise<{turnId:string;itemId:string|null}>{
+    inputId:string,extra?:{images?:string[]}):Promise<{turnId:string;itemId:string|null}>{
+    if(extra?.images?.length&&!this.features.imageInput)throw new RuntimeProtocolError('the pinned Codex protocol has no image input');
     this.owned(binding);
     if(!this.features.midTurnInput)
       throw new RuntimeProtocolError('mid-Turn input requires turn/steer in the pinned protocol');
@@ -1653,7 +1636,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       let ack:Record<string,unknown>|null;
       try{
         ack=object(await this.request('turn/steer',{
-          threadId,expectedTurnId,input:[{type:'text',text:content}],clientUserMessageId:inputId,
+          threadId,expectedTurnId,input:userInput(content,extra?.images),clientUserMessageId:inputId,
         }));
       }catch(error){
         if(error instanceof RuntimeProtocolError&&!(error instanceof RuntimeServerError)&&
@@ -2009,6 +1992,14 @@ export class CodexAppServerAdapter implements RuntimePort {
 
   async close(): Promise<void> {
     this.closed = true;
+    try { await this.closeOwnChild(); }
+    finally {
+      await this.openingCapabilityProbe?.catch(() => undefined);
+      await this.capabilityProbe?.close();
+    }
+  }
+
+  private async closeOwnChild(): Promise<void> {
     const child = this.ownedProcess ?? this.child;
     if (!child){await this.flushChildDiagnostics();return;}
     const exited = this.processExit ?? Promise.resolve();

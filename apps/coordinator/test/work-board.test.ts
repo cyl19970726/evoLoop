@@ -27,7 +27,7 @@ function messageEvent(s: number, kind: string, id: string, prior: string | null,
   return ev(s, "message." + kind, id, { prior, next, subject: { kind: "message", id, title: "internal title", link: "/internal" } });
 }
 
-test("message queue wait pairs the first start by ID and accounts for cancellation, waiting and visible carry-in", () => {
+test("message queue wait pairs only in-window starts and counts departures with no in-window enqueue", () => {
   const a = messageEvent(1, "queued", "a", null, "queued");
   const b = messageEvent(1, "queued", "b", null, "queued");
   const startedB = messageEvent(11.125, "processing", "b", "queued", "processing");
@@ -48,9 +48,8 @@ test("message queue wait pairs the first start by ID and accounts for cancellati
   assert.deepEqual(summary, {
     count: 2,
     longest: { waitSeconds: 10.125, queued: { seq: a.seq, at: a.at }, processing: { seq: startedA.seq, at: startedA.at } },
-    cancelledBeforeProcessing: 1, waitingAtEnd: 1, withoutEnqueueInWindow: { processing: 1, cancelled: 1 },
+    cancelledBeforeProcessing: 1, withoutEnqueueInWindow: { processing: 1, cancelled: 1 },
   });
-  assert.equal(computeBoardMetrics(events, at(0), at(60), true).messageQueueWait.waitingAtEnd, null);
 });
 
 test("message queue wait returns a zero-duration sample for distinct events at the same time", () => {

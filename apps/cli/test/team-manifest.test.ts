@@ -70,15 +70,46 @@ test("team apply, named dispatch, reply and inbox use the existing actor-bound r
     ["team", "apply", example("team"), "--hash", preview.data.hash],
     ["work", "assign", taskId, "--to", "dev", "--team-version", "1", "--task-version", "2", "--reason", "one case"],
     ["work", "handoff", "return", taskId, "--version", "1", "--reason", "missing approval"],
+    ["work", "handoff", "approve", taskId, "--version", "3", "--reason", "checked result"],
+    ["work", "handoff", "send-back", taskId, "--version", "3", "--reason", "missing detail", "--condition", "2"],
     ["team", "show"], ["work", "inbox"], ["work", "handoffs", taskId],
   ]) {
     const r = await run(args, env);
     assert.equal(r.code, 0, r.err);
   }
-  assert.deepEqual(sent.map(c => c.type), ["team.configure", "team.dispatch", "task.handoff.respond"]);
+  assert.deepEqual(sent.map(c => c.type), ["team.configure", "team.dispatch", "task.handoff.respond", "task.handoff.approve", "task.handoff.sendBack"]);
+  assert.equal(sent[4].conditionNumber, 2);
   assert.equal(sent[1].expectedTaskVersion, 2);
   assert.equal(sent[1].to, "dev");
   assert.equal(sent[2].action, "return");
   assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
   assert.equal((await run(["receipts", "show", sent[1].operationId], env)).data.state, "confirmed");
+});
+
+test("role.yml skills, can and runtime plan as role.settings.configure apart from the Role text", async t => {
+  const root = await mkdtemp(join(tmpdir(), "role-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const http = mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  t.after(() => http.mock.restore());
+  const plan = await run(["role", "plan", example("role")]);
+  assert.equal(plan.code, 0, plan.err);
+  assert.deepEqual(plan.data.settingsIntent, { type: "role.settings.configure", projectId: plan.data.intent.projectId,
+    roleId: plan.data.intent.roleId, expectedVersion: 0, reason: "Set from role.yml",
+    spec: { skills: ["evoloop-workflow"], can: ["worktree.write"], runtime: { provider: "codex", models: ["gpt-5.5"] } } });
+  const role = await readFile(example("role"), "utf8");
+  const file = join(root, "role.yml");
+  const plain = role.slice(0, role.indexOf("# How the Role runs"));
+  await writeFile(file, plain);
+  assert.equal((await run(["role", "plan", file])).data.settingsIntent, undefined);
+  for (const bad of [plain + "settingsVersion: 1\n", plain + "can: [token.read]\n", plain + "runtime: {}\n",
+    plain + "skills: [../escape]\n", plain + "runtime: { identity: someone }\n"]) {
+    await writeFile(file, bad);
+    assert.equal((await run(["role", "plan", file])).code, 2, bad);
+  }
+  await writeFile(file, plain);
+  const noSettings = await run(["role", "plan", file]);
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: plan.data.intent.projectId };
+  const refused = await run(["role", "apply", file, "--hash", noSettings.data.hash, "--settings-only"], env);
+  assert.equal(refused.code, 2);
+  assert.match(refused.err, /no skills, can or runtime/);
 });

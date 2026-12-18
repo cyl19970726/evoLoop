@@ -23,6 +23,15 @@ let modelListReads = 0;
 let selectedModel = mode==='model-effort-active'?'new-model':'old-model';
 let selectedEffort = mode==='model-effort-active'?'max':'high';
 const sequenceInputs = [];
+const catalogFault = mode.startsWith('capability-lists-fault-');
+const ownedTurnFixture = catalogFault || mode === 'execution-loss';
+const catalogTurns = new Map();
+if (catalogFault) {
+  process.on('SIGTERM', () => {
+    process.stderr.write('failed to record rollout items: thread fixture not found\n', () => process.exit(0));
+  });
+}
+if (mode === 'execution-loss') process.on('SIGUSR2', () => process.stdout.end());
 let unloaded = mode.startsWith('full-unloaded')||mode==='model-effort-unloaded';
 if (mode === "grandchild") {
   // A tool process the App Server started; close must reach it through the process group.
@@ -107,6 +116,35 @@ for await (const line of lines) {
   if (mode === 'workspace-history' && method === 'thread/turns/list') {
     send({id,result:{data:[{id:'turn-1',status:'completed',startedAt:1700000000,completedAt:1700000001,items:[]}],nextCursor:null}});continue;
   }
+  if (ownedTurnFixture && method === 'thread/start') {
+    const idForThread = (mode === 'execution-loss' ? process.argv[3] : 'fixture-thread') + '-' + (catalogTurns.size + 1);
+    catalogTurns.set(idForThread, []);
+    send({ id, result: { thread: { ...thread, id: idForThread, sessionId: idForThread },
+      model: params.model, modelProvider: 'openai', cwd: thread.cwd, approvalPolicy: params.approvalPolicy, sandbox: { type: 'dangerFullAccess' } } });
+    continue;
+  }
+  if (ownedTurnFixture && method === 'turn/start') {
+    const turns = catalogTurns.get(params.threadId);
+    const turn = { id: params.threadId + '-turn-' + (turns.length + 1), status: 'inProgress' };
+    turns.push(turn);
+    send({ id, result: { turn } });
+    continue;
+  }
+  if (mode === 'execution-loss' && method === 'thread/resume') {
+    send({ id, result: { thread: { ...thread, id: params.threadId, sessionId: params.threadId, model: params.model, status: { type: 'idle' } },
+      model: params.model, modelProvider: 'openai', cwd: thread.cwd, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } } });
+    continue;
+  }
+  if (ownedTurnFixture && method === 'thread/read') {
+    send({ id, result: { thread: { ...thread, id: params.threadId, sessionId: params.threadId,
+      ...(mode === 'execution-loss' ? { model: 'gpt-6-sol', status: { type: 'idle' } } : {}),
+      turns: params.includeTurns ? catalogTurns.get(params.threadId) : [] } } });
+    continue;
+  }
+  if (ownedTurnFixture && method === 'thread/turns/list') {
+    send({ id, result: { data: catalogTurns.get(params.threadId) ?? [], nextCursor: null } });
+    continue;
+  }
   if (mode.startsWith("capability-lists") && method === "skills/list") {
     if (JSON.stringify(params) !== JSON.stringify({ cwds: ["/tmp/evoloop-fixture"], forceReload: true })) {
       send({ id, error: { code: -32602, message: "unexpected skills/list params" } }); continue;
@@ -122,6 +160,9 @@ for await (const line of lines) {
     continue;
   }
   if (mode.startsWith("capability-lists") && method === "plugin/list") {
+    if (mode === 'capability-lists-fault-malformed') { process.stdout.write('{broken\n'); continue; }
+    if (mode === 'capability-lists-fault-overlong') { send({ id, result: { oversized: 'x'.repeat(8192) } }); continue; }
+    if (mode === 'capability-lists-fault-exit') { process.exit(0); }
     if (mode === "capability-lists-partial") { send({ id, error: { code: -32000, message: "private marketplace path" } }); continue; }
     send({ id, result: { marketplaces: [{ name: "local", plugins: [
       { id: "tools@local", name: "tools", installed: true, enabled: true },
@@ -394,6 +435,9 @@ for await (const line of lines) {
     lastTurnSummary = params.summary ?? null;
     turnStarts++;
     if(unloaded){send({id,error:{code:-32000,message:'ThreadNotLoaded'}});continue;}
+    if(mode==='full-initial-effort' && params.effort!=='high'){
+      send({id,error:{code:-32602,message:'reserved effort missing on first Turn'}});continue;
+    }
     if(mode.startsWith('model-effort')&&(params.model!=='new-model'||params.effort!=='max')){
       send({id,error:{code:-32602,message:'model and effort missing'}});continue;
     }

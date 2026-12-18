@@ -1,14 +1,13 @@
-import { requireTeamRoute } from "../team.js";
 import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
-import type { SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
-import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
+import { NEVER_STARTED_FAILURE_CATEGORY, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -92,7 +91,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
     if(command.target.kind==='owned'){
       const session=required(await tx.getRuntimeSession(command.target.sessionId),'Session');
       if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-        throw new DomainError('SESSION_NOT_READY','owned recipient must be a ready bound Session');
+        throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'owned recipient must be a ready bound Session');
       if(!mayAccessSession(principal,command.projectId,session.id))
         throw new DomainError('FORBIDDEN','This identity is not granted access to that Session');
     }else{
@@ -212,19 +211,17 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
 }
 
 export interface SessionMessageServiceDeps {uow:UnitOfWork;clock:Clock;ids:IdFactory;
-  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord):Promise<SessionMessageDispatchGrant|null>;
+  grantFor(message:SessionMessageRecord,session:RuntimeSessionRecord,reader:Reader):Promise<SessionMessageDispatchGrant|null>;
   /** Local day for a Turn ledger owned by a runtime without cumulative native observations. */
   usageDay?(at:string):string;
 }
 /** A Task reference alone is not a confirmation. Recover the registered line request and controller. */
-async function checkRoute(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
-  if (!reader.team) return;
+async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRecord, sessionId: string, receiver: string) {
   const entry = item.context ? await reader.sessionLines?.getLiveSessionLineEntryForTask(item.context.taskId) : null;
   const confirmation = entry?.messageId === item.id && entry.sessionId === sessionId &&
     (await reader.sessionLines?.getSessionLine(sessionId))?.controllerActorId === item.senderActorId;
   if (confirmation && entry.pinnedActorId && entry.pinnedActorId !== receiver)
     throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
-  await requireTeamRoute(reader, item.senderActorId, sessionId, confirmation ? "task" : "direct", receiver);
 }
 
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
@@ -234,26 +231,27 @@ export class SessionMessageService {
       await reader.sessionMessages?.getSessionMessageManualStopPreflight(messageId)??null);
   }
   constructor(private readonly deps:SessionMessageServiceDeps){}
-  private async admission(projectId:string,messageId:string,reader:Reader){
+  get tryLockMessageDispatch(){return this.deps.uow.tryLockMessageDispatch?.bind(this.deps.uow);}
+  private async admission(projectId:string,messageId:string,reader:Reader,retry=false){
     const store=reader.sessionMessages;
     if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
     const item=required(await store.getSessionMessage(messageId),'message');
-    if(item.state!=='queued'||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
+    if(item.state!==(retry?'processing':'queued')||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
     if(item.supersededAt&&!item.supersededConfirmedAt)
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-      throw new DomainError('SESSION_NOT_READY','recipient is unavailable');
+      throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
-    const grant=await this.deps.grantFor(item,session);
+    const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||
       !grant.receiverActorId?.trim()||grant.receiverActorId===item.senderActorId||
       (grant.maxTurns!==undefined&&(!Number.isSafeInteger(grant.maxTurns)||grant.maxTurns<1)))
       throw new DomainError('MESSAGE_GRANT_MISSING','exact ordinary conversation grant is unavailable');
-    if (!grant.connector) await checkRoute(reader, item, session.id, grant.receiverActorId);
+    if (!grant.connector) await checkConfirmationRecipient(reader, item, session.id, grant.receiverActorId);
     const full=session.sandbox==='danger-full-access'&&session.approvalPolicy==='never'&&!grant.connector;
     const standard=grant.connector?.mode==='standard'&&session.sandbox==='danger-full-access'&&
       session.approvalPolicy==='never'&&!!session.authorizationScope&&
@@ -270,7 +268,7 @@ export class SessionMessageService {
       await store.assertCurrentConnectorSource(item.id,grant.connector!);
     }
     if(grant.maxTurns!==undefined&&
-      await store.countSessionMessageTurns(session.id,item.senderActorId)>=grant.maxTurns)
+      await store.countSessionMessageTurns(session.id,item.senderActorId) - (retry ? 1 : 0) >= grant.maxTurns)
       throw new DomainError('MESSAGE_BUDGET_EXHAUSTED','ordinary conversation grant is exhausted');
     return{item,session,grant};
   }
@@ -316,6 +314,37 @@ export class SessionMessageService {
   async isBusy(projectId:string,sessionId:string){return this.deps.uow.read(projectId,async r=>await r.sessionMessages?.hasActiveSessionMessage(sessionId)??false);}
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
+  async noteMissingRollout(projectId:string,messageId:string,operationId:string):Promise<void>{
+    await this.deps.uow.transaction(projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      if(store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))return;
+      const p=await store.getSessionMessageProcessing(messageId);
+      const m=await store.getSessionMessage(messageId);
+      if(p?.operationId!==operationId||p.state!=='dispatching'||p.nativeTurnId||m?.state!=='processing'||m.blockedReason!==null)return;
+      await store.updateSessionMessage({...m,blockedReason:'ROLLOUT_ABSENT_REVIEW: 原线程暂无记录，等待原操作对账',
+        version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+    });
+  }
+  /** Reserve or consume a pre-start retry under the same transaction as its message. */
+  async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false,receipt?:ResumeRefusalReceipt):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      const p=await store.getSessionMessageProcessing(messageId);
+      const m=await store.getSessionMessage(messageId);
+      if(!m||m.state!=='processing'||p?.operationId!==operationId||p.state!=='dispatching'||p.nativeTurnId||
+        m.blockedReason!==expectedReason)return false;
+      if(claim){
+        const {session,grant}=await this.admission(projectId,messageId,tx,true);
+        if(grant.receiverActorId!==p.receiverActorId)return false;
+        await store.assertCurrentLeaderSource(messageId);
+        await tx.recovery?.assertStartupAllowed(session.id,'message',messageId);
+      }
+      if(receipt&&!await store.recordResumeRefusal(p,receipt))return false;
+      if(m.blockedReason===reason)return true;
+      await store.updateSessionMessage({...m,blockedReason:reason,version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+      return true;
+    });
+  }
   async noteTurnWait(message:SessionMessageRecord,turnId:string,reason:string|null):Promise<void>{
     if(message.blockedReason===reason)return;
     await this.deps.uow.transaction(message.projectId,async tx=>{
@@ -350,11 +379,11 @@ export class SessionMessageService {
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(!['dispatching','unknown'].includes(p.state)||!turn.id)throw new DomainError('PROCESSING_STATE','message cannot bind Turn');
       if(p.nativeTurnId&&p.nativeTurnId!==turn.id)throw new DomainError('TURN_CONFLICT','message already bound to another Turn');
-      await store.updateSessionMessageProcessing({...p,state:'running',nativeTurnId:turn.id,
+      await store.updateSessionMessageProcessing({...p,state:'running',nativeTurnId:turn.id,nativeStartObservedAt:p.nativeStartObservedAt??this.deps.clock.now(),
         preTurnProof:p.preTurnProof?{...p.preTurnProof,status:'consumed'}:null,
         version:p.version+1,updatedAt:this.deps.clock.now()},p.version);
       const m=required(await store.getSessionMessage(messageId),'message');
-      if(m.state==='unknown')await store.updateSessionMessage({...m,state:'processing',version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+      if(m.state==='unknown'||m.blockedReason)await store.updateSessionMessage({...m,state:'processing',blockedReason:null,version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
       if(turn.observedModel)await tx.recordSessionActualModel?.(p.sessionId,turn.observedModel,this.deps.clock.now());
       // The Turn started with an effort: say what was asked and what the Thread then reported for this very Turn.
       const note=describeTurnEffort(requestedEffort,turn);
@@ -363,11 +392,15 @@ export class SessionMessageService {
     });
   }
   async markUnknown(projectId:string,messageId:string,reason:string,
-    writerProof?:Pick<PreTurnProof,'threadId'|'operationId'|'requestId'|'code'|'inputHash'>):Promise<void>{
+    writerProof?:Pick<PreTurnProof,'threadId'|'operationId'|'requestId'|'code'|'inputHash'>,
+    observed?:{messageVersion:number;processingVersion:number}):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
       if(['completed','failed'].includes(p.state))return;
       const m=required(await store.getSessionMessage(messageId),'message');
+      // A history read may complete after the pending native request has already settled.
+      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion||
+        (store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))))return;
       if(writerProof){
         const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
         if(writerProof.threadId!==session.nativeThreadId||writerProof.operationId!==p.operationId||
@@ -402,8 +435,8 @@ export class SessionMessageService {
       const session=required(await tx.getRuntimeSession(processing.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
       const proof=processing.preTurnProof;
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.version!==command.expectedMessageVersion||processing.version!==command.expectedVersion||
         message.state!=='unknown'||processing.state!=='unknown'||processing.nativeTurnId||
         processing.sessionId!==command.sessionId||processing.operationId!==command.originalOperationId||
@@ -447,8 +480,8 @@ export class SessionMessageService {
       const message=required(await store.getSessionMessage(messageId),'message');
       const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
       const gate=required(await tx.recovery?.lockRecoveryGate(session.id)??null,'recovery gate');
-      const grant=await this.deps.grantFor(message,session);
-      if (grant && !grant.connector) await checkRoute(tx, message, session.id, grant.receiverActorId);
+      const grant=await this.deps.grantFor(message,session,tx);
+      if (grant && !grant.connector) await checkConfirmationRecipient(tx, message, session.id, grant.receiverActorId);
       if(message.state!=='unknown'||gate.phase!=='blocked'||gate.causeKind!=='message'||gate.causeId!==message.id||
         gate.version!==p.preTurnProof.gateVersionAtApproval||
         session.state!=='ready'||session.nativeThreadId!==p.preTurnProof.threadId||
@@ -462,15 +495,18 @@ export class SessionMessageService {
     });
   }
   /** An explicit native rejection or pre-turn policy drift proves no Turn was accepted. */
-  async failBeforeStart(projectId:string,messageId:string,reason:string):Promise<void>{
+  async failBeforeStart(projectId:string,messageId:string,reason:string,expectedReason?:string|null,refusal?:{operationId:string;receipt:ResumeRefusalReceipt}):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.sessionMessages!;const p=required(await store.getSessionMessageProcessing(messageId),'processing');
+      if(refusal&&(p.operationId!==refusal.operationId||p.state!=='dispatching'||p.nativeTurnId))return;
       if(p.state!=='dispatching'||p.nativeTurnId)throw new DomainError('PROCESSING_STATE','cannot reject an uncertain or started native Turn');
       const m=required(await store.getSessionMessage(messageId),'message');
       if(m.state!=='processing')throw new DomainError('MESSAGE_STATE','message is not dispatching');
+      if(expectedReason!==undefined&&m.blockedReason!==expectedReason)return;
+      if(refusal&&!await store.recordResumeRefusal(p,refusal.receipt))return;
       const now=this.deps.clock.now();
       await store.updateSessionMessageProcessing({...p,state:'failed',failure:reason.slice(0,4000),version:p.version+1,updatedAt:now},p.version);
-      await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
+      await store.updateSessionMessage({...m,state:'failed',blockedReason:null,version:m.version+1,updatedAt:now},m.version);
     });
   }
   /**
@@ -495,7 +531,7 @@ export class SessionMessageService {
       const failure=(nativeTurnId===null?`Native start acknowledgement was lost and no Turn was bound; no native Turn began after this dispatch: the newest native Turn ${proof.newestTurnId} `
         :`Bound native Turn ${p.nativeTurnId} never appeared in native history: the newest native Turn ${proof.newestTurnId} `)+
         `ended at ${proof.newestCompletedAtUtc}, before this dispatch began at ${proof.processingStartedAt}. ${NEVER_STARTED_FAILURE_ENDING}`;
-      await store.updateSessionMessageProcessing({...p,state:'failed',failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
+      await store.updateSessionMessageProcessing({...p,state:'failed',nativeStartObservedAt:null,failure:failure.slice(0,4000),failureCategory:NEVER_STARTED_FAILURE_CATEGORY,
         version:p.version+1,updatedAt:now},p.version);
       await store.updateSessionMessage({...m,state:'failed',version:m.version+1,updatedAt:now},m.version);
       await store.markSessionMessageSettled(p.sessionId,messageId,now);

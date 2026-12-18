@@ -1,36 +1,84 @@
+import { messageTaskContext } from "@evoloop/contracts/session-messages";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { hasPermission, type AuthConfig } from "@evoloop/contracts";
+import type { Pool } from "pg";
+import { listAcceptanceQueue, changeAcceptance, deliveryAcceptanceTiming, type AcceptanceRoute } from "@evoloop/adapter-postgres/acceptance-queue";
+import { mayAccessSession, hasDecisionAuthority, hasPermission, type AuthConfig } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
 import { z } from "zod";
-import { acceptanceArrangeSchema, acceptanceReleaseSchema, acceptanceObserveSchema, acceptanceReadSchema,
+import { acceptanceQueueChangeSchema, acceptanceArrangeSchema, acceptanceReleaseSchema, acceptanceObserveSchema, acceptanceReadSchema,
   retirementApprovalSchema } from "@evoloop/contracts/acceptance-relay";
 import type { AcceptanceRelayService } from "./service.js";
 import type { LeaderWorkIndexReader } from "../work-management/work-index.js";
 import { authenticate } from "../auth.js";
 
+export interface AcceptanceQueueRoutes {
+  pool: Pool;
+  routes(): Promise<AcceptanceRoute[]>;
+  canWrite(): boolean;
+  leader(projectId: string): Promise<string | undefined>;
+}
+
+export async function currentAcceptancePrincipal(request: FastifyRequest, readCredentials?: () => Promise<AuthConfig>) {
+  const caller = request.principal;
+  // Hub permissions are verified per request. A local recheck can narrow the authenticated credential.
+  if (!caller || caller.origin === "hub" || !readCredentials) return caller;
+  const current = authenticate(request.headers.authorization, await readCredentials());
+  if (!current || current.actorId !== caller.actorId || current.identityKind !== caller.identityKind) return null;
+  return { ...caller, projectIds: caller.projectIds.filter(projectId => current.projectIds.includes(projectId)),
+    permissions: caller.permissions.filter(permission => current.permissions.includes(permission)) };
+}
+
 export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: WorkflowService,
-  relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader, readCredentials?: () => Promise<AuthConfig>): void {
+  relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader, readCredentials?: () => Promise<AuthConfig>, queue?: AcceptanceQueueRoutes): void {
   const params = z.strictObject({projectId:z.uuid(),taskId:z.uuid()});
   const relayParams = z.strictObject({projectId:z.uuid(),taskId:z.uuid(),relayId:z.uuid()});
-  const currentLinkPrincipal = async (request: FastifyRequest) => {
-    const caller = request.principal;
-    // Hub permissions are verified per request. A local recheck can narrow the authenticated credential.
-    if (!caller || caller.origin === "hub" || !readCredentials) return caller;
-    const current = authenticate(request.headers.authorization, await readCredentials());
-    if (!current || current.actorId !== caller.actorId || current.identityKind !== caller.identityKind) return null;
-    return { ...caller, projectIds: caller.projectIds.filter(projectId => current.projectIds.includes(projectId)),
-      permissions: caller.permissions.filter(permission => current.permissions.includes(permission)) };
-  };
+  const directQuery = z.looseObject({ direct: z.enum(["1", "true", "0", "false"]).optional() });
+  const currentLinkPrincipal = (request: FastifyRequest) => currentAcceptancePrincipal(request, readCredentials);
+  if (queue) {
+    app.get("/api/projects/:projectId/runtime/sessions/:sessionId/acceptance-queue", async request => {
+      const {projectId,sessionId} = z.strictObject({projectId:z.uuid(),sessionId:z.uuid()}).parse(request.params);
+      if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
+      if (!mayAccessSession(request.principal,projectId,sessionId)) throw new DomainError("FORBIDDEN","Session access required");
+      await workflow.getRuntimeSession(request.principal,projectId,sessionId);
+      const route = (await queue.routes()).find(r => r.projectId === projectId && r.sessionId === sessionId);
+      return {configured:!!route,items:route ? await listAcceptanceQueue(queue.pool,route) : []};
+    });
+    app.get("/api/projects/:projectId/acceptance-queue/:deliveryId", async request => {
+      const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
+      // A pinned Task's Delivery has one item per Flow check step; without checkId the declared consumer's item ('') or the first step.
+      const {checkId} = z.looseObject({checkId:z.string().max(63).optional()}).parse(request.query ?? {});
+      if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
+      await workflow.getProject(request.principal, projectId);
+      const entry = await queue.pool.query(`SELECT check_id, state, version, last_reason FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2
+        AND ($3::text IS NULL OR check_id=$3) ORDER BY check_id LIMIT 1`,[projectId,deliveryId,checkId ?? null]);
+      if (!entry.rowCount) throw new DomainError("NOT_FOUND","Queue entry not found");
+      const {check_id: foundCheck, ...row} = entry.rows[0];
+      const changes = await queue.pool.query("SELECT operation_id, action, reason, actor_id FROM delivery_acceptance_change WHERE project_id=$1 AND delivery_id=$2 AND check_id=$3 ORDER BY created_at",[projectId,deliveryId,foundCheck]);
+      return {deliveryId,...(foundCheck ? {checkId:foundCheck} : {}),...row,changes:changes.rows};
+    });
+    app.post("/api/projects/:projectId/acceptance-queue/:deliveryId/change", async request => {
+      const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
+      const input = acceptanceQueueChangeSchema.parse(request.body);
+      if (projectId !== input.projectId || deliveryId !== input.deliveryId) throw new DomainError("TARGET_MISMATCH","Queue target differs");
+      const caller = request.principal;
+      if (!caller || !hasDecisionAuthority(caller,projectId,"task") || caller.actorId !== await queue.leader(projectId))
+        throw new DomainError("FORBIDDEN","Only the project Leader may reorder acceptance");
+      if (!queue.canWrite()) throw new DomainError("COORDINATOR_NOT_WRITABLE","Writer lease unavailable");
+      await changeAcceptance(queue.pool,input,caller.actorId);
+      return {status:"recorded",operationId:input.operationId,deliveryId};
+    });
+  }
   app.get("/api/projects/:projectId/acceptance-relay/overview", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     const q=z.strictObject({limit:z.coerce.number().int().min(1).max(100).default(50),
-      cursor:z.string().min(1).max(500).optional()}).parse(request.query);
+      cursor:z.string().min(1).max(500).optional(), ...messageTaskContext.partial().shape}).parse(request.query);
+    const context = q.taskId || q.taskRevisionId ? messageTaskContext.parse({taskId:q.taskId,taskRevisionId:q.taskRevisionId}) : undefined;
     if(!request.principal)throw new DomainError("FORBIDDEN","Authentication required");
     await workflow.getProject(request.principal,p.projectId);
     return {work:workIndex ? await workIndex.index(request.principal,p.projectId,
       {view:"tasks",limit:q.limit,includeClosed:false,...(q.cursor?{cursor:q.cursor}:{})}) : null,
-      capacity:await relay.capacity(request.principal,p.projectId),
+      capacity:await relay.capacity(request.principal,p.projectId,context),
       observedAt:new Date().toISOString()};
   });
   app.get("/api/projects/:projectId/acceptance-relay/mine", async request => {
@@ -41,7 +89,7 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     // there never takes the human relay list down with it.
     // direct=1 or true asks for it; 0, false or no flag does not. Parameters this route does not know are ignored (a cache-busting or tracking
     // parameter must not turn a read into a 400).
-    const q=z.looseObject({direct:z.enum(["1","true","0","false"]).optional()}).parse(request.query);
+    const q=directQuery.parse(request.query);
     const items=await relay.mine(request.principal,p.projectId);
     if(q.direct!=="1"&&q.direct!=="true")return {items};
     try{
@@ -63,7 +111,17 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
       relay.list(p.projectId,p.taskId),
       currentLinkPrincipal(request).catch(() => null),
     ]);
-    return {items, canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
+    const response = {items, ...(queue ? {timings:await deliveryAcceptanceTiming(queue.pool,p.projectId,p.taskId)} : {}), canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
+    const q = directQuery.parse(request.query);
+    if (q.direct !== "1" && q.direct !== "true") return response;
+    try {
+      return { ...response, direct: current ? await relay.directForTask(current, p.projectId, p.taskId) : null };
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "DIRECT_UNAVAILABLE";
+      request.log.error({ err: error, ...p, code }, "acceptance-relay task: direct acceptance could not be read");
+      return { ...response, direct: null, directComplete: false, directError: code,
+        directMessage: `该任务的直接验收没有读到（${code}），请稍后重读。` };
+    }
   });
   app.post("/api/projects/:projectId/tasks/:taskId/acceptance-relay", async request => {
     const p = params.parse(request.params);

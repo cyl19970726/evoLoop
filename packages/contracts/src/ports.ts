@@ -25,6 +25,7 @@ export type { UsageReader, UsageTransaction } from "./usage.js";
 
 // Persistence ports are a separate export; browser clients never import driver or transaction types.
 export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, DocumentPayloadReader, EvaluationReader, ResidentReader {
+  readonly decisionRequests?: Pick<DecisionRequestTransaction, "getDecisionRequest">;
   taskTiming?: Pick<TaskTimingQueries, "get" | "list">;
   /** The schedule occurrence that created this Task, if any; absent in adapters that do not store schedules. */
   getTaskScheduleOrigin?(taskId: string): Promise<import("./scheduling.js").TaskScheduleOrigin | null>;
@@ -42,6 +43,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
   team?: import("./team.js").TeamReader;
+  flows?: import("./flow.js").FlowReader;
+  roleSettings?: import("./role-settings.js").RoleSettingsReader;
   sessionAssignments?: SessionAssignmentReader;
   leaderNoticePackets?: LeaderNoticePacketReader;
   sessionLines?: SessionLineReader;
@@ -55,6 +58,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listDiscussions(limit: number, cursor?: string, kind?: DiscussionRecord['kind']): Promise<Page<DiscussionRecord>>;
   listDiscussionEvents(id: string): Promise<DiscussionEvent[]>;
   getRuntimeSession(id: string): Promise<RuntimeSessionRecord | null>;
+  countLiveSessionsForRole?(roleId: string): Promise<number>;
   listRuntimeSessions(): Promise<RuntimeSessionRecord[]>;
   getRuntimeRun(id: string): Promise<RuntimeRunRecord | null>;
   listRuntimeRuns(taskId?: string): Promise<RuntimeRunRecord[]>;
@@ -101,6 +105,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listObservations(taskId: string): Promise<ConsumerObservation[]>;
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
+  /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
+  openTaskCommunicationParticipants?(taskId: string): Promise<Array<{ actorId: string | null; sessionId: string | null }>>;
   getProject(): Promise<Project | null>;
   getDocument(id: string): Promise<Document | null>;
   getDocumentRevision(documentId: string, revisionId: string): Promise<DocumentRevision | null>;
@@ -178,6 +184,8 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;
   team?: import("./team.js").TeamTransaction;
+  flows?: import("./flow.js").FlowTransaction;
+  roleSettings?: import("./role-settings.js").RoleSettingsTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
   leaderNoticePackets?: LeaderNoticePacketTransaction;
   sessionLines?: SessionLineTransaction;
@@ -187,7 +195,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   setMemberName?(memberId: string, name: string | null, expectedVersion: number, actorId: string, reason: string, at: string): Promise<void>;
   insertDiscussion(value: DiscussionRecord, event: DiscussionEvent): Promise<void>;
   updateDiscussion(value: DiscussionRecord, expectedVersion: number, event: DiscussionEvent): Promise<void>;
-  insertRuntimeSession(session: RuntimeSessionRecord): Promise<void>;
+  insertRuntimeSession(session: RuntimeSessionRecord, reasoningEffort?: string): Promise<void>;
   updateRuntimeSession(session: RuntimeSessionRecord, expectedVersion: number): Promise<void>;
   /** Write the milestone row (insert at version 1 when expectedVersion is 0, otherwise replace at expectedVersion + 1) and append the same state to its history. */
   putStageMilestone?(value: import("./workflow.js").StageMilestone, expectedVersion: number): Promise<void>;
@@ -234,6 +242,8 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   appendOutbox(event: OutboxEvent): Promise<void>;
 }
 export interface UnitOfWork {
+  /** Hold the cross-owner dispatch fence until the native result has been recorded. */
+  tryLockMessageDispatch?(projectId: string, messageId: string): Promise<(() => Promise<void>) | null>;
   // One transaction/client, serializes commands per project; reads use a consistent snapshot.
   transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T>;
   read<T>(projectId: string, action: (reader: Reader) => Promise<T>): Promise<T>;

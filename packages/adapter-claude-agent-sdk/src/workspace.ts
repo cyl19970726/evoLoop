@@ -26,10 +26,19 @@ function turnState(turn: LedgerTurn, live: boolean): WorkspaceState {
 }
 
 function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, observedAt: string, detailItemId?: string): WorkspaceEntry[] {
-  const thread = binding.nativeThreadId;
   const state = turnState(turn, live);
   const items: RuntimeHistoryItem[] = [{ id: turn.turnId, type: "userMessage", content: [{ type: "text", text: turn.input }] }, ...turn.items];
-  return items.map((item, position): WorkspaceEntry => {
+  return items.map((item, position) => entryOfItem(binding, turn, item, position, state, observedAt, detailItemId));
+}
+
+/**
+ * One entry as the live stream and the history read both show it: the same identity (`native:<thread>:<turn>:<item>`), so a live entry is the same
+ * step the next page read returns. `state` is the Turn's: a tool call of a running Turn is shown running until its result arrives.
+ */
+export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "turnId" | "input" | "operationId" | "startedAt">, item: RuntimeHistoryItem,
+  position: number, state: WorkspaceState, observedAt: string, detailItemId?: string): WorkspaceEntry {
+  {
+    const thread = binding.nativeThreadId;
     const id = `native:${thread}:${turn.turnId}:${item.id}`;
     const max = detailItemId === item.id ? SELECTED_BYTES : PREVIEW_BYTES;
     const base = { id, turnId: turn.turnId, nativeItemId: item.id, nativeKind: item.type, origin: null,
@@ -66,13 +75,15 @@ function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, obs
         detailReason: "Claude 工具的原始输入与输出不保存在运行记录中。" };
     }
     return { ...base, kind: "notice", label: "Unsupported native item", body: "", state: "unknown" };
-  });
+  }
 }
 
 function turnOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean): WorkspaceTurn {
   const settled = turn.settled;
   return { id: turn.turnId, state: turnState(turn, live), startedAt: turn.startedAt, completedAt: settled?.completedAtUtc ?? null,
     origin: null, order: { kind: "turn-boundary", key: `boundary:${binding.nativeThreadId}:${turn.turnId}:metadata`, position: null, generation: null },
+    ...(settled?.error ? { failure: { category: settled.error.category, summary: settled.error.summary, message: null,
+      httpStatus: settled.error.httpStatus, providerCode: settled.error.providerCode } } : {}),
     usage: settled && settled.source === "result" ? { outputTokens: settled.usage?.outputTokens ?? null,
       reasoningOutputTokens: settled.thinkingTokens ?? null, source: "claude-result" } : null };
 }

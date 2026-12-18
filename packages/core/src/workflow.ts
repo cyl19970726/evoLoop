@@ -1,5 +1,4 @@
-import { pullRequestBinding, pullRequestUrl } from "@evoloop/contracts";
-import { NEW_TASK_METHOD, acceptanceConditions, hasDecisionAuthority, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
+import { acceptanceConditions, hasDecisionAuthority, pullRequestBinding, pullRequestUrl, taskOpinionHandoff, taskOpinionPrompt, taskOpinionReason } from "@evoloop/contracts";
 import type {
   AppliedResult,
   BasisSet,
@@ -24,6 +23,7 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
+import { flowRecipients, requireFlowChecksUsed } from "./flow.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -53,16 +53,18 @@ export type WorkflowOutcome = {
   result: AppliedResult;
   effects: WorkflowEffect[];
 };
+export type MethodResultReview = { taskRevisionId: string; reviewer: string; methodDescription: string; knownSubjects: string[] };
 export interface WorkflowContext {
   tx: Transaction;
   command: WorkflowCommand;
   principal: Principal;
   now: string;
   nextId(): string;
+  subjectsFor?: (actorId: string) => string[];
+  methodResultReview?: MethodResultReview | undefined;
+  personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
-  /** Reads method skills and names who looks at a closed result; absent: closing asks nobody. */
-  taskMethods?: { describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>; resultReviewer?(projectId: string): string | null };
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -76,6 +78,12 @@ const version = (actual: number, expected: number): void => {
       actual,
     );
 };
+async function releaseOnClosure(tx: Transaction, taskId: string, actorId: string, at: string, reason: string) {
+  const prior = await tx.team?.handoff(taskId);
+  if (prior?.state === "assigned" || prior?.state === "accepted")
+    await tx.team!.append({...prior, version: prior.version + 1, state: "released", actorId, at, note: reason});
+}
+
 async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Promise<void> {
   if (!delivery.runId) return;
   const run = await tx.getRuntimeRun(delivery.runId);
@@ -103,19 +111,20 @@ const result = (
  * A closed Task whose method is new or still on trial asks the configured identity to look at the result once (待我决定). An approved
  * method, a Task with no method, and a closer who is that identity ask nobody. The answer is evidence for the next review of the method.
  */
-async function askToLookAtResult(tx: Transaction, task: Task, method: string | null, actorId: string, now: string, nextId: () => string,
-  taskMethods: WorkflowContext["taskMethods"]): Promise<void> {
-  const reviewer = method ? taskMethods?.resultReviewer?.(task.projectId) : null;
-  if (!method || !reviewer || reviewer === actorId || !tx.decisionRequests) return;
-  // A method that cannot be read right now is treated as still on trial: closing never fails because of this request.
-  const info = method === NEW_TASK_METHOD ? null : await taskMethods!.describe(method).catch(() => null);
-  if (info?.maturity === "approved") return;
-  const how = method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的`;
-  await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(), requestedBy: actorId, requestedFrom: reviewer, taskId: task.id,
+async function askToLookAtResult(tx: Transaction, task: Task, principal: Principal, now: string, nextId: () => string,
+  review: WorkflowContext["methodResultReview"], subjectsFor: WorkflowContext["subjectsFor"]): Promise<void> {
+  if (!review || review.taskRevisionId !== task.currentRevisionId || !tx.decisionRequests) return;
+  const subjects = subjectsFor?.(review.reviewer) ?? [];
+  const pendingSubjects = review.knownSubjects.length ? review.knownSubjects : null;
+  await tx.decisionRequests.insertDecisionRequest({ projectId: task.projectId, id: nextId(),
+    requestedBy: principal.actorId, requesterSubject: principal.decisionSubject ?? null, requestedFrom: review.reviewer,
+    recipientSubjects: subjects.length ? subjects : pendingSubjects, taskId: task.id,
     subject: `看一眼结果：${task.title}`.slice(0, 240),
-    question: `这项任务已验收并关闭。${how}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
-    options: ["是我要的", "不是我要的"], readerBrief: null, state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
-    version: 1, createdAt: now, updatedAt: now });
+    question: `这项任务已验收并关闭。${review.methodDescription}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
+    options: ["是我要的", "不是我要的"], readerBrief: null, state: subjects.length ? "open" : "pending_recipient",
+    answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
+    version: 1, createdAt: now, updatedAt: now, sessionId: null, turnId: null, expiresAt: null, defaultAnswer: null, category: null,
+    expiredAt: null, expiryNote: null });
 }
 
 async function newTaskRevision(
@@ -231,8 +240,10 @@ export async function applyWorkflow({
   principal,
   now,
   nextId,
+  personalSubmitter,
   mergeFacts,
-  taskMethods,
+  subjectsFor,
+  methodResultReview,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -449,6 +460,7 @@ export async function applyWorkflow({
         throw new DomainError("INVALID_STATE", "task is already todo");
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
         throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before changing lifecycle");
+      if (c.type === "task.cancel") await releaseOnClosure(tx, task.id, actorId, now, c.reason);
       const next = c.type === "task.cancel" ? "cancelled" : "todo";
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, next, c.reason);
       for (const impact of (await tx.listImpacts(task.id)).filter(item => item.state === "pending"))
@@ -465,7 +477,7 @@ export async function applyWorkflow({
       await assertTaskPullRequest(tx, task.id, c);
       await assertNotRejectedResubmission(tx, task.id, { artifactRevision: c.artifactRevision, contentHash: c.contentHash });
       const proposal = await tx.getTaskProposal(task.id);
-      let submittedByActorId: string | null = actorId;
+      let submittedByActorId: string | null = personalSubmitter ?? actorId;
       let sourceRunVersion: number | null = null;
       if (c.runId) {
         const run = found(await tx.getRuntimeRun(c.runId), "source Run");
@@ -528,7 +540,9 @@ export async function applyWorkflow({
         throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。");
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
-      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer)
+      // A pinned Task is also checked by the members its Flow queued for this Delivery.
+      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer &&
+          !(await flowRecipients(tx, proposal, delivery.id)).includes(c.observer))
         throw new DomainError("CONSUMER_MISMATCH", "observation must come from the declared consumer actor");
       if (proposal?.acceptanceMode === "independent_agent") {
         if (principal.identityKind === "human" || c.observerKind !== "agent" || c.observer !== actorId)
@@ -555,11 +569,23 @@ export async function applyWorkflow({
         if (task.currentRevisionId !== baseline.taskRevisionId ||
             latest?.id !== delivery.id || delivery.taskRevisionId !== task.currentRevisionId)
           throw new DomainError("VERSION_CONFLICT", "The Task revision or current Delivery has changed", task.version);
-        if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used"))
-          throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
+        if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used")) {
+          const reason = !opinionRequested ? "本任务没有征求意见，请去掉 opinionBaseline 后按当前验收方式重新提交。"
+            : !hasOpinionPrompt ? "本任务尚未写明要回答的问题，请在任务补齐问题后再用 opinionBaseline 提交。"
+              : "opinionBaseline 用于提交本人的意见（result: used），请在实际回答后按该结果重新提交。";
+          throw new DomainError("TASK_OPINION_UNAVAILABLE", reason);
+        }
         if (c.acceptanceBaseline && (c.opinionBaseline || proposal?.acceptanceMode !== "human_required" ||
-            opinionRequested || delivery.technicalResult !== "passed"))
-          throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", "This Task has no current formal acceptance for the declared human");
+            opinionRequested || delivery.technicalResult !== "passed")) {
+          const reason = c.opinionBaseline ? "acceptanceBaseline 与 opinionBaseline 不能同用，请按本任务的用途只填写适用的字段。"
+            : proposal?.acceptanceMode === "independent_agent"
+              ? `本任务由智能体 ${proposal.consumer ?? actorId} ${proposal.acceptanceTarget === "leader" || proposal.acceptanceTarget === "business_session" ? "验收" : "直接验收"}，acceptanceBaseline 只用于具名人工验收，请去掉该字段后重新提交。`
+            : proposal?.acceptanceMode !== "human_required"
+              ? "本任务没有具名人工验收，acceptanceBaseline 不适用，请去掉该字段后按当前验收方式重新提交。"
+            : opinionRequested ? "本任务征求意见，请用 opinionBaseline 代替 acceptanceBaseline 后重新提交。"
+              : "当前交付的技术检查未通过，无法使用 acceptanceBaseline，请等技术检查通过的当前交付后再提交正式验收。";
+          throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", reason);
+        }
         const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id), delivery.createdAt);
         if (handoff) {
           const next = await tx.getTask(handoff.nextTaskId);
@@ -617,7 +643,14 @@ export async function applyWorkflow({
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)
           throw new DomainError("QUEUE_RUN_MISMATCH", "close requires the current claimed Queue attempt's Delivery");
-        if (proposal?.useRequired || proposal?.acceptanceMode) {
+        if (proposal?.flowName) {
+          // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
+          await requireFlowChecksUsed(tx, proposal, latest);
+          if (queueAcceptance) {
+            const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
+            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+          }
+        } else if (proposal?.useRequired || proposal?.acceptanceMode) {
           const observations = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id &&
             (!proposal.consumer || x.observer === proposal.consumer) &&
             (!queueAcceptance || x.observer === queueAcceptance.consumerId));
@@ -681,7 +714,8 @@ export async function applyWorkflow({
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",
         acceptanceEvidence: c.acceptanceEvidence, reason: c.reason, actorId, createdAt: now };
       await tx.insertTaskClosure(closure);
-      await askToLookAtResult(tx, task, revision.method ?? null, actorId, now, nextId, taskMethods);
+      await releaseOnClosure(tx, task.id, actorId, now, c.reason);
+      await askToLookAtResult(tx, task, principal, now, nextId, methodResultReview, subjectsFor);
       return result(c.operationId, task.id, revision.id, revision.version);
     }
   }

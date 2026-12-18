@@ -32,3 +32,8 @@ spec:
   trialDays: 14
   reviewAtUtc: '2026-12-20T10:00:00Z'
   exitCriteria: 出现越权或串群立即停用并复核
+# How the Role runs, apart from its decided text: changing these does not revise the Role. Identities and tokens stay private.
+skills: [evoloop-workflow]
+can: [worktree.write]
+runtime: { provider: codex, models: [gpt-5.5] }
+settingsVersion: 0

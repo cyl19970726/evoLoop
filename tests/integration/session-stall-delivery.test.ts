@@ -1,0 +1,344 @@
+import "../../scripts/test-database-guard.mjs";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { resolve } from "node:path";
+import test, { type TestContext } from "node:test";
+import pg from "pg";
+import { runner } from "node-pg-migrate";
+import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
+import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { WorkflowService } from "@evoloop/core";
+import type { AuthConfig, Principal } from "@evoloop/contracts";
+import { buildServer } from "../../apps/coordinator/src/server.js";
+import { requireRequirementsAttentionRecipient, requirementsAttentionRecipient } from "../../apps/coordinator/src/session-attention/recipient.js";
+import { SessionAttentionPump, attentionText, listSessionAttention, openOwnerSessionAttention, pgSessionAttentionStore, postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
+import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL!;
+const migrationsDir = resolve("packages/adapter-postgres/migrations");
+
+async function migrationNames() {
+  return (await readdir(migrationsDir))
+    .filter(name => /^\d{3}_.*\.mjs$/.test(name))
+    .sort()
+    .map(name => name.slice(0, -4));
+}
+
+async function fixture(t: TestContext, before?: number, now = () => new Date().toISOString()) {
+  const schema = "stall_" + randomUUID().replaceAll("-", "");
+  if (before) {
+    const count = (await migrationNames()).filter(name => Number(name.slice(0, 3)) <= before).length;
+    await runner({ databaseUrl, dir: migrationsDir, schema, createSchema: true, createMigrationsSchema: true,
+      migrationsTable: "pgmigrations", direction: "up", count, log: () => {} });
+  } else {
+    await migrate(databaseUrl, schema);
+  }
+  const pool = new pg.Pool({ connectionString: databaseUrl, options: `-c search_path=${schema}` });
+  t.after(async () => {
+    await pool.end();
+    const admin = new pg.Pool({ connectionString: databaseUrl });
+    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); }
+  });
+  const projectId = randomUUID(), roleId = fixtureRoleId("stall-fixture"), source = randomUUID(), recipient = randomUUID();
+  const sender: Principal = { actorId: "notifier", projectIds: [projectId], permissions: ["task", "session", "document", "management"], decisions: true };
+  const uow = new PostgresUnitOfWork(pool);
+  const workflow = new WorkflowService({ uow, clock: { now },
+    ids: { next: randomUUID }, hasher: { hash: input => createHash("sha256").update(input).digest("hex") } });
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'isolated alerts',now())", [projectId]);
+  await seedFixtureRole(pool, projectId, roleId);
+  for (const session of [source, recipient]) {
+    await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
+      native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,'/tmp/stall-fixture','project','danger-full-access','never','ready',1,$4,$4,$5,'fixture',now(),now())`,
+      [projectId, session, roleId, "thread-" + session, randomUUID()]);
+  }
+  const post = (p: string, to: string, content: string, messageId: string, operationId: string) =>
+    postAttentionMessage(workflow, sender, p, to, content, messageId, operationId);
+  const pump = (send = post) => new SessionAttentionPump({ store: pgSessionAttentionStore(pool), canWrite: () => true,
+    requirementsSessions: async () => [{ sessionId: recipient, actorId: "requirements" }],
+    post: (p, to, ...payload) => send(p, to.sessionId, ...payload), onError: error => { throw error; } });
+  const received = async () => (await pool.query("SELECT message_id,operation_id,content FROM session_message WHERE project_id=$1 AND session_id=$2",
+    [projectId, recipient])).rows;
+  const queue = async (at: string) => {
+    const message = randomUUID();
+    await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,'fixture','fixture','queued',1,$5,$5)`, [projectId, message, randomUUID(), source, at]);
+    return message;
+  };
+  const cancel = (message: string, at: string) => pool.query(
+    "UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2", [projectId, message, at]);
+  const scan = (at: string) => refreshSessionStalls(pool, 10, null, new Date(at));
+  const deliveries = async () => (await pool.query(
+    "SELECT d.state,d.message_id,d.operation_id FROM session_attention_delivery d WHERE project_id=$1 ORDER BY d.attention_id", [projectId])).rows;
+  return { pool, uow, workflow, sender, projectId, roleId, source, recipient, schema, post, pump, received, queue, cancel, scan, deliveries };
+}
+
+test("upgrade from 144 recovers the real legacy notice and its operation", async t => {
+  const second = new Date().toISOString().slice(0, -5);
+  let commandTime = second + ".123Z";
+  const f = await fixture(t, 144, () => commandTime);
+  const taskId = randomUUID(), attentionTime = second + ".123456Z";
+  const task = await f.workflow.execute(f.sender, { projectId: f.projectId, operationId: randomUUID(), type: "task.create",
+    taskId, title: "legacy attention", content: "fixture", acceptance: "check fixture", owner: f.roleId });
+  assert.equal(task.status, "applied");
+  const { revision } = await f.workflow.getTask(f.sender, f.projectId, taskId);
+  const item = { projectId: f.projectId, sessionId: f.source, cause: "RECIPIENT_UNBOUND", taskId, createdAt: attentionTime };
+  const delivered = [
+    { label: "blocked in the same millisecond", state: "blocked", reason: "POST_FAILED: lost acknowledgement", timestamp: second + ".123Z" },
+    { label: "pending in the same millisecond", state: "pending", reason: null, timestamp: second + ".123Z" },
+    { label: "blocked in the following millisecond", state: "blocked", reason: "POST_FAILED: lost acknowledgement", timestamp: second + ".124Z" },
+  ].map(sample => ({ ...sample, attentionId: randomUUID(), messageId: randomUUID(), operationId: randomUUID() }));
+  for (const sample of delivered) {
+    commandTime = sample.timestamp;
+    await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,task_id,task_revision_id,created_at)
+      VALUES($1,$2,$3,$2,$4,$5,$6,$7)`, [f.projectId, sample.attentionId, f.source, item.cause, taskId, revision.id, attentionTime]);
+    await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
+      VALUES($1,$2,$3,$4,$5)`, [f.projectId, sample.attentionId, f.recipient, sample.state, sample.reason]);
+    assert.deepEqual(await f.post(f.projectId, f.recipient, attentionText({ ...item, attentionId: sample.attentionId }),
+      sample.messageId, sample.operationId), { ok: true });
+  }
+  const unsent = randomUUID(), ambiguous = randomUUID();
+  for (const [id, state, reason] of [[unsent, "pending", null], [ambiguous, "blocked", "POST_FAILED: missing old operation"]]) {
+    await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,task_id,task_revision_id)
+      VALUES($1,$2,$3,$2,$4,$5,$6)`, [f.projectId, id, f.source, item.cause, taskId, revision.id]);
+    await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
+      VALUES($1,$2,$3,$4,$5)`, [f.projectId, id, f.recipient, state, reason]);
+  }
+  commandTime = new Date().toISOString();
+  await migrate(databaseUrl, f.schema);
+  await migrate(databaseUrl, f.schema);
+  await f.pump().tick();
+  await f.pump().tick();
+  const receiptFor = async (id: string) => (await f.pool.query(
+    "SELECT state,message_id,operation_id FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2",
+    [f.projectId, id])).rows[0];
+  const messages = await f.received();
+  for (const sample of delivered) {
+    await t.test(sample.label, async () => {
+      assert.deepEqual(messages.filter(message => message.content.includes(sample.attentionId)).map(message => [message.message_id, message.operation_id]),
+        [[sample.messageId, sample.operationId]]);
+      assert.deepEqual(await receiptFor(sample.attentionId),
+        { state: "posted", message_id: sample.messageId, operation_id: sample.operationId });
+    });
+  }
+  assert.equal((await receiptFor(unsent)).state, "posted");
+  assert.deepEqual(await receiptFor(ambiguous), { state: "blocked", message_id: null, operation_id: null });
+  assert.equal(messages.length, 4);
+});
+
+test("upgrade from 153 preserves an original execution-loss delivery from 152", async t => {
+  const second = new Date().toISOString().slice(0, -5);
+  const f = await fixture(t, 153, () => second + ".123Z");
+  const ledger = async () => (await f.pool.query("SELECT name FROM pgmigrations ORDER BY id")).rows.map(row => row.name);
+  const before = await ledger();
+  assert.deepEqual(before.slice(-2), ["152_execution_loss_attention", "153_decision_request_subjects"]);
+  const attentionId = randomUUID(), originalId = randomUUID();
+  const noticeId = (kind: string) => {
+    const hash = createHash("sha256").update(`session-attention:${kind}:${f.projectId}:${attentionId}:${f.recipient}`).digest("hex");
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  };
+  const messageId = noticeId("message"), operationId = noticeId("operation");
+  await f.pool.query(`INSERT INTO session_attention(project_id,attention_id,session_id,event_id,cause,created_at)
+    VALUES($1,$2,$3,$4,'connection_unavailable',$5)`, [f.projectId, attentionId, f.source, originalId, second + ".123456Z"]);
+  await f.pool.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id,state,reason)
+    VALUES($1,$2,$3,'blocked','POST_FAILED: lost acknowledgement')`, [f.projectId, attentionId, f.recipient]);
+  const content = attentionText({ projectId: f.projectId, attentionId, sessionId: f.source, originalId, cause: "connection_unavailable",
+    taskId: null, createdAt: second + ".123Z" });
+  assert.deepEqual(await f.post(f.projectId, f.recipient, content, messageId, operationId), { ok: true });
+  const expected = await migrationNames();
+  assert.deepEqual(expected.slice(0, before.length + 1), [...before, "154_session_stall_attention"]);
+  await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",
+    direction: "up", count: 1, log: () => {} });
+  assert.deepEqual(await ledger(), [...before, "154_session_stall_attention"]);
+  const checkReceipt = async () => {
+    assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: messageId, operation_id: operationId }]);
+    assert.deepEqual(await f.received(), [{ message_id: messageId, operation_id: operationId, content }]);
+  };
+  const checkOriginal = async () => {
+    await f.pump().tick();
+    await checkReceipt();
+    assert.equal((await listSessionAttention(f.pool, f.projectId)).items[0]?.originalId, originalId);
+  };
+  await checkReceipt();
+
+  // The idle-queue pump reads columns introduced in 158. Exercise it at the
+  // first compatible checkpoint, after verifying the original receipt at 154.
+  const idleQueueIndex = expected.indexOf("158_session_idle_queue_attention");
+  if (idleQueueIndex !== -1) {
+    const checkpoint = expected.slice(0, idleQueueIndex + 1);
+    await runner({ databaseUrl, dir: migrationsDir, schema: f.schema, migrationsTable: "pgmigrations",
+      direction: "up", count: checkpoint.length - before.length - 1, log: () => {} });
+    assert.deepEqual(await ledger(), checkpoint);
+  }
+  await checkOriginal();
+
+  for (let pass = 0; pass < 2; pass++) {
+    await migrate(databaseUrl, f.schema);
+    assert.deepEqual(await ledger(), expected);
+    await checkOriginal();
+  }
+});
+
+test("a resolved stall reconciles an accepted message without sending again", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  await f.pump(async (...args) => {
+    await f.post(...args);
+    throw new Error("lost acknowledgement");
+  }).tick();
+  const [notice] = await f.received();
+  await f.cancel(message, "2026-12-13T04:03:00Z");
+  await f.scan("2026-12-13T04:03:01Z");
+  await f.pump(async () => { assert.fail("a resolved incident must not send"); }).tick();
+  assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: notice.message_id, operation_id: notice.operation_id }]);
+  assert.equal((await f.received()).length, 1);
+});
+
+test("a resolved stall retains the original rejected operation and its attempt timestamp", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  const delivery = async () => (await f.pool.query(`SELECT state,reason,operation_id,attempted_at::text
+    FROM session_attention_delivery WHERE project_id=$1`, [f.projectId])).rows[0];
+  const recipientState = (state: "unknown" | "ready") => f.pool.query(
+    "UPDATE runtime_session SET state=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2",
+    [f.projectId, f.recipient, state]);
+  let outcome: Awaited<ReturnType<typeof f.post>> | undefined;
+  await f.pump(async (...args) => {
+    await recipientState("unknown");
+    outcome = await f.post(...args);
+    throw new Error("lost refusal acknowledgement");
+  }).tick();
+  assert.deepEqual(outcome, {
+    ok: false, reason: "MESSAGE_POST_REJECTED:SESSION_NOT_READY", definitelyRejected: true,
+  });
+  const original = await delivery();
+  assert.ok(original.attempted_at);
+  await recipientState("ready");
+  await f.cancel(message, "2026-12-13T04:03:00Z");
+  await f.scan("2026-12-13T04:03:01Z");
+  let sent = 0;
+  const restart = () => f.pump(async () => { sent += 1; throw new Error("resolved incident attempted delivery"); });
+  await restart().tick();
+  await restart().tick();
+  const settled = await delivery();
+  assert.equal(settled.state, "blocked");
+  assert.equal(settled.operation_id, original.operation_id);
+  assert.equal(settled.attempted_at, original.attempted_at);
+  const { rows: [receipt] } = await f.pool.query(
+    "SELECT result FROM operation_journal WHERE project_id=$1 AND operation_id=$2", [f.projectId, settled.operation_id]);
+  assert.equal(receipt?.result.status, "rejected");
+  assert.equal(receipt?.result.code, "SESSION_NOT_READY");
+  assert.equal(sent, 0);
+  assert.deepEqual(await f.received(), []);
+  assert.deepEqual(await pgSessionAttentionStore(f.pool).open(7), []);
+  assert.deepEqual(await openOwnerSessionAttention(f.pool, f.projectId), []);
+});
+
+test("two non-overlapping stalls between scans have separate causes and notifications", async t => {
+  const f = await fixture(t);
+  const one = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  await f.pump().tick();
+  await f.cancel(one, "2026-12-13T04:03:00Z");
+  const two = await f.queue("2026-12-13T04:04:00Z");
+  await f.scan("2026-12-13T04:14:01Z");
+  await f.pump().tick();
+  await f.scan("2026-12-13T04:14:02Z");
+  await f.pump().tick();
+  const { rows } = await f.pool.query("SELECT cause_message_id,resolved_at FROM session_stall_incident ORDER BY started_at");
+  assert.deepEqual(rows.map(row => [row.cause_message_id, !!row.resolved_at]), [[one, true], [two, false]]);
+  assert.equal((await f.received()).length, 2);
+});
+
+test("recheck binds the original requirements identity and its Session read permission at the message write", async t => {
+  const f = await fixture(t);
+  type Config = Parameters<typeof requirementsAttentionRecipient>[1];
+  const configuration = (actorId: string) => ({ runtime: { enabled: true, materialCli: [
+    { projectId: f.projectId, sessionId: f.recipient, sessionActorId: "fixture", cliActorId: actorId, command: "/tmp/test-cli" },
+  ] } } as Config);
+  const identity = (actorId: string, sessionId: string): AuthConfig[number] => ({
+    token: randomUUID(), actorId, projectIds: [f.projectId], sessionIds: [sessionId], permissions: ["session"], senderClass: "requirements",
+  });
+  const identities = [identity("requirements", f.recipient), identity("replacement", f.recipient)];
+  const original = await f.uow.read(f.projectId, reader =>
+    requirementsAttentionRecipient(reader, configuration("requirements"), identities, f.projectId, f.recipient));
+  assert.deepEqual(original, { actorId: "requirements", sessionId: f.recipient });
+  const post = (current: Config, credentials: AuthConfig) => postAttentionMessage(f.workflow, f.sender,
+    f.projectId, f.recipient, "alert", randomUUID(), randomUUID(),
+    reader => requireRequirementsAttentionRecipient(reader, current, credentials, f.projectId, original!));
+  const stale = await post(configuration("replacement"), identities);
+  assert.deepEqual(stale, { ok: false, reason: "MESSAGE_POST_REJECTED:ATTENTION_RECIPIENT_UNAVAILABLE", definitelyRejected: true });
+  assert.deepEqual(await post(configuration("requirements"), [identity("requirements", f.source)]), stale);
+  assert.equal((await f.received()).length, 0);
+  assert.deepEqual(await post(configuration("requirements"), identities), { ok: true });
+  assert.equal((await f.received()).length, 1);
+});
+
+test("owner scope filters new incident history and Today, including delivery recipients", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  await f.pump().tick();
+  const credentials = [
+    { token: randomUUID(), actorId: "owner", identityKind: "human" as const, projectIds: [f.projectId], permissions: ["session" as const] },
+    { token: randomUUID(), actorId: "limited-owner", identityKind: "human" as const, projectIds: [f.projectId], permissions: ["session" as const], sessionIds: [f.source] },
+    { token: randomUUID(), actorId: "outside-owner", identityKind: "human" as const, projectIds: [f.projectId], permissions: ["session" as const], sessionIds: [f.recipient] },
+    { token: randomUUID(), actorId: "operator", identityKind: "human" as const, projectIds: [f.projectId], permissions: ["session" as const, "management" as const] },
+  ];
+  const app = await buildServer({ service: f.workflow, credentials,
+    decisionsForMe: async () => ({ items: [], observedAt: new Date().toISOString() }),
+    isSessionAttentionOwner: async (p, a) => p === f.projectId && a !== "operator",
+    ownerSessionAttention: (p, scope) => openOwnerSessionAttention(f.pool, p, scope),
+    sessionAttention: (p, visibility) => listSessionAttention(f.pool, p, visibility),
+  });
+  t.after(() => app.close());
+  const get = async (actor: string, path: string) => {
+    const token = credentials.find(c => c.actorId === actor)!.token;
+    const response = await app.inject({ url: `/api/projects/${f.projectId}/${path}`, headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  const owner = (await get("owner", "session-attention")).items[0];
+  assert.equal(owner.causeMessageId, message);
+  assert.equal(owner.deliveries.length, 1);
+  assert.equal((await get("limited-owner", "session-attention")).items[0].deliveries.length, 0);
+  assert.equal((await get("limited-owner", "decisions-for-me")).sessionAttention[0].causeMessageId, message);
+  assert.deepEqual((await get("outside-owner", "session-attention")).items, []);
+  assert.deepEqual((await get("outside-owner", "decisions-for-me")).sessionAttention, []);
+  assert.deepEqual((await get("operator", "session-attention")).items, []);
+  assert.equal((await get("operator", "decisions-for-me")).sessionAttention, undefined);
+});
+
+test("settlement of a never-sent incident preserves zero deliveries", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  await f.pump(async () => ({ ok: false, reason: "NOTICE_SENDER_UNAVAILABLE" })).tick();
+  await f.cancel(message, "2026-12-13T04:03:00Z");
+  await f.scan("2026-12-13T04:03:01Z");
+  await f.pump(async () => { assert.fail("a resolved incident cannot start a delivery"); }).tick();
+  assert.equal((await f.received()).length, 0);
+});
+
+test("a post claimed before recovery cannot write after resolution", async t => {
+  const f = await fixture(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.scan("2026-12-13T04:02:01Z");
+  let claimed = false;
+  await f.pump(async (...args) => {
+    claimed = true;
+    await f.cancel(message, "2026-12-13T04:03:00Z");
+    await f.scan("2026-12-13T04:03:01Z");
+    const result = await f.post(...args);
+    assert.deepEqual(result, {
+      ok: false, reason: "MESSAGE_POST_REJECTED:STORAGE_REJECTED", definitelyRejected: true,
+    });
+    return result;
+  }).tick();
+  assert.equal(claimed, true);
+  await f.pump(async () => { assert.fail("a resolved incident cannot retry its post"); }).tick();
+  assert.equal((await f.received()).length, 0);
+});

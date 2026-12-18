@@ -84,3 +84,18 @@ export const retirementApprovalSchema=z.strictObject({operationId:id,decisionId:
   expectedSessionVersion:z.number().int().positive(),reason:z.string().trim().min(1).max(4000),
   handoffEvidence:z.string().trim().min(1).max(4000)}).refine(x=>x.operationId===x.decisionId,
   {path:["operationId"],message:"decisionId is the immutable operation ID"});
+
+export const acceptanceQueueChangeSchema = z.strictObject({
+  projectId: id, deliveryId: id, operationId: id, expectedVersion: z.number().int().positive(),
+  action: z.enum(["first", "withdraw"]), reason: text,
+  /** The Flow check step of the item; omitted for a Task's declared consumer. */
+  checkId: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(),
+});
+export type AcceptanceQueueChange = z.infer<typeof acceptanceQueueChangeSchema>;
+export interface DeliveryAcceptanceTiming {
+  deliveryId: string;
+  registeredAt: string;
+  startedAt: string | null;
+  signedAt: string | null;
+  queueState: string | null;
+}

@@ -135,12 +135,12 @@ export class PgRuntimeStore {
       ORDER BY sequence DESC LIMIT $2`,[this.projectId,count]);
     return result.rows.map(event);
   }
-  async insertRuntimeSession(item: RuntimeSessionRecord): Promise<void> {
+  async insertRuntimeSession(item: RuntimeSessionRecord, reasoningEffort?: string): Promise<void> {
     this.scope(item.projectId);
-    await this.client.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,model,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+    await this.client.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,model,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider${reasoningEffort?",initial_reasoning_effort":""})
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17${reasoningEffort?",$18":""})`,
       [item.projectId,item.id,item.roleId,item.cwd,item.authorizationScope,item.model,item.sandbox,item.approvalPolicy,item.state,item.version,item.nativeThreadId,item.nativeSessionId,item.operationId,item.actorId,item.createdAt,item.updatedAt,
-        item.runtimeProvider ?? "codex"]);
+        item.runtimeProvider ?? "codex",...(reasoningEffort?[reasoningEffort]:[])]);
   }
   async updateRuntimeSession(item: RuntimeSessionRecord, expectedVersion: number): Promise<void> {
     this.scope(item.projectId);

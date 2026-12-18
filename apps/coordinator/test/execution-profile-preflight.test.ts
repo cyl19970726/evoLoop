@@ -187,16 +187,22 @@ for(const denied of [false,true])test(`HTTP historical notLoaded Thread reaches 
   }finally{await app.close();}
 });
 
-test("an effort-only change on a runtime that applies effort with each turn/start needs no native inspection",async()=>{
+test("an effort-only change on a runtime that applies effort with each turn/start requires a completed first Turn",async()=>{
   const f=fixture(),token="a".repeat(40);
   f.native.appliesEffortWithNextTurn=()=>true;
   const app=await buildServer({service:f.workflow,credentials:[{token,...f.principal}],runtime:f.runner});
   try {
     // Zero-Turn and unloaded: the native checks would refuse, but there is nothing to activate.
     const effortOnly={...f.command,model:"old-model",reasoningEffort:"max"};
-    const result=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:effortOnly});
+    const send=()=>app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:effortOnly});
+    const first=await send();
+    assert.equal(first.json().code,"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+    assert.equal(f.writes,0);
+    f.setFailure(null);
+    f.calls.length=0;
+    const result=await send();
     assert.equal(result.statusCode,200,result.body);
-    assert.deepEqual(f.calls,["execute"],"no registration, inspection or history read");
+    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"]);
     assert.equal(f.runner.effortAppliesNextTurn(f.session),true);
     // A catalog that lists the model is binding; one that is empty or lacks it did not block the change above.
     const listed=await buildServer({service:f.workflow,credentials:[{token,...f.principal}],runtime:f.runner,
@@ -216,13 +222,13 @@ test("an effort-only change on a runtime that applies effort with each turn/star
     assert.equal(both.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
     assert.doesNotMatch(both.json().message??"",/先只改模型/,"the advice no longer points to a two-step route that cannot work");
     assert.match(both.json().message??"",/新建 Session/);
-    assert.deepEqual(f.calls,[],"nothing was read or written");
+    assert.deepEqual(f.calls,["register","inspect","listTurns"],"only native history was read");
     // A model change alone that keeps the Session's effort is the same thing: it was once saved as a model revision nothing could activate.
     f.calls.length=0;
     const modelOnly=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},
       payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version,reasoningEffort:f.session.executionProfile!.revision.reasoningEffort}});
     assert.equal(modelOnly.statusCode,409,modelOnly.body);
     assert.equal(modelOnly.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-    assert.deepEqual(f.calls,[],"refused before any native read, and nothing was saved");
+    assert.deepEqual(f.calls,["register","inspect","listTurns"],"completed history is checked before the unsupported change");
   } finally {await app.close();}
 });

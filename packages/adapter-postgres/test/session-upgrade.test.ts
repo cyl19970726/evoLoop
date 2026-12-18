@@ -49,6 +49,14 @@ async function legacySnapshot(): Promise<Record<string, unknown[]>> {
   const result: Record<string, unknown[]> = {};
   for (const table of legacyTables) {
     const rows = await client.query(`SELECT ${table==='runtime_run'?"to_jsonb(t)-'execution_profile_snapshot'-'pre_turn_proof'-'stop_requested_at'-'stop_reason'-'stop_requested_by'-'failure_category'-'actual'":(table==='document_revision'?"to_jsonb(t)-'organization_review'-'revision_number'":"to_jsonb(t)")}-'native_environment_epoch'-'observed_model'-'observed_provider'-'usage'-'cost_usd'-'runtime_provider' AS row FROM ${table} t WHERE project_id=$1`, [projectId]);
+    if (table === "runtime_session") {
+      for (const { row } of rows.rows) {
+        if ("initial_reasoning_effort" in row) {
+          assert.equal(row.initial_reasoning_effort, null, "the migration must not infer effort for a historical reservation");
+          delete row.initial_reasoning_effort;
+        }
+      }
+    }
     if (table === "task_revision") {
       for (const { row } of rows.rows) {
         if ("visual_evidence" in row) {

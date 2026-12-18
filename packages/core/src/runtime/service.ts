@@ -255,6 +255,7 @@ export class RuntimeWorkflowService {
         (binding.observedModel != null && current.model != null && binding.observedModel !== current.model) ||
         current.executionProfile && (binding.resumeProfile?.executionProfileRevisionId !== current.executionProfile.revision.revisionId ||
           binding.resumeProfile.model !== current.executionProfile.revision.model ||
+          (binding.resumeProfile.reasoningEffort ?? null) !== (current.executionProfile.revision.reasoningEffort ?? null) ||
           binding.resumeProfile.actorId!==current.actorId||binding.resumeProfile.sandbox!==current.sandbox||
           binding.resumeProfile.approvalPolicy!==current.approvalPolicy)) {
         throw new DomainError("FOREIGN_BINDING", "native binding does not match reserved project session");

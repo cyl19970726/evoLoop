@@ -395,14 +395,50 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   assert.equal(leadReread.json().latestRun.state, "requested");
   assert.ok(leadReread.json().workChangeSequence > projectedTask.workChangeSequence);
 
-  const post = () => applied({type:"session.message.post", projectId, operationId:randomUUID(), messageId:randomUUID(),
+  const post = {type:"session.message.post", projectId, operationId:randomUUID(), messageId:randomUUID(),
     target:{kind:"owned",sessionId}, content:"要求架构审核 example/test#2",
-    context:{taskId:prerequisiteTaskId, taskRevisionId:runBefore.taskRevisionId}});
-  const nomination = await post();
+    context:{taskId:prerequisiteTaskId, taskRevisionId:runBefore.taskRevisionId}} as const;
+  const [nomination, concurrent] = await Promise.all([applied(post), applied(post)]);
+  assert.deepEqual(concurrent, nomination);
   leadCanNominate = false;
-  await post();
+  assert.deepEqual((await workflow.getOperation(lead,projectId,post.operationId))?.result, nomination);
+  assert.deepEqual(await applied(post), nomination);
+  await assert.rejects(workflow.execute(lead,{...post, content:"changed"}), {code:"OPERATION_REUSED"});
+  await assert.rejects(workflow.execute(worker,post), {code:"OPERATION_REUSED"});
+  const ordinaryPost = {...post, messageId:randomUUID(), operationId:randomUUID()};
+  await applied(ordinaryPost);
+  assert.equal((await workflow.getSessionMessageRecord(lead,projectId,post.messageId))?.reviewNominatorClass,"leader");
+  assert.equal((await workflow.getSessionMessageRecord(lead,projectId,ordinaryPost.messageId))?.reviewNominatorClass,undefined);
+
   const facts = await reviewFacts();
   assert.deepEqual(facts.nominations.map(n => [n.messageId,n.taskRevisionId,n.senderClass]), [
     [nomination.entityId,runBefore.taskRevisionId,"leader"],
   ]);
+  // Reusing an ordinary message or operation must fail even at the storage boundary.
+  const ids = [projectId,ordinaryPost.messageId,ordinaryPost.operationId];
+  for (const [id,operation] of [[ordinaryPost.messageId, randomUUID()],[randomUUID(),ordinaryPost.operationId]]) {
+    await assert.rejects(pool.query(`INSERT INTO session_message_review_nomination
+      (project_id,message_id,operation_id,nominator_class,sender_actor_id,session_id,
+       context_task_id,context_task_revision_id,content,reply_to_message_id,created_at)
+      SELECT project_id,$4,$5,'leader',sender_actor_id,session_id,context_task_id,context_task_revision_id,
+        content,reply_to_message_id,created_at FROM session_message
+      WHERE project_id=$1 AND message_id=$2 AND operation_id=$3`, [...ids,id,operation]), {code:"23505"});
+  }
+  for (const sql of ["UPDATE session_message_review_nomination SET nominator_class='requirements'",
+                     "DELETE FROM session_message_review_nomination"]) {
+    await assert.rejects(pool.query(sql+" WHERE project_id=$1 AND message_id=$2",[projectId,post.messageId]),{code:"23514"});
+  }
+  // A rejected credential must roll back the nested message insert. Replay uses
+  // the original rejection even after the temporary constraint is removed.
+  leadCanNominate = true;
+  await pool.query("ALTER TABLE session_message_review_nomination ADD CONSTRAINT refuse_new CHECK (false) NOT VALID");
+  const refused = {...post,messageId:randomUUID(),operationId:randomUUID()};
+  const rejection = await workflow.execute(lead,refused);
+  assert.equal(rejection.status,"rejected");
+  await pool.query("ALTER TABLE session_message_review_nomination DROP CONSTRAINT refuse_new");
+  assert.deepEqual(await workflow.execute(lead,refused),rejection);
+  assert.equal(await workflow.getSessionMessageRecord(lead,projectId,refused.messageId),null);
+  assert.deepEqual((await reviewFacts()).nominations,facts.nominations);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM session_message_processing WHERE project_id=$1 AND message_id=ANY($2::uuid[])",
+    [projectId,[post.messageId,ordinaryPost.messageId,refused.messageId]])).rows[0].count,0);
 });

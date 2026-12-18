@@ -307,8 +307,10 @@ export function App() {
   // The page lists the operation ID with the receipt's other identifiers, and hands over the object it found.
   const operationItems: OperationItem[] = projectReceipts.map(receipt => ({ receipt,
     check: origin => <Suspense fallback={null}><OperationCheck receipt={receipt} token={token} identifiers={false} onConfirmed={result => confirmReceipt(receipt, result, origin)} /></Suspense> }));
+  // On the agent page a message whose outcome is unknown is a bubble in the conversation with its own 再确认 (the box stays usable, new words wait behind it): the page-top banner would say the opposite.
+  const bannerReceipts = route.section === "sessions" ? projectReceipts.filter(receipt => !receipt.commandType.startsWith("session.message.") && !receipt.commandType.startsWith("session.input.")) : projectReceipts;
   const notices: ShellNoticeItem[] = [
-    ...route.section !== "operations" && projectReceipts.length > 0 ? [{ key: "receipts", tone: "error" as const, text: `${projectReceipts.length} 项操作结果尚未确认，提交已暂缓。`, link: { href: href(projectId, "operations"), label: "按原操作 ID 核对" } }] : [],
+    ...route.section !== "operations" && bannerReceipts.length > 0 ? [{ key: "receipts", tone: "error" as const, text: `${bannerReceipts.length} 项操作还没确认结果，新的提交先等一等。`, link: { href: href(projectId, "operations"), label: "去核对" } }] : [],
     ...!receiptStorageAvailable ? [{ key: "storage", tone: "error" as const, text: "浏览器未能暂存操作回执。请保留原操作 ID，并在“结果未知的操作”中查询。" }] : [],
     ...operationNotice ? [{ key: "operation", tone: "info" as const, text: operationNotice, detail: operationDetail, ...operationLink ? { link: operationLink } : {},
       button: { label: "关闭", onClick: () => { setOperationNotice(""); setOperationDetail(null); setOperationLink(null); }, quiet: true } }] : [],
@@ -362,8 +364,10 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
     // made before the change, such as the rail link that was clicked to get here, does not count: the landmark still takes it.
     if (changedKey.current !== key) { changedKey.current = key; changedAt.current = performance.now(); }
     handle = requestAnimationFrame(() => {
-      restore();
       const now = document.activeElement;
+      // A section link may have already landed in the new page before the workspace frame runs.
+      if (now?.closest("[data-page-key]")?.getAttribute("data-page-key") === key) return;
+      restore();
       if (focusedAt.current > changedAt.current && now && now !== document.body && now.isConnected) return;
       // The landmark stays focusable while page titles may still be loading.
       document.getElementById("workspace-main")?.focus({ preventScroll: true });
@@ -419,7 +423,7 @@ function WorkspacePages({ route, context, refresh, operations }: { route: Route;
       ? <SessionWorkspace context={context} refresh={refresh} sessionKey={r.session} active={active} queue={queue => <ResidentQueuePanel context={context} titled={false} {...queue} />} />
       : arrangementPage();
     if (r.section === "arrangement") return arrangementPage();
-    if (r.section === "team") return <TeamPage context={context} refresh={refresh} />;
+    if (r.section === "team") return <TeamPage context={context} refresh={refresh} active={active} />;
     if (r.section === "groups") return <GroupRosterPage context={context} />;
     if (r.section === "schedules") return <SchedulingPanel context={context} refresh={refresh} />;
     if (r.section === "overview") return <ProjectSummary context={context} receipts={operations.map(item => item.receipt)} refresh={refresh} active={active}

@@ -3,15 +3,16 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { UnitOfWork } from '@evoloop/contracts/ports';
 import { DomainError } from '@evoloop/contracts/ports';
 import type { NativeInputSource } from '@evoloop/contracts/native-input';
-import type { SessionMessageRecord, SessionMessageProcessing } from '@evoloop/contracts/session-messages';
+import { waitCodeOf, type SessionMessageRecord, type SessionMessageProcessing } from '@evoloop/contracts/session-messages';
 import type { SessionTarget } from '@evoloop/contracts/session-work';
-import type { NativeWorkspacePage, SessionTimelinePage, WorkspaceEntry, WorkspaceLiveRead,
+import type { NativeWorkspacePage, SessionTimelinePage, SessionTurnChanges, WorkspaceFileChange, WorkspaceEntry, WorkspaceLiveRead,
   WorkspaceMessage, WorkspaceOrigin, WorkspaceRuntimeUpdate, WorkspaceTurn, NativeWorkspaceReadOptions } from '@evoloop/contracts/session-timeline';
 import type { RuntimeBinding, RuntimePort } from '@evoloop/contracts/runtime';
 import type { DirectInputRecord } from '@evoloop/contracts/direct-input';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import { turnUsageOf } from '@evoloop/core/native-observation';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
+import type { TimelineEnricher } from '../chat-media/enrich.js';
 
 /** A started runner or a separately opened read-only adapter can own these exact reads. */
 export interface WorkspaceHistoryOwner {
@@ -52,20 +53,51 @@ const messageState=(state:SessionMessageRecord['state']):WorkspaceMessage['state
   state==='queued'||state==='manual_pending'?'pending':state==='processing'?'running':
   state==='replied'||state==='completed_without_reply'?'completed':state==='failed'?'failed':
   state==='cancelled'?'declined':'unknown';
-const messageEntry=(m:SessionMessageRecord,turnId:string|null=null):WorkspaceMessage=>({
+/** `state` says only completed for both a reply and a finished Turn with no reply; the outcome tells them apart (item 18). */
+const outcomeOf=(m:SessionMessageRecord):WorkspaceMessage['outcome']=>
+  m.state==='cancelled'?(waitCodeOf(m.blockedReason)==='INTERJECTED'?'interjected':'cancelled'):
+  m.state==='replied'||m.state==='completed_without_reply'||m.state==='failed'?m.state:undefined;
+const failureText=(p:SessionMessageProcessing|undefined):string|null=>{
+  if(!p||p.state!=='failed')return null;
+  const text=[p.failureCategory,p.failure].filter((part):part is string=>!!part).join('：');
+  return text?text.slice(0,300):null;
+};
+export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:SessionMessageProcessing):WorkspaceMessage=>({
   id:`message:${m.id}`,kind:'message',role:'input',phase:'unknown',body:m.content,
   clientId:null,state:messageState(m.state),turnId,nativeItemId:null,nativeKind:null,
   author:{kind:'actor',id:m.senderActorId,label:m.senderActorId},
   origin:{kind:'message',id:m.id,taskId:m.context?.taskId??null,taskRevisionId:m.context?.taskRevisionId??null,
     initiatingActorId:m.senderActorId},occurredAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
   order:{kind:'saved-message',key:`message:${m.id}`,position:null,generation:null},
-  ...(m.state==='queued'&&m.blockedReason?{blockedReason:m.blockedReason.slice(0,600)}:{}),
+  ...(m.state==='queued'&&m.blockedReason?{blockedReason:m.blockedReason.slice(0,600),blockedCode:waitCodeOf(m.blockedReason)}:{}),
+  ...(outcomeOf(m)?{outcome:outcomeOf(m)!}:{}),
+  ...(m.state==='failed'&&failureText(p)?{failureReason:failureText(p)}:{}),
 });
+/**
+ * Each Turn's summary of the files its own file-change steps changed, drawn from the steps in this read. A Turn at the edge of a page that continues may have
+ * more steps on the next page, so its summary says `complete: false`; the per-Turn changes read gives the exact numbers.
+ */
+const withChanges=(turns:WorkspaceTurn[],entries:readonly WorkspaceEntry[],partial:boolean,continues:boolean):WorkspaceTurn[]=>{
+  const edge=new Set<string>();
+  if(continues){const first=entries[0]?.turnId,last=entries.at(-1)?.turnId;if(first)edge.add(first);if(last)edge.add(last);}
+  return turns.map(turn=>{
+    let files=0,added=0,removed=0,truncated=false,any=false;
+    for(const entry of entries)if(entry.kind==='tool'&&entry.turnId===turn.id&&entry.changeTotals){
+      any=true;files+=entry.changeTotals.files;added+=entry.changeTotals.added;removed+=entry.changeTotals.removed;
+      truncated=truncated||entry.filesTruncated===true;
+    }
+    return any?{...turn,changes:{files,added,removed,truncated,complete:!partial&&!edge.has(turn.id)}}:turn;
+  });
+};
 const originOf=(source:NativeInputSource|null):WorkspaceOrigin|null=>source?.kind==='run'?{
   kind:'run',id:source.runId,taskId:source.taskId,taskRevisionId:source.taskRevisionId,initiatingActorId:source.actorId,dispatch:source.dispatch??null
 }:source?.kind==='message'?{kind:'message',id:source.messageId,taskId:null,taskRevisionId:null,
   initiatingActorId:source.actorId}:null;
 const toolDetailDenied='原始工具详情需要本项目读取与复核权限。';
+const LIVE_OUTPUT_CHARS=4000;
+/** Credentials that must not reach a page, applied to the whole kept tail so a secret split across two chunks is still caught. */
+const redactOutput=(text:string):string=>text.replace(
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
 /**
  * The client ID a native input carries for its business source. An ordinary message or Run sends its operation ID. A direct
  * idle start (the workbench's "send to an idle Session") saves a message whose ID is the direct input ID and sends that ID as the
@@ -126,10 +158,19 @@ const mayReadNative=(principal:Principal,projectId:string,sessionId:string|null)
 const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDetail):WorkspaceEntry=>{
   if(entry.kind==='tool'){
     // Provider summaries are bounded public projections; original fields are never copied into the ordinary feed.
-    const summary=bounded(entry.summary,300).replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[redacted]');
-    const {detail:originalDetail,preview,...publicTool}=entry;
+    // What a Session searched for or opened is original tool evidence (shown with the redacted terms only to a reader who may open this step's detail,
+    // owner-approved 2026-12-15): everyone else sees only that a search happened.
+    const generic=entry.search?(entry.search.action==='open_page'?'Open page':entry.search.action==='find_in_page'?'Find in page':'Web search'):null;
+    const summary=bounded(!allowPreview&&generic?generic:entry.summary,300).replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[redacted]');
+    const {detail:originalDetail,preview,outputTail,outputTruncated,files,search,...publicTool}=entry;
+    // The unified diff of a file change is original tool evidence; the live end of a command's output is shown like the preview.
+    const publicFiles=files?.map(file=>{const {diff,diffTruncated,...counts}=file;
+      return allowDetail&&diff!==undefined?file:counts;});
     return {...publicTool,origin:null,name:bounded(entry.name,120),summary,detailAvailable:allowDetail&&entry.detailAvailable,
       detailReason:allowDetail?entry.detailReason:toolDetailDenied,
+      ...(publicFiles?{files:publicFiles}:{}),
+      ...(allowPreview&&search?{search}:{}),
+      ...(allowPreview&&outputTail?{outputTail:bounded(outputTail,LIVE_OUTPUT_CHARS),...(outputTruncated?{outputTruncated}:{})}:{}),
       ...(allowPreview&&preview?{preview}:{}),...(allowDetail&&originalDetail?{detail:originalDetail}:{})};
   }
   // Readable reasoning is shown only through project-read timeline reads; it never enters notices or notice packages.
@@ -182,7 +223,7 @@ export class SessionTimelineService {
   private unsubscribeUpdate:()=>void;
   private unsubscribeDisconnect:()=>void;
   constructor(private readonly deps:{uow:UnitOfWork; observation:SessionObservationService; runner?:WorkspaceHistoryOwner;
-    directInputs?:DirectInputLookup}){
+    directInputs?:DirectInputLookup; enrich?:TimelineEnricher}){
     this.unsubscribeUpdate=deps.runner?.onWorkspaceUpdate(event=>this.accept(event))??(()=>{});
     this.unsubscribeDisconnect=deps.runner?.onWorkspaceDisconnect(()=>this.disconnect())??(()=>{});
   }
@@ -227,6 +268,24 @@ export class SessionTimelineService {
       entry={...old,body:bounded(old.body+event.delta),truncated:old.truncated||event.truncated===true||
         old.body.length+event.delta.length>16000,
         observedAt:event.observedAt};state.entries.set(entry.id,entry);
+    }else if(event.kind==='output-delta'){
+      // A running command's output keeps only its end, redacted after joining so a secret cut across two chunks is still caught.
+      const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
+      if(old?.kind!=='tool'||old.nativeKind!=='commandExecution')return;
+      const joined=redactOutput((old.outputTail??'')+event.delta);
+      const cut=joined.length>LIVE_OUTPUT_CHARS;
+      entry={...old,outputTail:cut?joined.slice(joined.length-LIVE_OUTPUT_CHARS):joined,
+        outputTruncated:old.outputTruncated===true||event.truncated===true||cut,state:'running',observedAt:event.observedAt};
+      state.entries.set(entry.id,entry);
+    }else if(event.kind==='reasoning-delta'){
+      const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
+      if(old?.kind!=='reasoning')return;
+      // Summary text wins over raw text once a summary is streaming; raw text is shown only while no summary has come.
+      if(old.source==='summary'&&event.source==='raw')return;
+      const body=old.source!==event.source&&old.source!=='none'?'':old.body;
+      entry={...old,source:event.source,readable:true,unavailableReason:null,body:bounded(body+event.delta),
+        truncated:old.truncated||event.truncated===true||body.length+event.delta.length>16000,state:'running',observedAt:event.observedAt};
+      state.entries.set(entry.id,entry);
     }else if(event.kind==='turn'){
       if(event.turn.id!==event.turnId)return;
       turn=event.turn;
@@ -358,8 +417,13 @@ export class SessionTimelineService {
         author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})};
     });
     const observation=await this.turnObservation(scope);
-    return {...live,entries,turns:live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation)),
-      limitations:[...live.limitations,...read.limitations]};
+    let outEntries=entries,outTurns=live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
+    if(this.deps.enrich&&this.mayReadFullNative(principal,scope.projectId,scope.sessionId)){
+      const more=await this.deps.enrich.enrich({projectId:scope.projectId,sessionId:scope.sessionId,title:scope.title,entries,turns:outTurns,pages:null})
+        .catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns}
+    }
+    return {...live,entries:outEntries,turns:outTurns,limitations:[...live.limitations,...read.limitations]};
   }
   /** The Session's saved native observation, read only for its per-Turn usage. */
   private async turnObservation(scope:Scope):Promise<NativeObservationRecord|null>{
@@ -470,7 +534,8 @@ export class SessionTimelineService {
             author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})}];
       });
       const observation=await this.turnObservation(scope);
-      turns=native.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
+      turns=withChanges(native.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation)),
+        native.entries,native.partial||false,nativeCursor!==undefined||!!native.nextCursor);
     }else if(readMessages&&(readNative||!scope.threadId||!this.deps.runner?.status(projectId).available||
       !support.history||historyKey&&this.historyAvailability.get(historyKey)===false))
       for(const m of [...page.messages.items].reverse()){
@@ -483,7 +548,7 @@ export class SessionTimelineService {
     const live=await this.decorateLive(principal,scope,this.liveRead(principal,scope),inputReading);
     const pendingById=new Map<string,WorkspaceMessage>();
     for(const m of page.messages.items)if(!displayed.has(m.id))
-      pendingById.set(m.id,messageEntry(m,processing.get(m.id)?.nativeTurnId??null));
+      pendingById.set(m.id,messageEntry(m,processing.get(m.id)?.nativeTurnId??null,processing.get(m.id)));
     for(const [turnId,source] of associations.found)if(source.kind==='message'&&!displayed.has(source.messageId)){
       const message=associations.messages.get(source.messageId);
       if(message)pendingById.set(message.id,messageEntry(message,turnId));
@@ -494,7 +559,13 @@ export class SessionTimelineService {
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
         current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during read');
-    return {sessionKey:key,sessionTitle:scope.title,entries,pending,turns,
+    let outEntries=entries,outTurns=turns;
+    if(this.deps.enrich&&fullNative&&scope.sessionId){
+      const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,
+        pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest'}).catch(()=>null);
+      if(more){outEntries=more.entries;outTurns=more.turns}
+    }
+    return {sessionKey:key,sessionTitle:scope.title,entries:outEntries,pending,turns:outTurns,
       nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence):null,
       messagesCursor:readMessages?this.token(page.messages.nextCursor,messageFence):null,
       observedAt:native?.observedAt??now,partial:(readNative&&(!native||native.partial||!!native.nextCursor))||
@@ -507,6 +578,50 @@ export class SessionTimelineService {
         live:!!scope.threadId&&support.live,
         originalToolDetail:fullNative,
         reason:!readNative||native?null:'Native history unavailable or unsupported'}};
+  }
+  /**
+   * The files one Turn changed through its own file-change steps, per file with added and removed lines and the unified diff (each file's diff cut at 20 KB, the Turn's
+   * at 200 KB; `truncated` says so). Only the Turn's own patch steps are read, so changes that came in by a pull or a merge, or that a shell command made, are not in it.
+   * The diffs are original tool evidence: reading them needs the same permission as an original tool detail.
+   */
+  async changes(principal:Principal,projectId:string,key:string,turnId:string):Promise<SessionTurnChanges>{
+    const scope=await this.scope(principal,projectId,key);
+    if(!scope.sessionId||!scope.threadId||!this.deps.runner)throw new DomainError('RUNTIME_READ_UNAVAILABLE','Native history unavailable');
+    if(!this.mayReadFullNative(principal,projectId,scope.sessionId))
+      throw new DomainError('FORBIDDEN','读取这一轮的文件改动需要对此 Session 的 Session 权限。');
+    const merged=new Map<string,WorkspaceFileChange>();
+    const limitations:string[]=[];
+    let cursor:string|undefined,pages=0,truncated=false,complete=false,observedAt=new Date().toISOString();
+    do{
+      const native=await this.deps.runner.workspaceHistory(principal,projectId,scope.sessionId,
+        {turnId,limit:50,detail:true,...(cursor?{cursor}:{})});
+      observedAt=native.observedAt;
+      for(const entry of native.entries){
+        if(entry.turnId!==turnId||entry.kind!=='tool'||!entry.files)continue;
+        truncated=truncated||entry.filesTruncated===true;
+        for(const file of entry.files){
+          const id=file.path??`(protected)#${merged.size}`;
+          const old=file.path?merged.get(id):undefined;
+          if(!old){merged.set(id,{...file});continue}
+          old.added+=file.added;old.removed+=file.removed;old.kind=file.kind;
+          if(file.movedTo!==undefined)old.movedTo=file.movedTo;
+          if(file.diff!==undefined){
+            const joined=`${old.diff??''}${old.diff?'\n':''}${file.diff}`;
+            old.diff=bounded(joined,20000);old.diffTruncated=old.diffTruncated===true||file.diffTruncated===true||joined.length>20000;
+          }
+        }
+      }
+      limitations.push(...native.limitations.filter(text=>!limitations.includes(text)));
+      cursor=native.nextCursor??undefined;pages+=1;complete=!cursor;
+    }while(cursor&&pages<20);
+    if(!complete)limitations.push('这一轮的步骤太多，只读了前 20 页；文件清单可能不全。');
+    const files=[...merged.values()];
+    const totals=files.reduce((sum,file)=>({files:sum.files+1,added:sum.added+file.added,removed:sum.removed+file.removed}),{files:0,added:0,removed:0});
+    const current=await this.scope(principal,projectId,key);
+    if(current.threadId!==scope.threadId||current.nativeSessionId!==scope.nativeSessionId)
+      throw new DomainError('FORBIDDEN','Session binding changed during changes read');
+    return {sessionKey:key,turnId,files:files.slice(0,200),totals,truncated:truncated||files.length>200||!complete||files.some(file=>file.diffTruncated===true),
+      scope:'patch-steps',limitations:[...limitations,'只包含这一轮自己的文件改动步骤；命令（如 sed、git 拉取或合并）带来的改动不在其中。'],observedAt};
   }
   async item(principal:Principal,projectId:string,key:string,turnId:string,itemId:string,
     workerRunId?:string):Promise<WorkspaceEntry>{

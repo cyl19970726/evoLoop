@@ -32,7 +32,7 @@ import { assignmentAcknowledgeCommand, assignmentObserveCommand, assignmentRelea
   runAbandonCommand, runInterruptCommand, runReserveCommand } from "./taskCommands";
 import { runStateName } from "./taskExperience";
 import { assignmentKey, type Read as WorkRead } from "./taskFactsPresentation";
-import { ActionRow, Fine, ReadNote, TabSection, readCurrent, reasonField } from "./TaskForms";
+import { ActionRow, Fine, Say, ReadNote, TabSection, readCurrent, reasonField } from "./TaskForms";
 import { ResidentQueuePanel } from "./ResidentQueuePanel";
 import { taskOrigin } from "./taskOrigin";
 import { actorRow, actorText } from "../../shared/actorPresentation";
@@ -84,7 +84,6 @@ export function TaskRuntimeTab({ context, detail, active, overviewHref, work }: 
         targetRunId={targetRunId && uuid.test(targetRunId) ? targetRunId : null} targetProblem={targetProblem} />
     </TabSection>
     <TabSection title="自动循环">
-      <Fine>只列与这项任务同来源或父子派发的、已读回的循环记录。</Fine>
       <OrchestrationPanel key={`${projectId}:${context.principal.actorId}:${task.id}`} projectId={projectId} refresh={pollCount}
         taskId={task.id} verifiedRuns={runsRead.data && !runsRead.error ? runs : null} />
     </TabSection>
@@ -92,7 +91,6 @@ export function TaskRuntimeTab({ context, detail, active, overviewHref, work }: 
       <p className="text-label text-text-secondary">这项任务的协作频道、提问与答复在“当前工作 › 进展与讨论”里。<a className="text-primary hover:underline" href={overviewHref}>打开进展与讨论</a></p>
     </TabSection>
     <TabSection title="Git 与外部来源登记">
-      <Fine>为这一版任务登记固定的 Git 文件、知识页或运行来源，并对已登记的来源作采用、保留或替换决定。</Fine>
       <ReferencePanel key={`refs:${task.currentRevisionId}`} context={context} taskId={task.id} taskRevisionId={task.currentRevisionId} taskVersion={task.version} />
     </TabSection>
   </div>;
@@ -129,7 +127,7 @@ function AssignmentSection({ context, task, who }: { context: MutationContext; t
     : { tone: "unknown" as const, label: reason.kind === "checking" ? "正在核对接手记录…" : "已分派，接手情况暂未读到" };
   return <div className="flex flex-col gap-3" data-assignment="">
     <ReadNote read={read} what="分派" />
-    {read.error !== null && read.error !== undefined && read.data === undefined && <Fine>读到分派之前，不能说这项任务没有人承接。</Fine>}
+    {read.error !== null && read.error !== undefined && read.data === undefined && <Say>读到分派之前，不能说这项任务没有人承接。</Say>}
     {known && (assignment ? <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
         <AgentAvatar glyph={drawn.glyph} tone={drawn.tone} shape={drawn.shape} ground="panel" size={28} />
@@ -145,7 +143,7 @@ function AssignmentSection({ context, task, who }: { context: MutationContext; t
         { label: "确认来源", value: assignment.ack?.sourceRef }, { label: "确认人", value: assignment.ack?.actorId ?? assignment.ack?.observerActorId },
         actorRow("分派人", assignment.actorId), actorRow("指定执行者", assignment.recipientActorId)]} />
     </div> : <p className="text-label text-text-secondary">还没有指定具体的智能体。负责职责仍在任务上，但不能据此推定哪个智能体已经接手。</p>)}
-    {task.state === "todo" && <Fine>建议先开始任务再指定智能体：开始会产生新的固定修订，之前的分派和接手不会沿用。</Fine>}
+    {task.state === "todo" && <Say>建议先开始任务再指定智能体：开始会产生新的固定修订，之前的分派和接手不会沿用。</Say>}
     {ready && task.state === "in_progress" && canTaskDecide && (binding
       ? <BindAgentForm context={context} task={task} currentVersion={assignment?.version ?? 0} currentKey={assignment && assignment.state !== "released" ? key : null} onDone={() => setBinding(false)} />
       : <div><Button size="compact" onClick={() => setBinding(true)}>{assignment && assignment.state !== "released" ? "更换智能体" : assignment ? "重新指定智能体" : "指定智能体"}</Button></div>)}
@@ -215,14 +213,13 @@ function RunsSection({ context, detail, assignment, runs, runsRead, sessionsRead
       : readCurrent(runsRead) && !runs.length && <p className="text-label text-text-secondary">这项任务还没有登记运行。</p>}
     <div className="flex flex-col">{[...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(run => <RunRecord key={`${run.id}:${run.version}`}
       context={context} run={run} taskTitle={run.taskId === task.id ? task.title : null} anchor={`runtime-run-${task.id}-${run.id}`} readOnlyAgent={sessions.some(session => session.id === run.sessionId && session.sandbox === "read-only")} />)}</div>
-    <Fine>收到通知、读取材料、采用判断和真实效果分别留证。运行结束不会自动关闭任务。</Fine>
     {task.state === "in_progress" && <div className="flex flex-col gap-2">
       <h3 className="text-small font-semibold text-foreground">安排执行</h3>
       {assignment.error ? <Notice tone="error">具体分派暂不可核对：{errorText(assignment.error)}。先重新读取分派，暂不创建队列或预留新的运行。</Notice>
         : stale ? <Notice tone="waiting">任务修订已变化，原分派固定在旧修订。先核对并重新指定或释放分派。</Notice>
-          : assigned?.target.kind === "external" ? <Fine>这项任务分派给了外部接入的智能体，不能改由项目内的智能体排队或运行；要先正式释放或重新分派。</Fine>
-            : !agentsKnown ? <Fine>{sessionsRead.isPending ? "正在读取智能体列表…" : "智能体列表没有读回，暂不能排队或派发；先重新读取运行状态。"}</Fine>
-              : !eligible.length ? <Fine>没有就绪、完整执行配置已激活且职责匹配的项目内智能体；请核对分派和智能体状态。</Fine>
+          : assigned?.target.kind === "external" ? <Say>这项任务分派给了外部接入的智能体，不能改由项目内的智能体排队或运行；要先正式释放或重新分派。</Say>
+            : !agentsKnown ? <Say>{sessionsRead.isPending ? "正在读取智能体列表…" : "智能体列表没有读回，暂不能排队或派发；先重新读取运行状态。"}</Say>
+              : !eligible.length ? <Say>没有就绪、完整执行配置已激活且职责匹配的项目内智能体；请核对分派和智能体状态。</Say>
                 : null}
       {eligible.length > 0 && canManageQueue && <ActionRow title="把任务排进具体智能体的队列" description="创建只有这一项的执行队列；还要有权者采纳，登记不表示已经开始。">
         <CommandForm context={context} submitLabel="创建队列" permission="management" baseline={arrange} fields={[
@@ -230,7 +227,6 @@ function RunsSection({ context, detail, assignment, runs, runsRead, sessionsRead
           { name: "consumerId", label: "验收责任者", kind: "select", initial: detail.proposal?.consumer || context.principal.actorId,
             options: [{ value: detail.proposal?.consumer || context.principal.actorId, label: detail.proposal?.consumer || "当前身份" }] },
           reasonField("为什么安排给这个智能体")]}
-          notes={<Fine>每次创建一个任务项，最多 3 次有界运行；要跨任务排序，在队列里调整后重新采纳。</Fine>}
           build={(values, seen) => queueCreateCommand(detail, seen, { sessionId: values.sessionId ?? "", consumerId: values.consumerId ?? "", reason: values.reason ?? "" })} /></ActionRow>}
       {runnable.length > 0 && status.data?.available && canReserveRun && <ActionRow title="派发这一次运行" description="系统附上任务的固定依据；运行结束后还要交付和使用验收。">
         <CommandForm context={context} submitLabel="派发运行" permission="session" decision baseline={arrange} fields={[
@@ -298,7 +294,6 @@ function RunRecord({ context, run, taskTitle, anchor, readOnlyAgent }: {
         <a className="text-primary hover:underline" href={taskSectionHref(projectId, run.taskId, { revisionId: run.taskRevisionId })}>执行时的任务修订</a>
         {run.projectId === projectId && uuid.test(run.sessionId) && <a className="text-primary hover:underline" href={sessionHref(projectId, `owned:${run.sessionId}`, taskOrigin(projectId, { id: run.taskId, title: taskTitle }, context.principal.actorId))}>查看这次运行的智能体</a>}
       </p>
-      <Fine>运行的状态不代表任务已验收，也不代表那个智能体现在仍在做这项任务。</Fine>
       {run.state === "unknown" && <Notice tone="error">派发或状态仍然未知，要沿已绑定的线程回查；不会自动再发一次。</Notice>}
       {refused && <Notice tone="error" title={`派发前检查没有通过：${refused.title}`}>模型没有开始。{[refused.source, refused.size].filter(Boolean).join("；")}{refused.source || refused.size ? "。" : ""}{refused.next}</Notice>}
       {run.resultSummary && !preflight && <div className="flex flex-col gap-1"><p className="text-caption text-muted-foreground">保存的结果摘要（可能截断，不能代替完整答复）</p>

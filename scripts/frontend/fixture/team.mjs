@@ -1,6 +1,6 @@
 // Roles (持续职责), the runtime behind them, discussions, organization reviews and collaboration receipts.
 import { actorId, agents, ago, id, projectId, roles } from "./common.mjs";
-import { docs, revisionIdOf, runIdOf, tasks } from "./work.mjs";
+import { docs, projection, revisionIdOf, runIdOf, tasks, workIndex } from "./work.mjs";
 import { groupRole, groupsOn } from "./groups.mjs";
 
 const evidence = [
@@ -55,8 +55,49 @@ export const roleTemplates = () => ({
   roles: roleKeys.filter(key => templateOf[key]).map(roleRecord), nextCursor: null,
 });
 
-export const roleRevisions = key => [{ projectId, roleId: roles[key].id, id: roleRecord(key).currentRevisionId, version: 3, state: roleRecord(key).state,
-  proposal: roleRecord(key).proposal, actorId: "leader-actor", reason: "接受有限试行", createdAtUtc: ago(60 * 24 * 9), reviewAtUtc: ago(-60 * 24 * 5), mergeTargetRoleId: null }];
+// Each duty's three versions: 统筹 proposed it, the reader accepted a trial, then an agent was bound (the same text under a
+// new version). An active duty's third version is the review that made it last. 文档整理 is a proposal revised once, still
+// waiting for a decision.
+const keyIndex = key => Object.keys(roles).indexOf(key);
+const versionId = (key, version) => version === 3 ? roleRecord(key).currentRevisionId : id(1150 + keyIndex(key) * 2 + version - 1);
+export function roleRevisions(key) {
+  const record = roleRecord(key);
+  const revision = (version, state, proposal, actor, reason, minutesAgo) => ({ projectId, roleId: record.id, id: versionId(key, version), version, state, proposal,
+    actorId: actor, reason, createdAtUtc: ago(minutesAgo), reviewAtUtc: record.reviewAtUtc, mergeTargetRoleId: null });
+  if (record.state === "candidate") {
+    const first = { ...record.proposal, workflow: "读依据、整理、交付" };
+    return [revision(1, "candidate", first, "leader-actor", "proposed", 60 * 24 * 20), revision(2, "candidate", first, "leader-actor", "classified", 60 * 24 * 19),
+      revision(3, "candidate", record.proposal, "leader-actor", "整理前先核对链接，交付前读一遍", 60 * 3)];
+  }
+  const started = record.state === "active" ? 60 * 24 * 16 : key === "verify" ? 60 * 24 * 16 : 60 * 24 * 9;
+  const accepted = revision(2, "trial", record.proposal, actorId, "先试两周，看返工能不能降下来", started);
+  return [revision(1, "candidate", record.proposal, "leader-actor", "proposed", 60 * 24 * 20), accepted,
+    record.state === "active" ? revision(3, "active", record.proposal, actorId, "trial review", 60 * 24 * 2)
+      : revision(3, "trial", record.proposal, "leader-actor", "runtime session binding", started - 60 * 24)];
+}
+/** The review that made an active duty last; a duty on trial has none yet. */
+export const roleReviews = key => roleRecord(key).state !== "active" ? [] : [{ projectId, id: id(1170 + keyIndex(key)), roleId: roles[key].id,
+  revisionId: versionId(key, 3), decision: "activate", effectEvidence: "两周里返工从三次降到一次", effectEvidenceRefs: [`task://${tasks.t1.id}`],
+  costEvidence: "每周约一个工作日", costEvidenceRefs: [`task://${tasks.t2.id}`], baselineComparison: "比试行前每周少两次返工", actorId,
+  reason: "效果达到预期，转为持续职责", createdAtUtc: ago(60 * 24 * 2) }];
+/** GET …/roles/:id/standing: the text in force, a pending revision, each bound agent's version and last work, the last seven days. */
+export function roleStanding(key) {
+  const record = roleRecord(key);
+  const [, accepted, third] = roleRevisions(key);
+  const live = record.state === "trial" || record.state === "active";
+  const review = roleReviews(key)[0];
+  const bound = Object.values(agents).filter(agent => agent.role === key);
+  return { projectId, roleId: record.id, windowDays: 7, sinceUtc: ago(60 * 24 * 7),
+    effective: live ? { revisionId: third.id, version: 3, state: record.state, decision: review ? "activate" : "accept-trial", actorId,
+      reason: review ? review.reason : accepted.reason, atUtc: review ? review.createdAtUtc : accepted.createdAtUtc } : null,
+    pending: record.state === "candidate" ? { revisionId: third.id, version: 3, state: "candidate", proposedBy: "leader-actor", proposedAtUtc: third.createdAtUtc,
+      reason: third.reason, deferred: null } : null,
+    sessions: live ? bound.map(agent => ({ sessionId: agent.sessionId, name: agent.title, currentVersion: 3, deliveredVersion: 3, deliveredAt: third.createdAtUtc,
+      lastWorkedAt: ago(agent.busy ? 12 : 60 * 26), lastWorkedKind: agent.busy ? "run" : "message", lastWorkedVersion: 3, sameTextAsRole: true })) : [],
+    evidence: live ? { firstTask: { id: tasks.t1.id, title: tasks.t1.title, state: tasks.t1.state }, tasks: { in_progress: 1, todo: 2, done: 3 },
+      runs: { completed: 5, interrupted: 1, ...key === "verify" ? { failed: 1 } : {} }, deliveries: { count: 4, tasks: 3, reworkedTasks: 1, used: 2 } }
+      : { firstTask: null, tasks: {}, runs: {}, deliveries: { count: 0, tasks: 0, reworkedTasks: 0, used: 0 } } };
+}
 export const roleBindings = key => Object.entries(agents).filter(([, a]) => a.role === key).map(([, a], n) => ({ projectId, id: id(1120 + n),
   roleId: roles[key].id, sessionId: a.sessionId, roleRevisionId: roleRecord(key).currentRevisionId, actorId: "leader-actor", note: "主承载", createdAtUtc: ago(60 * 24 * 8) }));
 export const roleRuntime = key => ({ projectId, roleId: roles[key].id, binding: null, history: [], provider: "codex", providerSource: "default",
@@ -72,6 +113,12 @@ export const roleRuntime = key => ({ projectId, roleId: roles[key].id, binding: 
 const grant = { projectId, actorId, roleId: roles.dev.id, authorizationScope: "前端任务", cwd: "/srv/evoloop/workbench", sandbox: "workspace-write",
   approvalPolicy: "never", networkAccess: true, models: ["gpt-6-sol"] };
 export const runtime = () => ({ available: true, error: null, allowedCwds: ["/srv/evoloop/workbench"], grants: [grant] });
+// One member is working on t2 and still owns t4, whose prerequisite is t2.
+export function teamTaskBlockageIndex() {
+  const running = projection(tasks.t2);
+  const waiting = { ...projection(tasks.t4), assignment: running.assignment, queueHold: "dependency" };
+  return { ...workIndex(false), items: [running, waiting], total: 2, counts: { running: 1, blocked: 1 } };
+}
 export const runtimeRuns = () => [tasks.t2, tasks.t1].map(t => ({ projectId, id: runIdOf(t), taskId: t.id, taskRevisionId: revisionIdOf(t),
   basisSetId: null, sessionId: agents.dev.sessionId, operationId: runIdOf(t), input: `执行任务：${t.title}`, inputHash: "a",
   state: t.run, version: 3, nativeTurnId: "turn", interruptRequested: false, resultSummary: t.run === "completed" ? "已交付，等待验收" : null,

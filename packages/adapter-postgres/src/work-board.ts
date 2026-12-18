@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
 import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
+import type { WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
 const iso = (v: Date | string | null): string | null => v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -72,6 +73,114 @@ export async function readSchedEvents(db: Db, projectId: string, query: SchedEve
     prior: r.prior_state, next: r.new_state,
   }));
   return { items, cursor: items.at(-1)?.seq ?? (timed ? head : query.after ?? head), head, resetRequired: false, more: rows.length > query.limit };
+}
+
+/** Read the historical queue as of the cutoff, even for messages that left it later. */
+export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cutoffAt: string): Promise<
+  Pick<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">
+> {
+  const { rows: [row] } = await db.query<{ seq: string; at: Date; count: string }>(`
+    WITH enqueues AS (
+      SELECT DISTINCT ON (subject_id) subject_id,seq,at
+      FROM sched_event
+      WHERE project_id=$1 AND at<$2 AND subject_kind='message'
+        AND kind='message.queued' AND new_state='queued'
+      ORDER BY subject_id,seq
+    )
+    SELECT q.seq,q.at,count(*) OVER () AS count
+    FROM enqueues q
+    WHERE NOT EXISTS (
+      SELECT 1 FROM sched_event e
+      WHERE e.project_id=$1 AND e.at<$2 AND e.subject_kind='message'
+        AND e.subject_id=q.subject_id AND e.seq>q.seq
+        AND e.prior_state='queued' AND e.kind IN ('message.processing','message.cancelled')
+    )
+    ORDER BY date_trunc('milliseconds',q.at),q.seq LIMIT 1
+  `, [projectId, cutoffAt]);
+  if (!row) return { waitingAtEnd: 0, longestWaitingAtEnd: null };
+  return { waitingAtEnd: num(row.count), longestWaitingAtEnd: {
+    waitSeconds: (Date.parse(cutoffAt) - row.at.getTime()) / 1000,
+    queued: { seq: num(row.seq), at: row.at.toISOString() },
+    cutoffAt,
+  } };
+}
+
+interface RecoveryDecisionRow {
+  decision_id: string;
+  session_id: string;
+  cause_id: string;
+  kind: WorkBoardRecoveryDecision["kind"];
+  actor_id: string;
+  created_at: Date;
+}
+
+function recoveryDecision(projectId: string, row: RecoveryDecisionRow): WorkBoardRecoveryDecision {
+  return {
+    id: row.decision_id, sessionId: row.session_id, causeId: row.cause_id, kind: row.kind, actorId: row.actor_id,
+    at: row.created_at.toISOString(), link: `/api/projects/${projectId}/work-board/recovery-decisions/${row.decision_id}`,
+  };
+}
+
+export async function readWorkBoardRecoveryDecision(db: Db, projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null> {
+  const { rows: [row] } = await db.query<RecoveryDecisionRow>(`SELECT decision_id,session_id,cause_id,kind,actor_id,created_at
+    FROM session_recovery_decision WHERE project_id=$1 AND decision_id=$2`, [projectId, id]);
+  return row ? recoveryDecision(projectId, row) : null;
+}
+
+const MAX_RECOVERY_EPISODES = 10_000;
+
+/** One consistent read of confirmed endpoints. A terminal event alone does not prove the recovery gate closed. */
+export async function readWorkBoardRecovery(db: Db, projectId: string, from: string, through: string): Promise<{
+  episodes: WorkBoardRecoveryEpisode[]; truncated: boolean;
+}> {
+  if (Date.parse(through) <= Date.parse(from)) return { episodes: [], truncated: false };
+  const { rows } = await db.query(`
+    WITH decisions AS (
+      SELECT decision_id,session_id,cause_id,kind,actor_id,created_at,
+        lag(created_at) OVER (PARTITION BY session_id ORDER BY expected_gate_version) AS prior_recovery
+      FROM session_recovery_decision WHERE project_id=$1 AND kind IN ('resume','retry_failed')
+    ), endpoints AS (
+      SELECT *, NULL::timestamptz AS blocked_since, NULL::integer AS gate_version, NULL::timestamptz AS gate_updated_at
+      FROM decisions WHERE created_at >= $2
+      UNION ALL
+      SELECT NULL,g.session_id,g.cause_id,NULL,NULL,NULL,
+        (SELECT max(d.created_at) FROM decisions d WHERE d.session_id=g.session_id),
+        g.blocked_since,g.version,g.updated_at
+      FROM session_recovery_gate g
+      WHERE g.project_id=$1 AND g.phase='blocked' AND (g.blocked_since IS NULL OR g.blocked_since < $3)
+    ), failures AS (
+      SELECT session_id,subject_id,at,seq FROM sched_event
+      WHERE project_id=$1 AND at < $3
+        AND ((subject_kind='message' AND kind IN ('message.unknown','message.failed'))
+          OR (subject_kind='run' AND kind='task.run_ended' AND new_state IN ('unknown','failed','interrupted')))
+    ), matched AS (
+      SELECT DISTINCT ON (p.session_id,p.decision_id)
+        p.*, f.seq AS event_seq,f.at AS event_at
+      FROM endpoints p LEFT JOIN failures f
+        ON f.session_id=p.session_id AND f.subject_id=p.cause_id
+        AND (p.blocked_since IS NULL OR f.at=p.blocked_since)
+        AND (p.prior_recovery IS NULL OR f.at > p.prior_recovery)
+        AND f.at <= COALESCE(p.created_at,p.gate_updated_at)
+      ORDER BY p.session_id,p.decision_id,f.at,f.seq
+    )
+    SELECT m.*,rr.proposal->>'title' AS role_title
+    FROM matched m
+    JOIN runtime_session s ON s.project_id=$1 AND s.session_id=m.session_id
+    LEFT JOIN role_definition d ON d.project_id=$1 AND d.role_id::text=s.role_id
+    LEFT JOIN role_revision rr ON rr.project_id=$1 AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
+    WHERE m.event_seq IS NOT NULL OR m.blocked_since IS NOT NULL
+      OR m.created_at < $3 OR (m.decision_id IS NULL AND m.gate_updated_at < $3)
+    ORDER BY COALESCE(m.event_at,m.blocked_since,m.created_at,m.gate_updated_at),m.session_id,m.decision_id
+    LIMIT $4
+  `, [projectId, from, through, MAX_RECOVERY_EPISODES + 1]);
+  const episodes: WorkBoardRecoveryEpisode[] = rows.slice(0, MAX_RECOVERY_EPISODES).map(row => ({
+    sessionId: row.session_id, roleTitle: row.role_title, causeId: row.cause_id,
+    start: row.event_seq !== null ? { kind: "event", at: iso(row.event_at)!, seq: num(row.event_seq) }
+      : row.blocked_since ? { kind: "gate", at: iso(row.blocked_since)!, version: row.gate_version,
+        link: `/api/projects/${projectId}/runtime/sessions/${row.session_id}/recovery` } : null,
+    recovery: row.decision_id ? recoveryDecision(projectId, row as RecoveryDecisionRow) : null,
+  }));
+  return { episodes, truncated: rows.length > MAX_RECOVERY_EPISODES };
 }
 
 const LIMITS = { sessions: 200, queue: 600, ready: 100, leader: 100, flight: 300 };
@@ -152,18 +261,23 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       awaiting.push({ kind: "blocked_packet", id: r.packet_id, taskId: null, title: null, state: "blocked", since: iso(r.created_at)! });
     for (const r of await q(`SELECT request_id,task_id,question,created_at FROM decision_request WHERE project_id=$1 AND state='open' ORDER BY created_at LIMIT 20`))
       awaiting.push({ kind: "decision", id: r.request_id, taskId: r.task_id ?? null, title: String(r.question).slice(0, 80), state: "open", since: iso(r.created_at)! });
-    // A recovery gate closed for the threshold with messages queued behind it waits for someone to resume it.
-    for (const r of await q(`SELECT g.session_id,g.phase,g.updated_at,
+    // Show execution loss as soon as it is recorded. Other blocked gates use the existing age and queue threshold.
+    for (const r of await q(`SELECT g.session_id,g.phase,COALESCE(loss.created_at,g.updated_at) AS since,loss.attention_id AS loss_id,
         (SELECT count(*)::int FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued') AS queued,
         (SELECT rr.proposal->>'title' FROM runtime_session s JOIN role_definition d ON d.project_id=s.project_id AND d.role_id::text=s.role_id::text
            JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
           WHERE s.project_id=g.project_id AND s.session_id=g.session_id) AS role_title,
         (SELECT x.actor_id FROM session_recovery_decision x WHERE x.project_id=g.project_id AND x.session_id=g.session_id ORDER BY x.created_at DESC LIMIT 1) AS controller
-      FROM session_recovery_gate g WHERE g.project_id=$1 AND g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
-        AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')
-      ORDER BY g.updated_at LIMIT 20`))
-      awaiting.push({ kind: "recovery_gate", id: r.session_id, taskId: null, state: r.phase, since: iso(r.updated_at)!,
-        title: `${r.role_title ?? r.session_id}：恢复门 ${r.phase} 超过 ${GATE_ATTENTION_MINUTES} 分钟，${r.queued} 条消息排在后面`,
+      FROM session_recovery_gate g
+      LEFT JOIN LATERAL (SELECT a.attention_id,a.created_at FROM active_execution_loss_attention a
+        WHERE a.project_id=g.project_id AND a.session_id=g.session_id ORDER BY a.created_at,a.attention_id LIMIT 1) loss ON true
+      WHERE g.project_id=$1 AND (loss.attention_id IS NOT NULL OR (
+        g.phase='blocked' AND g.updated_at < now() - make_interval(mins => ${GATE_ATTENTION_MINUTES})
+        AND EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=g.project_id AND m.session_id=g.session_id AND m.target_kind='owned' AND m.state='queued')))
+      ORDER BY (loss.attention_id IS NOT NULL) DESC,since LIMIT 20`))
+      awaiting.push({ kind: "recovery_gate", id: r.session_id, taskId: null, state: r.phase, since: iso(r.since)!,
+        ...(r.loss_id ? { executionLoss: true } : {}),
+        title: r.loss_id ? `${r.role_title ?? r.session_id}：Codex 执行连接中断，待核对原轮次（${r.queued} 条消息排队）` : `${r.role_title ?? r.session_id}：恢复门 ${r.phase} 超过 ${GATE_ATTENTION_MINUTES} 分钟，${r.queued} 条消息排在后面`,
         waitingOn: r.controller ? { kind: "actor", id: r.controller } : { kind: "reviewer", id: null } });
     // Closed recovery gates first, in the full snapshot as in the brief.
     awaiting.sort((a, b) => Number(b.kind === "recovery_gate") - Number(a.kind === "recovery_gate"));

@@ -4,37 +4,39 @@
 // 新建任务 in the center for the chosen stage. Reads are project queries (journeyRead.ts); writes go through useCommand (JourneyForms.tsx).
 import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Goal, Stage } from "@evoloop/contracts";
+import type { Goal } from "@evoloop/contracts";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button, ErrorState, ListRow, LoadingState, Notice, RefreshingIndicator, StatusTag, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
 import type { MutationContext } from "../../shared/ActionForm";
+import { permissionText } from "../../shared/command";
 import { currentPath, onNavigate } from "../../shared/navigation";
 import { queryKeys } from "../../shared/query";
 import { readReturn } from "../../shared/returnLink";
 import { ContextRailContent } from "../../shared/ui/ContextRail";
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { href } from "../../shared/ui/shared";
-import { journeyMilestones, StageLabel, type JourneyMilestone, useStageLabelOf, useStageProjection, useStageStatusOf } from "../stages";
+import { dueCell, journeyMilestones, StageLabel, type JourneyMilestone, useStageLabelOf, useStageProjection } from "../stages";
 import { CreateTaskView } from "./CreateTaskPage";
 import { GoalCard, OtherGoals } from "./JourneyGoal";
 import { DraftsContext, type Drafts } from "./JourneyForms";
 import { MilestonesSection, type ChosenMilestone } from "./JourneyMilestones";
 import { link, muted, readState } from "./journeyParts";
-import { defaultSelection, goalTree, groupByStage } from "./journeyPresentation";
+import { defaultJourneyGoal, defaultSelection, goalTree } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
 
-type Selection = { stageId: string } | { goalId: string };
+type Selection = { stageId: string; review: boolean } | { goalId: string };
 
 function selectionFrom(path: string): Selection | null {
   const query = new URLSearchParams(path.split("?")[1] ?? "");
   const stageId = query.get("stage"), goalId = query.get("goal");
-  return stageId ? { stageId } : goalId ? { goalId } : null;
+  return stageId ? { stageId, review: query.get("action") === "review" } : goalId ? { goalId } : null;
 }
 const isPropose = (path: string) => new URLSearchParams(path.split("?")[1] ?? "").get("action") === "propose";
 
 export function JourneyPage({ context, active, propose }: { context: MutationContext; active: boolean; propose: boolean }) {
   const { projectId } = context;
+  const canReview = permissionText(context.principal, projectId, ["task"], true) === null;
   const returnTo = readReturn(currentPath(), projectId, context.principal.actorId);
   const drafts = React.useRef<Drafts>(new Map()).current;
   const client = useQueryClient();
@@ -50,7 +52,6 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const stagesRead = useStages(projectId);
   const workRead = useStageWork(projectId);
   const projectionRead = useStageProjection(projectId, active);
-  const statusOf = useStageStatusOf(projectId);
   const labelOf = useStageLabelOf(projectId, active);
   const goals = goalsRead.data?.items ?? [];
   const stages = stagesRead.data ?? [];
@@ -66,7 +67,8 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   const paused = recordsFresh ? null : "目标与里程碑正在核对或没有读回最新状态，提交暂停；读回后再提交，草稿会保留。";
   const projection = projectionRead.data;
   const milestones = projection ? journeyMilestones(projection, new Map(stages.map(item => [item.id, item.deliverable]))) : null;
-  const selectedStageId = selection && "stageId" in selection ? selection.stageId : null;
+  const selectedStage = selection && "stageId" in selection ? selection : null;
+  const selectedStageId = selectedStage?.stageId ?? null;
   const selectedGoal = selection && "goalId" in selection ? goals.find(item => item.id === selection.goalId) : undefined;
   // A stage is known from its record or from the projection (which also lists milestones whose record is not among those read).
   const stageKnown = (id: string) => stages.some(item => item.id === id) || !!milestones?.some(row => row.stage.id === id);
@@ -75,49 +77,54 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   // With no stage in the address the milestone opened is the current one the service names, else the first in the table's order (in work first),
   // within the chosen goal when one is chosen; before the projection is read, the first accepted stage. Nothing is chosen before the stages are read.
   const goalOnly = !missingChoice ? selectedGoal : undefined;
-  const inGoal = (row: JourneyMilestone) => !goalOnly || row.stage.goalId === goalOnly.id;
+  const automaticGoal = !goalOnly && (!selectedStageId || missingChoice) && goalsKnown && (stagesKnown || projection)
+    ? defaultJourneyGoal(goals, projection, stages) : undefined;
+  const scope = goalOnly ?? automaticGoal;
+  const inGoal = (row: JourneyMilestone) => !scope || row.stage.goalId === scope.id;
   const firstRow = milestones?.find(row => row.current && inGoal(row)) ?? milestones?.find(inGoal);
-  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(goalOnly ? [goalOnly] : goals, goalOnly ? stages.filter(item => item.goalId === goalOnly.id) : stages);
+  const fallback = firstRow ? { stageId: firstRow.stage.id } : defaultSelection(scope ? [scope] : goals, scope ? stages.filter(item => item.goalId === scope.id) : stages);
   const chosenId = selectedStageId && !missingChoice ? selectedStageId : stagesKnown && fallback && "stageId" in fallback ? fallback.stageId : null;
   const stage = chosenId ? stages.find(item => item.id === chosenId) : undefined;
   const chosenRow = chosenId ? milestones?.find(row => row.stage.id === chosenId) : undefined;
   const chosenGoalId = stage?.goalId ?? chosenRow?.stage.goalId;
-  const goal = goalOnly ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
+  const goal = scope ?? (chosenGoalId ? goals.find(item => item.id === chosenGoalId) : undefined);
   const summaryGoal = goal ?? (goalsRead.data?.complete && goals.length === 1 ? goals[0] : undefined);
   const visibleMilestones = summaryGoal && milestones ? milestones.filter(row => row.stage.goalId === summaryGoal.id) : milestones;
-  const groups = work && stagesKnown ? groupByStage(work.items, stages) : null;
   const reread = () => void client.invalidateQueries({ queryKey: queryKeys.project(projectId, journeyKey) });
   const fetching = goalsRead.isFetching || stagesRead.isFetching || workRead.isFetching;
   const proposeStage = stage?.state === "active" ? stage.id : stages.find(item => item.state === "active")?.id;
   const proposeHref = `${journeyHref}?action=propose${proposeStage ? `&stage=${proposeStage}` : ""}`;
   const stageHref = (id: string) => `${journeyHref}?stage=${id}`;
   const goalHref = (id: string) => `${journeyHref}?goal=${id}`;
-  const tree = goalTree(goals, stages);
-  const stageMeta = (item: Stage) => groups ? `${groups.byStage.get(item.id)?.length ?? 0} 项任务${work?.complete ? "" : "（已读部分）"}` : states.work === "failed" ? "任务暂不可读取" : "正在读取任务";
-  // Two lines per stage: its name alone on the first (so a long name takes the whole column), then due date, task count and status.
-  const stageFacts = (item: Stage) => {
-    const due = labelOf(item).due;
-    return <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-normal" data-stage-facts="">
-      {due && <span className="tabular-nums" title={due.title} data-stage-label-due="">{due.text}</span>}
-      <span>{stageMeta(item)}</span>
-      <StatusTag tone={statusOf(item).tone} label={statusOf(item).label} />
-    </span>;
+  const tree = goalTree(goals, milestones ?? []);
+  const railMilestones = projectionRead.isError ? "里程碑无法判断" : "里程碑正在读取";
+  const stageLink = (row: JourneyMilestone) => {
+    const due = dueCell(row.stage.dueOn);
+    return <ListRow href={stageHref(row.stage.id)} selected={chosenId === row.stage.id}
+      title={<span title={row.name} className="block min-w-0"><StageLabel name={row.name} due={null} /></span>}
+      meta={<span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-normal" data-stage-facts="">
+        <span className="tabular-nums" title={due.title} data-stage-label-due="">{due.text}</span>
+        <span>{row.tasks ? `${row.tasks.total} 项任务` : "任务数未登记"}</span>
+        <StatusTag tone={row.tone} label={row.shortStatus} />
+      </span>} />;
   };
   const rail = <ContextRailContent><div data-ui="">
     <nav aria-label="目标与里程碑" className="flex flex-col gap-0.5 pb-2 pt-2">
       <div className="flex items-center gap-2 px-3 pb-1.5 pt-2"><span className={cn(muted, "flex-1")}>目标与里程碑{goalsKnown ? ` · ${goals.length} 个目标` : ""}</span>
         {(states.goals === "checking" || states.stages === "checking") && <RefreshingIndicator />}</div>
       {!goalsKnown && (states.goals === "failed" ? <p className={cn(muted, "px-3")}>目标没有读回。</p> : <LoadingState lines={3} label="正在读取目标与里程碑" />)}
-      {goalsKnown && !stagesKnown && <p className={cn(muted, "px-3")} data-stages-unknown="">{states.stages === "failed" ? "里程碑没有读回，无法判断各目标下有哪些里程碑。" : "正在读取各目标下的里程碑…"}</p>}
-      {tree.items.map(({ goal: item, stages: owned }) => <div key={item.id} className="flex flex-col gap-0.5">
-        <ListRow href={goalHref(item.id)} selected={!!goalOnly && goal?.id === item.id} title={<span title={item.outcome}>{item.outcome}</span>} meta={stagesKnown ? `目标 · ${owned.length} 个里程碑` : `目标 · ${stagesUnknown}`} />
-        {owned.length > 0 && <ul aria-label={`${item.outcome}的里程碑`} className="flex flex-col gap-0.5 pl-3">{owned.map(entry => <li key={entry.id}>
-          <ListRow href={stageHref(entry.id)} selected={stage?.id === entry.id} title={<span title={entry.deliverable} className="block min-w-0"><StageLabel {...labelOf(entry)} due={null} /></span>}
-            meta={stageFacts(entry)} />
-        </li>)}</ul>}
+      {goalsKnown && !milestones && <p className={cn(muted, "px-3")} data-stages-unknown="">{projectionRead.isError ? "里程碑没有读回，无法判断各目标下有哪些里程碑。" : "正在读取各目标下的里程碑…"}</p>}
+      {tree.items.map(({ goal: item, milestones: owned }) => <div key={item.id} className="flex flex-col gap-0.5">
+        <ListRow href={goalHref(item.id)} selected={!!goalOnly && goal?.id === item.id} title={<span title={item.outcome}>{item.outcome}</span>} meta={`目标 · ${milestones ? `${owned.length} 个里程碑` : railMilestones}`} />
+        {summaryGoal?.id === item.id && !!visibleMilestones?.length &&
+          <ul aria-label={`${item.outcome}的里程碑`} className="flex flex-col gap-0.5 pl-3">
+            {visibleMilestones.map(row => <li key={row.stage.id}>{stageLink(row)}</li>)}
+          </ul>}
       </div>)}
-      {tree.orphans.length > 0 && <div className="mt-2 flex flex-col gap-0.5"><span className={cn(muted, "px-3")}>所属目标未读到的里程碑</span>
-        {tree.orphans.map(entry => <ListRow key={entry.id} href={stageHref(entry.id)} selected={stage?.id === entry.id} title={<span title={entry.deliverable} className="block min-w-0"><StageLabel {...labelOf(entry)} due={null} /></span>} meta={stageFacts(entry)} />)}</div>}
+      {!summaryGoal && tree.orphans.length > 0 && <div className="mt-2 flex flex-col gap-0.5">
+        <span className={cn(muted, "px-3")}>所属目标未读到的里程碑</span>
+        {tree.orphans.map(row => <React.Fragment key={row.stage.id}>{stageLink(row)}</React.Fragment>)}
+      </div>}
       {goalsRead.data && !goalsRead.data.complete && <p className={cn(muted, "px-3")}>目标只列出了已读的部分。</p>}
     </nav>
   </div></ContextRailContent>;
@@ -146,6 +153,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
   </>;
   const chosenMilestone: ChosenMilestone | null = chosenId && (stage || chosenRow) ? {
     stage, row: chosenRow, name: chosenRow?.name ?? (stage ? labelOf(stage).name : ""),
+    openReview: canReview && stage?.state === "active" && selectedStage?.stageId === chosenId && selectedStage.review,
     tasks: work ? work.items.filter(task => task.stage?.stageId === chosenId) : null, workState: states.work, workError: workRead.error, workComplete: !!work?.complete, workProblem: work?.problem,
   } : null;
   const center = propose
@@ -153,7 +161,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     : <>
       {header}
       {readNotices}
-      {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today}
+      {summaryGoal && <GoalCard key={summaryGoal.id} context={context} active={active} goal={summaryGoal} paused={paused} today={projection?.today} canReview={canReview}
         milestones={visibleMilestones} projectionError={projectionRead.isError} />}
       {projectionRead.isError && !projection && <Notice tone="error">里程碑表没有读到：{errorText(projectionRead.error)}。读不到不代表没有里程碑。</Notice>}
       {states.goals === "loading" && <LoadingState lines={5} label="正在读取目标与里程碑" />}

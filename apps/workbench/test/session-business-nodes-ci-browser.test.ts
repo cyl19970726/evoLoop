@@ -133,12 +133,12 @@ test("business nodes stand between the rounds by time; work rounds say what they
     assert.match(text, /这一轮没有交付/); assert.equal((text.match(/这一轮没有交付/g) ?? []).length, 1);
     assert.doesNotMatch(text, /交付了第/);
     // Folding unchanged and nodes outside the group: the group stays one line and the used node comes after it in the DOM.
-    assert.match(text, /Leader 的 3 条协调消息/);
+    assert.match(text, /统筹的 3 条协调消息/);
     const order = await timeline.evaluate(el => { const all = [...el.querySelectorAll("[data-business-node], [data-coordination-group], article, section")]; return all.length; });
     assert.ok(order > 0);
     const usedAfterGroup = await page.evaluate(() => {
       const root = document.querySelector("[role=log]")!; const walker = [...root.querySelectorAll("*")];
-      const group = walker.find(el => /Leader 的 3 条协调消息/.test(el.textContent ?? "") && el.children.length < 8 && !el.querySelector("[data-business-node]"));
+      const group = walker.find(el => /统筹的 3 条协调消息/.test(el.textContent ?? "") && el.children.length < 8 && !el.querySelector("[data-business-node]"));
       const used = root.querySelector("[data-business-node=observed]");
       return !!group && !!used && !!(group.compareDocumentPosition(used) & Node.DOCUMENT_POSITION_FOLLOWING) && !group.contains(used);
     });
@@ -160,7 +160,7 @@ test("business nodes stand between the rounds by time; work rounds say what they
     const full = await timeline.innerText();
     assert.match(full, /交付了第 1 份（PR #537）/); assert.match(full, /交付了第 2 份（表格视图交付报告）/);
     assert.equal((full.match(/这一轮没有交付/g) ?? []).length, 1);
-    assert.match(full, /Leader 的 3 条协调消息/);
+    assert.match(full, /统筹的 3 条协调消息/);
     const links = await timeline.locator("a[data-turn-delivery]").evaluateAll(els => els.map(el => el.getAttribute("href")));
     assert.equal(links.length, 2); assert.ok(links.every(href => href?.includes("tab=delivery") && href.includes(taskId)));
     assert.deepEqual(errors, []);

@@ -35,7 +35,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   readonly activateExecutionProfile?: NonNullable<ManagedRuntime["activateExecutionProfile"]>;
   readonly inspectExecutionProfileActivation?: NonNullable<ManagedRuntime["inspectExecutionProfileActivation"]>;
   /** Codex mid-Turn input used by direct input; not part of the runner's runtime type. */
-  readonly steerTurn?: (binding: RuntimeBinding, expectedTurnId: string, input: string, inputId: string) => Promise<{ turnId: string; itemId: string | null }>;
+  readonly steerTurn?: (binding: RuntimeBinding, expectedTurnId: string, input: string, inputId: string, extra?: { images?: string[] }) => Promise<{ turnId: string; itemId: string | null }>;
   /** Codex Connector receiver Turns; not part of the runner's runtime type. */
   readonly qualifyConnectorReceiver?: (binding: RuntimeBinding, connectorBindingId: string) => Promise<{ available: boolean; reason: string; fingerprint: string | null }>;
   readonly startConnectorTurn?: (binding: RuntimeBinding, input: string, operationId: string, connectorBindingId: string,
@@ -81,11 +81,12 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
           return (current[name] as (...values: unknown[]) => unknown).apply(current, args);
         };
       }
-      for (const name of ["onNativeInput", "onWorkspaceUpdate"] as const) {
-        if (typeof codex[name] !== "function") continue;
-        self[name] = (listener: unknown) => this.track(child => (child[name] as ((value: unknown) => () => void) | undefined)?.call(child, listener), true);
-      }
+      if (typeof codex.onNativeInput === "function")
+        self.onNativeInput = (listener: unknown) => this.track(child => (child.onNativeInput as ((value: unknown) => () => void) | undefined)?.call(child, listener), true);
     }
+    // Live workspace steps come from every runtime that reports them (Codex's connection and each Claude Turn process), not from Codex alone.
+    if ([...children.values()].some(child => typeof child.onWorkspaceUpdate === "function"))
+      self.onWorkspaceUpdate = (listener: unknown) => this.track(child => (child.onWorkspaceUpdate as ((value: unknown) => () => void) | undefined)?.call(child, listener));
   }
 
   /** Providers whose runtime is not ready now; recovery replaces exactly these. */
@@ -200,7 +201,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   }
   isReady(): boolean { return this.all().every(child => child.isReady()); }
   onDisconnect(listener: (reason: string) => void) { return this.track(child => child.onDisconnect(listener)); }
-  onEvent(listener: Parameters<ManagedRuntime["onEvent"]>[0]) { return this.track(child => child.onEvent(listener)); }
+  onEvent(listener: Parameters<ManagedRuntime["onEvent"]>[0]) { return this.track(child => child.onEvent?.(listener)); }
   onApprovalRequest(listener: Parameters<ManagedRuntime["onApprovalRequest"]>[0]) { return this.track(child => child.onApprovalRequest(listener)); }
   listChildDiagnostics(): NativeChildDiagnostic[] { return this.all().flatMap(child => child.listChildDiagnostics?.() ?? []); }
   onChildDiagnostic(listener: (diagnostic: NativeChildDiagnostic) => void | Promise<void>) {

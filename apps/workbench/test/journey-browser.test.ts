@@ -69,7 +69,9 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
         const zero = { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
         value = state.failRecords || state.failStages ? (status = 503, { message: "里程碑暂不可读" }) : { asOf: stamp, today: stamp.slice(0, 10), timeZone: "UTC", currentStageId: stageActive, currentNote: null,
           tasksNoStage: { unowned: 0, declared: 0 }, stages: stages.map(item => ({ id: item.id, goalId: item.goalId, shortName: item.deliverable, dueOn: null, checkMethod: null, ladderKeys: [],
-            state: item.state, ...look[item.state]!, latestReview: null, tasks: zero, inMainTable: item.state !== "reviewed" })) };
+            state: item.state, ...look[item.state]!, latestReview: null, inMainTable: item.state !== "reviewed",
+            tasks: item.id === stageActive ? { ...zero, blocked: 1, notStarted: state.current ? 0 : 1, closed: state.current ? 1 : 0, total: 2 }
+              : item.id === stageReviewed ? { ...zero, closed: 1, total: 1 } : zero })) };
       }
       else if (path === `${root}/stages`) {
         if (state.delay) await hold();
@@ -136,7 +138,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 1, name: "目标与里程碑" }).waitFor();
   await main.getByRole("heading", { level: 3, name: "首个可用版本" }).waitFor();
   await rail.getByRole("link", { name: /试用反馈/ }).waitFor();
-  assert.match(await rail.innerText(), /让试用团队每天用上工作台[\s\S]*首个可用版本[\s\S]*2 项任务[\s\S]*推进中[\s\S]*试用反馈[\s\S]*1 项任务[\s\S]*已回看[\s\S]*整理第二季度的对外说明/);
+  assert.match(await rail.innerText(), /让试用团队每天用上工作台[\s\S]*首个可用版本[\s\S]*2 项任务[\s\S]*在做[\s\S]*试用反馈[\s\S]*1 项任务[\s\S]*已达成[\s\S]*整理第二季度的对外说明/);
   const tasks = main.getByRole("region", { name: "里程碑下的任务" });
   // Each open Task: a tag for whose hands it is in, its name, and the sentence 今天 and the task page say of it (TaskCurrentResponsibility).
   await tasks.locator("[data-task-responsibility]").first().waitFor();
@@ -170,6 +172,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
   await main.getByRole("heading", { level: 2, name: "整理第二季度的对外说明" }).waitFor();
   // A goal chosen in the rail opens its own first milestone.
   await main.locator("[data-stage-detail]").getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
+  await rail.getByRole("link", { name: /让试用团队每天用上工作台/ }).click();
   await rail.getByRole("link", { name: /试用反馈/ }).click();
   await main.getByRole("heading", { level: 3, name: "试用反馈" }).waitFor();
   await openGoal();
@@ -239,7 +242,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
 
   // Accept a proposed stage: the reason is asked for first; the command names the version that was read.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await rail.getByRole("link", { name: /对外说明初稿/ }).click();
+  await rail.getByRole("link", { name: /整理第二季度的对外说明/ }).click();
   await main.getByRole("heading", { level: 3, name: "对外说明初稿" }).waitFor();
   assert.match((await main.locator("[data-stage-next]").textContent() ?? ""), /先判断是否接受/);
   await main.getByText("接受这个里程碑", { exact: true }).click();
@@ -259,6 +262,7 @@ test("目标与里程碑 reads goals, stages and their tasks in words, keeps dra
 
   // Create a stage task from 目标与里程碑: missing fields are named first, then one task.create carries every field.
   await main.getByRole("combobox", { name: "切换目标或里程碑" }).waitFor({ state: "hidden" });
+  await rail.getByRole("link", { name: /让试用团队每天用上工作台/ }).click();
   await rail.getByRole("link", { name: /首个可用版本/ }).click();
   await main.getByRole("link", { name: "新建任务" }).click();
   await page.waitForURL(new RegExp(`/journey\\?action=propose&stage=${stageActive}$`));

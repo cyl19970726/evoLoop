@@ -1,5 +1,5 @@
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
-import { ordinaryMessageBudget } from "@evoloop/contracts/session-messages";
+import { ordinaryMessageBudget, sessionSendBlock } from "@evoloop/contracts/session-messages";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { OrdinaryMessageExecutionCapability } from "@evoloop/contracts/session-work";
@@ -15,6 +15,7 @@ export interface MessageExecutionReaderDeps {
   readSession(projectId:string,sessionId:string):Promise<RuntimeSessionRecord|null>;
   turnsUsed(projectId:string,sessionId:string,senderActorId:string):Promise<number>;
   cwdIsCurrent(cwd:string):Promise<boolean>;
+  ordinaryGrant?(projectId:string,session:RuntimeSessionRecord,sender:string,origin?: "hub"):Promise<import("@evoloop/contracts/session-messages").SessionMessageDispatchGrant|null>;
   now?():string;
 }
 
@@ -37,6 +38,11 @@ export function createMessageExecutionReader(deps:MessageExecutionReaderDeps){
         return result("manual","MANUAL_HANDOFF","外部会话需要由宿主手工转交消息。");
       return result("blocked","SESSION_UNAVAILABLE",
         observed.capabilities.send.reason??"外部会话已关闭或接入已撤销，当前不能转交消息。");
+    }
+    if(observed.kind==="owned"&&observed.target.kind==="owned"&&observed.runtimeState!=="ready"){
+      // A Session that is not ready says why: it needs waking first, is starting, closing, closed or unchecked.
+      const block=sessionSendBlock(observed.runtimeState);
+      if(block)return result("blocked",block.code,block.reason);
     }
     if(observed.kind!=="owned"||observed.target.kind!=="owned"||observed.runtimeState!=="ready"||
       !observed.capabilities.send.available||observed.capabilities.send.mode!=="owned-conversation")
@@ -61,8 +67,8 @@ export function createMessageExecutionReader(deps:MessageExecutionReaderDeps){
 
       if(!await deps.canExecuteSession(session))
         return result("blocked","SESSION_EXECUTION_GRANT_MISSING","此会话的当前执行授权不可用；消息保留待处理。");
-      const grant=messages.grants.find(item=>item.enabled&&item.projectId===projectId&&
-        item.sessionId===session.id&&item.senderActorId===principal.actorId&&
+      const grant=deps.ordinaryGrant ? await deps.ordinaryGrant(projectId,session,principal.actorId,principal.origin) : messages.grants.find(item=>item.enabled&&item.projectId===projectId&&
+        (item.senderKind??"local")===(principal.origin??"local")&&item.sessionId===session.id&&item.senderActorId===principal.actorId&&
         item.receiverRoleId===session.roleId&&item.cwd===session.cwd&&
         !!item.receiverActorId.trim()&&item.receiverActorId!==principal.actorId&&
         (item.maxTurns===undefined||Number.isSafeInteger(item.maxTurns)&&item.maxTurns>=1));

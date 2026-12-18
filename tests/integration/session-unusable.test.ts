@@ -6,6 +6,8 @@ import test from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { loadIntegrations } from "../../apps/coordinator/src/configuration.js";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { headSeq, readSchedEvents, readWorkBoard } from "@evoloop/adapter-postgres/work-board";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
@@ -15,8 +17,9 @@ import { buildServer } from "../../apps/coordinator/src/server.js";
 import { SchedEventHub } from "../../apps/coordinator/src/work-board/hub.js";
 import { createReserveRecipientCheck } from "../../apps/coordinator/src/runtime/recipient-preflight.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
+import { SessionMessageService } from "@evoloop/core/session-messages";
 import { createSessionUsability } from "../../apps/coordinator/src/runtime/session-usability.js";
-import { SessionAttentionPump, pgSessionAttentionStore, postAttentionMessage, listSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
+import { type AttentionRecipient, SessionAttentionPump, attentionText, pgSessionAttentionStore, postAttentionMessage, listSessionAttention, openOwnerSessionAttention } from "../../apps/coordinator/src/session-attention/pump.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { acceptanceCapabilityProblemsFor } from "../../apps/coordinator/src/acceptance-relay/capability.js";
 import { PreflightError, safePreflightReport } from "../../apps/coordinator/src/runtime/preflight-report.js";
@@ -49,8 +52,7 @@ test("a Session without a business identity or native thread is unusable and say
     await c.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc) VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','trial',now(),now()+interval '1 day')`, [projectId, roleId, revId]);
     await c.query("COMMIT");
   } finally { c.release(); }
-  const makeSession = async () => {
-    const sessionId = randomUUID();
+  const makeSession = async (sessionId = randomUUID()) => {
     await apply({ type: "runtime.session.reserve", sessionId, roleId, cwd: "/tmp/unusable", authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
     await runtime.beginSessionCreate(projectId, sessionId);
     const saved = (await uow.read(projectId, r => r.getRuntimeSession(sessionId)))!;
@@ -73,9 +75,19 @@ test("a Session without a business identity or native thread is unusable and say
   // Opt-in (EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE + the built workbench): the same real server also serves the workbench, and step 13 reads the page back.
   const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
   const webRoot = playwrightModule ? (process.env.EVOLOOP_BROWSER_TEST_DIST ?? resolve(import.meta.dirname, "../../apps/workbench/dist")) : undefined;
-  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [{ token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+  const ownerToken = randomUUID() + randomUUID(), operatorToken = randomUUID() + randomUUID();
+  const requirementsC = randomUUID(), requirementsToken = randomUUID() + randomUUID();
+  const app = await buildServer({ ...(webRoot ? { webRoot } : {}), service: workflow, credentials: [
+      { token, actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true },
+      { token: ownerToken, actorId: "owner", projectIds: [projectId], identityKind: "human", permissions: ["session","task"] },
+      { token: operatorToken, actorId: "operator", projectIds: [projectId], identityKind: "human", permissions: ["session","management","task"] },
+      { token: requirementsToken, actorId: "requirements", projectIds: [projectId], sessionIds: [requirementsC], permissions: ["session"] }],
+    sessionMessages: new SessionMessageService({ ...deps, grantFor: async () => null }),
+    decisionsForMe: async () => ({ items: [], observedAt: new Date().toISOString() }),
+    isSessionAttentionOwner: async (project: string, actor: string) => project === projectId && actor === "owner",
+    ownerSessionAttention: (project: string, sessionIds?: readonly string[]) => openOwnerSessionAttention(pool, project, sessionIds),
     runtime: { status: () => ({ available: true, error: null, faults: [] }) } as never, listRuntimeModels: async () => ({ status: "available", models: [], error: null, observedAtUtc: new Date().toISOString() }),
-    hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string) => listSessionAttention(pool as never, project),
+    hasRuntimeGrant: () => true, workBoard: { reads, hub, usability: judge }, sessionWork: new SessionObservationService({ uow }), sessionUsability: judge, sessionAttention: (project: string, visibility?: Parameters<typeof listSessionAttention>[2]) => listSessionAttention(pool, project, visibility),
     requireRunRecipient: createReserveRecipientCheck({ uow, loadIntegrations: async () => ({ runtime: { enabled: true, materialCli: config.materialCli as never } }), usability: judge,
       recordRefusal: async (project, session, task, cause) => { await pool.query("SELECT record_session_start_refusal($1,$2,$3,$4)", [project, session, task, cause]); } }) } as never);
   t.after(() => app.close());
@@ -245,9 +257,10 @@ test("a Session without a business identity or native thread is unusable and say
 
   // 10. The item reaches the requirements Session(s): one message each, once; a failing post is kept and retried; nothing to tell is not a crash.
   const requirementsA = await makeSession(), requirementsB = await makeSession();
+  const requirement = (sessionId: string): AttentionRecipient => ({ sessionId, actorId: "requirements" });
   const posts: Array<{ to: string; content: string; messageId: string }> = []; let failB = true;
-  const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsA, requirementsB],
-    post: async (_p, to, content, messageId) => { if (to === requirementsB && failB) return { ok: false, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" }; posts.push({ to, content, messageId }); return { ok: true }; } });
+  const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsA, requirementsB].map(requirement),
+    post: async (_p, { sessionId: to }, content, messageId) => { if (to === requirementsB && failB) return { ok: false, reason: "MESSAGE_POST_REJECTED:FORBIDDEN" }; posts.push({ to, content, messageId }); return { ok: true }; } });
   await pump.tick();
   const mine = posts.filter(x => x.content.includes(item[0].attention_id));
   assert.deepEqual(mine.map(x => x.to), [requirementsA], "A got it; B's post failed");
@@ -265,10 +278,10 @@ test("a Session without a business identity or native thread is unusable and say
   // 11. No requirements Session: the item is not dropped. A skip row says why (and is readable over HTTP), the Leader's notice is there, and when a
   //     requirements Session appears the item is delivered through the REAL session.message.post command, once.
   const worker2: Principal = { actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session"] };
-  const realPost = (_project: string, to: string, content: string, messageId: string, operationId: string) => postAttentionMessage(workflow, worker2, projectId, to, content, messageId, operationId);
+  const realPost = (_project: string, { sessionId: to }: AttentionRecipient, content: string, messageId: string, operationId: string) => postAttentionMessage(workflow, worker2, projectId, to, content, messageId, operationId);
   let requirements: string[] = [];
   const skipped: string[] = [];
-  const realPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => requirements, post: realPost, onSkipped: (_i, reason) => skipped.push(reason) });
+  const realPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => requirements.map(requirement), post: realPost, onSkipped: (_i, reason) => skipped.push(reason) });
   const mine2 = item[0].attention_id as string;
   await realPump.tick(); const toldOnce = skipped.length; await realPump.tick();
   const skipRow = (await pool.query("SELECT reason FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2", [projectId, mine2])).rows[0];
@@ -278,7 +291,7 @@ test("a Session without a business identity or native thread is unusable and say
   assert.match(readBack.skipped, /NO_REQUIREMENTS_SESSION/, "readable over HTTP"); assert.deepEqual(readBack.deliveries.filter((d: any) => d.recipientSessionId === requirementsA || d.recipientSessionId === requirementsB).map((d: any) => d.state).sort(), ["posted", "posted"], "earlier deliveries are listed too");
   assert.equal((await notices(stuck)).length, 1, "the Leader still has its notice");
   const messagesOf = async (sessionId: string) => (await pool.query("SELECT message_id, content FROM session_message WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows;
-  const requirementsC = await makeSession();
+  await makeSession(requirementsC);
   // A second item for a Session with no requirements Session at all: use a fresh streak.
   const lonely = await makeSession();
   for (let i = 0; i < 3; i++) await reserve(await newTask(false), lonely);
@@ -295,18 +308,291 @@ test("a Session without a business identity or native thread is unusable and say
   assert.equal((await pool.query("SELECT count(*)::int n FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2", [projectId, lonelyItem.attention_id])).rows[0].n, 0, "the skip note is cleared once it is delivered");
   assert.equal((await pool.query("SELECT state FROM session_attention_delivery WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3", [projectId, lonelyItem.attention_id, requirementsC])).rows[0].state, "posted");
   // A real post that is refused is kept with its reason (a Session that does not exist for the sender: no write permission).
-  const refusedPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirementsC],
-    post: (_project, to, content, messageId, operationId) => postAttentionMessage(workflow, { ...worker2, permissions: [] }, projectId, to, content, messageId, operationId) });
+  const refusedPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: () => true, requirementsSessions: async () => [requirement(requirementsC)],
+    post: (_project, { sessionId: to }, content, messageId, operationId) => postAttentionMessage(workflow, { ...worker2, permissions: [] }, projectId, to, content, messageId, operationId) });
   const fourth = await makeSession();
   for (let i = 0; i < 3; i++) await reserve(await newTask(false), fourth);
   await refusedPump.tick();
   const refusedRows = (await pool.query("SELECT state, reason FROM session_attention_delivery WHERE project_id=$1 AND recipient_session_id=$2 AND state<>'posted'", [projectId, requirementsC])).rows;
   assert.equal(refusedRows.length, 1); assert.equal(refusedRows[0].state, "blocked"); assert.match(refusedRows[0].reason, /MESSAGE_POST_REJECTED|POST_FAILED.*session is required/);
 
+  let browserAlertSession: string;
+  await t.test("03:52Z lost start receipt, overdue queue, unknown message and disconnected native Session", async () => {
+    const threshold = (await loadIntegrations(undefined, { allowedRoots: null })).sessionStallMinutes;
+    assert.equal(threshold, 10);
+    const blocked = await makeSession(), unknown = await makeSession(), queued = await makeSession(), offline = await makeSession();
+    browserAlertSession = offline;
+    const started = new Date("2026-12-13T03:52:35.227Z");
+    const time = (offset: number) => new Date(started.getTime() + offset);
+    const scan = (offset: number, minutes = threshold) => refreshSessionStalls(pool, minutes, null, time(offset));
+    async function message(sessionId: string, state: string, stamp = started) {
+      const messageId = randomUUID();
+      await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+        VALUES($1,$2,$3,'owned',$4,'sender','fixture',$5,1,$6,$6)`, [projectId,messageId,randomUUID(),sessionId,state,stamp]);
+      return messageId;
+    }
+    // Shape of the incident: the processing attempt started 33 seconds earlier, lost its start reply and has no native turn.
+    // The following message was queued behind it. Use isolated identifiers and the time of the original gate transition.
+    const original = await message(blocked,"unknown");
+    await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+      read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','unknown',$6,1,$7,$8)`,
+      [projectId,randomUUID(),original,blocked,randomUUID(),"a".repeat(64),time(-33000),started]);
+    const follower = await message(blocked,"queued",time(1000));
+    await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId,blocked]);
+    await pool.query("UPDATE session_recovery_gate SET phase='blocked',updated_at=$3,version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId,blocked,started]);
+    const unknownId = await message(unknown,"unknown");
+    const queuedId = await message(queued,"queued");
+    await message(queued,"queued",time(1));
+    const offlineId = await message(offline,"queued");
+    await pool.query(`INSERT INTO session_native_observation(project_id,session_id,thread_id,connection_id,version,observed_at,last_event_at,freshness,projection)
+      VALUES($1,$2,$3,$4,1,$5,$5,'live','{}')`, [projectId,offline,`thread-${offline}`,randomUUID(),started]);
+    const inbox = async () => {
+      const response = await app.inject({url:`/api/projects/${projectId}/decisions-for-me`,headers:{authorization:`Bearer ${ownerToken}`}});
+      assert.equal(response.statusCode,200,response.body);
+      return response.json().sessionAttention as Awaited<ReturnType<typeof openOwnerSessionAttention>>;
+    };
+    const sessions = [blocked,unknown,queued,offline];
+    await scan(600000);
+    assert.deepEqual((await inbox()).filter(a => sessions.includes(a.sessionId)), []);
+    await scan(600001);
+    await scan(600002);
+    const alerts = (await inbox()).filter(a => sessions.includes(a.sessionId));
+    assert.equal(alerts.length, 4);
+    for (const [session, id, reason] of [[blocked,original,"恢复闸门被挡住"],[unknown,unknownId,"消息的处理结果待核对"],
+      [queued,queuedId,"最早的消息仍在排队"],[offline,offlineId,"消息仍在排队，当前原生连接不可用"]]) {
+      const alert = alerts.find(a => a.sessionId === session)!;
+      assert.deepEqual([alert.reason,alert.causeMessageId,alert.startedAt],[reason,id,started.toISOString()]);
+      assert.ok(alert.nextStep.includes(id!));
+    }
+    assert.equal((await get("/decisions-for-me")).sessionAttention, undefined, "an agent does not receive the owner's attention list");
+    assert.ok(!(await get("/session-attention")).items.some((a: { sessionId: string }) => sessions.includes(a.sessionId)),
+      "the legacy history remains readable and hides the new stall incidents");
+    const operatorInbox = await app.inject({ url: `/api/projects/${projectId}/decisions-for-me`,
+      headers: { authorization: `Bearer ${operatorToken}` } });
+    assert.equal(operatorInbox.statusCode, 200, operatorInbox.body);
+    assert.equal(operatorInbox.json().sessionAttention, undefined, "management permission alone does not identify the owner");
+    const attempts: string[] = [];
+    const unreliable = new SessionAttentionPump({store:pgSessionAttentionStore(pool),canWrite:()=>true,requirementsSessions:async()=>[requirement(requirementsC)],
+      post: async (...args) => {
+        const result = await realPost(...args);
+        if (args[2].includes(original)) {
+          attempts.push(args[4]);
+          if (attempts.length === 1) throw new Error("lost message acknowledgement");
+        }
+        return result;
+      } });
+    await unreliable.tick(); await unreliable.tick(); await realPump.tick();
+    const received = await app.inject({
+      url: `/api/projects/${projectId}/session-work/${encodeURIComponent(`owned:${requirementsC}`)}/messages`,
+      headers: { authorization: `Bearer ${requirementsToken}` },
+    });
+    assert.equal(received.statusCode, 200, received.body);
+    const notices = (received.json().items as Array<{ content: string }>).filter(item => item.content.includes(original));
+    assert.equal(notices.length, 1);
+    for (const part of [blocked,"恢复闸门被挡住",started.toISOString(),original,"work message"]) {
+      assert.ok(notices[0]!.content.includes(part));
+    }
+    assert.equal(attempts.length, 1, "the journal resolves the lost acknowledgement without another send");
+    await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,original,time(602000)]);
+    await pool.query("UPDATE session_message SET state='cancelled',version=version+1,updated_at=$3 WHERE project_id=$1 AND message_id=$2",[projectId,follower,time(602000)]);
+    await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1,updated_at=$3 WHERE project_id=$1 AND session_id=$2",[projectId,blocked,time(602000)]);
+    await scan(602001);
+    assert.ok(!(await inbox()).some(a => a.sessionId === blocked));
+    const history = await app.inject({url:`/api/projects/${projectId}/session-attention`,headers:{authorization:`Bearer ${ownerToken}`}});
+    assert.equal(history.statusCode,200,history.body);
+    assert.ok(history.json().items.find((a: { sessionId: string }) => a.sessionId === blocked)?.resolvedAt);
+    const recurrence = await message(blocked,"queued",time(603000));
+    await scan(663001,1);
+    const next = (await inbox()).find(a => a.sessionId === blocked)!;
+    assert.equal(next.causeMessageId,recurrence);
+    assert.notEqual(next.id,alerts.find(a => a.sessionId === blocked)!.id);
+  });
+
+  async function addLine(sessionId: string) {
+    const taskId = randomUUID();
+    await apply({ type: "task.create", taskId, title: "Wait in line", content: "# T", acceptance: "Done", owner: roleId });
+    return (await apply({ type: "line.append", sessionId, taskId, expectedTaskVersion: 1, reason: "isolated replay" })).entityId;
+  }
+  async function post(sessionId: string) {
+    const messageId = randomUUID();
+    await apply({ type: "session.message.post", messageId, target: { kind: "owned", sessionId }, content: "Wait for dispatch" });
+    return messageId;
+  }
+  async function ownerRead(path: string) {
+    const response = await app.inject({url:`/api/projects/${projectId}${path}`,headers:{authorization:`Bearer ${ownerToken}`}});
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+  const ownerAlerts = async (): Promise<Awaited<ReturnType<typeof openOwnerSessionAttention>>> =>
+    (await ownerRead("/decisions-for-me")).sessionAttention;
+
+  let browserIdleQueue: { sessionId: string; messageId: string; entryId: string };
+  await t.test("idle open Sessions raise the existing attention with both queue identifiers and clear on progress", async () => {
+    const mixed = await makeSession(), lineOnly = await makeSession(), messageOnly = await makeSession();
+    const gateClosed = await makeSession(), nativeActive = await makeSession(), forBrowser = await makeSession();
+    const messageId = await post(mixed), messageOnlyId = await post(messageOnly);
+    const queueEntryId = await addLine(mixed), lineOnlyId = await addLine(lineOnly);
+    browserIdleQueue = { sessionId: forBrowser, entryId: await addLine(forBrowser), messageId: await post(forBrowser) };
+    await post(gateClosed);
+    const nativeMessage = await post(nativeActive);
+    await pool.query(`INSERT INTO session_native_observation(project_id,session_id,thread_id,connection_id,version,observed_at,last_event_at,freshness,projection)
+      VALUES($1,$2,$3,$4,1,now(),now(),'live','{"currentTurn":{"id":"external","status":"inProgress"}}')`,
+      [projectId, nativeActive, `thread-${nativeActive}`, randomUUID()]);
+    await pool.query(`UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now()
+      WHERE project_id=$1 AND session_id=$2`, [projectId, gateClosed]);
+
+    const { rows } = await pool.query(`SELECT created_at FROM session_message
+      WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
+    const mixedSince = Math.min(new Date(rows[0].created_at).getTime(),
+      Date.parse((await workflow.listSessionLineEntries(lead, projectId, mixed))[0]!.appendedAt));
+    const scan = (at: number) => refreshSessionStalls(pool, 12, null, new Date(at));
+    await scan(mixedSince + 300_000);
+    assert.equal((await ownerAlerts()).find(alert => alert.sessionId === mixed), undefined, "five minutes exactly is not overdue");
+    const overdue = Date.now() + 300_001;
+    await scan(overdue);
+    const alerts = await ownerAlerts();
+    const alert = alerts.find(item => item.sessionId === mixed)!;
+    assert.deepEqual([alert.reason, alert.causeMessageId, alert.causeQueueEntryId], [
+      "会话空闲，排队事项超过 5 分钟未开始", messageId, queueEntryId,
+    ]);
+    assert.equal(alerts.find(item => item.sessionId === lineOnly)?.causeQueueEntryId, lineOnlyId);
+    assert.equal(alerts.find(item => item.sessionId === messageOnly)?.causeMessageId, messageOnlyId);
+    assert.equal(alerts.find(item => item.sessionId === gateClosed), undefined, "the blocked gate uses its own rule");
+    assert.equal(alerts.find(item => item.sessionId === nativeActive), undefined, "a live native Turn counts as work");
+    await pool.query(`UPDATE session_native_observation SET version=version+1,projection=$3
+      WHERE project_id=$1 AND session_id=$2`, [projectId, nativeActive, JSON.stringify({ currentTurn: {
+      id: "external", status: "completed", terminalObservedAt: new Date(overdue).toISOString(),
+    } })]);
+    await scan(overdue + 1);
+    assert.equal((await ownerAlerts()).find(item => item.sessionId === mixed)?.id, alert.id, "one continuing incident");
+    const leaderAlert = (await ownerRead("/session-attention")).items.find((item: { attentionId: string }) => item.attentionId === alert.id);
+    assert.deepEqual([leaderAlert.sessionId, leaderAlert.causeMessageId, leaderAlert.causeQueueEntryId], [mixed, messageId, queueEntryId]);
+
+    await realPump.tick();
+    await realPump.tick();
+    const mixedNotices = (await messagesOf(requirementsC)).filter(message => message.content.includes(queueEntryId));
+    assert.equal(mixedNotices.length, 1);
+    for (const id of [mixed, messageId, queueEntryId]) assert.ok(mixedNotices[0]!.content.includes(id));
+
+    const businessMessages = new SessionMessageService({ ...deps, clock: { now: () => new Date(overdue + 2).toISOString() },
+      grantFor: async (message, session) => ({ projectId, sessionId: session.id, senderActorId: message.senderActorId,
+        receiverActorId: "worker", receiverRoleId: session.roleId, cwd: session.cwd, enabled: true }) });
+    await businessMessages.beginDispatch(projectId, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === mixed), "starting work clears the alert before the next scan");
+    await scan(overdue + 3);
+    const settledAlert = (await ownerRead("/session-attention")).items.find((item: { attentionId: string }) => item.attentionId === alert.id);
+    assert.ok(settledAlert.resolvedAt, "the existing outlet retains the original identifiers after resolution");
+    await businessMessages.bindTurn(projectId, messageId, { id: "resumed-" + messageId, status: "inProgress" });
+    await businessMessages.settle(projectId, messageId, { id: "resumed-" + messageId, status: "completed",
+      completedAtUtc: new Date(overdue + 2).toISOString() }, null);
+    await scan(overdue + 4);
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === mixed), "remaining work gets a fresh idle window");
+    assert.ok(!(await ownerAlerts()).some(item => item.sessionId === nativeActive), "the completed native Turn starts a fresh idle window");
+    await scan(overdue + 300_003);
+    const afterIdleWindow = await ownerAlerts();
+    const nativeAlert = afterIdleWindow.find(item => item.sessionId === nativeActive);
+    assert.equal(nativeAlert?.causeMessageId, nativeMessage);
+    assert.equal(nativeAlert?.reason, alert.reason);
+    const recurrence = afterIdleWindow.find(item => item.sessionId === mixed)!;
+    assert.equal(recurrence.causeQueueEntryId, queueEntryId);
+    assert.equal(recurrence.causeMessageId, null);
+    assert.notEqual(recurrence.id, alert.id);
+  });
+
+  const browserOverlaps: Array<{ sessionId: string; messageId: string; entryId: string; recover(): Promise<void> }> = [];
+  for (const { minutes, firstScan, crossesFiveMinutes } of [
+    { minutes: 2, firstScan: 121_000, crossesFiveMinutes: true },
+    { minutes: 10, firstScan: 661_000, crossesFiveMinutes: false },
+  ]) await t.test(`queue overlap keeps the head and the original notice at a ${minutes}-minute threshold`, async () => {
+    const sessionId = await makeSession();
+    const messageId = await post(sessionId);
+    const previousHead = await addLine(sessionId), entryId = await addLine(sessionId);
+    await apply({ type: "line.move", entryId, expectedVersion: 1, direction: "forward" });
+    const entries = await workflow.listSessionLineEntries(lead, projectId, sessionId);
+    assert.deepEqual(entries.map(entry => entry.id), [entryId, previousHead]);
+    const { rows: [message] } = await pool.query("SELECT created_at FROM session_message WHERE project_id=$1 AND message_id=$2",
+      [projectId, messageId]);
+    const since = message.created_at.getTime();
+    const scan = (elapsed: number) => refreshSessionStalls(pool, minutes, null, new Date(since + elapsed));
+    const current = async () => (await ownerAlerts()).filter(alert => alert.sessionId === sessionId);
+    const attempts: string[] = [];
+    const pump = () => new SessionAttentionPump({ store: pgSessionAttentionStore(pool), canWrite: () => true,
+      requirementsSessions: async () => [requirement(requirementsC)], onError: error => { throw error; },
+      post: async (...args) => {
+        if (args[2].includes(sessionId)) attempts.push(args[4]);
+        return realPost(...args);
+      },
+    });
+    await scan(firstScan);
+    const initial = await current();
+    assert.equal(initial.length, 1);
+    const original = initial[0]!;
+    assert.equal(original.reason, "最早的消息仍在排队");
+    if (crossesFiveMinutes) assert.equal(original.causeQueueEntryId, undefined, "the ordinary notice comes first");
+    await pump().tick();
+    const notice = async () => (await messagesOf(requirementsC)).filter(item => item.content.includes(sessionId));
+    const beforeNotices = await notice();
+    assert.equal(beforeNotices.length, 1);
+    const receipt = async () => (await pool.query(`SELECT d.*,j.command_hash,j.result AS receipt FROM session_attention_delivery d
+      JOIN operation_journal j USING(project_id,operation_id) WHERE d.project_id=$1 AND d.attention_id=$2`,
+      [projectId, original.id])).rows;
+    const beforeReceipt = await receipt();
+    assert.equal(beforeReceipt.length, 1);
+    assert.equal(beforeReceipt[0].state, "posted");
+    assert.equal(beforeReceipt[0].message_id, beforeNotices[0].message_id);
+    assert.ok(beforeReceipt[0].attempted_at);
+    assert.equal(beforeReceipt[0].receipt.status, "applied");
+    assert.deepEqual(attempts, [beforeReceipt[0].operation_id]);
+
+    if (crossesFiveMinutes) {
+      await scan(300_000);
+      assert.equal((await current())[0]?.causeQueueEntryId, undefined);
+      await scan(300_001);
+    }
+    const active = await current();
+    assert.deepEqual(active.map(alert => [alert.id, alert.sessionId, alert.causeMessageId, alert.causeQueueEntryId]),
+      [[original.id, sessionId, messageId, entryId]], "the same incident includes the actual head");
+    if (crossesFiveMinutes) {
+      const head = (await workflow.listSessionLineEntries(lead, projectId, sessionId))[0]!;
+      await apply({ type: "line.move", entryId, expectedVersion: head.version, direction: "back" });
+      await scan(300_002);
+      assert.deepEqual((await current()).map(alert => [alert.id, alert.causeQueueEntryId]), [[original.id, previousHead]]);
+      const moved = (await workflow.listSessionLineEntries(lead, projectId, sessionId))[1]!;
+      await apply({ type: "line.move", entryId, expectedVersion: moved.version, direction: "forward" });
+      await scan(300_003);
+    }
+    const sendItem = (await pgSessionAttentionStore(pool).open(7)).find(item => item.attentionId === original.id);
+    assert.equal(attentionText(sendItem!), beforeNotices[0].content, "workbench context does not change the original notice body");
+    await pump().tick();
+    assert.deepEqual(await receipt(), beforeReceipt);
+    assert.deepEqual(await notice(), beforeNotices);
+    assert.deepEqual(attempts, [beforeReceipt[0].operation_id]);
+
+    const recover = async () => {
+      const elapsed = 662_000;
+      const messages = new SessionMessageService({ ...deps, clock: { now: () => new Date(since + elapsed).toISOString() },
+        grantFor: async (message, session) => ({ projectId, sessionId: session.id, senderActorId: message.senderActorId,
+          receiverActorId: "worker", receiverRoleId: session.roleId, cwd: session.cwd, enabled: true }) });
+      await messages.beginDispatch(projectId, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+      assert.deepEqual(await current(), [], "work starting removes the current alert");
+      await scan(elapsed + 1);
+      await pump().tick();
+      await pump().tick();
+      const history = (await ownerRead("/session-attention")).items.find((alert: { attentionId: string }) => alert.attentionId === original.id);
+      assert.ok(history?.resolvedAt);
+      assert.deepEqual([history.causeMessageId, history.causeQueueEntryId], [messageId, entryId]);
+      assert.deepEqual(await receipt(), beforeReceipt);
+      assert.deepEqual(await notice(), beforeNotices);
+      assert.deepEqual(attempts, [beforeReceipt[0].operation_id], "recovery never sends another notice for the original");
+    };
+    if (playwrightModule) browserOverlaps.push({ sessionId, messageId, entryId, recover });
+    else await recover();
+  });
+
   // 12. The capacity view (`work acceptance`), run for real: an unbound Session carries the reasons and is not ready for acceptance, a bound one is.
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [], canWrite: () => false, leaderSession: async () => null, qualify: async () => null,
-    boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, projectWriter: async () => true,
-      config: async () => ({ boundRecipient: () => "worker", messageGrant: () => true }) }) });
+    boundRecipient: async () => "worker", capabilities: acceptanceCapabilityProblemsFor({ usability: judge, executionAuthority: async () => true, senderAuthorized: async () => true,
+      config: async () => ({ boundRecipient: async () => "worker", messageGrant: () => true }) }) });
   const capacity = (await relay.capacity(lead, projectId)) as Array<{ sessionId: string; missingCapabilities: string[]; readyForAcceptance: boolean }>;
   const cap = (id: string) => capacity.find(x => x.sessionId === id)!;
   assert.ok(cap(stuck).missingCapabilities.includes("BUSINESS_IDENTITY_UNBOUND"), `capacity reads back the reason: ${JSON.stringify(cap(stuck).missingCapabilities)}`); assert.equal(cap(stuck).readyForAcceptance, false);
@@ -345,6 +631,39 @@ test("a Session without a business identity or native thread is unusable and say
     assert.ok(!/不可用/.test(await page.locator("section[aria-label=正在做]").innerText()), "the bound Session's page is unchanged");
     if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/real-bound-session-page.png`, fullPage: true });
 
+    await page.goto(`${base}/p/${projectId}/overview#waiting-runtime`);
+    await page.getByLabel("访问令牌").fill(ownerToken); await page.getByRole("button", { name: "进入", exact: true }).click();
+    await page.getByText("消息仍在排队，当前原生连接不可用", { exact: true }).waitFor();
+    assert.ok(await page.locator(`a[href*="${browserAlertSession!}"]`).count() > 0, "the owner's reminder links to its Session");
+    const { sessionId, messageId, entryId } = browserIdleQueue!;
+    const idleAlert = page.getByText("会话空闲，排队事项超过 5 分钟未开始", { exact: true }).filter({ visible: true });
+    const link = idleAlert.and(page.locator(`a[href*="${sessionId}"]`));
+    await link.waitFor();
+    const alertRow = page.locator("li[data-waiting-row=runtime]").filter({ has: link });
+    await alertRow.getByRole("button", { name: /展开详情/ }).click();
+    await alertRow.getByText("来源与完整标识", { exact: true }).click();
+    for (const id of [sessionId, messageId, entryId]) await alertRow.getByText(id, { exact: true }).waitFor();
+    if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR)
+      await alertRow.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/idle-queue-attention.png` });
+    for (const overlap of browserOverlaps) {
+      const row = page.locator("li[data-waiting-row=runtime]").filter({
+        has: page.getByRole("link", { name: "最早的消息仍在排队", exact: true }).and(page.locator(`a[href*="${overlap.sessionId}"]`)),
+      });
+      await row.getByRole("button", { name: /展开详情/ }).click();
+      await row.getByText("来源与完整标识", { exact: true }).click();
+      for (const id of [overlap.sessionId, overlap.messageId, overlap.entryId]) await row.getByText(id, { exact: true }).waitFor();
+      if (process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR)
+        await row.screenshot({ path: `${process.env.EVOLOOP_UNUSABLE_SCREENSHOT_DIR}/overlap-${overlap.sessionId}.png` });
+    }
+    for (const overlap of browserOverlaps) await overlap.recover();
+    if (browserOverlaps.length) {
+      await page.reload();
+      await page.getByLabel("访问令牌").fill(ownerToken);
+      await page.getByRole("button", { name: "进入", exact: true }).click();
+      await page.getByText("消息仍在排队，当前原生连接不可用", { exact: true }).waitFor();
+      for (const overlap of browserOverlaps)
+        assert.equal(await page.locator(`li[data-waiting-row=runtime] a[href*="${overlap.sessionId}"]`).count(), 0);
+    }
     assert.deepEqual(errors, []);
     await context.close();
   }

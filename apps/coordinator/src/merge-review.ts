@@ -9,11 +9,10 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
     taskId:string; taskRevisionId:string; senderActorId:string; senderClass:string; messageId:string;
   }>(`
     SELECT m.context_task_id AS "taskId", m.context_task_revision_id AS "taskRevisionId",
-           m.sender_actor_id AS "senderActorId", m.review_nominator_class AS "senderClass", m.message_id AS "messageId"
-    FROM session_message m JOIN task_revision t ON t.project_id=m.project_id
+           m.sender_actor_id AS "senderActorId", m.nominator_class AS "senderClass", m.message_id AS "messageId"
+    FROM session_message_review_nomination m JOIN task_revision t ON t.project_id=m.project_id
       AND t.task_id=m.context_task_id AND t.revision_id=m.context_task_revision_id
-    WHERE m.project_id=$1 AND m.target_kind='owned' AND m.sender_origin IS NULL AND m.content=$2
-      AND m.review_nominator_class IN ('leader','requirements')
+    WHERE m.project_id=$1 AND m.content=$2
     ORDER BY m.created_at,m.message_id
   `, [projectId, "要求架构审核 " + ref]);
 

@@ -55,16 +55,70 @@ function operationId(parts) {
   return [h.slice(0,8), h.slice(8,12), "8"+h.slice(13,16), "a"+h.slice(17,20), h.slice(20,32)].join("-");
 }
 
+// An absent journal row may still be in flight. Only a confirmed refusal of
+// this exact command can advance the attempt number.
+function noticeReceipt(cli, command) {
+  let row;
+  try {
+    row = cli("get", `/api/projects/${command.projectId}/operations/${command.operationId}`);
+  } catch (error) {
+    let failure;
+    try { failure = JSON.parse(String(error.stderr).trim().split("\n").at(-1)).error; } catch { /* preserve the CLI error */ }
+    if (error.status === 1 && failure?.status === 404 && failure.code === "OPERATION_NOT_FOUND") return null;
+    throw error;
+  }
+  // The decision command has flat fields and an empty options array. Match
+  // WorkflowService's canonical hash, including the CLI's default options.
+  const ordered = Object.fromEntries(Object.keys(command).sort().map(key => [key, command[key]]));
+  const packet = JSON.stringify({actorId: row?.actorId, command: ordered});
+  const hash = createHash("sha256").update(packet).digest("hex");
+  if (row?.projectId !== command.projectId || row.id !== command.operationId ||
+      row.commandType !== command.type || row.commandHash !== hash || row.result?.operationId !== command.operationId)
+    throw Error("待审提示的操作回执与原命令不符");
+  return row.result;
+}
+
 export function requestReview(cli, projectId, repo, leader, pr, taskId) {
   if (!leader) throw Error("开发实例未配置统筹通知接收身份");
   const key = ["merge-gate/architecture", projectId, repo, pr.number, pr.headRefOid, taskId, leader];
-  const command = { projectId, operationId:operationId([...key,"operation"]), requestId:operationId([...key,"request"]),
-    type:"decision.request.create", requestedFrom:leader, ...(taskId && {taskId}),
-    subject:`待架构审核 · ${repo}#${pr.number} ${pr.headRefOid.slice(0,8)}`,
-    question:`请安排架构审核职责 ${reviewerRole} 核对 ${repo}#${pr.number} 的提交 ${pr.headRefOid}。` };
-  const result = cliWrite(cli, command);
-  if (result?.status !== "applied" || result.operationId !== command.operationId || result.entityId !== command.requestId)
-    throw Error("待审提示的原操作回执未核实");
+  const requestId = operationId([...key, "request"]);
+  function readAttempt(index) {
+    const operationKey = [...key, "operation"];
+    if (index > 0) operationKey.push(index);
+    const command = {
+      projectId, operationId: operationId(operationKey), requestId, type: "decision.request.create",
+      requestedFrom: leader, ...(taskId && {taskId}), options: [],
+      subject: `待架构审核 · ${repo}#${pr.number} ${pr.headRefOid.slice(0,8)}`,
+      question: `请安排架构审核职责 ${reviewerRole} 核对 ${repo}#${pr.number} 的提交 ${pr.headRefOid}。`,
+    };
+    const receipt = noticeReceipt(cli, command);
+    return {command, receipt, retryable: receipt?.status === "rejected" && receipt.code === "INVALID_DECIDER"};
+  }
+
+  // Rejections form an immutable prefix. Bound it, then find its end without
+  // scanning the entire history every time the worker wakes up.
+  let attempt = readAttempt(0);
+  if (attempt.retryable) {
+    let lower = 0, upper = 1;
+    attempt = readAttempt(upper);
+    while (attempt.retryable) {
+      lower = upper;
+      upper *= 2;
+      attempt = readAttempt(upper);
+    }
+    while (upper - lower > 1) {
+      const middle = lower + Math.floor((upper - lower) / 2);
+      const probe = readAttempt(middle);
+      if (probe.retryable) lower = middle;
+      else {
+        upper = middle;
+        attempt = probe;
+      }
+    }
+  }
+  const result = attempt.receipt ?? cliWrite(cli, attempt.command);
+  if (result?.status !== "applied" || result.operationId !== attempt.command.operationId || result.entityId !== requestId)
+    throw Error(`待审提示的原操作回执未核实${result?.code ? "：" + result.code : ""}`);
 }
 
 export async function notifyAwaitingReview(adapter, pr, result) {

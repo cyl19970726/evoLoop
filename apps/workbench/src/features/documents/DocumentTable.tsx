@@ -103,7 +103,7 @@ export function DocumentTable({ projectId, list, state, update, toolbar, actorId
             the facts panel open. A container query, not the viewport's width: this region can be narrower than
             720px well before the viewport itself is (the left rail and an open facts panel both eat into it, the
             same way the viewport-width version missed 721–1100). */}
-        <p className="hidden @max-[720px]:block text-caption text-muted-foreground">表格比这个宽度宽，左右滑动可以看到版本与最近变化两列。</p>
+        <p className="hidden @max-[720px]:block text-small text-text-secondary">左右滑动可以看到版本与最近变化两列。</p>
         <div role="region" aria-label="过程文档表格，可横向查看" tabIndex={0}
           className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:shadow-[var(--focus-ring)]">
         <table className="w-full min-w-[720px] text-left text-small">

@@ -2,8 +2,8 @@
 // one (where the runtime declares it can). The original input ID survives a page reload and a lost acknowledgement
 // never starts a new send: an unknown outcome is checked by that ID only. An explicit refusal before anything was
 // reserved leaves an audit receipt instead.
-import { useEffect, useState } from "react";
-import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import { useEffect, useRef, useState } from "react";
+import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { Button, Notice } from "@evoloop/ui";
 import { ApiError, errorText } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
@@ -44,6 +44,27 @@ const storage = {
   remove: (key: string) => { try { sessionStorage.removeItem(key); } catch { /* nothing kept */ } },
 };
 
+// Only a confirmed local busy refusal may be retried. All other saved IDs must be reconciled by receipt.
+type BusyRetry = Pick<DirectInputCommand, "inputId" | "operationId" | "expectedTurnId"> & { draftHash: string; context?: DirectInputCommand["context"] | null };
+function readBusyRetry(key: string): BusyRetry | null {
+  try {
+    const saved = JSON.parse(storage.get(`${key}:busy-retry`) ?? "null") as BusyRetry | null;
+    return saved && typeof saved.inputId === "string" && saved.inputId === storage.get(key) &&
+      typeof saved.operationId === "string" && saved.operationId === storage.get(`${key}:operation`) &&
+      (saved.expectedTurnId === null || typeof saved.expectedTurnId === "string") &&
+      /^[a-f0-9]{64}$/.test(saved.draftHash) ? saved : null;
+  } catch { return null; }
+}
+
+// The body stays in page memory. After reload the same text and task selection can still identify the original input.
+function draftKey(content: string, context: DirectInputCommand["context"]) {
+  return JSON.stringify([content.trim(), context?.taskId, context?.taskRevisionId]);
+}
+async function draftHash(body: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** `skipped`: nothing was sent (no capability, an earlier input still unknown, empty text). */
 export type DirectSendResult = "accepted" | "queued" | "rejected" | "unknown" | "skipped";
 
@@ -52,31 +73,62 @@ export interface DirectInput {
   capability: DirectInputCapability | null | undefined;
   /** An input whose outcome is not known yet: nothing new is sent until it is checked. */
   pending: boolean;
+  retryMode: "start" | "steer" | null;
+  canRestoreDraft: boolean;
   busy: boolean;
-  /** Sends `content` as 即时输入: accepted now, refused (rejected or not sent at all) or unknown until it is checked. */
-  send(content: string): Promise<DirectSendResult>;
+  /**
+   * Sends `content` as 即时输入: accepted now, refused (rejected or not sent at all) or unknown until it is checked. `detached`: the box has been
+   * emptied already (the bubble is on screen), so the text is not compared with the draft; a busy retry of the same text then starts a new input.
+   */
+  send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult>;
+  /** Why the last input was refused, in the runtime's words (for the failed bubble), until the next send. */
+  refusal: string | null;
+  /** The page has looked for the result of an unknown input this many times without settling it; the receipt then asks the person. */
+  checks: number;
   receipt: React.ReactNode;
   /** The accepted input's native Item is recorded: the receipt above now says 已读到, so the "just sent" line for it (已插入当前这一轮 / 已开始新的一轮) is out of date. */
   itemRecorded: boolean;
 }
 
 /** `active` is false for agents the runtime does not manage (external ones): nothing is read or sent. */
-export function useDirectInput({ projectId, sessionId, actorId, active, onAccepted }: {
-  projectId: string; sessionId: string; actorId: string; active: boolean; onAccepted(receipt: DirectInputReceipt): void;
+export function useDirectInput({ projectId, sessionId, actorId, active, taskContext, draft, onAccepted, onRefused }: {
+  projectId: string; sessionId: string; actorId: string; active: boolean; draft: string; taskContext?: DirectInputCommand["context"]; onAccepted(receipt: DirectInputReceipt): void;
+  /** An input found refused after it had been unknown (the check settled it): the page marks its bubble. */
+  onRefused?(reason: string | null): void;
 }): DirectInput {
   const client = directInputClient("", projectId, sessionId);
   const storageKey = `direct-input:${projectId}:${sessionId}:${actorId}`;
   const operationStorageKey = `${storageKey}:operation`;
   const auditStorageKey = `${storageKey}:explicit-audit`;
-  const capability = useProjectQuery(projectId, ["session-direct-input", sessionId, "capability"],
-    signal => client.capability(signal), { enabled: active, refetchInterval: 3000 });
-  const [pendingId, setPendingId] = useState(() => active ? storage.get(storageKey) : null);
+  const capability = useProjectQuery(projectId, ["session-direct-input", sessionId, "capability", taskContext?.taskId, taskContext?.taskRevisionId],
+    signal => client.capability(signal, taskContext), { enabled: active, refetchInterval: 3000, staleTime: 0 });
+  const [pendingId, setPendingId] = useState(() => active && !readBusyRetry(storageKey) ? storage.get(storageKey) : null);
+  const [retry, setRetry] = useState(() => active ? readBusyRetry(storageKey) : null);
+  // Older saved busy records only have the digest. They can match on their original revision.
+  const retryContext = retry?.context === undefined ? taskContext : retry.context ?? undefined;
+  const candidate = active && retryContext?.taskId === taskContext?.taskId ? retry : null;
+  const key = candidate && draft.trim() ? draftKey(draft, retryContext) : null;
+  const [error, setError] = useState("");
+  const [verified, setVerified] = useState<{ key: string; hash: string } | null>(null);
+  const checkingDraft = key !== null && verified?.key !== key;
+  useEffect(() => {
+    if (!checkingDraft || key === null) return;
+    let live = true;
+    void draftHash(key).then(hash => { if (live) setVerified({ key, hash }); })
+      .catch(() => { if (live) setError("无法核验输入草稿，请稍后再试。"); });
+    return () => { live = false; };
+  }, [key, checkingDraft]);
+  const original = candidate && key !== null && verified?.key === key && verified.hash === candidate.draftHash ? candidate : null;
   const [receipt, setReceipt] = useState<DirectInputReceipt | null>(null);
   const [audit, setAudit] = useState<ExplicitAudit | null>(() => active ? readAudit(storage.get(auditStorageKey)) : null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [checks, setChecks] = useState(0);
+  const refused = useRef(onRefused); refused.current = onRefused;
   useEffect(() => {
-    setPendingId(active ? storage.get(storageKey) : null); setAudit(active ? readAudit(storage.get(auditStorageKey)) : null);
+    const saved = active ? readBusyRetry(storageKey) : null;
+    setRetry(saved);
+    setPendingId(active && !saved ? storage.get(storageKey) : null); setAudit(active ? readAudit(storage.get(auditStorageKey)) : null);
     setReceipt(null); setError("");
   }, [storageKey, active]);
   // Every path that learns the outcome (the answer, a reread of the receipt, 核对结果) comes through here; an accepted
@@ -91,17 +143,19 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
       if (value.state === "accepted") { onAccepted(value); return "accepted"; }
       // The text was saved as one queued message: it is on its way, so the draft is cleared like any saved message.
       if (value.queuedMessageId) { onAccepted(value); return "queued"; }
+      setRefusal(value.reason ?? "");
+      refused.current?.(value.reason ?? null);
       return "rejected";
     }
     return "unknown";
   };
   useEffect(() => {
-    if (!pendingId || !active) return;
+    if (!pendingId || !active || busy) return;
     let live = true;
     void client.read(pendingId).then(value => { if (live) finish(value, pendingId); })
       .catch(cause => { if (live) setError(`原输入回执暂不可读取：${errorText(cause)}`); });
     return () => { live = false; };
-  }, [projectId, sessionId, pendingId, active]);
+  }, [projectId, sessionId, pendingId, active, busy]);
   // An accepted input learns its native Item only after its Turn ends (the service reads the history back then); look again until it does.
   useEffect(() => {
     if (!active || !receipt || receipt.state !== "accepted" || receipt.nativeItemId) return;
@@ -116,21 +170,37 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
     return () => { live = false; clearInterval(timer); };
   }, [projectId, sessionId, active, receipt?.inputId, receipt?.state, receipt?.nativeItemId]);
   const current = capability.isError ? null : capability.data;
-  async function send(content: string): Promise<DirectSendResult> {
-    if (!current?.available || !current.mode || busy || pendingId || !content.trim()) return "skipped";
-    // A local busy refusal proves nothing was reserved; reuse the exact IDs the caller already saw.
-    const inputId = storage.get(storageKey) ?? crypto.randomUUID();
-    const operationId = storage.get(operationStorageKey) ?? crypto.randomUUID();
+  async function send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult> {
+    if (busy || checkingDraft || pendingId || !content.trim() || !options?.detached && content.trim() !== draft.trim()) return "skipped";
+    setRefusal(null); setChecks(0);
+    if (!original && (!current?.available || !current.mode)) return "skipped";
+    setBusy(true);
+    const text = content.trim();
+    const context = original ? retryContext : taskContext;
+    const requestKey = draftKey(text, context);
+    let hash: string;
+    try { hash = original?.draftHash ?? await draftHash(requestKey); }
+    catch { setError("无法核验输入草稿，请稍后再试。"); setBusy(false); return "skipped"; }
+    const command: DirectInputCommand = {
+      inputId: original?.inputId ?? crypto.randomUUID(), operationId: original?.operationId ?? crypto.randomUUID(), content: text,
+      expectedTurnId: original ? original.expectedTurnId : current!.expectedTurnId, ...(context && { context }),
+    };
+    const { inputId, operationId } = command;
+    setRetry(null);
+    storage.remove(`${storageKey}:busy-retry`);
     storage.set(storageKey, inputId); storage.set(operationStorageKey, operationId); storage.remove(auditStorageKey);
-    setAudit(null); setPendingId(inputId); setReceipt(null); setError(""); setBusy(true);
+    setAudit(null); setPendingId(inputId); setReceipt(null); setError("");
     try {
-      return finish(await client.submit({ inputId, operationId, content: content.trim(),
-        expectedTurnId: current.mode === "steer" ? current.expectedTurnId : null }), inputId);
+      return finish(await client.submit(command), inputId);
     } catch (cause) {
       if (retryableInputBusy(cause)) {
+        const saved = { inputId, operationId, expectedTurnId: command.expectedTurnId, draftHash: hash, context: context ?? null };
+        storage.set(`${storageKey}:busy-retry`, JSON.stringify(saved));
+        setVerified({ key: requestKey, hash }); setRetry(saved);
         // Keep both IDs: the next send retries this exact input instead of creating a second intent.
         setAudit(null); setPendingId(null); setReceipt(null);
         setError("这个智能体正在开始另一轮或接收另一条输入，稍后再试；原输入编号已保留，可重试");
+        setRefusal("SESSION_INPUT_BUSY: busy");
         return "rejected";
       }
       // Read the original intent even after a clear HTTP error: the server may have reserved it.
@@ -139,7 +209,7 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
         if (explicitlyUnaccepted(cause) && readError instanceof ApiError && readError.status === 404) {
           const rejected = { inputId, operationId, reason: explicitReason(cause), observedAt: new Date().toISOString() };
           storage.remove(storageKey); storage.remove(operationStorageKey); storage.set(auditStorageKey, JSON.stringify(rejected));
-          setPendingId(null); setAudit(rejected); setError("");
+          setPendingId(null); setAudit(rejected); setError(""); setRefusal(rejected.reason);
           return "rejected";
         }
         setError("发送结果未知；保留原输入 ID，请核对后继续。");
@@ -154,6 +224,12 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
     catch (cause) { setError(`核对发送结果未完成：${errorText(cause)}`); }
     finally { setBusy(false); }
   }
+  // The page looks for the result of an unknown input itself (list item 39): every few seconds, by the original input ID, never by sending again.
+  useEffect(() => {
+    if (!pendingId || !active || busy) return;
+    const timer = window.setTimeout(() => { setChecks(count => count + 1); void reconcile(); }, checks < 3 ? 3000 : 10_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingId, active, busy, checks]);
   const unknown = !!pendingId;
   const view = <>
     {/* Only what needs the person is shown here: an unchecked result, or a refusal. An accepted input (or one turned into a queued message) is told by the composer's single receipt. */}
@@ -181,6 +257,8 @@ export function useDirectInput({ projectId, sessionId, actorId, active, onAccept
     </div>}
     {error && !pendingId && <p className="text-caption text-destructive" role="alert">{error}</p>}
   </>;
-  return { capability: active ? capability.isPending ? undefined : current ?? null : null, pending: unknown, busy, send, receipt: view,
+  const retryMode = original ? (original.expectedTurnId === null ? "start" : "steer") : null;
+  return { capability: active ? capability.isPending ? undefined : current ?? null : null,
+    pending: unknown, busy: busy || checkingDraft, retryMode, canRestoreDraft: !!candidate, send, receipt: view, refusal, checks,
     itemRecorded: receipt?.state === "accepted" && !!receipt.nativeItemId };
 }

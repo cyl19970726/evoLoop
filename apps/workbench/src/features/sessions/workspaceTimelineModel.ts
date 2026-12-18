@@ -120,19 +120,29 @@ export function workspaceReadingOrder(entries: WorkspaceEntry[], pending: Worksp
   return result;
 }
 
-export type WorkspaceReadingGroup = { kind: "entry"; entry: WorkspaceEntry } | { kind: "tools"; id: string; entries: Extract<WorkspaceEntry, { kind: "tool" }>[] }
+type ReasoningEntry = Extract<WorkspaceEntry, { kind: "reasoning" }>;
+export type WorkspaceReadingGroup = { kind: "entry"; entry: WorkspaceEntry }
+  /** `thoughts`: the reasoning that came right before a step of the group, by that step's id (drawing ChatSteps 5: a thought is a line among the steps). */
+  | { kind: "tools"; id: string; entries: Extract<WorkspaceEntry, { kind: "tool" }>[]; thoughts: Map<string, ReasoningEntry[]> }
   | { kind: "images"; id: string; entries: WorkspaceRecord[] }
-  | { kind: "reasoning"; id: string; turnId: string | null; entries: Extract<WorkspaceEntry, { kind: "reasoning" }>[] };
+  | { kind: "reasoning"; id: string; turnId: string | null; entries: ReasoningEntry[] };
 /**
- * Reading groups in record order. A Turn's reasoning entries fold into one group at the place of its first entry and
- * keep their native order inside it; reasoning never joins another Turn's group.
+ * Reading groups in record order. Reasoning stays where the records put it: consecutive reasoning of one Turn is one group, and reasoning between two
+ * steps of the same Turn belongs to the steps' group, in front of the step it precedes. Reasoning never joins another Turn's group.
  */
 export function workspaceReadingGroups(entries: WorkspaceEntry[]): WorkspaceReadingGroup[] {
   const groups: WorkspaceReadingGroup[] = [];
-  const reasoning = new Map<string, Extract<WorkspaceReadingGroup, { kind: "reasoning" }>>();
   let images: Extract<WorkspaceReadingGroup, { kind: "images" }> | null = null;
+  // Reasoning that follows a group of steps and has not met a step of the same Turn yet.
+  let waiting: ReasoningEntry[] = [];
+  const flush = () => {
+    if (!waiting.length) return;
+    groups.push({ kind: "reasoning", id: waiting[0]!.id, turnId: waiting[0]!.turnId, entries: waiting });
+    waiting = [];
+  };
   for (const entry of entries) {
     if (entry.kind === "notice" && entry.nativeKind === "imageView") {
+      flush();
       if (images && entry.turnId !== null && images.entries[0]!.turnId === entry.turnId) images.entries.push(entry);
       else {
         images = { kind: "images", id: entry.id, entries: [entry] };
@@ -141,19 +151,26 @@ export function workspaceReadingGroups(entries: WorkspaceEntry[]): WorkspaceRead
       continue;
     }
     images = null;
+    const last = groups.at(-1);
     if (entry.kind === "reasoning") {
-      const existing = entry.turnId !== null ? reasoning.get(entry.turnId) : undefined;
-      if (existing) { existing.entries.push(entry); continue; }
-      const group = { kind: "reasoning" as const, id: entry.id, turnId: entry.turnId, entries: [entry] };
-      if (entry.turnId !== null) reasoning.set(entry.turnId, group);
-      groups.push(group);
+      if (waiting.length && waiting[0]!.turnId !== entry.turnId) flush();
+      if (waiting.length) { waiting.push(entry); continue; }
+      if (last?.kind === "tools" && entry.turnId !== null && last.entries.at(-1)!.turnId === entry.turnId) { waiting.push(entry); continue; }
+      if (last?.kind === "reasoning" && entry.turnId !== null && last.turnId === entry.turnId) { last.entries.push(entry); continue; }
+      groups.push({ kind: "reasoning", id: entry.id, turnId: entry.turnId, entries: [entry] });
       continue;
     }
-    const last = groups.at(-1);
     if (entry.kind === "tool") {
+      const open = waiting.length && last?.kind === "tools" && entry.turnId !== null && last.entries.at(-1)!.turnId === entry.turnId ? last : null;
+      if (open) { open.thoughts.set(entry.id, waiting); waiting = []; open.entries.push(entry); continue; }
+      flush();
       if (last?.kind === "tools" && entry.turnId !== null && last.entries.at(-1)!.turnId === entry.turnId) last.entries.push(entry);
-      else groups.push({ kind: "tools", id: entry.id, entries: [entry] });
-    } else groups.push({ kind: "entry", entry });
+      else groups.push({ kind: "tools", id: entry.id, entries: [entry], thoughts: new Map() });
+      continue;
+    }
+    flush();
+    groups.push({ kind: "entry", entry });
   }
+  flush();
   return groups;
 }

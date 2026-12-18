@@ -17,7 +17,11 @@ const management = (decision = false): CommandPermissionPolicy => ({ permission:
 export const commandPermissionPolicy = {
   "team.configure": management(true),
   "team.dispatch": management(true),
+  "flow.configure": management(true),
+  "role.settings.configure": management(true),
   "task.handoff.respond": task(),
+  "task.handoff.approve": task(true),
+  "task.handoff.sendBack": task(true),
   "task.handoff.release": task(true),
   "project.create": management(),
   "project.member.name.set": management(),
@@ -89,10 +93,11 @@ export const commandPermissionPolicy = {
   "discussion.action.decide": task(true),
   "discussion.action.execute": task(true),
 
-  "decision.request.create": task(true),
-  "decision.request.brief.set": task(true),
+  "decision.request.create": task(),
+  "decision.request.brief.set": task(),
   "decision.request.answer": task(true),
-  "decision.request.withdraw": task(true),
+  "decision.request.withdraw": task(),
+  "decision.request.recipient.resolve": task(true),
   // 群名册: connecting a group to an assistant, changing who owns it or taking it over is a decision; the health snapshot comes from the
   // identity the group names as its reporter (checked in core/message-groups), which needs only task permission.
   "message.group.register": management(true),

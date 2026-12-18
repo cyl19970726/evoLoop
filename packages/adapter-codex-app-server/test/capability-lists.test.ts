@@ -44,3 +44,61 @@ test("capability lists need a protocol that has them and an absolute normalized 
   await assert.rejects(adapter.listCapabilities("relative/dir"), /invalid cwd/);
   await assert.rejects(adapter.listCapabilities("/tmp/../tmp/evoloop-fixture"), /invalid cwd/);
 });
+
+for (const fault of ['malformed', 'overlong', 'exit']) {
+  test(`catalog ${fault} leaves two original Turns readable on their owner connection`, { timeout: 8000 }, async t => {
+    type Detail = import("../src/index.js").NativeChildExitDetail;
+    const failedProbe = Promise.withResolvers<Detail>();
+    const stoppedProbe = Promise.withResolvers<Detail>();
+    const details: Detail[] = [];
+    const adapter = new CodexAppServerAdapter({ executable: process.execPath, spawnArgs: [fixture, 'capability-lists-fault-' + fault],
+      expectedVersion: 'codex-cli 0.170.0', maxLineBytes: 4096, initializationTimeoutMs: 5000, requestTimeoutMs: 1000,
+      onChildDetail: detail => {
+        if (detail.purpose !== 'capability_probe') return;
+        details.push(detail);
+        if (detail.firstLossReason === 'adapter_closed') stoppedProbe.resolve(detail);
+        else failedProbe.resolve(detail);
+      } });
+    t.after(() => adapter.close());
+    await adapter.open();
+    const spec = { actorId: 'fixture', projectId: 'project', roleId: 'role', cwd: '/tmp/evoloop-fixture',
+      authorizationScope: 'task:fixture', model: 'gpt-6-sol', sandbox: 'danger-full-access' as const, approvalPolicy: 'never' as const };
+    const a = await adapter.create({ ...spec, sessionId: 'a' });
+    const b = await adapter.create({ ...spec, sessionId: 'b' });
+    const aTurn = await adapter.startTurn(a, 'original A', 'op-a');
+    const bTurn = await adapter.startTurn(b, 'original B', 'op-b');
+    const owner = adapter.nativeInputConnectionId();
+    let disconnects = 0;
+    adapter.onDisconnect(() => { disconnects++; });
+    const result = await adapter.listCapabilities(spec.cwd);
+    assert.equal(result.skills.length, 3);
+    assert.deepEqual(result.errors, ['plugin/list', 'mcpServerStatus/list']);
+    assert.equal(adapter.isReady(), true, 'a catalog fault cannot take the execution connection down');
+    assert.equal(adapter.nativeInputConnectionId(), owner);
+    assert.equal(disconnects, 0);
+    assert.deepEqual(adapter.listChildDiagnostics(), []);
+    for (const [binding, turn] of [[a, aTurn], [b, bTurn]] as const) {
+      const turns = await adapter.listTurns(binding);
+      assert.deepEqual(turns.data.map(item => [item.id, item.status]), [[turn.id, 'inProgress']]);
+    }
+    await assert.rejects(() => adapter.startTurn(a, 'must not replay', 'op-a'), /already attempted/);
+    const recovered = await Promise.all([
+      adapter.listCapabilities(spec.cwd, { skillsOnly: true }),
+      adapter.listCapabilities(spec.cwd, { skillsOnly: true }),
+    ]);
+    assert.deepEqual(recovered.map(list => list.skills.length), [3, 3], 'concurrent queries share one replacement probe');
+    await adapter.close();
+    const failed = await failedProbe.promise;
+    assert.equal(failed.exitCode, 0);
+    assert.ok(failed.recentProtocol.some(entry => entry.method === 'plugin/list' && entry.direction === 'out'));
+    if (fault !== 'exit') {
+      assert.equal(failed.firstLossReason, 'protocol_error');
+      assert.equal(failed.firstLossDetail, fault === 'malformed' ? 'malformed JSON' : 'stdout line exceeded limit');
+      assert.match(failed.stderrTail, /failed to record rollout items/);
+    }
+    await stoppedProbe.promise;
+    assert.equal(details.length, 2, 'closing the owner reaps the single live replacement probe');
+    assert.ok(details.every(detail =>
+      detail.recentProtocol.every(entry => entry.method !== 'thread/start' && entry.method !== 'turn/start')));
+  });
+}

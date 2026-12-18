@@ -2,17 +2,63 @@
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
 
-export async function ensureSessionAttentionDelivery(db: Queryable, projectId: string, attentionId: string, recipientSessionId: string): Promise<void> {
-  await db.query(`INSERT INTO session_attention_delivery(project_id,attention_id,recipient_session_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [projectId, attentionId, recipientSessionId]);
+export const RESOLVED_ATTENTION_POST_REJECTED = "RESOLVED_ATTENTION_POST_REJECTED";
+
+export async function ensureSessionAttentionDelivery(db: Queryable, projectId: string, attentionId: string,
+  recipientSessionId: string, recipientActorId: string): Promise<void> {
+  await db.query(`INSERT INTO session_attention_delivery AS d(project_id,attention_id,recipient_session_id,recipient_actor_id)
+    SELECT $1,$2,$3,$4 WHERE NOT session_attention_has_paired_delivery($1,$2,$3,$4)
+    ON CONFLICT (project_id,attention_id,recipient_session_id) DO UPDATE
+    SET recipient_actor_id=EXCLUDED.recipient_actor_id
+    WHERE d.recipient_actor_id IS NULL AND d.state<>'posted' AND d.attempted_at IS NULL AND d.operation_id IS NOT NULL`,
+    [projectId, attentionId, recipientSessionId, recipientActorId]);
 }
 
-export async function markSessionAttentionPosted(db: Queryable, projectId: string, attentionId: string, recipientSessionId: string, messageId: string): Promise<void> {
-  await db.query(`UPDATE session_attention_delivery SET state='posted',message_id=$4,reason=NULL,updated_at=now() WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3`, [projectId, attentionId, recipientSessionId, messageId]);
+export async function claimSessionAttentionPost(db: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, attentionId: string, recipientSessionId: string, operationId: string): Promise<boolean> {
+  const { rows: [result] } = await db.query("SELECT claim_session_attention_post($1,$2,$3,$4) AS claimed",
+    [projectId, attentionId, recipientSessionId, operationId]);
+  return result?.claimed === true;
 }
 
-/** Keeps the reason; a delivery already posted is left as it is. */
-export async function markSessionAttentionBlocked(db: Queryable, projectId: string, attentionId: string, recipientSessionId: string, reason: string): Promise<void> {
-  await db.query(`UPDATE session_attention_delivery SET state='blocked',reason=$4,updated_at=now() WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3 AND state<>'posted'`, [projectId, attentionId, recipientSessionId, reason]);
+export async function readSessionAttentionPost(db: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, recipientSessionId: string, messageId: string, operationId: string): Promise<"posted" | "rejected" | "missing" | "unresolved"> {
+  const {rows: [row]} = await db.query(`SELECT CASE
+      WHEN j.command_type='session.message.post' AND j.result->>'status'='applied'
+        AND j.result->>'entityId'=m.message_id::text AND m.operation_id=j.operation_id AND m.sender_actor_id=j.actor_id
+        AND m.target_kind='owned' AND m.session_id=$2 THEN 'posted'
+      WHEN j.command_type='session.message.post' AND j.result->>'status'='rejected' AND m.message_id IS NULL THEN 'rejected'
+      WHEN j.operation_id IS NULL AND m.message_id IS NULL THEN 'missing'
+      ELSE 'unresolved' END AS receipt
+    FROM (SELECT 1) lookup
+    LEFT JOIN operation_journal j ON j.project_id=$1 AND j.operation_id=$4
+    LEFT JOIN session_message m ON m.project_id=$1 AND m.message_id=$3`, [projectId, recipientSessionId, messageId, operationId]);
+  return row!.receipt as "posted" | "rejected" | "missing" | "unresolved";
+}
+
+export async function markSessionAttentionPosted(db: Queryable, projectId: string, attentionId: string,
+  recipientSessionId: string, messageId: string, operationId: string): Promise<void> {
+  await db.query(`UPDATE session_attention_delivery SET state='posted',message_id=$4,reason=NULL,updated_at=now()
+    WHERE project_id=$1 AND attention_id=$2 AND recipient_session_id=$3 AND operation_id=$5`,
+    [projectId, attentionId, recipientSessionId, messageId, operationId]);
+}
+
+/** Retry a definite refusal only while the stall is open. Preserve the original receipt after resolution. */
+export async function markSessionAttentionBlocked(db: Queryable, projectId: string, attentionId: string,
+  recipientSessionId: string, operationId: string | null, reason: string, definitelyRejected: boolean): Promise<void> {
+  await db.query(`WITH decision AS MATERIALIZED (
+      SELECT CASE WHEN $6::boolean THEN NOT lock_session_attention_source($1,$2)
+        ELSE false END AS settled_rejection
+    )
+    UPDATE session_attention_delivery d SET state='blocked',
+      reason=CASE WHEN settled_rejection THEN $7 ELSE $5 END,
+      operation_id=CASE WHEN $6 AND NOT settled_rejection THEN gen_random_uuid() ELSE d.operation_id END,
+      attempted_at=CASE WHEN $6 AND NOT settled_rejection THEN NULL ELSE d.attempted_at END,
+      updated_at=now()
+    FROM decision
+    WHERE d.project_id=$1 AND d.attention_id=$2 AND d.recipient_session_id=$3
+      AND d.operation_id IS NOT DISTINCT FROM $4::uuid AND d.state<>'posted' AND d.reason IS DISTINCT FROM $7`,
+    [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected, RESOLVED_ATTENTION_POST_REJECTED]);
 }
 
 export async function recordSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string, reason: string): Promise<void> {
@@ -21,4 +67,52 @@ export async function recordSessionAttentionSkip(db: Queryable, projectId: strin
 
 export async function clearSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string): Promise<void> {
   await db.query(`DELETE FROM session_attention_skip WHERE project_id=$1 AND attention_id=$2`, [projectId, attentionId]);
+}
+
+/** A queue that has waited the whole threshold qualifies on its own. If its connection is
+ * unavailable now, report both facts; the queue timestamp does not date the disconnection. */
+export async function refreshSessionStalls(db: Queryable, minutes: number, connectionId: string | null, now: Date): Promise<void> {
+  await db.query(`WITH idle_due AS MATERIALIZED (
+      SELECT * FROM session_idle_queue_signal WHERE started_at < $3::timestamptz - interval '5 minutes'
+    ), signals AS (
+      SELECT s.*,q.entry_id FROM session_stall_signal s
+      LEFT JOIN idle_due q ON q.project_id=s.project_id AND q.session_id=s.session_id AND s.cause='queue_overdue'
+      WHERE s.started_at < $3::timestamptz - $1::int * interval '1 minute'
+      UNION ALL
+      SELECT project_id,session_id,cause,started_at,message_id,source_id,priority,session_state,native_thread_id,entry_id
+        FROM idle_due
+    ), due AS (
+      SELECT DISTINCT ON (s.project_id,s.session_id) s.project_id,s.session_id,
+        CASE WHEN s.cause='queue_overdue' AND s.session_state='ready' AND o.thread_id=s.native_thread_id AND
+          (o.connection_id IS DISTINCT FROM $2::uuid OR o.stale_reason='connection_unavailable')
+          THEN 'connection_unavailable' ELSE s.cause END AS cause,
+        s.started_at,s.message_id,s.source_id,s.entry_id
+        FROM signals s
+        LEFT JOIN session_native_observation o ON o.project_id=s.project_id AND o.session_id=s.session_id
+          AND s.cause='queue_overdue'
+      ORDER BY s.project_id,s.session_id,s.priority,s.started_at,s.message_id
+    ), incidents AS MATERIALIZED (
+      SELECT i.project_id,i.attention_id,i.session_id,i.cause,i.cause_queue_entry_id,session_stall_is_current(i) AS active
+      FROM session_stall_incident i WHERE i.resolved_at IS NULL
+    ), resolved AS (
+      UPDATE session_stall_incident i SET resolved_at=$3 FROM incidents s
+      WHERE i.project_id=s.project_id AND i.attention_id=s.attention_id AND i.resolved_at IS NULL AND NOT s.active
+      RETURNING i.project_id,i.attention_id
+    ), refreshed AS (
+      -- The queue head is workbench context for a continuing message stall. Keep the original source and notice receipt.
+      UPDATE session_stall_incident i SET cause_queue_entry_id=q.entry_id
+      FROM incidents s LEFT JOIN idle_due q USING(project_id,session_id)
+      WHERE i.project_id=s.project_id AND i.attention_id=s.attention_id AND i.resolved_at IS NULL
+        AND s.active AND s.cause IN ('queue_overdue','connection_unavailable')
+        AND i.cause_queue_entry_id IS DISTINCT FROM q.entry_id
+    ), opened AS (
+      INSERT INTO session_stall_incident(project_id,session_id,cause,started_at,cause_message_id,source_id,cause_queue_entry_id)
+      SELECT d.project_id,d.session_id,d.cause,d.started_at,d.message_id,d.source_id,d.entry_id FROM due d
+      WHERE NOT EXISTS (SELECT 1 FROM session_stall_incident i
+        WHERE i.project_id=d.project_id AND i.session_id=d.session_id AND i.resolved_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM resolved r WHERE r.project_id=i.project_id AND r.attention_id=i.attention_id))
+      ON CONFLICT (project_id,session_id) WHERE resolved_at IS NULL DO NOTHING RETURNING *
+    )
+    INSERT INTO session_attention(project_id,session_id,attention_id,event_id,cause,created_at)
+      SELECT project_id,session_id,attention_id,attention_id,cause,$3 FROM opened`, [minutes,connectionId,now]);
 }

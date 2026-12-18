@@ -1,5 +1,6 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { teamSchema, type TeamTransaction, type TeamRevision, type Handoff } from "@evoloop/contracts/team";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import type { TeamTransaction, TeamRevision, Handoff } from "@evoloop/contracts/team";
 
 // Both leader reads use t for the Task and personal for its latest handoff.
 // An outstanding response survives a dependency block, but never a fresh dispatch or Delivery.
@@ -19,7 +20,7 @@ export const pendingPersonalReviewSql = `personal.state IN ('submitted','returne
 function handoff(r: QueryResultRow): Handoff {
   return { projectId: r.project_id, taskId: r.task_id, taskRevisionId: r.task_revision_id, version: r.version,
     teamVersion: r.team_version, recipientActorId: r.recipient_actor_id, assignedBy: r.assigned_by,
-    actorId: r.actor_id, state: r.state, note: r.note, at: r.at.toISOString() };
+    actorId: r.actor_id, state: r.state, note: r.note, ...(r.delivery_id && {deliveryId: r.delivery_id}), at: r.at.toISOString() };
 }
 export class PgTeam implements TeamTransaction {
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}
@@ -35,9 +36,16 @@ export class PgTeam implements TeamTransaction {
   }
   async append(r: Handoff) {
     await this.client.query(`INSERT INTO task_handoff_revision(project_id,task_id,task_revision_id,version,team_version,
-      recipient_actor_id,assigned_by,actor_id,state,note,at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      recipient_actor_id,assigned_by,actor_id,state,note,at,delivery_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [this.projectId, r.taskId, r.taskRevisionId, r.version, r.teamVersion, r.recipientActorId,
-        r.assignedBy, r.actorId, r.state, r.note, r.at]);
+        r.assignedBy, r.actorId, r.state, r.note, r.at, r.deliveryId ?? null]);
+  }
+  async isPendingReview(taskId: string, version: number) {
+    const result = await this.client.query(`SELECT 1 FROM task t JOIN task_handoff_revision personal USING(project_id,task_id)
+      WHERE t.project_id=$1 AND t.task_id=$2 AND personal.version=$3 AND ${pendingPersonalReviewSql}
+        AND NOT EXISTS (SELECT 1 FROM task_handoff_revision n WHERE n.project_id=t.project_id AND n.task_id=t.task_id AND n.version>$3)`,
+      [this.projectId, taskId, version]);
+    return result.rows.length > 0;
   }
   async hasResidentEntry(taskId: string): Promise<boolean> {
     const result = await this.client.query(`SELECT 1 FROM resident_queue_entry
@@ -55,7 +63,7 @@ export class PgTeam implements TeamTransaction {
     const rows = await this.client.query(`SELECT h.*,t.title,
       (h.task_revision_id<>t.current_revision_id OR t.state IN ('done','cancelled')) AS stale
       FROM task_handoff_revision h JOIN task t USING(project_id,task_id)
-      WHERE h.project_id=$1 AND h.recipient_actor_id=$2 AND h.state IN ('assigned','accepted')
+      WHERE t.state NOT IN ('done','cancelled') AND h.project_id=$1 AND h.recipient_actor_id=$2 AND h.state IN ('assigned','accepted')
         AND ($3::uuid IS NULL OR h.task_id>$3)
         AND NOT EXISTS (SELECT 1 FROM task_handoff_revision n
           WHERE n.project_id=h.project_id AND n.task_id=h.task_id AND n.version>h.version)

@@ -16,7 +16,7 @@ export function DocumentOutline({ body, revision }: { body: RefObject<HTMLElemen
     if (body.current) observer?.observe(body.current, { childList: true, subtree: true });
     return () => observer?.disconnect();
   }, [body, revision]);
-  if (!headings.length) return <p className="text-caption text-muted-foreground">正文没有二、三级标题。</p>;
+  if (!headings.length) return <p className="text-small text-text-secondary">正文没有二、三级标题。</p>;
   const go = (index: number) => {
     const heading = body.current?.querySelectorAll<HTMLElement>(selector)[index];
     if (!heading) return;

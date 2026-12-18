@@ -64,6 +64,7 @@ export interface WorkBoardWaitingTask { taskId: string; title: string | null; st
 export const GATE_ATTENTION_MINUTES = 30;
 export interface WorkBoardLeaderItem {
   kind: "notice" | "decision" | "blocked_packet" | "recovery_gate" | "personal_handoff"; id: string; taskId: string | null; title: string | null; state: string; since: string;
+  executionLoss?: boolean;
   waitingOn?: { kind: "actor" | "reviewer"; id: string | null } | null;
 }
 export interface WorkBoardNode { id: string; kind: "session" | "leader" | "packets"; label: string }
@@ -81,7 +82,7 @@ export interface WorkBoardSnapshot {
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
 
-/** Ordinary message waits identified from queue transitions visible in the selected event window. */
+/** Ordinary message waits identified from retained queue transitions. */
 export interface WorkBoardMessageQueueWait {
   /** Samples with both enqueue and first processing in the window. */
   count: number;
@@ -91,13 +92,63 @@ export interface WorkBoardMessageQueueWait {
     processing: Pick<SchedEvent, "seq" | "at">;
   } | null;
   cancelledBeforeProcessing: number;
-  /** Messages enqueued in the window without a start or cancellation by its end. Null if the event scan was truncated. */
+  /** Messages with a retained enqueue before the cutoff and no start or cancellation before it, including carry-in. Null when unavailable. */
   waitingAtEnd: number | null;
+  /** Longest of the waitingAtEnd samples, measured through the observed cutoff. */
+  longestWaitingAtEnd: {
+    waitSeconds: number;
+    queued: Pick<SchedEvent, "seq" | "at">;
+    cutoffAt: string;
+  } | null;
   /** Leaving the queue with no enqueue visible in this window, including waits that began before it. */
   withoutEnqueueInWindow: { processing: number; cancelled: number };
 }
 
-/** Measures worked out from the events alone. Durations in seconds. */
+export interface WorkBoardRecoveryDecision {
+  id: string;
+  sessionId: string;
+  causeId: string;
+  kind: "resume" | "retry_failed";
+  actorId: string;
+  at: string;
+  link: string;
+}
+
+export type WorkBoardRecoveryStart =
+  | { kind: "event"; seq: number; at: string }
+  | { kind: "gate"; version: number; at: string; link: string };
+
+/** Evidence paired by Session and cause. Missing starts carry no duration. */
+export interface WorkBoardRecoveryEpisode {
+  sessionId: string;
+  roleTitle: string | null;
+  causeId: string | null;
+  start: WorkBoardRecoveryStart | null;
+  recovery: WorkBoardRecoveryDecision | null;
+}
+
+export interface WorkBoardRecoveryBlocking {
+  /** Future time in a requested window is never counted. */
+  observedThrough: string;
+  truncated: boolean;
+  intervals: Array<WorkBoardRecoveryEpisode & {
+    start: WorkBoardRecoveryStart;
+    from: string;
+    to: string;
+    seconds: number;
+    waitingAtEnd: boolean;
+  }>;
+  missingStarts: WorkBoardRecoveryEpisode[];
+  sessions: Array<{ sessionId: string; roleTitle: string | null; blockedSeconds: number }>;
+  /** Sum of per-Session time, after merging overlaps within each Session. */
+  sessionSeconds: number | null;
+  /** Elapsed time with at least one confirmed blocked Session. */
+  unionSeconds: number | null;
+  peakSessions: number | null;
+  longest: { from: string; to: string; seconds: number; sessionIds: string[] } | null;
+}
+
+/** Work-board measures. Durations in seconds. */
 export interface WorkBoardMetrics {
   from: string; to: string; events: number;
   /** From a Task joining a line (task.queued) to its turn (task.turn), by who added it. */
@@ -107,4 +158,5 @@ export interface WorkBoardMetrics {
   sessionIdle: Array<{ sessionId: string; idleWithWorkSeconds: number; windowSeconds: number }>;
   /** From a notice being created to its packet being sent (opening a Turn or going into one) or the notice itself being sent. */
   noticeIntake: { count: number; medianSeconds: number | null; p95Seconds: number | null };
+  recoveryBlocking: WorkBoardRecoveryBlocking;
 }

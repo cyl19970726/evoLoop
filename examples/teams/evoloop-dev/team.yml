@@ -1,0 +1,23 @@
+# Synthetic names and IDs. Seats of the evoLoop dev team; Sessions and identities are created outside YAML.
+apiVersion: evoloop/v1
+kind: Team
+projectId: 10000000-0000-4000-8000-000000000301
+expectedVersion: 0
+reason: 开发团队的席位、通道和通知
+spec:
+  members:
+    - { name: leader, actorId: demo-leader, roleId: 20000000-0000-4000-8000-000000000301, sessionId: 30000000-0000-4000-8000-000000000301 }
+    # impl and impl-hard share the development Role; impl's identity is the Role's resident-queue actor.
+    - { name: impl, actorId: demo-dev-impl, roleId: 20000000-0000-4000-8000-000000000302, sessionId: 30000000-0000-4000-8000-000000000302, primary: true }
+    - { name: impl-hard, actorId: demo-dev-impl-hard, roleId: 20000000-0000-4000-8000-000000000302, sessionId: 30000000-0000-4000-8000-000000000303 }
+    - { name: check, actorId: demo-dev-check, roleId: 20000000-0000-4000-8000-000000000303, sessionId: 30000000-0000-4000-8000-000000000304 }
+    - { name: check-2, actorId: demo-dev-check-2, roleId: 20000000-0000-4000-8000-000000000303, sessionId: 30000000-0000-4000-8000-000000000305 }
+    - { name: architecture, actorId: demo-architecture, roleId: 20000000-0000-4000-8000-000000000304, sessionId: 30000000-0000-4000-8000-000000000306 }
+  routes: []
+  channels:
+    # Author and checkers talk directly, only inside the Task they share.
+    - { between: [impl, impl-hard, check, check-2, architecture], within: task }
+    # The owner and the requirements identity may interrupt the Leader.
+    - { from: [demo-owner, demo-requirements], to: leader, steer: true }
+  # The Leader receives notices only: immediate ones at once, the rest batched.
+  notices: { to: leader, sender: demo-notice, level: all }

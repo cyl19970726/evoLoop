@@ -1,16 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { describeRunActual } from "@evoloop/contracts/run-actual";
 import { readFile, writeFile } from "node:fs/promises";
-import { commandSchema, idSchema, migrateLegacyAuthConfig } from "@evoloop/contracts";
+import { commandSchema, idSchema, migrateLegacyAuthConfig, type Command } from "@evoloop/contracts";
 import { orchestrationCommandSchema } from "@evoloop/contracts/orchestration";
 import { ApiClient, CliApiError } from "./client.js";
 import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./materials.js";
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "./project-manifest.js";
+import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
+import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
+import type { Team } from "@evoloop/contracts/team";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
+import { preparePage, previewPage } from "./page.js";
 
 class IdentityFileError extends Error {
   readonly code = "INVALID_IDENTITY_FILE";
@@ -26,9 +31,9 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version"]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation"]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management"];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only"];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -79,7 +84,7 @@ const orchestrationReads: Record<string, { path: string; modes: string[] }> = {
   policy: { path: "policies", modes: [] }, binding: { path: "bindings", modes: [] },
   study: { path: "study-declarations", modes: [] },
 };
-const allCommandSchemas = [...commandSchema.options, ...orchestrationCommandSchema.options];
+const allCommandSchemas = [...commandSchema.options, ...manifestCommandSchema.options, ...orchestrationCommandSchema.options];
 const help = {
   name: "evoLoop Agent CLI", output: "JSON stdout, diagnostic JSON stderr; no automatic POST retries",
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
@@ -103,6 +108,7 @@ const help = {
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
+    "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
     "request acceptance.assign --project UUID --id TASK_UUID --file BODY.json (persist one exact Delivery/recipient handoff)",
     "request session.retirement.approve --project UUID --id SESSION_UUID --file BODY.json (approve a temporary instance's exact close operation)",
     "work connectors --project UUID [--limit 1..50 --cursor UUID]; work connector BINDING_UUID --project UUID; work connector-deliveries BINDING_UUID --project UUID [--limit 1..50]; work connector-delivery BINDING_UUID DELIVERY_ID --project UUID; work connector-operation OPERATION_UUID --project UUID (saved route, deliveries and original write receipt)",
@@ -113,12 +119,12 @@ const help = {
     "staffing check --project UUID (分工检查: the team in two layers, trial Roles past their review date, whether the last added business Session has an accepted delivery, ready Sessions idle for days, and why a new business Session would be refused now)",
     "work board --project UUID [--brief] (every Session's current work, line, health; ready Tasks in no line; what waits for the Leader; --brief: arranging fields only, at most 6 KB, what the Leader reads each round)",
     "work events --project UUID [--after SEQ --limit 1..500 --wait 0..30 | --from ISO --to ISO] [--category notice|task|message|acceptance] (scheduling events by sequence; --wait long-polls for the next one; resetRequired:true means read work board again; the browser stream is GET /api/projects/UUID/work-board/stream)",
-    "work metrics --project UUID [--from ISO --to ISO] (task queue wait by source, ordinary message queue wait with longest event pair, Session idle with work waiting, notice intake time; window at most 30 days)",
+    "work metrics --project UUID [--from ISO --to ISO] (task and message queue waits, recovery gate blocking, Session idle with work waiting, notice intake time; window at most 30 days)",
     "work leader changes --project UUID [--cursor CURSOR --limit 1..100] (monotonic Task/Document change feed)",
     "work leader notices --project UUID [--task TASK_UUID --cursor CURSOR --limit 1..100] (durable result notices and dispatch status)",
     "request leader.notice.recover --project UUID --id BLOCKED_PACKET_UUID --file BODY.json --receipt LOCAL_UUID (body {\"reason\":...}: recover a notice packet that stopped behind a closed recovery gate, after the Session itself was recovered; its items return to the next packet. A notice from before packets keeps the old body: BLOCKED_NOTICE_UUID with expectedOperationId, newNoticeId, newMessageId, newOperationId, reason)",
     "session prepare --file PRIVATE_JSON (prepare or reuse one authorized owned Session; never assigns a Task)",
-    "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
+    "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] [--context-task UUID --context-revision UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
     "session input show OWNED_SESSION_UUID INPUT_UUID --project UUID (read only: read back one input by its ID: inserted, started, queued, queued after a Turn change, refused or unknown)",
     "session input reconcile OWNED_SESSION_UUID INPUT_UUID --project UUID (explicit: look for the original input once in the bounded native history; never sends the text again)",
     "session profile show SESSION_UUID --project UUID (configured target, last confirmed profile and recovery state)",
@@ -128,9 +134,17 @@ const help = {
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
+    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
+    "role settings --project UUID (current skills, can and runtime of every Role that has them)",
+    "project plan DIR --project UUID [--create-operation UUID] (role, team and flow files checked against each other and the project; one diff and one SHA-256; no writes)",
+    "project apply DIR --project UUID --hash SHA256 [--create-operation UUID] (Roles and their settings, then the team, then flows; stops at the first refusal)",
     "team show --project UUID (current revision and exact names)",
+    "flow plan FILE.yml [--project UUID] (offline validation, flow.configure and SHA-256; with --project also reads team and flows and lists unknown or unbound members and claimed task kinds; no writes)",
+    "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
+    "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
     "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
+    "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
@@ -148,6 +162,8 @@ const help = {
     `read ${[...Object.keys(reads), ...Object.keys(orchestrationReads)].join("|")} UUID --project UUID [${readModes.map(name => `--${name}`).join(" | ")}] [--cursor ITEM_CURSOR --turn-cursor TURN_CURSOR for run --trace]`,
     "read schedule UUID --project UUID (--dispatch | --dispatches [--limit 1..100 --cursor CURSOR]); read role UUID --project UUID --direct-list",
     "machine join --hub URL --code CODE --workspace-root DIR[,DIR] [--yes] | machine status | machine leave [--local-only] (this machine and a Hub; no coordinator token; roots are confirmed once)",
+    "page preview FILE.html [--out SHOT.png --width 240..1600 --theme light|dark] (local only: a headless Chrome renders the page under the same policy as the page origin; returns content height, console output, missing images and what could not be bundled; the agent is the only reader)",
+    "page publish FILE.html --project UUID --session OWNED_SESSION_UUID --title TEXT [--height PX --width PX --expires-days 1..30, default 7] (bundles local images, stores the page in the instance and adds an \"it drew this\" entry to the Session's timeline; at most 512 KB; no network, no forms, no iframes; use the variables --bg --fg --muted --accent --border --surface --good --warn --bad so it follows light/dark; see docs/development/agent-cli.md)",
     "command types", "command schema TYPE", "command run JSON_FILE", "command JSON_FILE (legacy)", "request types", "request schema NAME",
     "request schema reference.task-decide (reviewed Run: kind=run, referenceId=Run ID, revision=source TaskRevision ID, contentHash=Run inputHash; read run ID --trace for native evidence)",
     "request NAME --project UUID --file JSON_FILE [--id UUID] [--receipt UUID for endpoints without server operation IDs]",
@@ -167,6 +183,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "machine") {
     // Local to this machine and the Hub: no coordinator token. join/leave/status read and write only the machine's own private credentials.
     return machineCommand(args.words.slice(1), args.options, env, io);
+  }
+  if (action === "page" && args.words[1] === "preview") {
+    // Local only: renders the file in a headless Chrome and tells the agent what it saw. Nothing is uploaded or stored.
+    check(args, 3, ["out", "width", "theme"]);
+    const width = Number(option(args, "width") ?? 720), theme = option(args, "theme") ?? "light";
+    if (!Number.isInteger(width) || width < 240 || width > 1600) throw new UsageError("--width must be 240..1600.");
+    if (theme !== "light" && theme !== "dark") throw new UsageError("--theme must be light or dark.");
+    try {
+      const out = option(args, "out");
+      return await previewPage(await preparePage(args.words[2]!), { ...(out ? { out } : {}), width, theme, env });
+    } catch (error) { throw new UsageError(error instanceof Error ? error.message : "Cannot preview the page."); }
   }
   if (action === "identity" && args.words[1] === "migrate") {
     check(args, 2, ["input", "out", "confirm-review-as-management"]);
@@ -203,8 +230,13 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if ((action === "team" || action === "role") && args.words[1] === "plan") {
     check(args, 3);
-    const { hash, intent } = await readManifest(args.words[2]!, action);
-    return { status: "preview", hash, intent };
+    const { hash, intent, settingsIntent } = await readManifest(args.words[2]!, action);
+    return { status: "preview", hash, intent, ...(settingsIntent ? { settingsIntent } : {}) };
+  }
+  if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
+    check(args, 3, ["project"]);
+    const { hash, intent } = await readManifest(args.words[2]!, "flow");
+    return { status: "preview", hash, intent, references: "unchecked" };
   }
   if (!env.EVOLOOP_TOKEN) throw new UsageError("Set EVOLOOP_TOKEN using a private environment; do not pass it as a command argument.");
   const timeoutMs = Number(env.EVOLOOP_TIMEOUT_MS ?? 15000);
@@ -220,7 +252,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       throw new ReceiptError("INVALID_SESSION", "Cannot bind intent to a server-verified identity.");
     return { actorId: principal.actorId, projectIds: principal.projectIds as string[] };
   };
-  const issue = async (command: ReturnType<typeof commandSchema.parse>) => {
+  const issue = async (command: Command) => {
     const { operationId, projectId } = command;
     return dispatchMutation(client, store, origin, token, { id: operationId, operationId, projectId,
       kind: command.type, path: "/api/commands", body: command, confirmation: "command",
@@ -228,12 +260,100 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       value => io.stderr(JSON.stringify(value) + "\n"), await verifiedActor());
   };
   const operation = () => uuid(option(args, "operation") ?? randomUUID(), "Operation");
+  if (action === "page" && args.words[1] === "publish") {
+    // Bundles local images, previews to measure the content height, then stores the page and adds "it drew this" to the Session's timeline.
+    check(args, 3, ["project", "session", "title", "height", "width", "expires-days"]);
+    const title = option(args, "title"), sessionId = uuid(option(args, "session"), "Session");
+    if (!title) throw new UsageError("page publish requires --title TEXT.");
+    const prepared = await preparePage(args.words[2]!);
+    if (prepared.problems.length) throw new UsageError(`页面不能发布：${prepared.problems.join("；")}`);
+    let height = option(args, "height") ? Number(option(args, "height")) : NaN;
+    if (!Number.isInteger(height) || height < 1) {
+      try { height = (await previewPage(prepared, { width: Number(option(args, "width") ?? 720), theme: "light", env })).contentHeight; }
+      catch (error) { throw new UsageError(`${error instanceof Error ? error.message : "预览失败"}；也可以用 --height N 直接给出内容高度。`); }
+    }
+    const days = option(args, "expires-days") === undefined ? undefined : Number(option(args, "expires-days"));
+    if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 30)) throw new UsageError("--expires-days must be a whole number from 1 to 30.");
+    const receipt = await client.post(`/api/projects/${project()}/sessions/${sessionId}/pages`, { title, html: prepared.html, height, ...(days === undefined ? {} : { expiresInDays: days }) });
+    return { ...(record(receipt) ?? {}), bundledAssets: prepared.bundled, unbundled: prepared.missing };
+  }
   if ((action === "team" || action === "role") && args.words[1] === "apply") {
-    check(args, 3, ["project", "operation", "hash"]);
+    check(args, 3, ["project", "operation", "hash", ...(action === "role" ? ["settings-only", "create-operation"] : [])]);
     const manifest = await readManifest(args.words[2]!, action);
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
+    const settingsOnly = args.options.get("settings-only") === true;
+    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
+    // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
+    const origin = option(args, "create-operation");
+    const role = settingsOnly ? undefined : await issue(manifest.command(operation(),
+      origin ? { projectCreateOperationId: uuid(origin, "Operation") } : {}));
+    if (!manifest.settingsCommand) return role;
+    const settings = await issue(manifest.settingsCommand(randomUUID()));
+    return role === undefined ? settings : { role, settings };
+  }
+  if (action === "project" && (args.words[1] === "plan" || args.words[1] === "apply")) {
+    const applying = args.words[1] === "apply";
+    check(args, 3, ["project", "create-operation", ...(applying ? ["hash"] : [])]);
+    const dir = await readProjectDirectory(args.words[2]!);
+    if (dir.projectId !== project()) throw new UsageError("Project mismatch. The directory names another project.");
+    const roles: AppliedState["roles"] = [];
+    for (let cursor: string | undefined, page = 0; page < 20; page++) {
+      const result = record(await client.get(`/api/projects/${project()}/roles?limit=100${cursor ? `&cursor=${cursor}` : ""}`));
+      roles.push(...(Array.isArray(result?.items) ? result.items as AppliedState["roles"] : []));
+      cursor = typeof result?.nextCursor === "string" ? result.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    const list = (value: unknown) => { const r = record(value); return Array.isArray(r?.items) ? r.items : []; };
+    const teamRead = record(await client.get(`/api/projects/${project()}/team`));
+    const applied: AppliedState = { roles, roleSettings: list(await client.get(`/api/projects/${project()}/role-settings`)) as AppliedState["roleSettings"],
+      team: teamRead && typeof teamRead.version === "number" ? { version: teamRead.version, spec: (teamRead.spec ?? null) as Team | null } : null,
+      flows: list(await client.get(`/api/projects/${project()}/flows`)) as AppliedState["flows"] };
+    const problems = projectProblems(dir.files, applied);
+    if (problems.length) throw new RequestInputError("The project directory does not hold together: " + problems.map(p => `${p.path} ${p.code} ${p.message}`).join("; "));
+    const createOperation = option(args, "create-operation");
+    const plan = projectPlan(dir.files, applied, createOperation ? { createOperationId: uuid(createOperation, "Operation") } : {});
+    const hash = projectHash(dir.files, applied);
+    if (!applying) return { status: "preview", hash, changes: plan.changes, steps: plan.steps.map(s => `${s.label} ${s.path}`) };
+    if (option(args, "hash") !== hash) throw new UsageError("The directory or the project changed since the plan. Run project plan again.");
+    const applied_: Array<{ step: string; result: unknown }> = [];
+    for (const step of plan.steps) {
+      try { applied_.push({ step: `${step.label} ${step.path}`, result: await issue(step.command(randomUUID())) }); }
+      catch (error) {
+        if (!(error instanceof ReceiptError)) throw error;
+        throw new ReceiptError("PROJECT_APPLY_STOPPED", `Stopped at ${step.label} ${step.path} after ${applied_.length} applied step(s). ` +
+          "Fix what it names (a Role awaiting decision, a missing Session or Task), then plan and apply again.",
+          { applied: applied_.map(a => a.step), rejection: error.data });
+      }
+    }
+    return { status: "applied", applied: applied_ };
+  }
+  if (action === "role" && args.words[1] === "settings") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/role-settings`);
+  }
+  if (action === "flow" && args.words[1] === "plan") {
+    check(args, 3, ["project"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project()) throw new UsageError("Project mismatch. The file names another project.");
+    const intent = manifest.intent as { name: string; spec: FlowSpec };
+    const team = record(await client.get(`/api/projects/${project()}/team`));
+    const flows = record(await client.get(`/api/projects/${project()}/flows`));
+    const problems = flowProblems(intent.name, intent.spec, (record(team?.spec) as Team | undefined) ?? null,
+      Array.isArray(flows?.items) ? flows.items as FlowRevision[] : []);
+    if (problems.length) throw new RequestInputError("Flow references are invalid: " + problems.map(p => `${p.path}: ${p.message}`).join("; "));
+    return { status: "preview", hash: manifest.hash, intent: manifest.intent, references: "checked", teamVersion: team?.version ?? null };
+  }
+  if ((action === "flow") && args.words[1] === "apply") {
+    check(args, 3, ["project", "operation", "hash"]);
+    const manifest = await readManifest(args.words[2]!, "flow");
+    if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
+      throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     return issue(manifest.command(operation()));
+  }
+  if (action === "flow" && args.words[1] === "show") {
+    check(args, 2, ["project"]);
+    return client.get(`/api/projects/${project()}/flows`);
   }
   if (action === "team" && args.words[1] === "show") {
     check(args, 2, ["project"]);
@@ -241,7 +361,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   }
   if (action === "work" && (args.words[1] === "assign" || args.words[1] === "handoff")) {
     const assign = args.words[1] === "assign";
-    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version"])]);
+    check(args, assign ? 3 : 4, ["project", "operation", "reason", ...(assign ? ["to", "team-version", "task-version"] : ["version", ...(args.words[2] === "send-back" ? ["condition"] : [])])]);
     const n = (key: string) => {
       const value = option(args, key);
       if (!value || !/^[1-9]\d*$/.test(value)) throw new UsageError(`--${key} must be a positive integer.`);
@@ -253,6 +373,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (assign) return issue(commandSchema.parse({ ...base, type: "team.dispatch", to: option(args, "to"),
       expectedTaskVersion: n("task-version"), expectedTeamVersion: n("team-version"), reason }));
     const action = args.words[2], expectedVersion = n("version");
+    if (action === "approve") return issue({ ...base, type: "task.handoff.approve", expectedVersion, reason });
+    if (action === "send-back") return issue({ ...base, type: "task.handoff.sendBack", expectedVersion, reason, conditionNumber: n("condition") });
     return issue(commandSchema.parse(action === "release" ? { ...base, type: "task.handoff.release", expectedVersion, reason }
       : { ...base, type: "task.handoff.respond", expectedVersion, action, evidence: reason }));
   }
@@ -357,7 +479,10 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       }
     }
     if(kind!=="send")throw new UsageError("Use session input send SESSION_UUID --mode insert|queue ..., session input show SESSION_UUID INPUT_UUID, or session input reconcile SESSION_UUID INPUT_UUID.");
-    check(args,4,["project","mode","content","file","input","operation"]);
+    check(args,4,["project","mode","content","file","input","operation","context-task","context-revision"]);
+    const task = option(args,"context-task"), revision = option(args,"context-revision");
+    if (!!task !== !!revision) throw new UsageError("Give --context-task and --context-revision together.");
+    const context = task ? {taskId:uuid(task,"Context Task"),taskRevisionId:uuid(revision,"Context revision")} : undefined;
     const how=option(args,"mode");
     if(how!=="insert"&&how!=="queue")throw new UsageError("--mode must be insert or queue.");
     const file=option(args,"file"),inline=option(args,"content");
@@ -373,6 +498,10 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if(given){
       const found=await saved(inputId);
       if(found){
+        const savedRecord = found.via === "direct-input" ? record(found.value) : record(record(found.value)?.message);
+        const savedContext = record(savedRecord?.context);
+        if (savedContext?.taskId !== context?.taskId || savedContext?.taskRevisionId !== context?.taskRevisionId)
+          throw new ReceiptError("INPUT_ID_REUSED","This input ID belongs to a different Task context.",{inputId});
         const told=answer(found,inputId) as {outcome?:string};
         // Same ID, saved result: answer with it, whichever way the repeat asked. A direct input that was not refused is never queued again.
         if(how==="queue"&&found.via==="direct-input"&&told.outcome!=="queued_after_change"&&told.outcome!=="rejected")
@@ -385,7 +514,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     }
     if(how==="queue"){
       const command=commandSchema.parse({type:"session.message.post",projectId,operationId,messageId:inputId,
-        target:{kind:"owned",sessionId},content});
+        target:{kind:"owned",sessionId},content,context});
       await dispatchMutation(client,store,origin,token,{id:operationId,operationId,projectId,kind:command.type,path:"/api/commands",
         body:command,confirmation:"command",recovery:{kind:"core",path:`${base}/operations/${operationId}`}},
         value=>io.stderr(JSON.stringify(value)+"\n"),await verifiedActor());
@@ -393,14 +522,15 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       return {mode:"queue",...identity,via:"message",...queuedMessageOutcome(detail),detail};
     }
     // Insert: the service reads this sender's authorization and the Session's Turn; a missing grant is named, not guessed.
-    const capability=await client.get(`${base}/sessions/${sessionId}/direct-input-capability`);
+    const query = context ? "?" + new URLSearchParams(context) : "";
+    const capability=await client.get(`${base}/sessions/${sessionId}/direct-input-capability${query}`);
     // Two readings only mean the Turn is in the middle of changing (it just ended, or is not bound yet): not a missing authorization. The
     // service decides under its lock and saves the text as one queued message under this ID, so the person is not sent back to --mode queue.
     const timing=["NATIVE_TURN_NOT_ACTIVE","SESSION_BUSY"].includes(String(record(capability)?.reasonCode));
     const missing=timing?null:missingForInsert(capability);
     if(missing)throw new ReceiptError("INSERT_NOT_AVAILABLE",`Cannot insert into this Session: ${missing}. Use --mode queue to save an ordinary message instead.`,capability);
     const cap=record(capability)!;
-    const body={inputId,operationId,content,expectedTurnId:cap.mode==="steer"&&!timing?cap.expectedTurnId:null};
+    const body={inputId,operationId,content,...(context ? {context} : {}),expectedTurnId:cap.mode==="steer"&&!timing?cap.expectedTurnId:null};
     io.stderr(JSON.stringify({inputId,operationId,note:"keep these IDs: if the outcome is unknown, read them with session input show, or repeat this command with --input and --operation"})+"\n");
     try{
       const receipt=await client.post(`${base}/sessions/${sessionId}/direct-inputs`,body);
@@ -490,11 +620,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     check(args, args.words[1] === "run" ? 3 : 2);
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
-    const business = commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
+    const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
     if (!business.success && !orchestration?.success) {
       // Name the failing fields and the schema's own message (it carries accepted formats and examples) rather than only pointing at the schema.
       const type = record(source)?.type;
-      const known = typeof type === "string" && commandSchema.options.some(option => option.shape.type.value === type);
+      const known = typeof type === "string" && [...commandSchema.options, ...manifestCommandSchema.options].some(option => option.shape.type.value === type);
       const issues = (known ? business.error : orchestration!.error).issues.slice(0, 3)
         .map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
       throw new UsageError(`Input does not match a business or orchestration command schema; use command schema TYPE. ${issues}`);
@@ -577,7 +707,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
         return client.get(`${prefix}/acceptance-relay/mine?direct=1`);
       }
       if(args.words[2]){
-        const relays=await client.get(`${prefix}/tasks/${uuid(args.words[2],"Task")}/acceptance-relay`);
+        const relays=await client.get(`${prefix}/tasks/${uuid(args.words[2],"Task")}/acceptance-relay${brief ? "" : "?direct=1"}`);
         return brief?briefRelays(relays as Record<string,any>):relays;
       }
       const limit=option(args,"limit")??"50",cursor=option(args,"cursor");

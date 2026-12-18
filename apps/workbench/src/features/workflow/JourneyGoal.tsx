@@ -13,18 +13,11 @@ import { dayNumber, type JourneyMilestone } from "../stages";
 import { GoalGaps } from "./JourneyGoalGaps";
 import { GoalCreateForm, GoalReviseForm, StageProposeForm, goalFieldLabels } from "./JourneyForms";
 import { Disclosure, RevisionHistory, link, muted } from "./journeyParts";
-import { goalDeadlineDate, milestonePath } from "./journeyPresentation";
+import { goalDeadlineDate, goalShort, milestonePath } from "./journeyPresentation";
 
-/** The goal's own words without the date it opens with, up to the first full stop: the card's one line. */
-export function goalShort(outcome: string): string {
-  const text = outcome.trim();
-  const deadline = goalDeadlineDate(text);
-  return ((deadline ? text.replace(/^(?:到|截至)\s*\d{4}-\d{2}-\d{2}[，、。\s]*/u, "") : text).split(/[:：。]|\.(?=\s|$)/u, 1)[0] ?? "").trim();
-}
-
-export function GoalCard({ context, active, goal, paused, today, milestones, projectionError }: {
+export function GoalCard({ context, active, goal, paused, today, milestones, projectionError, canReview }: {
   context: MutationContext; active: boolean; goal: Goal; paused: string | null; today: string | undefined;
-  milestones: JourneyMilestone[] | null; projectionError: boolean;
+  milestones: JourneyMilestone[] | null; projectionError: boolean; canReview: boolean;
 }) {
   const projectId = context.projectId;
   const deadline = goalDeadlineDate(goal.outcome.trim());
@@ -62,7 +55,7 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
         <span>{achieved} 个达成</span><span>{awaitingReview} 个等你回看</span><span>{working} 个在做</span>{other > 0 && <span>{other} 个其他状态</span>}
       </p>
     </div>}
-    <GoalGaps projectId={projectId} active={active} milestones={milestones} projectionError={projectionError} />
+    <GoalGaps projectId={projectId} active={active} milestones={milestones} projectionError={projectionError} canReview={canReview} />
   </section>;
 }
 

@@ -4,8 +4,12 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { localDecisionPrincipal } from "../../../apps/coordinator/src/auth.ts";
+import { createCommunicationAuthority } from "../../../apps/coordinator/src/session-messages/communication.ts";
+import { RuntimeWorkflowService, WorkflowService, communicationRule, type CommunicationCheck } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
+import type { Team } from "@evoloop/contracts/team";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
@@ -19,8 +23,16 @@ const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${sch
 const uow = new PostgresUnitOfWork(pool, { lead: async (_client, projectId, actor) => projectId === p && actor === "lead" });
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const businessActors = new Map<string, string>();
-const deps = { uow, canReceiveHandoff: async (_project: string, actor: string) => actor === "human",
-  memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
+let leadCanDispatch = true;
+let humanCanReceive = true;
+const communicationCheck: CommunicationCheck = async (reader, request) => {
+  const kind = (actor: string | null | undefined) => (actor === "lead" && leadCanDispatch) || actor === "target-owner" ? "central" : "member";
+  await communicationRule(reader, request, {senderClass: kind(request.sender), receiverClass: kind(request.receiver),
+    explicitMessageGrant: false});
+};
+let fixtureTime: string | undefined;
+const deps = { uow, communicationCheck, canReceiveHandoff: async (_project: string, actor: string) => actor === "human" && humanCanReceive,
+  memberRegistered: async (_project: string, actor: string) => ["lead", "worker", "agent", "human"].includes(actor), clock: { now: () => fixtureTime ?? new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   sessionLineBusinessActor: async (_projectId: string, sessionId: string) => businessActors.get(sessionId) ?? null };
 const workflow = new WorkflowService(deps);
 const runtime = new RuntimeWorkflowService(deps);
@@ -222,12 +234,15 @@ test("a busy Session makes entries wait; on its Run's end the first entry is con
   const busyRun = randomUUID();
   await apply({ type: "runtime.run.reserve", projectId: p, operationId: randomUUID(), runId: busyRun, taskId: busy, sessionId: session,
     expectedVersion: (await task(busy)).version, input: "Current work" });
+  const directParticipants = () => uow.read(p, reader => reader.openTaskCommunicationParticipants!(busy));
+  assert.ok((await directParticipants()).some(row => row.sessionId === session && row.actorId === null));
   const a = await newTask("Line A"), b = await newTask("Line B");
   await append(a); await append(b);
   await settle();
   assert.deepEqual((await entries()).map(e => e.state), ["queued", "queued"], "busy: both wait, nothing is suspended");
 
   await finishRun(busyRun);
+  assert.ok(!(await directParticipants()).some(row => row.sessionId === session));
   await settle();
   let entryA = await entryOf(a);
   assert.equal(entryA.state, "starting"); assert.equal(entryA.step, "confirm", "the Session is asked first");
@@ -463,6 +478,101 @@ test("the work board identifies the oldest overdue message only while its Sessio
 });
 
 const runsOf = (taskId: string) => uow.read(p, r => r.listRuntimeRuns(taskId));
+
+async function atTime<T>(at: string, use: () => Promise<T>) {
+  fixtureTime = at;
+  try { return await use(); } finally { fixtureTime = undefined; }
+}
+
+async function postQueuedAt(at: string) {
+  const messageId = randomUUID();
+  await atTime(at, () => apply({ type: "session.message.post", projectId: p, operationId: randomUUID(), messageId,
+    target: { kind: "owned", sessionId: session }, content: "Ordinary message" }));
+  return messageId;
+}
+
+const queueMessages = new SessionMessageService({ ...deps, grantFor: async (message, target) => ({
+  projectId: p, sessionId: target.id, senderActorId: message.senderActorId, receiverActorId: worker.actorId,
+  receiverRoleId: target.roleId, cwd: target.cwd, enabled: true,
+}) });
+const pendingForLine = async () => (await queueMessages.pending(p, 100)).filter(item =>
+  item.target.kind === "owned" && item.target.sessionId === session).map(item => item.id);
+
+async function dispatchQueuedMessage(messageId: string) {
+  assert.ok((await pendingForLine()).includes(messageId), "message candidate from the real ordinary-message query");
+  await queueMessages.beginDispatch(p, messageId, randomUUID(), randomUUID(), "a".repeat(64));
+  assert.equal((await queueMessages.get(p, messageId)).state, "processing");
+}
+
+async function finishQueuedMessage(messageId: string) {
+  const id = "turn-" + messageId;
+  await queueMessages.bindTurn(p, messageId, { id, status: "inProgress" });
+  await queueMessages.settle(p, messageId, { id, status: "completed", completedAtUtc: deps.clock.now() }, null);
+}
+
+for (const direction of ["forward", "back"] as const) {
+  test(`an ordinary message between two entries goes first after a line entry moves ${direction}`, async () => {
+    await cleanLine();
+    try {
+      const first = await newTask("Earlier entry"), second = await newTask("Later entry");
+      await atTime("2026-12-14T08:43:16Z", () => append(first));
+      const message = await postQueuedAt("2026-12-14T08:44:04Z");
+      await atTime("2026-12-14T08:46:10Z", () => append(second));
+      const moved = await entryOf(direction === "forward" ? second : first);
+      await apply({ type: "line.move", projectId: p, operationId: randomUUID(),
+        entryId: moved.id, expectedVersion: moved.version, direction });
+      assert.deepEqual((await entries()).map(item => item.taskId), [second, first]);
+
+      const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+      await line.tick();
+      assert.deepEqual((await entries()).map(item => item.state), ["queued", "queued"]);
+      await dispatchQueuedMessage(message);
+      await line.tick();
+      assert.equal((await entryOf(second)).state, "queued", "an in-flight message occupies the Session");
+      await finishQueuedMessage(message);
+      await line.tick();
+      assert.equal((await entryOf(second)).state, "starting", "the actual head starts after the message");
+      assert.equal((await entryOf(first)).state, "queued");
+    } finally {
+      await cleanLine();
+    }
+  });
+}
+
+test("two ordinary messages around one entry dispatch in message, entry, message order", async () => {
+  await cleanLine();
+  try {
+    const first = await postQueuedAt("2026-12-14T08:44:04Z");
+    const taskId = await newTask("Between ordinary messages");
+    await atTime("2026-12-14T08:45:00Z", () => append(taskId));
+    const second = await postQueuedAt("2026-12-14T08:46:10Z");
+    const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+    await line.tick();
+    assert.equal((await entryOf(taskId)).state, "queued");
+    assert.deepEqual(await pendingForLine(), [first]);
+    await dispatchQueuedMessage(first);
+    await finishQueuedMessage(first);
+    await ticks(line, 2);
+    const head = await entryOf(taskId);
+    assert.equal(head.state, "starting");
+    assert.deepEqual(await pendingForLine(), [head.messageId], "only the head's confirmation may pass a starting entry");
+    await confirmTask(taskId);
+    await ticks(line);
+    const started = await entryOf(taskId);
+    assert.equal(started.state, "started");
+    assert.ok(started.runId);
+    await finishRun(started.runId);
+    if (head.messageId) {
+      const own = await queueMessages.get(p, head.messageId);
+      await apply({ type: "session.message.cancel", projectId: p, operationId: randomUUID(),
+        messageId: own.id, expectedVersion: own.version, reason: "confirmation already supplied by the fixture" });
+    }
+    await dispatchQueuedMessage(second);
+    await finishQueuedMessage(second);
+  } finally {
+    await cleanLine();
+  }
+});
 
 test("review 1: a refusal that only meant wait is retried under fresh ids and the entry starts", async () => {
   await cleanLine();
@@ -916,7 +1026,7 @@ test("Q2 defect 52eb5ecf (re-work): a hold made by the line's own pump — not b
   await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: left.id, expectedVersion: left.version, reason: "hold readback cleanup" });
 });
 
-test("named dispatch isolates one member, preserves the Task, and lets only the line pump send a task-only confirmation", async () => {
+test("named dispatch preserves personal handoff and the recipient binding while central messages ignore historical routes", async t => {
   await cleanLine();
   const person = { ...worker, actorId: "human", decisions: false };
   const members = [
@@ -933,14 +1043,19 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   await apply(configure);
   assert.equal(await reject({ ...configure, operationId: randomUUID() }), "VERSION_CONFLICT");
   assert.equal((await workflow.getTeam(lead, p))!.version, 1);
+  let teamVersion = 1;
+  const updateTeam = async (spec: Team | null) => {
+    await apply({ ...configure, expectedVersion: teamVersion, operationId: randomUUID(), spec });
+    teamVersion++;
+  };
 
   const dispatch = (taskId: string, to: string) => ({ type: "team.dispatch" as const, projectId: p, operationId: randomUUID(),
-    taskId, expectedTaskVersion: 1, expectedTeamVersion: 1, to, reason: "Check the scoped case and record the result" });
+    taskId, expectedTaskVersion: 1, expectedTeamVersion: teamVersion, to, reason: "Check the scoped case and record the result" });
   const personal = await newTask("Check the missing approval");
   const ask = dispatch(personal, "review");
   assert.equal(await reject({ ...ask, expectedTeamVersion: 2, operationId: randomUUID() }), "VERSION_CONFLICT");
   assert.equal(await reject({ ...ask, expectedTaskVersion: 2, operationId: randomUUID() }), "VERSION_CONFLICT");
-  assert.equal(await reject(dispatch(personal, "unknown")), "TEAM_ROUTE_DENIED");
+  assert.equal(await reject(dispatch(personal, "unknown")), "TEAM_MEMBER_UNKNOWN");
   const [a, b] = await Promise.all([apply(ask), apply(ask)]);
   assert.deepEqual(a, b);
   const waiting = await readLeaderWorkTask(pool, p, personal);
@@ -974,6 +1089,91 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   assert.equal((await task(personal)).owner, role);
   assert.deepEqual((await workflow.getHandoffHistory(lead, p, personal, null, 5)).items.map(h => h.state), ["submitted", "accepted", "assigned"]);
   assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.length, 0);
+  await t.test("only the dispatcher can send evidence back or approve it into one traceable Delivery", async () => {
+    const reviewCommand = {projectId: p, taskId: personal, expectedVersion: 3, operationId: randomUUID(), reason: "Repeat the original check"};
+    const sendBack = {...reviewCommand, type: "task.handoff.sendBack" as const, conditionNumber: 1};
+    assert.equal(await reject({...sendBack, operationId: randomUUID()}, worker), "DISPATCHER_REQUIRED");
+    assert.equal(await reject({...sendBack, operationId: randomUUID(), conditionNumber: 2}), "INVALID_CONDITION");
+    const originalResponse = await workflow.getHandoffHistory(lead, p, personal, null, 5);
+    try {
+      leadCanDispatch = false;
+      assert.equal(await reject({...sendBack, operationId: randomUUID()}), "COMMUNICATION_TASK_REQUIRED");
+      assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+      assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+
+      leadCanDispatch = true;
+      humanCanReceive = false;
+      assert.equal(await reject({...sendBack, operationId: randomUUID()}), "TEAM_MEMBER_UNKNOWN");
+      assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+      assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+    } finally {
+      leadCanDispatch = true;
+      humanCanReceive = true;
+    }
+    await updateTeam({ members: members.filter(member => member.actorId !== person.actorId),
+      routes: configure.spec.routes.filter(route => route.to !== "review") });
+    assert.equal(await reject({...sendBack, operationId: randomUUID()}), "TEAM_MEMBER_UNKNOWN");
+    assert.deepEqual(await workflow.getHandoffHistory(lead, p, personal, null, 5), originalResponse);
+    assert.deepEqual((await workflow.listPersonalHandoffs(person, p, null, 5)).items, []);
+    await updateTeam(configure.spec);
+    assert.deepEqual(await apply(sendBack), await apply(sendBack));
+    const [again] = (await workflow.listPersonalHandoffs(person, p, null, 5)).items;
+    assert.equal(again?.state, "assigned");
+    assert.equal(again?.teamVersion, teamVersion);
+    assert.match(again!.note, /1：Result/);
+    assert.match(again!.note, /Repeat the original check/);
+    assert.equal((await readLeaderWorkTask(pool, p, personal))?.personalHandoff?.reviewBy, undefined);
+    const release = {type: "task.handoff.release" as const, projectId: p, operationId: randomUUID(), taskId: personal,
+      expectedVersion: 4, reason: "withdraw"};
+    assert.equal(await reject(release, worker), "DISPATCHER_REQUIRED");
+    await apply(reply(personal, "accept", 4), person);
+    await apply(reply(personal, "submit", 5), person);
+    const approve = {...reviewCommand, type: "task.handoff.approve" as const, operationId: randomUUID(), expectedVersion: 6};
+    assert.equal(await reject({...approve, operationId: randomUUID()}, worker), "DISPATCHER_REQUIRED");
+    assert.equal(await reject({...approve, operationId: randomUUID(), expectedVersion: 3}), "VERSION_CONFLICT");
+    assert.deepEqual(await apply(approve), await apply(approve));
+    const detail = await workflow.getTask(lead, p, personal);
+    assert.equal(detail.personalHandoff?.state, "reviewed");
+    assert.equal(detail.deliveries.length, 1);
+    const delivered = detail.deliveries[0]!;
+    assert.equal(delivered.id, detail.personalHandoff?.deliveryId);
+    assert.equal(delivered.submittedByActorId, person.actorId);
+    assert.equal(delivered.actorId, lead.actorId);
+    assert.equal(delivered.contentHash, hash("scoped evidence"));
+    const docId = /documents\/([^?]+)/.exec(delivered.artifactRef)![1]!;
+    const saved = await uow.read(p, r => r.getDocumentRevision(docId, delivered.artifactRevision));
+    assert.equal(saved?.body, delivered.technicalEvidence);
+    assert.equal(saved?.contentHash, delivered.contentHash);
+    const original = (await workflow.getHandoffHistory(lead, p, personal, 7, 1)).items[0]!;
+    assert.equal(original.version, 6);
+    assert.equal(delivered.technicalEvidence, original.note);
+    assert.equal(detail.observations.length, 0);
+    assert.equal((await readWorkBoard(pool, p)).awaitingLeader.some(t => t.kind === "personal_handoff" && t.taskId === personal), false);
+  });
+  await t.test("withdrawal, closure and cancellation retire active handoffs", async () => {
+    const withdrawn = await newTask("Dispatcher withdraws their assignment");
+    await apply(dispatch(withdrawn, "review"));
+    await apply({type: "task.handoff.release", projectId: p, taskId: withdrawn, expectedVersion: 1, operationId: randomUUID(), reason: "withdraw"});
+    assert.equal((await workflow.getTask(lead, p, withdrawn)).personalHandoff?.state, "released");
+    const cancelled = await newTask("Cancel personal work");
+    await apply(dispatch(cancelled, "review"));
+    await apply({type: "task.cancel", projectId: p, operationId: randomUUID(), taskId: cancelled, expectedVersion: 1, reason: "cancel"});
+    assert.equal((await workflow.getTask(lead, p, cancelled)).personalHandoff?.state, "released");
+    await apply({type: "task.reopen", projectId: p, operationId: randomUUID(), taskId: cancelled, expectedVersion: 2, reason: "later scope"});
+    assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.some(h => h.taskId === cancelled), false);
+    const closing = await newTask("Close personal work", true);
+    await apply({...dispatch(closing, "review"), expectedTaskVersion: 2});
+    await apply(reply(closing, "accept", 1), person);
+    const d = await apply({type: "delivery.record", projectId: p, operationId: randomUUID(), taskId: closing,
+      expectedVersion: 2, artifactRef: "repo:readme", artifactRevision: "proof", contentHash: hash("proof"),
+      technicalResult: "passed", technicalEvidence: "proof", reason: "record"});
+    await apply({type: "observation.record", projectId: p, operationId: randomUUID(), taskId: closing, deliveryId: d.revisionId!,
+      observer: worker.actorId, observerKind: "agent", result: "used", evidence: "checked delivery", reason: "consumer readback"}, worker);
+    await apply({type: "task.close", projectId: p, operationId: randomUUID(), taskId: closing, expectedVersion: 3,
+      deliveryId: d.revisionId!, acceptanceResult: "met", acceptanceEvidence: "checked", reason: "close"});
+    assert.equal((await workflow.getTask(lead, p, closing)).personalHandoff?.state, "released");
+    assert.equal((await workflow.listPersonalHandoffs(person, p, null, 5)).items.some(h => h.taskId === closing), false);
+  });
   const stale = await newTask("Revised scope");
   await apply(dispatch(stale, "review"));
   await edit(stale);
@@ -981,6 +1181,14 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   assert.equal(await reject(reply(stale, "accept", 1), person), "BASELINE_CHANGED");
   await apply(reply(stale, "return", 1), person);
   assert.equal((await readLeaderWorkTask(pool, p, stale))?.personalHandoff?.reviewBy, undefined);
+  assert.equal(await reject({type: "task.handoff.approve", projectId: p, taskId: stale, expectedVersion: 2, operationId: randomUUID(), reason: "review"}), "HANDOFF_NOT_PENDING");
+  const explained = await newTask("Record a returned explanation");
+  await apply(dispatch(explained, "review"));
+  await apply(reply(explained, "return", 1), person);
+  await apply({type: "task.handoff.approve", projectId: p, taskId: explained, expectedVersion: 2, operationId: randomUUID(), reason: "review"});
+  const explanation = (await workflow.getTask(lead, p, explained)).deliveries[0]!;
+  assert.equal(explanation.technicalResult, "failed");
+  assert.equal(explanation.technicalEvidence, "scoped evidence");
   const back = await newTask("Clarify terms");
   await apply(dispatch(back, "review"));
   await apply(reply(back, "return", 1), person);
@@ -991,8 +1199,10 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   const chat = () => ({ type: "session.message.post" as const, projectId: p, messageId: randomUUID(), operationId: randomUUID(),
     target: { kind: "owned" as const, sessionId: session }, content: "ordinary text" });
   const context = { taskId: managed, taskRevisionId: (await task(managed)).currentRevisionId };
-  assert.equal(await reject({ ...chat(), context }), "TEAM_TASK_REQUIRED");
-  assert.equal(await reject(chat(), person), "TEAM_ROUTE_DENIED");
+  const centralMessage = { ...chat(), context };
+  await apply(centralMessage);
+  await apply({type:"session.message.cancel", projectId:p, operationId:randomUUID(), messageId:centralMessage.messageId, expectedVersion:1, reason:"test readback"});
+  assert.equal(await reject(chat(), person), "COMMUNICATION_TASK_REQUIRED");
   await apply(dispatch(managed, "fix"));
   await settle();
   const entry = await entryOf(managed);
@@ -1012,20 +1222,18 @@ test("named dispatch isolates one member, preserves the Task, and lets only the 
   assert.equal((await entryOf(drift)).state, "suspended");
   assert.equal(await workflow.getTaskAssignment(lead, p, drift), null);
   await cleanLine();
-  await apply({ ...configure, expectedVersion: 1, operationId: randomUUID(),
-    spec: { members, routes: [{ from: "lead", to: "fix", via: "direct" }] } });
+  await updateTeam({ members, routes: [{ from: "lead", to: "fix", via: "direct" }] });
   await apply(chat());
   const memberAllow = { from: "lead", to: "fix", via: "direct" as const };
-  for (const [expectedVersion, via, code] of [[2, "task", "TEAM_TASK_REQUIRED"], [3, "deny", "TEAM_ROUTE_DENIED"]] as const) {
-    await apply({ ...configure, expectedVersion, operationId: randomUUID(), spec: { members, routes: [memberAllow],
-      roleRoutes: [{ fromRoleId: role, toRoleId: role, via }] } });
-    assert.equal(await reject(chat()), code);
+  for (const via of ["task", "deny"] as const) {
+    await updateTeam({ members, routes: [memberAllow], roleRoutes: [{ fromRoleId: role, toRoleId: role, via }] });
+    await apply(chat());
   }
-  await apply({ ...configure, expectedVersion: 4, operationId: randomUUID(), spec: null });
+  await updateTeam(null);
   await cleanLine();
 });
 
-test("resident queues respect team routes and exclude concurrent personal or Session dispatch", async () => {
+test("resident queues ignore historical team routes and exclude concurrent personal or Session dispatch", async () => {
   const { readWorkBoard } = await import("../src/work-board.ts");
   const person = { ...worker, actorId: "human", decisions: false };
   const members = [
@@ -1075,15 +1283,10 @@ test("resident queues respect team routes and exclude concurrent personal or Ses
   assert.equal(await reject(await queue(managed)), "QUEUED_IN_SESSION_LINE");
   await cleanLine();
   await configure("deny");
-  const rejected = await queue(await newTask("no route", true));
-  assert.equal(await reject(rejected), "TEAM_ROUTE_DENIED");
-  assert.equal(await readQueue(rejected.queueId), null);
-  const base = { projectId: p, queueId, entryId };
-  assert.equal(await reject({ projectId: p, queueId, type: "queue.adopt", operationId: randomUUID(), expectedVersion: 1 }), "TEAM_ROUTE_DENIED");
-  assert.equal(await reject({ ...base, type: "queue.unhold", operationId: randomUUID(), expectedEntryVersion: 2, reason: "resume" }), "TEAM_ROUTE_DENIED");
-  assert.equal(await reject({ ...base, type: "queue.amend", operationId: randomUUID(), expectedVersion: 1,
-    taskRevisionId: create.entries[0]!.taskRevisionId, reason: "amend" }), "TEAM_ROUTE_DENIED");
-  assert.equal((await readQueue(queueId))?.entries[0]?.state, "held");
+  const centralDispatch = await queue(await newTask("central route", true));
+  await apply(centralDispatch);
+  assert.ok(await readQueue(centralDispatch.queueId));
+  assert.equal(await reject({ projectId: p, queueId, type: "queue.adopt", operationId: randomUUID(), expectedVersion: 1 }, {...worker, permissions:lead.permissions}), "COMMUNICATION_TASK_REQUIRED");
   for (const action of ["return", "submit"] as const) {
     const id = await newTask("blocked " + action, true);
     const dependency = await newTask("prerequisite");
@@ -1101,4 +1304,53 @@ test("resident queues respect team routes and exclude concurrent personal or Ses
     assert.ok((await readWorkBoard(pool, p)).awaitingLeader.some(t => t.taskId === id && t.waitingOn?.id === lead.actorId));
   }
   await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: version, spec: null, reason: "cleanup" });
+});
+
+test("a task-scoped message is saved with its basis and the dispatcher refuses it when the task closes", async () => {
+  const reviewer = { ...worker, actorId:"reviewer" };
+  const identities = [lead, worker, reviewer].map(value => ({ ...value, token: `fixture-${value.actorId}`,
+    senderClass: value === lead ? "leader" as const : "session" as const }));
+  const decisionPrincipals = identities.map(localDecisionPrincipal);
+  const config = {projectOwners:[],sessionMessages:{enabled:true,grants:[]},runtime:{enabled:true,
+    materialCli:[{projectId:p,sessionId:session,sessionActorId:worker.actorId,cliActorId:worker.actorId}]}};
+  const authority = createCommunicationAuthority(async () => config as never, async () => identities);
+  const service = new WorkflowService({ ...deps, communicationCheck: authority.check, decisionRequestRecipients: decisionPrincipals });
+  const messages = new SessionMessageService({...deps,grantFor:(message,target,reader) =>
+    authority.ordinaryGrant(reader,{projectId:p,sender:message.senderActorId,taskId:message.context?.taskId,action:"message"},target)});
+  const taskId = randomUUID();
+  await apply({type:"task.create",projectId:p,taskId,operationId:randomUUID(),title:"Verify one handoff",content:"Use test objects",
+    acceptance:"checked",consumer:reviewer.actorId,owner:role});
+  const revision = (await task(taskId)).currentRevisionId;
+  await apply({type:"task.assignment.set",projectId:p,operationId:randomUUID(),taskId,expectedVersion:0,expectedTaskVersion:1,
+    target:{kind:"owned",sessionId:session},recipientActorId:worker.actorId,reason:"review"});
+  const actors = () => uow.read(p, async r => (await r.openTaskCommunicationParticipants!(taskId)).map(participant=>participant.actorId));
+  assert.deepEqual((await actors()).sort(),[lead.actorId,reviewer.actorId,worker.actorId].sort());
+  const message = {type:"session.message.post" as const,projectId:p,operationId:randomUUID(),messageId:randomUUID(),
+    target:{kind:"owned" as const,sessionId:session},context:{taskId,taskRevisionId:revision},content:"请核对交接"};
+  assert.equal((await service.execute(reviewer,message)).status,"applied");
+  assert.deepEqual((await workflow.getSessionMessageRecord(lead,p,message.messageId))!.context,message.context);
+  await messages.preflightDispatch(p,message.messageId);
+  const {PgDirectInputs} = await import("../src/direct-input.ts");
+  const inputs = new PgDirectInputs(pool);
+  const insert = {inputId:randomUUID(),operationId:randomUUID(),content:"related work",
+    expectedTurnId:"already-ended",context:message.context};
+  const grant = {projectId:p,sessionId:session,senderActorId:reviewer.actorId,receiverActorId:worker.actorId,
+    receiverRoleId:role,cwd:"/tmp/line",enabled:true,canSteer:true,canStart:true};
+  const fallback = await inputs.reserve(p,session,reviewer.actorId,insert,grant,"");
+  assert.equal(fallback.record.queuedMessageId,insert.inputId);
+  assert.deepEqual(fallback.record.context,message.context);
+  assert.deepEqual((await workflow.getSessionMessageRecord(lead,p,insert.inputId))!.context,message.context);
+  await assert.rejects(inputs.reserve(p,session,reviewer.actorId,{...insert,context:undefined},grant,""),{code:"INPUT_ID_CONFLICT"});
+  await messages.preflightDispatch(p,insert.inputId);
+  await apply({type:"task.cancel",projectId:p,operationId:randomUUID(),expectedVersion:1,taskId,reason:"case closed"});
+  assert.deepEqual(await actors(),[]);
+  await assert.rejects(messages.preflightDispatch(p,insert.inputId),/规则三/);
+  await assert.rejects(messages.preflightDispatch(p,message.messageId),/规则三/);
+  // A closed task does not prevent asking someone to decide, which has its own authority and named recipient.
+  const requestId = randomUUID();
+  const decision = await service.execute(decisionPrincipals[0]!, { type: "decision.request.create", projectId: p, operationId: randomUUID(),
+    requestId, requestedFrom: worker.actorId, subject: "Review", question: "Proceed?" });
+  assert.equal(decision.status,"applied",JSON.stringify(decision));
+  const saved = await uow.read(p, reader => reader.decisionRequests?.getDecisionRequest(requestId));
+  assert.deepEqual(saved?.recipientSubjects, [decisionPrincipals[1]!.decisionSubject]);
 });

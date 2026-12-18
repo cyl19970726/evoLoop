@@ -145,7 +145,11 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
       recipientActorId: "worker", state: "assigned", ack: null, actorId: "lead", reason: "上一版按职责分派", updatedAt: stamp,
     }], nextCursor: null };
     else if (path === `${root}/tasks/${taskA}/attention`) value = { followUp: null, followUpHistory: [], items: [], itemsNextCursor: null };
-    else if (path === `${root}/tasks/${taskA}/acceptance-relay`) value = { items: [{ relayId: id("33000110"), version: 1, operationId: "o", supersedesRelayId: null, arrangedBy: "lead",
+    else if (path === `${root}/tasks/${taskA}/acceptance-relay`) value = { timings: [
+      {deliveryId:deliveryNew,registeredAt:stamp,startedAt:new Date(Date.parse(stamp)+720000).toISOString(),
+        signedAt:new Date(Date.parse(stamp)+4200000).toISOString(),queueState:"sent"},
+      {deliveryId:deliveryOld,registeredAt:stamp,startedAt:null,signedAt:null,queueState:null},
+    ], items: [{ relayId: id("33000110"), version: 1, operationId: "o", supersedesRelayId: null, arrangedBy: "lead",
       taskId: taskA, taskRevisionId: taskRev(3), deliveryId: deliveryNew, stage: "candidate", scopeKey: "tabs", scopeDescription: "五个页签的读写", entrypoint: null,
       publicationRef: null, reason: "验收", mode: "session", recipientActorId: "qa-agent", sessionId: null, roleId: null, senderActorId: "lead", state: "linked", blockedReason: null,
       messageId: "m", messageOperationId: "mo", messageState: "replied", processingState: "completed", nativeTurnId: null, readActorId: "qa-agent", humanReadAt: null,
@@ -243,6 +247,8 @@ test("the task page's five tabs read, write and refuse as the record allows, at 
   assert.equal(await latest.getByRole("link", { name: "核对这次运行 →" }).getAttribute("href"), `/p/${projectId}/tasks/${taskA}?tab=runtime&run=${runId}`);
   assert.match(await latest.innerText(), /验收同事 · 登记为智能体 · 已使用/);
   assert.match(await panel.locator(`[data-delivery="${deliveryOld}"]`).innerText(), /历史交付[\s\S]*技术检查未通过[\s\S]*尚无这次交付的使用观察/);
+  await latest.getByText(/登记至开始验收 · 12 分钟.*登记至签收 · 1 小时 10 分钟/).waitFor();
+  await panel.getByText(/登记至开始验收 · 缺开始记录/).waitFor();
   await panel.getByText(/候选验收 · 消息已入队 · 交给业务智能体/).waitFor();
   assert.doesNotMatch(await panel.innerText(), /Run|Session/);
 

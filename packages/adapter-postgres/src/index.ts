@@ -8,11 +8,13 @@ import { runner } from "node-pg-migrate";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
-import { PgSessionMessages } from "./session-messages.js";
+import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
+import { PgFlows } from "./flow.js";
+import { PgRoleSettings } from "./role-settings.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
@@ -137,7 +139,7 @@ const rowStageRevision = (r: Row): StageRevision => ({projectId:r.project_id,sta
 const rowMilestone = (r: Row): StageMilestone => ({ projectId:r.project_id,stageId:r.stage_id,version:r.version,shortName:r.short_name,dueOn:r.due_on_text??null,checkMethod:r.check_method,ladderKeys:r.ladder_keys,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at??r.created_at) });
 const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId:r.task_id,version:r.version,stageId:r.stage_id,noStageReason:r.no_stage_reason,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at) });
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
-const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at) });
+const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
@@ -181,6 +183,8 @@ class PgReader implements Reader {
   readonly usage: PgUsage;
   readonly recovery: PgSessionRecovery;
   readonly team: PgTeam;
+  readonly flows: PgFlows;
+  readonly roleSettings: PgRoleSettings;
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
@@ -208,6 +212,8 @@ class PgReader implements Reader {
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
     this.team = new PgTeam(client, projectId);
+    this.flows = new PgFlows(client, projectId);
+    this.roleSettings = new PgRoleSettings(client, projectId);
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);
@@ -321,6 +327,56 @@ class PgReader implements Reader {
   async listStages(goalId?:string):Promise<Stage[]> { const r=await this.client.query("SELECT * FROM project_stage WHERE project_id=$1 AND ($2::uuid IS NULL OR goal_id=$2::uuid) ORDER BY created_at,stage_id LIMIT $3",[this.projectId,goalId??null,maxDetailRows+1]);return bounded(r.rows.map(rowStage),"stages"); }
   async listStageRevisions(stageId:string):Promise<StageRevision[]> {const r=await this.client.query("SELECT * FROM stage_revision WHERE project_id=$1 AND stage_id=$2 ORDER BY version LIMIT $3",[this.projectId,stageId,maxDetailRows+1]);return bounded(r.rows.map(rowStageRevision),"stage revisions");}
   async listStageReviews(stageId:string):Promise<StageReview[]> { const r=await this.client.query("SELECT * FROM stage_review WHERE project_id=$1 AND stage_id=$2 ORDER BY stage_version,review_id LIMIT $3",[this.projectId,stageId,maxDetailRows+1]);return bounded(r.rows.map(rowStageReview),"stage reviews"); }
+  async countLiveSessionsForRole(roleId: string): Promise<number> {
+    const { rows } = await this.client.query("SELECT count(*)::int AS count FROM runtime_session WHERE project_id=$1 AND role_id=$2 AND state<>'closed'", [this.projectId, roleId]);
+    return rows[0].count;
+  }
+  async openTaskCommunicationParticipants(taskId: string) {
+    const { rows } = await this.client.query<{ actor_id: string | null; session_id: string | null }>(`
+      WITH open_task AS (
+        SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2 AND state NOT IN ('done','cancelled')
+      ), assignment AS (
+        SELECT * FROM task_session_assignment WHERE project_id=$1 AND task_id=$2 AND state IN ('assigned','accepted')
+      ), live_line AS (
+        SELECT * FROM session_line_entry WHERE project_id=$1 AND task_id=$2
+          AND (state IN ('queued','suspended','starting') OR (state='started' AND run_ended_at IS NULL))
+      ), handoff AS (
+        SELECT * FROM task_handoff_revision WHERE project_id=$1 AND task_id=$2 ORDER BY version DESC LIMIT 1
+      ), proposal AS (
+        SELECT p.consumer FROM task_proposal p JOIN task_revision r
+          ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
+        WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY r.version DESC LIMIT 1
+      ), claimed_channel AS (
+        SELECT d.collaboration_recipient_actor_id recipient, d.collaboration_issuer_actor_id issuer, c.session_id
+        FROM resident_queue_claim c
+        JOIN LATERAL (SELECT a.run_id FROM resident_queue_attempt a
+          WHERE a.project_id=c.project_id AND a.claim_id=c.claim_id ORDER BY a.sequence DESC LIMIT 1) latest ON true
+        JOIN discussion d ON d.project_id=c.project_id AND d.collaboration_run_id=latest.run_id
+          AND d.task_id=c.task_id AND d.collaboration_session_id=c.session_id AND d.kind='task_collaboration'
+        WHERE c.project_id=$1 AND c.task_id=$2 AND c.released_at IS NULL
+      ), participants(actor_id,session_id) AS (
+        SELECT recipient,session_id FROM claimed_channel
+        UNION SELECT issuer,NULL FROM claimed_channel
+        UNION SELECT NULL,u.session_id FROM runtime_run u WHERE u.project_id=$1 AND u.task_id=$2
+          AND u.state IN ('requested','dispatching','running','unknown')
+          AND NOT EXISTS (SELECT 1 FROM resident_queue_attempt a WHERE a.project_id=u.project_id AND a.run_id=u.run_id)
+        UNION
+        SELECT recipient_actor_id, target_id FROM assignment WHERE target_kind='owned' AND recipient_actor_id IS NOT NULL
+        UNION SELECT r.actor_id, NULL FROM assignment a JOIN task_session_assignment_revision r
+          ON r.project_id=a.project_id AND r.task_id=a.task_id AND r.state='assigned'
+          AND r.version=CASE WHEN a.state='assigned' THEN a.version ELSE a.version-1 END
+        UNION SELECT source_actor_id, NULL FROM live_line
+        UNION SELECT pinned_actor_id, session_id FROM live_line WHERE pinned_actor_id IS NOT NULL
+        UNION SELECT consumer, NULL FROM proposal
+        UNION SELECT recipient_actor_id, session_id FROM task_acceptance_relay JOIN open_task ON task_revision_id=current_revision_id
+          WHERE project_id=$1 AND task_id=$2 AND state IN ('pending','blocked','linked')
+        UNION SELECT recipient_actor_id, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
+        UNION SELECT assigned_by, NULL FROM handoff JOIN open_task ON task_revision_id=current_revision_id WHERE state IN ('assigned','accepted')
+      )
+      SELECT actor_id,session_id FROM participants WHERE (actor_id<>'' OR session_id IS NOT NULL) AND EXISTS (SELECT 1 FROM open_task)
+    `, [this.projectId, taskId]);
+    return rows.map(row => ({actorId:row.actor_id, sessionId:row.session_id}));
+  }
   async getTaskProposal(taskId:string,taskRevisionId?:string):Promise<TaskProposal|null> { const r=await this.client.query(`SELECT p.* FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
     JOIN task_revision target ON target.project_id=p.project_id AND target.task_id=p.task_id
       AND target.revision_id=COALESCE($3::uuid,(SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2))
@@ -774,7 +830,7 @@ class PgTransaction extends PgReader implements Transaction {
   insertDocumentPayloadRevision(value: DocumentPayloadRevision) { return this.payloads.insertDocumentPayloadRevision(value); }
   registerDocumentBlob(value: RegisteredDocumentBlob) { return this.payloads.registerDocumentBlob(value); }
   insertGitSourceRef(id: string, ref: GitSourceRef, state: "reachable" | "unavailable" | "withdrawn", observedAt: string) { return this.payloads.insertGitSourceRef(id, ref, state, observedAt); }
-  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord) { return this.runtime.insertRuntimeSession(item); }
+  insertRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, reasoningEffort?: string) { return this.runtime.insertRuntimeSession(item,reasoningEffort); }
   updateRuntimeSession(item: import("@evoloop/contracts").RuntimeSessionRecord, expectedVersion: number) { return this.runtime.updateRuntimeSession(item, expectedVersion); }
   recordSessionActualModel(sessionId: string, model: string, at: string) { return this.runtime.recordSessionActualModel(sessionId, model, at); }
   insertRuntimeRun(item: import("@evoloop/contracts").RuntimeRunRecord) { return this.runtime.insertRuntimeRun(item); }
@@ -821,7 +877,7 @@ class PgTransaction extends PgReader implements Transaction {
     // Older schemas accept the original statement when the author declares neither of these optional fields.
     const columns = ["project_id", "task_id", "task_revision_id", "stage_id", "consumer", "use_required",
       "acceptance_mode", "acceptance_target", "evidence", "stop_condition", "created_at", "acceptance_precondition"];
-    const values = [p.projectId, p.taskId, p.taskRevisionId, p.stageId, p.consumer, p.useRequired,
+    const values: unknown[] = [p.projectId, p.taskId, p.taskRevisionId, p.stageId, p.consumer, p.useRequired,
       p.acceptanceMode ?? null, p.acceptanceTarget ?? null, p.evidence, p.stopCondition, p.createdAt, p.acceptancePrecondition ?? null];
     if (p.completionBoundary) {
       columns.push("completion_boundary");
@@ -830,6 +886,10 @@ class PgTransaction extends PgReader implements Transaction {
     if (p.acceptancePurpose) {
       columns.push("acceptance_purpose");
       values.push(p.acceptancePurpose);
+    }
+    if (p.flowName) {
+      columns.push("flow_name", "flow_version");
+      values.push(p.flowName, p.flowVersion ?? null);
     }
     await this.client.query(`INSERT INTO task_proposal(${columns.join(",")}) VALUES(${values.map((_, index) => "$" + (index + 1)).join(",")})`, values);
   }
@@ -956,6 +1016,25 @@ class PgTransaction extends PgReader implements Transaction {
 
 export class PostgresUnitOfWork implements UnitOfWork {
   constructor(private readonly pool: pg.Pool, private readonly queueAuthority: QueueAuthority = {}) {}
+  async tryLockMessageDispatch(projectId:string,messageId:string):Promise<(() => Promise<void>) | null>{
+    // This connection owns only the transient fence. A slow native call must not
+    // occupy a project transaction or exhaust the pool needed to persist its result.
+    const client=new pg.Client(this.pool.options);
+    // On connection loss PostgreSQL releases the fence. The ordinary claim,
+    // receipt and version checks still apply to any late result.
+    let connectionError:Error|undefined;
+    client.on('error',(error:Error)=>{connectionError=error;});
+    await client.connect();
+    try{
+      const result=await client.query(`SELECT pg_try_advisory_lock(${messageDispatchKey}) AS acquired`,[projectId,messageId]);
+      if(result.rows[0].acquired)return async()=>{
+        await client.end();
+        if(connectionError)throw connectionError;
+      };
+    }catch(error){await client.end();throw error;}
+    await client.end();
+    return null;
+  }
   async transaction<T>(projectId: string, action: (tx: Transaction) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     let open = false;

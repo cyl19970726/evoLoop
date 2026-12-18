@@ -225,7 +225,7 @@ class MemoryUow implements UnitOfWork {
       insertObservation: async item => { state.observations.push(item); },
       insertTaskClosure: async item => { state.closures.push(item); },
       decisionRequests: { insertDecisionRequest: async item => { this.requests.push(item); }, getDecisionRequest: async () => null,
-        updateDecisionRequest: async () => {}, listOpenDecisionRequests: async () => [] },
+        updateDecisionRequest: async () => {}, resolveDecisionRecipient: async () => {}, listOpenDecisionRequests: async () => [] },
       savepoint: async (work) => {
         const before = structuredClone(state);
         try { return await work(); } catch (error) { state = before; throw error; }
