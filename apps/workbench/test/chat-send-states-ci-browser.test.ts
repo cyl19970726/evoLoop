@@ -43,7 +43,7 @@ test("send states in words: refused while not ready, a held queue, an ended link
   skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench",
 }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-  let blocked = false;
+  let blocked = false, extra = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
@@ -74,6 +74,9 @@ test("send states in words: refused while not ready, a held queue, an ended link
             timelineMessage("m3", "跑一遍单元测试。", { turnId: "turn-2" }),
             timelineAssistant("r3", "单元测试全过。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
             timelineMessage("m4", "再跑一下浏览器测试。", { turnId: "turn-2", outcome: "interjected" } as never),
+            // What came after the reader's last visit.
+            ...(extra ? [timelineAssistant("r5", "浏览器测试也跑完了，171 项全过。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+              timelineAssistant("r6", "截图放在 PR 正文里了。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } })] : []),
           ],
           pending: blocked ? [timelineMessage("q1", "等你醒了看一下首页。", { state: "pending", occurredAt: stamp })] : [],
           turns: [turn(1, "m1"), turn(2, "m3")] });
@@ -164,6 +167,24 @@ test("send states in words: refused while not ready, a held queue, an ended link
       await row.locator("[data-nav-news]").waitFor({ state: "detached" });
       progressAt = stamp;
     }
+
+    // 6. 你上次看到这里: what came after the last visit is under a line, the page opens on it, and 回到最新内容 counts what is below.
+    blocked = false; extra = false;
+    await open(`owned:${sessionId}`, "前端实现");
+    await page.getByText("再跑一下浏览器测试。").waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("[data-seen-line]").count(), 0, "no line on a visit with nothing new");
+    extra = true;
+    await open(`external:${linkId}`, "外部审稿");
+    await open(`owned:${sessionId}`, "前端实现");
+    const line = page.locator("[data-seen-line]");
+    await line.waitFor();
+    assert.match(await line.innerText(), /你上次看到这里 · 之后有 2 条/);
+    const inView = await line.evaluate(node => { const box = node.getBoundingClientRect(); const frame = node.closest(".session-conversation-scroll")!.getBoundingClientRect(); return box.top >= frame.top && box.bottom <= frame.bottom; });
+    assert.ok(inView, "the page opens on the line");
+    await page.waitForTimeout(250);
+    await shot("seen-line");
+    extra = false;
 
     assert.deepEqual(errors, []);
     await context.close();

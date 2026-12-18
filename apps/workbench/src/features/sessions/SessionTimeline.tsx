@@ -65,6 +65,7 @@ import { ReplyGiven } from "./ReaderCards";
 import { MediaThumbs } from "./ChatMedia";
 import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
+import { readSeenEntry, saveSeenEntry } from "./seenAgents";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
@@ -706,6 +707,13 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   // The landing waits for the nodes too: they add lines between the rounds and move everything under them.
   const nodesSettled = !nodesEnabled || nodeRead.loaded || nodeRead.error;
   const rows = useMemo(() => rowsWithNodes(roundRows, timeline.denied ? [] : nodeRead.nodes), [roundRows, nodeRead.nodes, timeline.denied]);
+  // 你上次看到这里: read once per agent when its page opens (what you saw on the visit before), and drawn for the whole visit.
+  const seenLineRef = useRef<{ key: string; id: string | null } | null>(null);
+  if (seenLineRef.current?.key !== snapshot.session.key) seenLineRef.current = { key: snapshot.session.key, id: readSeenEntry(context.projectId, snapshot.session.key) };
+  const seenLine = seenLineRef.current;
+  const lineIndex = seenLine.id ? items.findIndex(entry => entry.id === seenLine.id) : -1;
+  const lineCount = lineIndex >= 0 ? newSince(items, seenLine.id) : 0;
+  const lineBefore = lineCount > 0 ? items.slice(lineIndex + 1).find(entry => entry.kind === "message")?.id ?? null : null;
   const deliveryFacts = useMemo(() => nodeRead.loaded && !nodeRead.error ? nodeRead.nodes.flatMap(item => item.node.kind === "delivered" && item.occurredAt
     ? [{ taskId: item.node.taskId, deliveryId: item.node.deliveryId, number: item.node.number, label: item.node.artifact.label, at: item.occurredAt }] : []) : null, [nodeRead]);
   const lastReply = useMemo(() => lastReplyId(rounds), [rounds]);
@@ -812,7 +820,11 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       if (timeline.error || timeline.denied) landing.current = false;
       else if (items.length) {
         landing.current = false; anchor.current = null;
-        landOnLastReply(node);
+        // Something came after what you last saw here: open on 你上次看到这里 (ChatFlow 2), with 回到最新内容 counting what is below.
+        // A round running now still wins: what is happening is at the end (landOnLastReply).
+        const line = node.querySelector(".workspace-tool.running, [data-running-tail]") ? null : node.querySelector<HTMLElement>("[data-seen-line]");
+        if (line) { node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 24; seenLast.current = seenLine.id; }
+        else landOnLastReply(node);
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90; setNearBottom(follow.current);
         if (!follow.current) readingPositions.set(scope, readingPosition(node, false));
       }
@@ -829,6 +841,10 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     if (localSends.sends.length > sentCount.current && scroll.current) { follow.current = true; setNearBottom(true); scroll.current.scrollTop = scroll.current.scrollHeight; }
     sentCount.current = localSends.sends.length;
   }, [localSends.sends.length]);
+  useEffect(() => {
+    const latest = items.at(-1)?.id;
+    if (nearBottom && latest && timeline.loaded && !document.hidden) saveSeenEntry(context.projectId, snapshot.session.key, latest);
+  }, [nearBottom, items, timeline.loaded, context.projectId, snapshot.session.key]);
   useEffect(() => {
     if (nearBottom || seenLast.current === null) { seenLast.current = items.at(-1)?.id ?? null; setUnseen(0); return; }
     setUnseen(newSince(items, seenLast.current));
@@ -975,12 +991,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round),
         answeredAfter: round.body.slice(round.body.indexOf(entry) + 1).some(later => later.kind === "message" && later.role === "assistant") })],
       now: entry.id === lastMine } : null;
-    return <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
+    const view = <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
         && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
       queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges} prNumbers={prLatest.get(entry.id)}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
+    // 你上次看到这里 sits right above the first message that came after it, inside its round when the round went on.
+    return entry.id === lineBefore ? <Fragment key={key}><p role="separator" aria-label={`你上次看到这里，之后有 ${lineCount} 条`} data-seen-line=""
+      className="flex items-center gap-3 text-caption text-warning before:h-px before:flex-1 before:bg-warning/50 after:h-px after:flex-1 after:bg-warning/50 animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none">
+      <span>你上次看到这里 · 之后有 <span className="tabular-nums">{lineCount}</span> 条</span></p>{view}</Fragment> : view;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
   // ended keep the order the records give (their steps where they happened).

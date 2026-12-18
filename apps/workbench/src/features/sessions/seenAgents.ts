@@ -56,3 +56,15 @@ export function onSeenChange(projectId: string, callback: () => void): () => voi
   window.addEventListener("storage", storage);
   return () => { window.removeEventListener(changed, listen); window.removeEventListener("storage", storage); };
 }
+
+// The last thing you saw in one agent's conversation (ChatFlow 2: 你上次看到这里), kept per agent on this device: the conversation draws the line under
+// it on the next visit, and opens there when something came after it.
+const entryKey = (projectId: string, sessionKey: string) => `evoloop.seen-entry.${projectId}.${sessionKey}`;
+
+export function readSeenEntry(projectId: string, sessionKey: string): string | null {
+  try { return window.localStorage.getItem(entryKey(projectId, sessionKey)); } catch { return null; }
+}
+
+export function saveSeenEntry(projectId: string, sessionKey: string, entryId: string): void {
+  try { window.localStorage.setItem(entryKey(projectId, sessionKey), entryId); } catch { /* the line only lasts this visit */ }
+}
