@@ -346,6 +346,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       if (uploads.holdReason) { setOutcome({ failed: true, text: uploads.holdReason }); return "skipped" as const; }
       const mode = direct.capability?.available ? direct.capability.mode : null;
       if (!mode) { setOutcome({ failed: true, text: "带图的消息要它马上收到，它现在收不了：等它空下来，或者先只发文字。" }); return "skipped" as const; }
+      // Said, not done quietly (review #763 item 7): the line above the chips names the way before sending, and the bubble's receipt after it.
+      if (asked === "post" && mode !== "start") setOutcome({ failed: false, text: "带图的话不排队：这条插进了正在做的这一轮。" });
       action = mode;
     }
     const text = typedText.trim() || files.length === 0 ? typedText : files.every(item => item.kind === "image") ? (files.length > 1 ? `看这 ${files.length} 张图。` : "看这张图。") : "看附上的文件。";
@@ -611,6 +613,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       </span>
       <IconButton label="去掉引用" icon={<Icon name="x" size={15} />} compact onClick={() => onQuoteClear?.()} />
     </div>}
+    {uploads.uploads.length > 0 && sendAction === "post" && <p className="text-small text-text-secondary" data-upload-way="">
+      {direct.capability?.available ? direct.capability.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。" : "带图的话要它马上收到，它现在收不了；先只发文字，或等它空下来。"}</p>}
     <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
     <Composer
       value={value}

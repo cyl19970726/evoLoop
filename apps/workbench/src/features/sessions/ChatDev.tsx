@@ -98,7 +98,7 @@ export function TurnChangesCard({ projectId, sessionId, sessionKey, turn }: { pr
         <Button variant="link" className="h-auto text-label" onClick={() => void read.refetch()}>重试</Button></p>
       : <ul className="m-0 list-none p-0">{files.map(file => <FileRow key={file.path} file={file} open={shownOpen === file.path}
         onToggle={() => setOpen(shownOpen === file.path ? null : file.path)} onAll={reader ? openAll : null} />)}</ul>}
-    {read.data?.note && <p className="border-t border-border px-3.5 py-1.5 text-caption text-muted-foreground" data-turn-diff-note="">{read.data.note}</p>}
+    {read.data?.note && <p className="border-t border-border px-3.5 py-2 text-small text-text-secondary" data-turn-diff-note="">{read.data.note}</p>}
   </section>;
 }
 
@@ -108,6 +108,7 @@ function FileRow({ file, open, onToggle, onAll }: { file: ChangedFile; open: boo
   // Picked lines: a press on a line's number picks it, a shift-press stretches the pick to there.
   const [pick, setPick] = useState<{ from: number; to: number } | null>(null);
   useEffect(() => { if (!open) setPick(null); }, [open]);
+  const firstLine = lines.findIndex(line => line.kind !== "hunk" && line.kind !== "meta");
   const [low, high] = pick ? [Math.min(pick.from, pick.to), Math.max(pick.from, pick.to)] : [-1, -1];
   const picked = pick ? lines.slice(low, high + 1).filter(line => line.kind !== "hunk" && line.kind !== "meta") : [];
   const numbers = picked.map(line => line.now ?? line.old).filter((value): value is number => value !== null);
@@ -131,7 +132,15 @@ function FileRow({ file, open, onToggle, onAll }: { file: ChangedFile; open: boo
           const inPick = index >= low && index <= high && line.kind !== "hunk";
           return <div key={index} className={cn("flex min-w-max", line.kind === "add" ? "bg-done-soft" : line.kind === "del" ? "bg-danger-soft" : "", inPick && "shadow-[inset_3px_0_0_var(--primary)] bg-accent/60")} data-diff-line={line.kind}>
             {line.kind === "hunk" ? <span className="px-3.5 text-muted-foreground">{line.text}</span> : <>
+              {/* One tab stop per file (the first line, or the first picked one); ↑/↓ move between line numbers. */}
               <Button variant="ghost" aria-label={`选第 ${line.now ?? line.old} 行`} aria-pressed={inPick} data-diff-number=""
+                tabIndex={index === (pick ? low : firstLine) ? 0 : -1}
+                onKeyDown={event => {
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                  const all = [...(event.currentTarget.closest("[data-turn-file]")?.querySelectorAll<HTMLElement>("[data-diff-number]") ?? [])];
+                  const next = all[all.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)];
+                  if (next) { event.preventDefault(); next.focus(); }
+                }}
                 onClick={event => setPick(old => event.shiftKey && old ? { ...old, to: index } : old && old.from === index && old.to === index ? null : { from: index, to: index })}
                 className="h-auto w-12 shrink-0 justify-end rounded-none px-0 pr-2 font-mono text-caption font-normal tabular-nums text-muted-foreground hover:bg-transparent hover:text-primary">{line.now ?? line.old}</Button>
               <span aria-hidden="true" className={cn("w-4 shrink-0 select-none", line.kind === "add" ? "text-done" : line.kind === "del" ? "text-destructive" : "text-transparent")}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
@@ -147,7 +156,7 @@ function FileRow({ file, open, onToggle, onAll }: { file: ChangedFile; open: boo
         <Button variant="secondary" size="compact" className="ml-auto" onClick={say} data-diff-say="">就{numbers.length > 1 ? "这几行" : "这一行"}说一句</Button>
         <IconButton label="不选了" compact icon={<X aria-hidden="true" />} onClick={() => setPick(null)} />
       </div>}
-    </div> : <p className="px-3.5 pb-2 text-caption text-text-secondary">这个文件的差异太大，没有存下来，只有增删行数。</p>)}
+    </div> : <p className="px-3.5 pb-2 text-small text-text-secondary">这个文件的差异太大，没有存下来，只有增删行数。</p>)}
   </li>;
 }
 
@@ -181,7 +190,9 @@ function PullRequestCard({ projectId, number }: { projectId: string; number: num
   const [log, setLog] = useState<string | null>(null);
   if (read.data === null || (!read.data && !read.isPending && !read.isError)) return null;
   if (!snapshot) return read.isPending ? <div role="status" aria-label={`正在读拉取请求 #${number}`} className="h-16 animate-pulse rounded-lg border border-border bg-raised motion-reduce:animate-none" />
-    : read.isError || read.data?.error ? <p className="flex items-center gap-2 text-small text-text-secondary"><CircleAlert size={14} aria-hidden="true" className="text-destructive" />拉取请求 #{number} 读不到{read.data?.error ? `：${read.data.error}` : ""}</p> : null;
+    : read.isError || read.data?.error ? <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-secondary" data-pr-error={number}><CircleAlert size={14} aria-hidden="true" className="text-destructive" />拉取请求 #{number} 读不到{read.data?.error ? `：${read.data.error}` : ""}
+      {/* Every bad state has a way out (ChatError): read it again. */}
+      <Button variant="link" className="h-auto text-small" disabled={read.isFetching} onClick={() => void read.refetch()}>{read.isFetching ? "在读…" : "重试"}</Button></p> : null;
   const checks = snapshot.checks;
   const passed = checks.filter(check => check.status === "success").length;
   const failed = checks.filter(check => check.status === "failure");
@@ -189,18 +200,21 @@ function PullRequestCard({ projectId, number }: { projectId: string; number: num
   const verdict = !checks.length ? "没有检查" : failed.length ? `${failed.length} 项没过` : running.length ? `检查 ${passed} / ${checks.length} · ${running[0]!.name}${running.length > 1 ? ` 等 ${running.length} 项` : ""}在跑` : `检查全过 · ${checks.length} 项`;
   const StateIcon = snapshot.state === "merged" ? GitMerge : GitBranch;
   return <section aria-label={`拉取请求 #${snapshot.number}`} data-pr-card={snapshot.number} data-pr-state={snapshot.state}
-    className={cn("min-w-0 overflow-hidden rounded-lg border bg-raised", failed.length && snapshot.state === "open" ? "border-destructive/60" : "border-border")}>
-    <Button variant="row" aria-expanded={open} onClick={() => setOpen(old => !old)} className="flex items-center gap-3 rounded-none px-3.5 py-3 text-foreground hover:bg-selected">
+    className={cn("min-w-0 overflow-hidden rounded-lg border bg-raised transition-colors duration-(--duration-fast)", failed.length && snapshot.state === "open" ? "border-destructive/60" : "border-border hover:border-line-strong")}>
+    {/* On a narrow screen the checks go to a second line, so the title keeps at least one line (review #763 item 6). */}
+    <Button variant="row" aria-expanded={open} onClick={() => setOpen(old => !old)} className="flex h-auto flex-wrap items-center gap-x-3 gap-y-2 rounded-none px-3.5 py-3 text-foreground hover:bg-field">
       <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", snapshot.state === "merged" ? "bg-done-soft text-done" : snapshot.state === "closed" ? "bg-field text-muted-foreground" : "bg-primary/15 text-primary")}><StateIcon size={17} aria-hidden="true" /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-small font-semibold">#{snapshot.number} {snapshot.title}</span>
-        <span className="truncate text-caption text-text-secondary"><span className="font-mono">{snapshot.headBranch}</span> → <span className="font-mono">{snapshot.baseBranch}</span> · {snapshot.commitCount} 次提交 · {stateWord[snapshot.state]}{read.data?.stale ? " · 这次没读到新的" : ""}</span>
+        <span className="truncate text-caption text-text-secondary"><span className="font-mono">{snapshot.headBranch}</span> → <span className="font-mono">{snapshot.baseBranch}</span> · {snapshot.commitCount} 次提交 · {stateWord[snapshot.state]}</span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-1">
+      <span className="flex shrink-0 flex-col items-end gap-1 max-sm:basis-full max-sm:flex-row max-sm:items-center max-sm:gap-2.5">
         <span className="flex gap-1" aria-hidden="true">{checks.slice(0, 12).map(check => <span key={check.name} title={`${check.name}：${checkWord[check.status]}`} className={cn("size-2.5 rounded-full", checkTone[check.status])} />)}</span>
         <span className={cn("text-caption", failed.length ? "text-destructive" : "text-text-secondary")} data-pr-verdict="">{verdict}</span>
       </span>
     </Button>
+    {read.data?.stale && <p className="flex items-center gap-2 border-t border-border px-3.5 py-2 text-small text-text-secondary" data-pr-stale=""><CircleAlert size={14} aria-hidden="true" className="text-warning" />这次没读到新的，上面是上次读到的。
+      <Button variant="link" className="h-auto text-small" disabled={read.isFetching} onClick={() => void read.refetch()}>重试</Button></p>}
     {open && <div className="border-t border-border animate-in fade-in-0 slide-in-from-top-1 duration-(--duration-fast) motion-reduce:animate-none">
       <ul className="m-0 list-none p-0">{checks.map(check => <li key={check.name} className="border-b border-border last:border-b-0">
         <Button variant="row" aria-expanded={check.logTail?.length ? log === check.name : undefined} disabled={!check.logTail?.length}
@@ -244,14 +258,13 @@ export function PageCard({ projectId, sessionId, page }: { projectId: string; se
     : <div className="relative" style={{ height }}>
       {(!link.data || !loaded) && <div role="status" aria-label="正在打开这张图" className="absolute inset-3 rounded-md border border-dashed border-line-strong bg-field/40 animate-pulse motion-reduce:animate-none" />}
       {link.data?.url && <iframe title={`它画的图：${page.title}`} src={link.data.url} sandbox="allow-scripts" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)}
-        className={cn("block size-full border-0 bg-white transition-opacity duration-(--duration-base) motion-reduce:transition-none", loaded ? "opacity-100" : "opacity-0")} data-page-frame={page.id} />}
+        className={cn("block size-full border-0 transition-opacity duration-(--duration-base) motion-reduce:transition-none", loaded ? "opacity-100" : "opacity-0")} data-page-frame={page.id} />}
     </div>;
   return <section aria-label={`它画的图：${page.title}`} data-page-card={page.id} data-page-state={page.state ?? "available"}
     className={cn("mt-2 min-w-0 overflow-hidden rounded-lg border bg-raised", reader?.showing(key) ? "border-primary" : "border-border")}>
     <header className="flex min-h-11 items-center gap-2 border-b border-border px-3.5 py-2">
       <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary"><ShieldCheck size={14} aria-hidden="true" /></span>
       <span className="min-w-0 truncate text-small font-semibold text-foreground">{page.title}</span>
-      <span className="shrink-0 text-caption text-muted-foreground">它画的 · 隔离显示</span>
       {!gone && reader && <Button variant="link" className="ml-auto h-auto shrink-0 gap-1 text-label" data-page-open=""
         onClick={() => reader.open({ kind: "page", key, title: page.title, projectId, sessionId, pageId: page.id, height: page.height })}>放大<ArrowUpRight size={14} aria-hidden="true" /></Button>}
     </header>
@@ -268,7 +281,7 @@ export function PageTab({ item }: { item: Extract<ReaderItem, { kind: "page" }> 
       <span className="min-w-0 truncate font-medium text-foreground">{item.title}</span>
       <span className="inline-flex items-center gap-1 rounded-sm bg-done-soft px-1.5 py-0.5 text-caption text-done" title="不能联网，读不到你的登录">隔离显示</span>
     </SubHead>
-    {link.data?.url ? <iframe title={`它画的图：${item.title}`} src={link.data.url} sandbox="allow-scripts" referrerPolicy="no-referrer" className="block min-h-0 w-full flex-1 border-0 bg-white" data-reader-page-frame="" />
+    {link.data?.url ? <iframe title={`它画的图：${item.title}`} src={link.data.url} sandbox="allow-scripts" referrerPolicy="no-referrer" className="block min-h-0 w-full flex-1 border-0" data-reader-page-frame="" />
       : <p className="m-auto text-small text-text-secondary">{link.isError ? "这张图这次打不开" : link.data ? "实例没有配置显示页面的地址" : "正在打开…"}</p>}
   </>;
 }

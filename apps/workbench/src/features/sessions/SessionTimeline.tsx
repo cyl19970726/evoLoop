@@ -366,9 +366,11 @@ function BusinessNodeLine({ item, href, me }: { item: import("./businessNodes").
   </article>;
 }
 
-function TimelineEntry({ process = false, item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, queue, receipt, roundChanges = null, onDetail, onMessage, onExpanded }: {
+function TimelineEntry({ process = false, item, context, title, look, sessionKey, target, identity, taskHref, times, replyAt, lastReply, senderClassLabel, queue, receipt, roundChanges = null, prNumbers, onDetail, onMessage, onExpanded }: {
   /** Under the round's last reply: what the round changed (ChatDev). */
   roundChanges?: ReactNode;
+  /** The pull requests this reply names that no later reply names again: a PR's card sits under its latest mention only. */
+  prNumbers?: readonly number[] | undefined;
   /** What the agent said on the way (more work follows in the round): shown quieter than its conclusion. */
   process?: boolean;
   item: WorkspaceEntry; context: MutationContext; title: string; look: AgentLook; sessionKey: string; target: SessionTarget; identity: SessionIdentity | null;
@@ -486,7 +488,7 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
         : item.kind === "message" && <p className="text-small text-muted-foreground">{assistant && item.state === "running" ? "正在回复…" : "来源没有提供可公开的正文。"}</p>}
       {item.kind !== "message" || !mine ? <MediaThumbs media={item.media} projectId={context.projectId} sessionId={sessionId} title={assistant ? `${label} 给的图` : "图"} className="mt-2" /> : null}
       {assistant && body && <ReplyGiven body={body} projectId={context.projectId} />}
-      {assistant && body && item.state !== "running" && <PullRequestCards projectId={context.projectId} numbers={pullRequestNumbers(rawBody)} />}
+      {assistant && body && item.state !== "running" && <PullRequestCards projectId={context.projectId} numbers={prNumbers ?? pullRequestNumbers(rawBody)} />}
       {roundChanges}
       {bodyError && <p role="alert" className="mt-1 text-caption text-destructive">{bodyError}</p>}
       <footer data-reply-footer={assistant && !urgent ? "quiet" : ""} className={cn("mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption", assistant && !urgent && quietReplyLine)}>
@@ -934,6 +936,17 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     && entry.origin?.kind === "message" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId).map(entry => entry.id);
   const lastMine = [...items].reverse().find(entry => entry.kind === "message" && entry.role === "input" && entry.author.kind === "actor" && entry.author.id === context.principal.actorId && entry.origin?.kind !== "run")?.id;
   const ownedSessionId = snapshot.session.target.kind === "owned" ? snapshot.session.target.sessionId : null;
+  // Each pull request's card goes under the latest reply that names it, not under every reply that does.
+  const prLatest = useMemo(() => {
+    const seen = new Set<number>(), out = new Map<string, number[]>();
+    for (const entry of [...items].reverse()) {
+      if (entry.kind !== "message" || entry.role !== "assistant") continue;
+      const own = pullRequestNumbers(entry.body).filter(number => !seen.has(number));
+      pullRequestNumbers(entry.body).forEach(number => seen.add(number));
+      out.set(entry.id, own);
+    }
+    return out;
+  }, [items]);
   /** The round's changes card, for the last thing it said in a round that is over (a running round's changes still move). */
   const changesOf = (round: Round) => {
     const turn = turnOf(round.turnId);
@@ -945,13 +958,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const queuePosition = queuedOrder.indexOf(entry.id);
     const fact = round.fact;
     const receipt = input && entry.kind === "message" && fact && round.source.kind === "message" && round.source.from === "me" ? {
-      text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round) })],
+      text: reachedText[reachedOf(entry, { readReceipt: !!fact.readReceipt, replied: fact.processing?.response ? true : fact.state === "completed_without_reply" ? false : null, turnRunning: inProgress(round),
+        answeredAfter: round.body.slice(round.body.indexOf(entry) + 1).some(later => later.kind === "message" && later.role === "assistant") })],
       now: entry.id === lastMine } : null;
     return <TimelineEntry key={key} process={process} item={entry} context={context} title={agentDisplayName(snapshot.session)} look={look} sessionKey={snapshot.session.key} target={snapshot.session.target} identity={snapshot.session.identity}
       taskHref={taskHref} times={input ? sentAndStarted(round) : null} replyAt={input ? null : replyTime(round, entry)} lastReply={entry.id === lastReply}
       senderClassLabel={entry.kind === "message" && entry.inputBinding === "unchecked" && round.source.kind === "message"
         && round.source.classLabel !== "其他智能体" ? round.source.classLabel : null}
-      queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges}
+      queue={queuePosition >= 0 ? { position: queuePosition + 1, state: queueState, actions: queueActions.current } : undefined} receipt={receipt} roundChanges={roundChanges} prNumbers={prLatest.get(entry.id)}
       onExpanded={timeline.replaceEntry} onDetail={detail => inspect({ entry: detail })} onMessage={messageId => inspect({ messageId })} />;
   };
   // The round in progress reads as the drawing's AgentE: what the agent has said in it so far, then the card of what it is doing, open. The rounds that
@@ -994,7 +1008,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   // Each row's day, carrying the last known day over rows without a time.
   const rowDays = rows.reduce<(string | null)[]>((days, row, index) => [...days, rowDay(row) ?? (index > 0 ? days[index - 1]! : null)], []);
   // The limits of this read are said where they matter: only when there is one. (The standing “消息怎样处理与读取范围” block is gone.)
-  const readingLimits = limitations.length > 0 || timeline.page?.partial ? <details className="workspace-reading-limits text-caption text-muted-foreground">
+  const readingLimits = limitations.length > 0 || timeline.page?.partial ? <details className="workspace-reading-limits text-small text-text-secondary">
     <summary className="w-fit cursor-pointer hover:text-foreground">{timeline.page?.partial ? "更早的内容这次没读到" : "有些内容这次没读到"} · 看原因</summary>
     <div className="mt-1.5 flex flex-col gap-1"><SourceLimitations items={limitations} /></div>
   </details> : null;
