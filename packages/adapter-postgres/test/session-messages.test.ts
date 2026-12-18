@@ -11,7 +11,7 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService,applySessionMessage } from '@evoloop/core/session-messages';
 import { SessionSteerLock } from '../../../apps/coordinator/src/runtime/session-steer-lock.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
-import { leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
+import { acquireCoordinatorLease,leaseFencedUnitOfWork } from '../../../apps/coordinator/src/lease.ts';
 import { RuntimeServerError,CodexAppServerAdapter,turnFailure } from '@evoloop/adapter-codex-app-server';
 import { NativeObservationService } from '@evoloop/core/native-observation';
 import { NativeObservationBridge } from '../../../apps/coordinator/src/runtime/native-observation.ts';
@@ -171,6 +171,73 @@ for(const history of ['absent','empty'] as const){
     assert.equal(new Set(writes.map(w=>w.operation)).size,1);
     assert.equal(new Set(writes.map(w=>w.input)).size,1);
     assert.equal(writes.length,4);
+  });
+}
+
+async function acquireHandoffTestLease(){
+  // PoolClient.release(true) closes the old socket locally before PostgreSQL
+  // necessarily releases its session lock. Wait for that server-side boundary.
+  await pool.query('SELECT pg_advisory_xact_lock(731209842)');
+  return acquireCoordinatorLease(pool);
+}
+
+for(const attempt of [1,2])for(const historyFirst of [true,false]){
+  test(`coordinator handoff on refusal ${attempt}, ${historyFirst?'successor reads history first':'receipt commits first'}`,async t=>{
+    const target=randomUUID(),thread=randomUUID();
+    await seedFullSession(target,thread);
+    const msg={...item(),target:{kind:'owned' as const,sessionId:target}};
+    await uow.transaction(projectId,tx=>tx.sessionMessages!.insertSessionMessage(msg));
+    let time=Date.now(),calls=0,historyReads=0;
+    const nextConnection=randomUUID();
+    const admitted=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+    const deps={uow,clock:{now:()=>new Date(time).toISOString()},ids:{next:randomUUID},
+      grantFor:async()=>({...grant,sessionId:target})};
+    // Pause the old writer after it attributed the RPC and before the receipt is visible.
+    class DelayedReceipt extends SessionMessageService{
+      override async noteDispatchRetry(...args:Parameters<SessionMessageService['noteDispatchRetry']>){
+        if(args[6]?.attempt===attempt){admitted.resolve();await resume.promise;}
+        return super.noteDispatchRetry(...args);
+      }
+    }
+    const pump=(service:SessionMessageService,connection:string,canWrite:()=>boolean)=>new SessionMessagePump({
+      service,canWrite,lock:new SessionSteerLock(),projects:async()=>[projectId],canStart:async m=>m.id===msg.id,
+      runtime:()=>({isReady:()=>true,nativeInputConnectionId:()=>connection,registerBinding:async()=>{},
+        qualifyConversationThread:async()=>({available:true,reason:'ok',fingerprint:qualified}),
+        startConversationTurn:async()=>{throw new RuntimeServerError('thread/resume',++calls,-32600,'no rollout found for thread id '+thread);},
+        listTurns:async()=>{historyReads++;
+          if(attempt===1)throw new RuntimeServerError('thread/turns/list',99,-32600,'no rollout found for thread id '+thread);
+          return {data:[],nextCursor:null};},listItems:async()=>assert.fail('No Turn was started')}),
+      resumeRefusal:{delaysMs:[5000,30000,120000]},now:()=>time,pollIntervalMs:2000,
+      onError:(error,item)=>{if(!item||item.id===msg.id)throw error;}});
+    const old=await acquireHandoffTestLease();
+    t.after(()=>old.release());
+    const original=pump(new DelayedReceipt(deps),thread,old.canWrite);
+    if(attempt===2){await original.tick();time+=5000;}
+    const settling=original.tick();
+    await admitted.promise;
+    const before=await service.processing(projectId,msg.id);
+    const delay=attempt===1?5000:30000;
+    try{
+      if(!historyFirst){resume.resolve();await settling;}
+      await old.release();
+      const successor=await acquireHandoffTestLease();
+      t.after(()=>successor.release());
+      const current=pump(new SessionMessageService(deps),nextConnection,successor.canWrite);
+      await current.tick();
+      assert.equal(historyReads,historyFirst?1:0);
+      resume.resolve();await settling;
+      time+=delay-1;await current.tick();assert.equal(calls,attempt);
+      time++;await current.tick();await current.tick();assert.equal(calls,attempt+1);
+      const after=await service.detail(projectId,msg.id);
+      assert.deepEqual([after.message.state,after.processing?.state,after.processing?.id,after.processing?.operationId],
+        ['processing','dispatching',before!.id,before!.operationId]);
+      const ledger=await pool.query('SELECT attempt,connection_id,request_id,operation_id,input_hash FROM session_message_resume_attempt WHERE processing_id=$1 ORDER BY attempt',[before!.id]);
+      assert.deepEqual(ledger.rows.map(r=>[r.attempt,r.connection_id,Number(r.request_id)]),
+        Array.from({length:attempt+1},(_,i)=>[i+1,i===attempt?nextConnection:thread,i+1]));
+      assert.equal(new Set(ledger.rows.map(r=>r.input_hash)).size,1);
+      assert.ok(ledger.rows.every(r=>r.operation_id===before!.operationId));
+      assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(target)))?.phase,'open');
+    }finally{resume.resolve();await settling;}
   });
 }
 

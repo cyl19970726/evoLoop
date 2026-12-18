@@ -23,6 +23,7 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
+import { flowRecipients, requireFlowChecksUsed } from "./flow.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -122,7 +123,8 @@ async function askToLookAtResult(tx: Transaction, task: Task, principal: Princip
     question: `这项任务已验收并关闭。${review.methodDescription}，请你像平时使用那样看一眼结果：它做成了任务目的里的那件事吗？不是的话，在理由里写哪里不对，这会写进这一类事的方法。`,
     options: ["是我要的", "不是我要的"], readerBrief: null, state: subjects.length ? "open" : "pending_recipient",
     answer: null, answerReason: null, answeredBy: null, answeredAt: null, withdrawnReason: null,
-    version: 1, createdAt: now, updatedAt: now });
+    version: 1, createdAt: now, updatedAt: now, sessionId: null, turnId: null, expiresAt: null, defaultAnswer: null, category: null,
+    expiredAt: null, expiryNote: null });
 }
 
 async function newTaskRevision(
@@ -518,7 +520,9 @@ export async function applyWorkflow({
       const proposal = await tx.getTaskProposal(task.id);
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
-      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer)
+      // A pinned Task is also checked by the members its Flow queued for this Delivery.
+      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer &&
+          !(await flowRecipients(tx, proposal, delivery.id)).includes(c.observer))
         throw new DomainError("CONSUMER_MISMATCH", "observation must come from the declared consumer actor");
       if (proposal?.acceptanceMode === "independent_agent") {
         if (principal.identityKind === "human" || c.observerKind !== "agent" || c.observer !== actorId)
@@ -545,11 +549,23 @@ export async function applyWorkflow({
         if (task.currentRevisionId !== baseline.taskRevisionId ||
             latest?.id !== delivery.id || delivery.taskRevisionId !== task.currentRevisionId)
           throw new DomainError("VERSION_CONFLICT", "The Task revision or current Delivery has changed", task.version);
-        if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used"))
-          throw new DomainError("TASK_OPINION_UNAVAILABLE", "This Task has no current request for the declared human's opinion");
+        if (c.opinionBaseline && (!hasOpinionPrompt || c.result !== "used")) {
+          const reason = !opinionRequested ? "本任务没有征求意见，请去掉 opinionBaseline 后按当前验收方式重新提交。"
+            : !hasOpinionPrompt ? "本任务尚未写明要回答的问题，请在任务补齐问题后再用 opinionBaseline 提交。"
+              : "opinionBaseline 用于提交本人的意见（result: used），请在实际回答后按该结果重新提交。";
+          throw new DomainError("TASK_OPINION_UNAVAILABLE", reason);
+        }
         if (c.acceptanceBaseline && (c.opinionBaseline || proposal?.acceptanceMode !== "human_required" ||
-            opinionRequested || delivery.technicalResult !== "passed"))
-          throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", "This Task has no current formal acceptance for the declared human");
+            opinionRequested || delivery.technicalResult !== "passed")) {
+          const reason = c.opinionBaseline ? "acceptanceBaseline 与 opinionBaseline 不能同用，请按本任务的用途只填写适用的字段。"
+            : proposal?.acceptanceMode === "independent_agent"
+              ? `本任务由智能体 ${proposal.consumer ?? actorId} ${proposal.acceptanceTarget === "leader" || proposal.acceptanceTarget === "business_session" ? "验收" : "直接验收"}，acceptanceBaseline 只用于具名人工验收，请去掉该字段后重新提交。`
+            : proposal?.acceptanceMode !== "human_required"
+              ? "本任务没有具名人工验收，acceptanceBaseline 不适用，请去掉该字段后按当前验收方式重新提交。"
+            : opinionRequested ? "本任务征求意见，请用 opinionBaseline 代替 acceptanceBaseline 后重新提交。"
+              : "当前交付的技术检查未通过，无法使用 acceptanceBaseline，请等技术检查通过的当前交付后再提交正式验收。";
+          throw new DomainError("TASK_ACCEPTANCE_UNAVAILABLE", reason);
+        }
         const handoff = taskOpinionHandoff(task.id, task.currentRevisionId, await tx.attention?.getFollowUp(task.id), delivery.createdAt);
         if (handoff) {
           const next = await tx.getTask(handoff.nextTaskId);
@@ -607,7 +623,14 @@ export async function applyWorkflow({
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)
           throw new DomainError("QUEUE_RUN_MISMATCH", "close requires the current claimed Queue attempt's Delivery");
-        if (proposal?.useRequired || proposal?.acceptanceMode) {
+        if (proposal?.flowName) {
+          // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
+          await requireFlowChecksUsed(tx, proposal, latest);
+          if (queueAcceptance) {
+            const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
+            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+          }
+        } else if (proposal?.useRequired || proposal?.acceptanceMode) {
           const observations = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id &&
             (!proposal.consumer || x.observer === proposal.consumer) &&
             (!queueAcceptance || x.observer === queueAcceptance.consumerId));

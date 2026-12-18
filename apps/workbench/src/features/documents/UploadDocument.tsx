@@ -93,12 +93,11 @@ export function UploadDocument({ context, mode = "create", documentId, expectedV
     </Select>}</Field>}
     <Field label="格式">{control => <Select {...control} className="w-full" value={format} onChange={event => { setFormat(event.target.value as "markdown" | "html"); setAssets([]); }}>
       <option value="markdown">Markdown</option><option value="html">HTML</option></Select>}</Field>
-    <Field label="原件">{control => <Input {...control} key={`main:${generation}`} type="file" className={fileControl}
+    <Field label="原件">{control => <Input {...control} key={`main:${generation}`} type="file" title="原件与资源总大小上限 16 MiB。HTML 仅提供静态隔离预览；脚本不会运行。" className={fileControl}
       accept={format === "html" ? ".html,.htm,text/html" : ".md,.markdown,text/markdown,text/plain"} onChange={event => setMain(event.target.files?.[0] ?? null)} />}</Field>
     {format === "html" && <Field label="配套资源（可选，同一目录的文件）">{control => <Input {...control} key={`assets:${generation}`} type="file" multiple className={fileControl}
       onChange={event => setAssets(Array.from(event.target.files ?? []))} />}</Field>}
     <Field label="修订理由">{control => <Textarea {...control} value={reason} onChange={event => setReason(event.target.value)} />}</Field>
-    <p className="text-caption text-muted-foreground">原件与资源总大小上限 16 MiB。HTML 仅提供静态隔离预览；脚本不会运行。</p>
     {problem && <Notice tone="error">{problem}</Notice>}
   </CommandFrame>;
 }

@@ -52,7 +52,7 @@ async function legacySnapshot(): Promise<Record<string, unknown[]>> {
     if (table === "runtime_session") {
       for (const { row } of rows.rows) {
         if ("initial_reasoning_effort" in row) {
-          assert.equal(row.initial_reasoning_effort, null, "159 must not infer effort for a historical reservation");
+          assert.equal(row.initial_reasoning_effort, null, "the migration must not infer effort for a historical reservation");
           delete row.initial_reasoning_effort;
         }
       }

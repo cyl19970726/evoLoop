@@ -42,14 +42,13 @@ export function VersionSection({ projectId }: { projectId: string }) {
   const v = versionView(version.isError ? null : version.data ?? null);
   return <div id={versionAnchor} className="scroll-mt-4"><SettingsSection title="线上版本">
     <div data-settings-version="" className="flex flex-col gap-2">
-      {version.isPending ? <p className="text-caption text-muted-foreground" role="status">正在读取版本…</p> : <Facts rows={[
+      {version.isPending ? <p className="text-small text-text-secondary" role="status">正在读取版本…</p> : <Facts rows={[
         ["源码提交", v.readable ? <code key="c" className="rounded-sm bg-field px-1.5 font-mono text-caption">{v.commit}</code> : v.commit],
-        ["构建时间", v.builtAt],
+        ["构建时间", <span key="b" title="服务给的是构建时间，不是发布时间。">{v.builtAt}</span>],
         ["启动时间", v.startedAt],
       ]} />}
-      {version.isError && <p className="text-caption text-muted-foreground" role="status">版本接口这次没有读到（{errorText(version.error)}）；不显示旧版本。</p>}
+      {version.isError && <p className="text-small text-text-secondary" role="status">版本接口这次没有读到（{errorText(version.error)}）；不显示旧版本。</p>}
       <p className="m-0 flex flex-wrap gap-x-3 text-caption">{v.links.map(link => <a key={link.href} className="text-primary hover:underline" href={link.href} target="_blank" rel="noreferrer">{link.label}</a>)}</p>
-      <p className="text-caption text-muted-foreground">服务给的是构建时间，不是发布时间。</p>
       {/* The fonts' licence travels with them: a quiet link at the section's foot, not a place of its own. */}
       <p className="m-0 text-caption"><ThirdPartyLicences /></p>
     </div>

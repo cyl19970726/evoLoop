@@ -73,6 +73,8 @@
   /* The text colour is set too: a selection inside a light surface on the dark theme (the person's own message bubble) would otherwise
      keep its dark text on the dark selection fill. */
   ::selection { background-color: var(--accent-soft); color: var(--text); }
+  /* Words quoted from the reading column into the composer keep the selection's fill until the quote is sent or taken off. */
+  ::highlight(reader-quote) { background-color: var(--accent-soft); color: var(--text); }
 
   @media (prefers-reduced-motion: reduce) {
     *,

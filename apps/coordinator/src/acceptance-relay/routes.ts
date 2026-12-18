@@ -33,6 +33,7 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
   relay: AcceptanceRelayService, workIndex?: LeaderWorkIndexReader, readCredentials?: () => Promise<AuthConfig>, queue?: AcceptanceQueueRoutes): void {
   const params = z.strictObject({projectId:z.uuid(),taskId:z.uuid()});
   const relayParams = z.strictObject({projectId:z.uuid(),taskId:z.uuid(),relayId:z.uuid()});
+  const directQuery = z.looseObject({ direct: z.enum(["1", "true", "0", "false"]).optional() });
   const currentLinkPrincipal = (request: FastifyRequest) => currentAcceptancePrincipal(request, readCredentials);
   if (queue) {
     app.get("/api/projects/:projectId/runtime/sessions/:sessionId/acceptance-queue", async request => {
@@ -45,12 +46,16 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     });
     app.get("/api/projects/:projectId/acceptance-queue/:deliveryId", async request => {
       const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
+      // A pinned Task's Delivery has one item per Flow check step; without checkId the declared consumer's item ('') or the first step.
+      const {checkId} = z.looseObject({checkId:z.string().max(63).optional()}).parse(request.query ?? {});
       if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
       await workflow.getProject(request.principal, projectId);
-      const entry = await queue.pool.query("SELECT state, version, last_reason FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2",[projectId,deliveryId]);
+      const entry = await queue.pool.query(`SELECT check_id, state, version, last_reason FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2
+        AND ($3::text IS NULL OR check_id=$3) ORDER BY check_id LIMIT 1`,[projectId,deliveryId,checkId ?? null]);
       if (!entry.rowCount) throw new DomainError("NOT_FOUND","Queue entry not found");
-      const changes = await queue.pool.query("SELECT operation_id, action, reason, actor_id FROM delivery_acceptance_change WHERE project_id=$1 AND delivery_id=$2 ORDER BY created_at",[projectId,deliveryId]);
-      return {deliveryId,...entry.rows[0],changes:changes.rows};
+      const {check_id: foundCheck, ...row} = entry.rows[0];
+      const changes = await queue.pool.query("SELECT operation_id, action, reason, actor_id FROM delivery_acceptance_change WHERE project_id=$1 AND delivery_id=$2 AND check_id=$3 ORDER BY created_at",[projectId,deliveryId,foundCheck]);
+      return {deliveryId,...(foundCheck ? {checkId:foundCheck} : {}),...row,changes:changes.rows};
     });
     app.post("/api/projects/:projectId/acceptance-queue/:deliveryId/change", async request => {
       const {projectId,deliveryId} = z.strictObject({projectId:z.uuid(),deliveryId:z.uuid()}).parse(request.params);
@@ -84,7 +89,7 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     // there never takes the human relay list down with it.
     // direct=1 or true asks for it; 0, false or no flag does not. Parameters this route does not know are ignored (a cache-busting or tracking
     // parameter must not turn a read into a 400).
-    const q=z.looseObject({direct:z.enum(["1","true","0","false"]).optional()}).parse(request.query);
+    const q=directQuery.parse(request.query);
     const items=await relay.mine(request.principal,p.projectId);
     if(q.direct!=="1"&&q.direct!=="true")return {items};
     try{
@@ -106,7 +111,17 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
       relay.list(p.projectId,p.taskId),
       currentLinkPrincipal(request).catch(() => null),
     ]);
-    return {items, ...(queue ? {timings:await deliveryAcceptanceTiming(queue.pool,p.projectId,p.taskId)} : {}), canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
+    const response = {items, ...(queue ? {timings:await deliveryAcceptanceTiming(queue.pool,p.projectId,p.taskId)} : {}), canLinkObservation: !!current && hasPermission(current,p.projectId,"task")};
+    const q = directQuery.parse(request.query);
+    if (q.direct !== "1" && q.direct !== "true") return response;
+    try {
+      return { ...response, direct: current ? await relay.directForTask(current, p.projectId, p.taskId) : null };
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "DIRECT_UNAVAILABLE";
+      request.log.error({ err: error, ...p, code }, "acceptance-relay task: direct acceptance could not be read");
+      return { ...response, direct: null, directComplete: false, directError: code,
+        directMessage: `该任务的直接验收没有读到（${code}），请稍后重读。` };
+    }
   });
   app.post("/api/projects/:projectId/tasks/:taskId/acceptance-relay", async request => {
     const p = params.parse(request.params);

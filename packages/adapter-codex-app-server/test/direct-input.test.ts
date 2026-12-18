@@ -140,3 +140,19 @@ test('a review ancestor Turn is sent to the native check and classified as non-s
   await assert.rejects(()=>adapter.steerTurn(binding,'review-turn','follow up','steer-id'),error=>
     error instanceof RuntimeServerError&&error.steerRejection==='non_steerable_turn'&&error.code===-32600);
 });
+
+test('images go to the native Turn as localImage items after the text, only where the protocol is reviewed for them',async t=>{
+  const {adapter,binding}=await open('image',500,'codex-cli 0.170.0');t.after(()=>adapter.close());
+  assert.equal(adapter.capabilities().delivery.imageInput,true);
+  await adapter.steerTurn(binding,'turn-1','look','steer-id',{images:['/data/media/shot.png']});
+  const status=async()=>(await (adapter as unknown as {request(method:string,params:object):Promise<Record<string,unknown>>}).request('fixture/status',{})).lastInput;
+  assert.deepEqual(await status(),[{type:'text',text:'look'},{type:'localImage',path:'/data/media/shot.png'}]);
+  await adapter.steerTurn(binding,'turn-1','plain','steer-2');
+  assert.deepEqual(await status(),[{type:'text',text:'plain'}]);
+});
+
+test('a protocol version that was not reviewed for image input refuses images instead of dropping them',async t=>{
+  const {adapter,binding}=await open('image',500,'codex-cli 0.166.0-alpha.6');t.after(()=>adapter.close());
+  assert.equal(adapter.capabilities().delivery.imageInput,false);
+  await assert.rejects(()=>adapter.steerTurn(binding,'turn-1','look','steer-id',{images:['/data/media/shot.png']}),RuntimeProtocolError);
+});

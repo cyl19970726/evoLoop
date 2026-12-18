@@ -6,6 +6,8 @@ import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/cont
 import type { Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
+import { composeTeams, type TeamComposition } from "./team-composition.js";
+import { composeRoles, type RoleComposition } from "./role-composition.js";
 import { credentialGrants, type AuthConfig } from "./auth.js";
 import { MachineCredentialSource } from "./hub/credentials.js";
 import { realPathInsideRoots } from "./hub/roots.js";
@@ -179,6 +181,12 @@ const integrationSchema = z.strictObject({
   }).refine(route => route.sender !== route.recipient, "Acceptance sender must be independent of recipient"))
     .refine(routes => new Set(routes.map(r => r.projectId + ":" + r.recipient)).size === routes.length &&
       new Set(routes.map(r => r.projectId + ":" + r.sessionId)).size === routes.length, "One queue per recipient and Session").default([]),
+  /**
+   * Who sends Flow check items (kind: Flow) to team members' Sessions, one identity per project. Without an entry the
+   * project's `automaticAcceptance` sender is used, then its Leader notice sender.
+   */
+  flowCheckSenders: z.array(z.strictObject({ projectId: z.uuid(), sender: z.string().trim().min(1).max(100) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One Flow check sender per project").default([]),
   leaderResultNotices: z.strictObject({
     enabled: z.boolean(), pollIntervalMs: z.number().int().min(500).max(60000).default(2000),
     /** DEC-045 W1: notices created from now on travel in Leader notice packets. Default off: new notices keep the one-notice-one-message path. */
@@ -186,6 +194,8 @@ const integrationSchema = z.strictObject({
     targets: z.array(z.strictObject({
       projectId: z.uuid(), sessionId: z.uuid(), receiverRoleId: z.uuid(),
       receiverActorId: z.string().trim().min(1).max(100), senderActorId: z.string().trim().min(1).max(100),
+      /** `immediate`: only immediate notices are sent to this target; digest notices stay for the daily summary. */
+      level: z.enum(["all", "immediate"]).optional(),
     }).refine(value=>value.receiverActorId!==value.senderActorId,
       "Leader result sender and receiver must be different actors")).max(200)
       .refine(values=>new Set(values.map(value=>value.projectId)).size===values.length,
@@ -384,10 +394,20 @@ export function hasExactEngineeringActionGrant(grants:EngineeringActionGrant[],p
  * credentials, and none when it has not joined. Every project directory the configuration binds — runtime grants, delegation templates, repositories —
  * must then be inside one of them, or the configuration is refused as a whole (DEC-048 item 6). The exact-path and realpath rules below stay as they were.
  */
+let teamCompositions: () => readonly TeamComposition[] = () => [];
+let roleCompositions: () => readonly RoleComposition[] = () => [];
+/** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
+export function useTeamCompositions(source: () => readonly TeamComposition[]): void { teamCompositions = source; }
+/** The same for the settings of role.yml (./role-composition.ts). */
+export function useRoleCompositions(source: () => readonly RoleComposition[]): void { roleCompositions = source; }
+
 export async function loadIntegrations(path?: string, options: { allowedRoots?: readonly string[] | null } = {}) {
-  let configuration: z.infer<typeof integrationSchema>;
-  try { configuration = integrationSchema.parse(path ? JSON.parse(await readFile(path, "utf8")) : {}); }
+  let parsed: z.infer<typeof integrationSchema>;
+  try { parsed = integrationSchema.parse(path ? JSON.parse(await readFile(path, "utf8")) : {}); }
   catch { throw new Error("Invalid integration configuration: check the external file and schema; values are not logged."); }
+  const teams = teamCompositions();
+  const configuration = composeRoles(composeTeams(parsed, teams), roleCompositions(),
+    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
   const runtime = configuration.runtime;
   const grants = runtime?.enabled ? runtime.grants : [];
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
@@ -419,10 +439,10 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     return { template, hash: delegationTemplateHash(template) };
   };
   return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
-    sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs, automaticAcceptance: configuration.automaticAcceptance,
+    sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs, automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
-    scheduling: configuration.scheduling, staffing: configuration.staffing, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
+    scheduling: configuration.scheduling, staffing: configuration.staffing, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
     getDelegationTemplate };
 }

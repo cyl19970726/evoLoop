@@ -39,11 +39,11 @@ export interface FieldProps {
   /** States what is wrong and how to fix it. */
   error?: string | undefined;
   /** Renders the control; receives the ids that link it to the label, hint and error. */
-  children: (control: { id: string; "aria-describedby"?: string | undefined; "aria-invalid"?: boolean | undefined }) => React.ReactNode;
+  children: (control: { id: string; "aria-describedby"?: string | undefined; "aria-invalid"?: boolean | undefined; title?: string | undefined }) => React.ReactNode;
   className?: string | undefined;
 }
 
-/** Label above, hint and error below; the control is wired to all three for screen readers. */
+/** Label above, error below; the control is wired to label, hint and error for screen readers. The hint is the control's tooltip and its accessible description, never a line under it: no small grey sentence stands under a field, and nothing shifts when focus moves. */
 export function Field({ label, hint, error, children, className }: FieldProps) {
   const id = React.useId();
   const hintId = hint ? `${id}-hint` : undefined;
@@ -52,9 +52,9 @@ export function Field({ label, hint, error, children, className }: FieldProps) {
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
       <label htmlFor={id} className="text-label font-semibold text-foreground">{label}</label>
-      {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}
-      {hint && <p id={hintId} className="m-0 text-caption text-muted-foreground">{hint}</p>}
-      {error && <p id={errorId} className="m-0 text-caption text-destructive">{error}</p>}
+      {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined, title: hint })}
+      {hint && <p id={hintId} className="sr-only">{hint}</p>}
+      {error && <p id={errorId} className="m-0 text-small text-destructive">{error}</p>}
     </div>
   );
 }

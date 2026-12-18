@@ -8,7 +8,9 @@ function percentile(values: number[], p: number): number | null {
 }
 const median = (values: number[]) => percentile(values, 0.5);
 
-function messageQueueWait(events: SchedEvent[], truncated: boolean): WorkBoardMessageQueueWait {
+type CompletedQueueWait = Omit<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">;
+
+function messageQueueWait(events: SchedEvent[]): CompletedQueueWait {
   const waiting = new Map<string, Pick<SchedEvent, "seq" | "at">>();
   const leftQueue = new Set<string>();
   let count = 0, cancelledBeforeProcessing = 0;
@@ -39,7 +41,7 @@ function messageQueueWait(events: SchedEvent[], truncated: boolean): WorkBoardMe
       longest = { waitSeconds, queued, processing: { seq: e.seq, at: e.at } };
     }
   }
-  return { count, longest, cancelledBeforeProcessing, waitingAtEnd: truncated ? null : waiting.size, withoutEnqueueInWindow };
+  return { count, longest, cancelledBeforeProcessing, withoutEnqueueInWindow };
 }
 
 /**
@@ -50,7 +52,8 @@ function messageQueueWait(events: SchedEvent[], truncated: boolean): WorkBoardMe
  *  - noticeIntake: notice.created -> the first of notice.delivered / notice.seen of its packet (found through notice.packed, whose `to` is the
  *    packet), or notice.sent of the notice itself when it never travelled in a packet.
  */
-export function computeBoardMetrics(events: SchedEvent[], from: string, to: string, truncated = false): WorkBoardMetrics {
+export function computeBoardMetrics(events: SchedEvent[], from: string, to: string):
+  Omit<WorkBoardMetrics, "recoveryBlocking" | "messageQueueWait"> & { messageQueueWait: CompletedQueueWait } {
   // queue wait
   const queuedAt = new Map<string, { at: string; source: string }>();
   const bySource = new Map<string, number[]>();
@@ -104,6 +107,6 @@ export function computeBoardMetrics(events: SchedEvent[], from: string, to: stri
     const end = packet ? firstRead.get(packet) ?? sentLegacy.get(packet) : sentLegacy.get(noticeId);
     if (end) intake.push(seconds(at, end));
   }
-  return { from, to, events: events.length, queueWait, messageQueueWait: messageQueueWait(events, truncated), sessionIdle,
+  return { from, to, events: events.length, queueWait, messageQueueWait: messageQueueWait(events), sessionIdle,
     noticeIntake: { count: intake.length, medianSeconds: median(intake), p95Seconds: percentile(intake, 0.95) } };
 }

@@ -36,7 +36,8 @@ export interface ComposerAgent {
 export interface ComposerAttachment {
   id: string;
   label: string;
-  kind: "task" | "document" | "skill";
+  /** `paste`: a long text pasted into the box and kept beside it (the chip opens it with `onOpenAttachment`). */
+  kind: "task" | "document" | "skill" | "paste";
 }
 
 export type ComposerMenu = { kind: "command"; query: string; start: number } | { kind: "mention"; query: string; start: number } | null;
@@ -92,6 +93,8 @@ export interface ComposerProps {
   commands?: ComposerCommand[] | undefined;
   /** One line at the top of the "/" menu about where its skills stand: still loading, none for this role, or unreadable. */
   commandStatus?: string | undefined;
+  /** Under @: the agents are being read, or could not be (shown instead of a menu with nothing in it). */
+  agentStatus?: string | undefined;
   onPickCommand?: ((command: ComposerCommand) => void) | undefined;
   agents?: ComposerAgent[] | undefined;
   onPickAgent?: ((agent: ComposerAgent) => void) | undefined;
@@ -112,8 +115,19 @@ export interface ComposerProps {
    * Used where the person must see which of two ways the message goes; the keys stay as they are.
    */
   splitSend?: { sendLabel: string; queueLabel: string; sendWay?: "insert" | "queue"; queueWay?: "insert" | "queue" } | undefined;
+  /**
+   * The page's own send row in place of the round send key (and of `splitSend`): for example why a way is closed, a secondary way and the primary
+   * way as named buttons. Enter still runs `onSend`; the buttons call the page's own handlers with the controlled `value`.
+   */
+  actions?: React.ReactNode | undefined;
   /** A file or image was pasted into the box: the caller says it was not sent (the text part is pasted as usual). */
   onPasteFiles?: ((files: File[]) => void) | undefined;
+  /** Text was pasted: return true when the page took it (a long text kept as a chip beside the box), and the box then does not insert it. */
+  onPasteText?: ((text: string, selection: { start: number; end: number }) => boolean) | undefined;
+  /** A chip was pressed (to read a pasted text). */
+  onOpenAttachment?: ((id: string) => void) | undefined;
+  /** A status beside the label above the text, for example 草稿存在这台设备上 · 12:41. Short, with its own controls. */
+  status?: React.ReactNode | undefined;
   /** One line above the box (for example that a pasted or dropped file was not sent); the person can close it. */
   notice?: { text: string; onDismiss: () => void } | undefined;
   /** A file is being dragged over the page: the box shows that nothing can be dropped here. */
@@ -130,12 +144,14 @@ export interface ComposerProps {
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
 
 export function Composer({
-  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
-  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
-  onPasteFiles, notice, fileDrag, heading, rows = 1, tools,
+  value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
+  attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, agentStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
+  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
   const keepInputRow = splitSend && onQueue;
+  // Named action buttons (and the line beside them) are wider than a round key: with them the box keeps its own full row at every height.
+  const ownRow = !!actions;
   const mode: ComposerSendMode = sendMode ?? (running ? "queue" : "send");
   const textarea = React.useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = React.useState<number | null>(null);
@@ -151,11 +167,14 @@ export function Composer({
       ? agents.filter(agent => matchQuery(menu.query, agent.name)).map(item => ({ type: "agent" as const, item }))
       : [];
   // "/" always answers: with matches, with unavailable commands and their reasons, or with a line saying nothing matches.
-  const open = menu !== null && (items.length > 0 || menu.kind === "command");
+  // "@" answers as "/" does: with matches, or with one line saying why there are none (being read, could not be read, no such name).
+  const open = menu !== null;
   const hasItems = items.length > 0;
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
 
   React.useEffect(() => { setActive(0); }, [menu?.kind, menu?.query]);
+  // The chosen row stays in sight when the list is longer than the menu.
+  React.useEffect(() => { if (open && hasItems) document.getElementById(`${listId}-option-${activeIndex}`)?.scrollIntoView({ block: "nearest" }); }, [open, hasItems, activeIndex, listId]);
   React.useLayoutEffect(() => {
     const element = textarea.current;
     if (!element) return;
@@ -207,7 +226,7 @@ export function Composer({
       return;
     }
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); return; }
-    if (event.key === "Escape" && running && onStop && !value) { event.preventDefault(); onStop(); }
+    // Escape in the text field never reaches the agent's round: stopping is the 停止这一轮 control's alone.
   }
 
   const skills = items.filter(entry => entry.type === "command" && entry.item.kind === "skill");
@@ -215,7 +234,7 @@ export function Composer({
   const businessAgents = items.filter(entry => entry.type === "agent" && !entry.item.system);
   const systemAgents = items.filter(entry => entry.type === "agent" && entry.item.system);
   const optionId = (index: number) => `${listId}-option-${index}`;
-  const showStop = running && !value.trim() && onStop;
+  const showStop = running && !value.trim() && onStop && !actions;
 
   function renderGroup(title: string | null, group: MenuItem[]) {
     if (group.length === 0) return null;
@@ -281,6 +300,7 @@ export function Composer({
               </>
             ) : (
               <>
+                {!hasItems && <li role="presentation" data-mention-status="" className="px-2.5 py-1.5 text-caption text-muted-foreground">{agentStatus ?? (agents.length ? "没有叫这个名字的智能体；按 Esc 关闭，或继续输入。" : "这个团队里没有别的智能体可以转给。")}</li>}
                 {renderGroup("转给智能体", businessAgents)}
                 {businessAgents.length > 0 && systemAgents.length > 0 && <li role="presentation" className="mx-2.5 my-1 h-px bg-border" />}
                 {renderGroup(null, systemAgents)}
@@ -304,15 +324,18 @@ export function Composer({
         {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
             move up to this line too. The textarea can share the send row when there is room for it. */}
-        {(heading || attachments.length > 0 || tools) && (
+        {(heading || attachments.length > 0 || tools || status) && (
           // Alone on its line (no chips, no tools), the label gives its height back to the conversation on a short window.
-          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5 empty:hidden", attachments.length === 0 && !tools && "[@media(max-height:859px)]:hidden")}>
+          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5 empty:hidden", attachments.length === 0 && !tools && !status && "[@media(max-height:859px)]:hidden")}>
             {heading && <label htmlFor={boxId} data-composer-heading="" className="w-fit text-caption text-muted-foreground">{heading}</label>}
+            {status && <span data-composer-status="" className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">{status}</span>}
             {tools && <span data-composer-tools-short="" className="hidden items-center gap-0.5 [@media(max-height:859px)]:flex">{tools}</span>}
             {attachments.map(attachment => (
-              <span key={attachment.id} className="inline-flex items-center gap-1.5 rounded-md bg-muted py-0.5 pl-2.5 pr-1.5 text-caption text-text-secondary">
-                {attachment.kind === "task" ? <Icon name="work" size={12} filled={false} /> : attachment.kind === "document" ? <Icon name="document" size={12} /> : <Sparkles aria-hidden="true" className="size-3 text-primary" strokeWidth={1.7} />}
-                {attachment.label}
+              <span key={attachment.id} data-attachment-kind={attachment.kind} className="inline-flex items-center gap-1.5 rounded-md bg-muted py-0.5 pl-2.5 pr-1.5 text-caption text-text-secondary">
+                {attachment.kind === "task" ? <Icon name="work" size={12} filled={false} /> : attachment.kind === "document" || attachment.kind === "paste" ? <Icon name="document" size={12} /> : <Sparkles aria-hidden="true" className="size-3 text-primary" strokeWidth={1.7} />}
+                {attachment.kind === "paste" && onOpenAttachment
+                  ? <button type="button" onClick={() => onOpenAttachment(attachment.id)} className="cursor-pointer border-0 bg-transparent p-0 text-caption text-text-secondary underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:shadow-[var(--focus-ring)]">{attachment.label}</button>
+                  : attachment.label}
                 {onRemoveAttachment && (
                   <button type="button" aria-label={`移除 ${attachment.label}`} onClick={() => onRemoveAttachment(attachment.id)} className="inline-flex size-4 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-field hover:text-foreground">
                     <Icon name="x" size={12} />
@@ -323,7 +346,7 @@ export function Composer({
           </div>
         )}
         <div className={cn("flex min-w-0 flex-wrap items-end gap-x-2 gap-y-1.5",
-          keepInputRow ? "compact:[@media(max-height:859px)]:flex-nowrap" : "[@media(max-height:859px)]:flex-nowrap")}>
+          ownRow ? undefined : keepInputRow ? "compact:[@media(max-height:859px)]:flex-nowrap" : "[@media(max-height:859px)]:flex-nowrap")}>
         <textarea
           ref={textarea}
           id={boxId}
@@ -343,15 +366,20 @@ export function Composer({
           onChange={event => { onChange(event.target.value, (event.nativeEvent as InputEvent).inputType); setCaret(event.target.selectionStart); setDismissed(null); }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)}
           onKeyDown={onKeyDown}
-          onPaste={event => { const files = [...event.clipboardData.files]; if (files.length) onPasteFiles?.(files); }}
+          onPaste={event => {
+            const files = [...event.clipboardData.files];
+            if (files.length) onPasteFiles?.(files);
+            const text = event.clipboardData.getData("text/plain");
+            if (text && onPasteText?.(text, { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd })) event.preventDefault();
+          }}
           onBlur={() => setDismissed(value)}
           onFocus={() => setDismissed(null)}
           className={cn("max-h-40 min-h-[34px] min-w-0 flex-[1_1_100%] resize-none border-0 bg-transparent px-0 py-1 text-body leading-(--leading-body) text-foreground outline-none placeholder:text-muted-foreground [@media(min-height:860px)]:min-h-[calc(var(--composer-rows)*1lh)] [@media(min-height:860px)]:py-0",
-            keepInputRow ? "compact:[@media(max-height:859px)]:flex-[1_1_0%]" : "[@media(max-height:859px)]:flex-[1_1_0%]")}
+            ownRow ? undefined : keepInputRow ? "compact:[@media(max-height:859px)]:flex-[1_1_0%]" : "[@media(max-height:859px)]:flex-[1_1_0%]")}
         />
         {/* The tool row: what can go with the message on the left, the round send (or stop) button at the right end. */}
         <div data-composer-tools="" className={cn("flex min-w-0 flex-[1_1_100%] items-center gap-0.5",
-          keepInputRow ? "compact:[@media(max-height:859px)]:flex-none max-compact:justify-end" : "[@media(max-height:859px)]:flex-none")}>
+          ownRow ? "justify-end" : keepInputRow ? "compact:[@media(max-height:859px)]:flex-none max-compact:justify-end" : "[@media(max-height:859px)]:flex-none")}>
           {onAttach && (
             <button type="button" aria-label="添加任务、文档或文件" onClick={onAttach} disabled={disabled} className="-ml-2 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-text-secondary outline-none hover:bg-field hover:text-foreground focus-visible:shadow-[var(--focus-ring)]">
               <Icon name="plus" size={20} />
@@ -359,10 +387,10 @@ export function Composer({
           )}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
           <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
-          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮（Esc）" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
+          {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">
               <Square aria-hidden="true" className="size-3.5 fill-current" strokeWidth={0} />
             </button>}
-          {splitSend && onQueue ? (
+          {actions ? <div data-composer-actions="" className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1.5">{actions}</div> : splitSend && onQueue ? (
             <div role="group" aria-label="发送方式" className="flex shrink-0 items-center gap-1.5">
               {/* The drawing draws only the round send key (an idle agent); these two, while a turn runs and can take an addition, are the page's
                   shared text buttons: the default way primary, the other secondary (38px, 14px at 600). */}

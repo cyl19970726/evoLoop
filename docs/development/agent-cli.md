@@ -2,6 +2,33 @@
 
 默认路径是：人先在工作台看进展、变化和依据，在现有 Agent 会话中沟通目标、授权范围或需要自己的取舍；Agent 通过项目内的 `evoloop-workflow` 业务技能和 CLI 读取固定证据、执行大多数常规修改；人再从同一项目查询看结果，必要时亲用并反馈。工作台主要给人观察、阅读、追溯和反馈，直接人工操作可按需保留，不要求人替 Agent 点击或批准每个常规步骤。CLI 使用与工作台相同的 coordinator API、权限及领域规则；沟通中的意图不能让技能自行增权。CLI 不接管现有 Codex Desktop 聊天，也不创建新的永久职责。开始前需有已授权的项目身份、可访问的服务和 Node.js 24；本机服务准备见[本机运行](local-run.md)。业务对象、固定修订及消费者反馈的含义见[项目数据](../architecture/project-data.md)和[日常闭环](../product/core-scenarios.md)。
 
+## 把算出来的结果画成页面（预览与发布）
+
+Agent 可以把一页自己写的 HTML 画进对话：先在本机预览，确认没问题再发布。预览只在 Agent 本机运行，需要本机有 Chrome（用 `EVOLOOP_CHROME` 指定可执行文件，默认是 macOS 的 Google Chrome）；发布走协调服务，需要 Session 权限。
+
+```bash
+evoloop page preview week.html --out week.png --width 720 --theme dark
+evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESSION_UUID --title "本周数字"
+```
+
+发布的页面**默认 7 天后过期**（`--expires-days 1..30` 可改），每个 Session 最多 20 个有效页面；过期或被撤回后，页面内容与链接都清除。需要的话重新发布。
+
+预览返回内容高度、控制台输出、没加载出来的图片、没能打包的本地文件，以及（给了 `--out` 时）截图路径；这些只回给调用的 Agent。发布时 CLI 先把本地图片（同目录下的 png、jpg、gif、webp、svg、woff2）内嵌成 `data:`，再上传；服务端存下页面，并在 Session 的时间线里加一条“它画了这个”（标题与高度）。
+
+**写页面的规范**
+
+| 项 | 要求 |
+| --- | --- |
+| 大小 | 整页（含内嵌的图）≤ 512 KB |
+| 宽度 | 内容宽度由嵌入方决定，约 640–760 px；用自适应布局，不要写死宽度，不要横向滚动 |
+| 高度 | 内容高度 ≤ 1200 px，超出的部分不显示；不要自带滚动条；不要用 `vh` 单位或 `height:100%` 撑满（预览用很矮的窗口量内容高度，撑满的页面会量成窗口高度） |
+| 颜色 | 用页面自带的变量，随明暗主题自动变：`--bg --fg --muted --accent --border --surface --good --warn --bad`；不要写死白底黑字 |
+| 联网 | 页面没有网络：不能引用 http/https 地址，不能 `fetch`；图片要内嵌，样式和脚本写在页面里 |
+| 禁止 | `<iframe>`、`<object>`、`<embed>`、`<base>`、`<form>`、`<meta http-equiv=refresh>` |
+| 数据 | 页面是静态快照：把算好的数字直接写进页面，不要指望它再去读任何接口 |
+
+页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
@@ -35,8 +62,8 @@
 | `residentQueue.roleActors` | Role → 业务身份映射：`{projectId, roleId, actorId}`；`actorId` 必须等于上一行**Role 级**条目的 `cliActorId`；Session 有自己按 `sessionId` 精确的 `materialCli` 条目时，`session prepare` 按那一条判断，不要求等于这里（见下） | **`role_actor`**（没有这一项）、`material_cli_actor_mismatch`（Session 没有自己的精确绑定，Role 级条目与这里不一致） | 每次重读，**不需要重启** |
 | `residentQueue.enabled` | 为 `true`，上一行才被采用 | `role_actor` | 每次重读 |
 | `sessionMessages.enabled` | 启用普通消息。服务根据项目中枢身份和未关闭任务的参与关系核对通路 | 发送时检查 | 每次重读 |
-| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"` | 发送和派发时检查 | 每次重读 |
-| `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill | `role_skill` | 每次重读 |
+| `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
+| `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill。职责的 `role.yml` 写了 `skills` 时改由它给出（`runtime.grants` 的模型列表同理由 `runtime.models` 给出） | `role_skill` | 每次重读；`role.yml` 设定 5 秒内生效 |
 
 `role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
 
@@ -102,14 +129,57 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
 
 1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
+   同一份 `role.yml` 可以在顶层再写 `skills`（业务 skill 名）、`can`（工程动作类别）、`runtime`（`provider`、`models`）和 `settingsVersion`（这些设定的当前版本，新写为 0）。写了它们，`role plan` 另返回 `settingsIntent`（`role.settings.configure`），`role apply` 在职责命令之后再提交它；职责文字没改、只改设定时用 `role apply --settings-only`，不追加职责修订。`evoloop role settings --project "$PROJECT"` 读回每个职责的现行设定。身份和令牌不写在这里。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
-3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
+3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。要用清单代替私有文件里的消息授权和通知收件人，再写 `channels`（谁能直接发给谁、能不能插话）和 `notices`（通知包发给谁、只送立即级还是全部），示例见 `examples/agency/team.yml`。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 
 ```sh
 evoloop role apply "$ROLE_FILE" --project "$PROJECT" --hash "$ROLE_HASH"
 evoloop team apply "$TEAM_FILE" --project "$PROJECT" --hash "$TEAM_HASH"
 evoloop team show --project "$PROJECT"
 ```
+
+### 用 YAML 写流转
+
+Flow 写一种工作交付后排给谁检查、没通过回给谁、多久没人开工找统筹。步骤里写团队成员名，所以先 `team apply`，再写 Flow。示例在 `examples/flows/`，格式和校验规则见[流转合同](../architecture/contracts.md#流转-flow)。
+
+```sh
+node apps/cli/dist/main.js flow plan examples/flows/dev-team.flow.yml
+evoloop flow plan "$FLOW_FILE" --project "$PROJECT"
+evoloop flow apply "$FLOW_FILE" --project "$PROJECT" --hash "$FLOW_HASH"
+evoloop flow show --project "$PROJECT"
+```
+
+1. 不带 `--project` 的 `flow plan` 只做本地校验，和 role、team 同一套：一个普通 YAML 文档，拒绝重名键、锚点、别名、标签和未知字段，返回 `flow.configure` 意图和原文件的 `hash`。
+2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
+3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
+
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
+
+```json
+{ "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }
+```
+
+不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
+
+### 用一个目录组成团队
+
+一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。
+
+```sh
+evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP"]
+evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
+```
+
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。
+4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
+5. 空项目要分几轮，中间几步故意不在 YAML 里：
+   - 第一轮：没有 `firstTaskId` 的职责是项目的第一个职责（Lead），用 `role.bootstrap`，要 `--create-operation` 传 `project.create` 的操作 ID，并在证据里引用 `project:<项目>`。其他职责要引用一个未完成的首个 Task，而 Task 要有负责职责，所以这一轮停在第一个 `role.propose`。
+   - 建首个 Task（负责职责为 Lead，ID 用文件里的 `firstTaskId`），再 `plan`、`apply`：其余职责提出并写好设定，停在 `team.configure`。
+   - 有决定权的人对新职责 `role.decide`；为每个成员开身份、预留 Session（身份和令牌不进 YAML）。
+   - 再一轮写入团队和 Flow。之后再 `plan`，所有项都是“不变”，没有步骤。
 
 ### 交给某个人或某个会话
 
@@ -305,6 +375,8 @@ Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私�
 已标记“验收前置已满足”的交付，`work task` / `work acceptance` 的 `acceptanceConvention.preconditionMark`（`--brief` 下是 `acceptance.preconditionMark`）给出标记人 `actorId`、依据 `evidence` 和时间 `markedAt`，未标记时完整输出为 null、`--brief` 下省略该字段；标记本身是一次工作变化，翻页读取的游标在标记之后会被拒绝（`WORK_INDEX_CHANGED`），读者从头再读就看到“可验收”。`GET /api/projects/:id/acceptance-relay/mine` 的 `direct` 取 `1`/`true` 才附带待本人验收的交付，`0`/`false`/不带都只返回人的接力列表，多余的查询参数被忽略；直接列表读取失败时响应带 `directComplete:false`、`directError` 和 `directMessage`，空列表不代表没有待验收的交付。
 
 `work acceptance --project PROJECT [--limit N --cursor CURSOR]` 同屏返回现有 `work leader` 的分页阶段投影和各 Session 的持久占用。`persistedWorkIdle` 只说明数据库中的 Run、消息、队列、assignment 和未观察验收已清；`missingCapabilities` 给出当前执行配置、材料 CLI、业务身份或消息授权的具体缺项，`readyForAcceptance` 要求占用已清且缺项为空。仍须核原生 writer 和实际能力，缺项由有权的配置责任者补齐，模型不能自授权限。`work acceptance TASK --project PROJECT` 读每次安排、消息 processing/Turn、接收读取和本人观察；`work acceptance mine` 是具名人类的待验收列表，工作台收件页同源显示；对 Agent 身份它还在 `direct` 里列出“本人是声明的消费者、当前交付已到且技术检查通过、本人尚未记录已使用或使用失败”的 Task——与工作台“待我处理 › 等我使用的交付”用同一个判断函数（`judgeMyDelivery`）、同一份工作索引，未使用仍列出——并标明验收前置是否已满足（`readiness`：`ready` 或 `waiting_precondition`）。`direct` 只在请求带 `?direct=1` 时计算（CLI 默认带；工作台收件页不带，不为它扫描整个工作索引），翻页中遇工作索引变化会从第一页重读，仍失败时 `items` 照常返回、`directError` 给出原因。声明的消费者对当前交付签了“使用”或“失败”后，该 Task 的责任人与下一步回到普通阶段规则；`directComplete` 为 false 时表示没有读到工作索引的末尾。Task 的 `kind`（含 `defect`、`documentation`、`operation`）、`acceptancePrecondition` 与 `acceptanceTarget: named_agent`（由声明的业务身份直接验收，不经接力，`acceptance.assign` 明确拒绝）在 `task.create` / `task.update` 写入，在 `work task` 与 `work acceptance` 的 `acceptanceConvention` 里读取验收约定；前置满足后由复核者用 `task.acceptancePrecondition.mark`（`command schema` 取结构，必须写所引用发布的时间 `satisfiedAt`，早于交付记录时间会被拒）按交付标记；标错了用 `task.acceptancePrecondition.void` 作废后重标，原标记与原因仍可读。以 `request schema acceptance.assign` 读取完整私有请求字段，再用 `request acceptance.assign --project PROJECT --id TASK --file BODY.json` 保存当前 Delivery 的一个固定范围；Agent 分支的 `senderActorId` 必须是当前安排者的业务 actor。HTTP 成功回执含原 operation ID；回执不明时按原 ID 读取 `work acceptance TASK`，不另造消息 ID。Agent 分支的投递沿普通消息泵，记作使用要求：消息 processing 已完成并保存原生 Turn，本人已用 `session.message.receipt` 记录已读，且本人的观察晚于该已读回执——观察可以在被安排的这一轮内记录，processing 完成后再关联；早于已读回执的观察不能关联。拒绝时 `ACCEPTANCE_NOT_USED` 的信息指出缺哪一项。安排受阻会留下一次 Leader 通知；结果仍由现有观察通知回传。人类本人读取及观察分别用 `work acceptance read RELAY --project PROJECT --task TASK --file BODY.json` 和 `work acceptance observe RELAY --project PROJECT --task TASK --file BODY.json`，Agent 凭据不能冒充人类。
+
+**智能体直接登记实际使用。** 以 Task 声明的消费者身份运行 `work acceptance mine --project PROJECT`，或运行不带 `--brief` 的 `work acceptance TASK --project PROJECT` 核对单项。对当前可验收、尚待本人登记且能核对独立性的交付，前者在 `direct` 条目内、后者在 `direct` 对象内返回 `observation`。按其中的 `type`、`observer` 和 `observerKind`，连同条目的 `projectId`、`taskId`、`deliveryId`，写入实际 `result`、`evidence`、`reason` 和本次 `operationId`。要逐条登记时，`conditionResults.count` 是交付固定修订的条件条数，按原顺序从 1 编号。该数组可省略，条数为 0 时省略。直接验收省略 `observation.omit` 列出的字段。两个 baseline 的适用范围可用 `command schema observation.record` 查阅。核对实际使用后以 `command run FILE` 提交。
 
 模型服务额度或鉴权失败会暂停同一提供方的新 Turn（排队消息保留，不失败）：用 `get /api/projects/PROJECT/runtime/provider-holds` 读取暂停中的提供方、受影响 Session 与排队消息数，工作台在所有页面顶部显示“运行受阻”。账户使用者处理后，复核者用 `command schema runtime.providerHold.release` 取结构，以读到的暂停编号 `id`（`holdId`）和 `version` 提交 `command run FILE`——暂停被放行后又新开的暂停编号不同，会被拒绝（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停——一次放行该提供方并恢复被它关闭的各 Session 恢复门。
 
@@ -563,7 +635,15 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 普通消息结果在 `messageQueueWait`。按消息编号配对本窗口的 `message.queued` 与首次从排队进入 `message.processing` 的事件。`count` 只数有完整起止的样本，`longest` 给出秒数及两条事件的序号和时点，时长相同取入队序号较早的样本。将其中任一个序号作为 `SEQ`，用 `work events --project P --after $((SEQ - 1)) --limit 1 --category message` 读回，并核返回的 `seq` 是否等于 `SEQ`。
 
-`cancelledBeforeProcessing` 数窗内入队后先取消的消息。`waitingAtEnd` 数窗内已入队且截至窗末还没有处理或取消记录的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消、但窗内没有入队记录的数量，常见于等待跨越窗首。全窗没有事件的跨窗等待无法从这次读取中计数。截断时 `truncated` 为真，最长样本仅限已读事件，`waitingAtEnd` 为 `null`。
+`waitingAtEnd` 是截至窗末仍在排队的样本数。`longestWaitingAtEnd` 给出这组中等得最久的一条，包括等待秒数、入队事件的序号和时点，以及截止时点 `cutoffAt`。用上面的命令回查入队事件。时长相同取入队序号较早的一条。入队可早于窗首，依据仍保留的工作板事件。开始处理或取消发生在截止时点及以后时，该消息仍计入这次读数。尚未到窗末时，截止时点取读取时刻。
+
+没有待处理样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，这两项均为 `null`。事件读取截断时，`truncated` 为真，已开始处理的最长样本来自已读事件。
+
+`cancelledBeforeProcessing` 数窗内入队后先取消的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消且窗内没有入队记录的数量，常见于等待跨越窗首。
+
+恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
+
+`intervals` 给出原起点和恢复决定，以及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 可核对恢复决定；`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。只有恢复决定或当前闸门、缺可证起点的记录列在 `missingStarts`，时长未知。汇总基于仍保留的原事件、恢复决定和仍受阻的闸门。超过 10,000 段时，本组单独标明 `truncated`。
 
 ## Leader 通知包
 
@@ -581,13 +661,27 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ## 待我决定
 
-需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权）答复。
+需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
 写给日报读者的短文可在创建时用 `readerBrief` 提交。把要决定的事写成一句 `question`（单行，最多 96 字），把影响及可选做法写入最多三个单行 `facts`（每条最多 100 字）。用普通文字写，技术依据和全文留在原 `question`。开放请求缺短稿时，发起人或持有本项目 Task 决定权的人可以用 `decision.request.brief.set` 提交 `requestId`、`expectedVersion` 和 `readerBrief`。读回短稿、原全文及新版本。旧请求缺稿时，日报提示待补并保留全文入口。
 
 `request acceptance.release --project PROJECT --id RELAY --file BODY.json`（操作编号只在 body 的 `operationId`，不带 `--receipt`；body：`projectId`、`taskId`、`relayId`、`operationId`、`expectedVersion`、`reason`，需要 Task 决定权）把一条**不可能再被满足**的有效验收接力置为 `released`：被阻塞（如 `MESSAGE_BINDING_CHANGED`）的，或接收者记的不是 used 的旧接力。它只在同一交付、同一阶段还剩另一条有效接力时允许（最后一条拒绝 `LAST_ARRANGEMENT`，关闭规则不放松），已有 used 的接力拒绝（`ARRANGEMENT_SATISFIED`，那是证据），消息还没落定时拒绝（`ACCEPTANCE_IN_FLIGHT`：消息状态是 processing 或 unknown；replied、completed_without_reply、failed、cancelled 视为已落定，排队中的消息随释放撤下）。理由进 `task_acceptance_relay_release`，不可改。释放后 `task.close` 的闸门（迁移 070）只看剩下的有效接力。
+
+### 按晨间截点复核还在等的决定
+
+用实际发起、收件身份和带时区的截止时间读取历史。例如用 UTC 写北京时间 08:00，可以照下面的命令替换项目编号、身份和日期。
+
+```sh
+evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=leader&requestedFrom=requirements&asOf=2026-12-17T00:00:00Z'
+```
+
+`waitingCount` 是已核仍在等的件数。`longest` 给最长一项的起点、等待秒数和原请求链接。该请求在截点前或当刻已答复、撤回或到期时，排除在本次读数外。等待核实收件人的请求从核实开放时开始计时。
+
+`coverage.matchedRequests` 给出截至截点、符合两端身份的全部存档件数。`coverage.countKind` 为 `exact` 时可报这个范围内的确数。有主体或时间证据缺口时，它为 `lower_bound`，应说“至少”几项，最久一项限于已核样本。逐条回查 `items` 的 `link`，并用 `nextAfter` 作为 `after` 继续同一截点和身份的证据分页，直到它为空。件数和最长样本覆盖全部匹配记录。
+
+入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
 
 ## 群名册
 
@@ -612,6 +706,6 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 每个项目内，一个接收身份对应一个会话。协调器用绑定的 CLI 向本服务核验具名智能体及其本项目 Task 权限。发件身份须有本项目 Session 权限、目标会话范围和普通消息授权，安排业务会话或统筹接力还需 Task 决定权。协调器每两秒检查待派队列。具名直送、业务会话和统筹接力都在开始领取时重核固定交付及有效前置标记。前置作废后，原消息等重新标记。接力回执带回另一消息编号时，协调器保留预留编号，按原操作核对实际消息的发件人、会话、任务和修订。核对期间暂停领取；关联成功后，按实际消息编号检查前置和当前发件资格。
 
-用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
+用 `get /api/projects/PROJECT/runtime/sessions/SESSION/acceptance-queue` 读待派项的顺序、交付编号和版本。统筹用 `request acceptance.queue.change --project PROJECT --id DELIVERY --file BODY.json` 调整待派项。正文包含 `projectId`、`deliveryId`、`operationId`、`expectedVersion`、理由 `reason` 和动作 `action`。用 `first` 将等待项移到队首，用 `withdraw` 撤回。流转排的检查项一个交付有几项，正文另加 `checkId` 指定哪一项，查记录用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY?checkId=CHECK`。回复丢失时沿用原操作编号，或用 `get /api/projects/PROJECT/acceptance-queue/DELIVERY` 查记录。已领取的项在发件身份轮换后按原操作、消息及接力编号核对。已提交则关联原件，确定尚未写入则可按当前版本撤回或重新排队，旧预留随即失效。回执矛盾时显示“原操作结果待核对”。
 
 在任务的「交付与使用」查看逐次耗时。排队从交付登记计到原生开始回执或本人阅读，已证实从未启动的预留排除在外。签收计到符合当次身份和独立性约定的验收者首次亲自登记 `used`。历史代述保留原始观察，交付继续等待具名验收者。具名独立验收者本人以智能体身份签署的有效 used 或 failed 会让该交付退出待派队列。缺少开始或签收回执时，对应时长显示缺项。开发流程维护可以按这两个时长复量积压，是否增加验收席位由使用者决定。

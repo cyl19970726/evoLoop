@@ -1,10 +1,10 @@
 // Built-app regression (CI: build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE): the parts of the agent page the
-// drawing gives their own form (tools/design-canvas AgentE, docs/frontend/pages/sessions.md). The round in progress and the newest
-// finished round show their steps as the activity card (a kind icon, the verb, the path in monospace, a grey check or the turning
-// arc); an older round stays folded behind its one line and opens to the same card. The composer is a card with 发给… above the box
-// and 关联当前任务 in its tool row (no attach or image button: files cannot be sent). The header is one band with the chips on the
-// name's row, and the right column starts with the 动态 / 资料库 switch. 它能用的资料 ends 动态 and opens 资料库: the duty with its version
-// and what the duty's runtime loads, asked of the runtime only once the block is in view in an open column (one read serves both tabs); an unread
+// drawing gives their own form (the owner-approved agent page drawing of 2026-12-15, docs/frontend/pages/sessions.md). Every round's steps
+// fold to one line (做了 N 步, a strip of marks, 展开步骤); a click opens the activity card in place (a kind icon, the verb, the path in
+// monospace, a grey check or the turning arc). The composer is a card with 发给… above the box and 关联当前任务 in its tool row (no attach or
+// image button: files cannot be sent), and while a round runs one send key is at the right end with the 排队 / 插话 switch before it.
+// The header is one band with the chip on the name's row, and the right column starts with 手上的活. 它能用的资料 sits under 运行环境与诊断:
+// the duty with its version and what the duty's runtime loads, asked of the runtime only once the block is opened and in view; an unread
 // runtime is said in words.
 // Everything is the screenshot fixture (scripts/frontend/fixture/) at its fixed clock; the runtime view and a running round are routed here.
 import assert from "node:assert/strict";
@@ -74,14 +74,17 @@ test("the agent page draws the activity card, the composer card, one header band
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const { page, errors, context, runtimeReads } = await open(width, height, "ok");
     const timeline = page.getByRole("log", { name: "消息与工具时间线" });
-    await timeline.locator('[data-workspace-entry="tool-r2"]').waitFor();
-    // The running round and the newest finished one are open as the card; the oldest round is folded behind its line.
+    await timeline.locator('[data-steps-of~="tool-r2"]').waitFor();
+    // Every round's steps are folded to their one line (owner decision 3); the line counts them and offers to open them.
     const groups = timeline.locator(".workspace-tools");
     assert.equal(await groups.count(), 3);
     const toggles = await groups.locator(".workspace-tools-toggle").evaluateAll((items: Element[]) => items.map(item => item.getAttribute("aria-expanded")));
-    assert.deepEqual(toggles, ["false", "true", "true"], `${width}: only the newest finished round and the one in progress are open`);
-    assert.equal(await groups.nth(0).locator("[data-activity-card]").count(), 0, "the folded round shows no card");
+    assert.deepEqual(toggles, ["false", "false", "false"], `${width}: every round's steps start folded`);
+    assert.equal(await groups.nth(0).locator("[data-activity-card]").count(), 0, "a folded round shows no card");
+    assert.match(await groups.nth(2).locator("[data-steps-line]").innerText(), /正在做第 2 步[\s\S]*展开步骤/, "the round in progress says which step it is on");
+    await groups.nth(2).locator(".workspace-tools-toggle").click();
     const card = groups.nth(2).locator("[data-activity-card]");
+    await card.locator("li.workspace-tool").first().waitFor();
     const rows = await card.locator(":scope > li.workspace-tool").evaluateAll((items: HTMLElement[]) => items.map(item => ({
       entry: item.dataset.workspaceEntry, kind: item.querySelector("[data-step-kind] svg")?.getAttribute("data-icon"),
       text: item.innerText.replace(/\s+/g, " ").trim(), target: item.querySelector<HTMLElement>("[data-step-target]")?.innerText ?? null,
@@ -100,7 +103,7 @@ test("the agent page draws the activity card, the composer card, one header band
     await groups.nth(0).locator(".workspace-tools-toggle").click();
     await groups.nth(0).locator("[data-activity-card] li.workspace-tool").first().waitFor();
     assert.equal(await groups.nth(0).locator("[data-activity-card] li.workspace-tool").count(), 2);
-    await groups.nth(0).getByRole("button", { name: /查看工具详情/ }).first().click();
+    await groups.nth(0).locator("[data-activity-card] li.workspace-tool [role=button]").first().click();   // the row itself opens it (a narrow command row has no 详情 link)
     await groups.nth(0).locator(".workspace-tool-inline").waitFor();
     // A reply is its avatar and its text: no name line above it; the time is under it.
     const reply = timeline.locator('[data-workspace-entry="answer-2"]');
@@ -120,12 +123,15 @@ test("the agent page draws the activity card, the composer card, one header band
     assert.equal(await link.count(), 1);
     assert.equal(await link.getAttribute("aria-pressed"), "true", "the current Task is linked by default, as the chip says");
     assert.equal(await composer.getByRole("button", { name: /文件|图片/ }).count(), 0, "no attach or image button: files cannot be sent from this page");
-    const ways = tools.getByRole("group", { name: "发送方式" });
-    const queue = ways.getByRole("button", { name: "排到这一轮之后", exact: true });
-    const insert = ways.getByRole("button", { name: "插入当前这一轮", exact: true });
-    const [linkBox, queueBox, insertBox, toolsBox] = await Promise.all([link.boundingBox(), queue.boundingBox(), insert.boundingBox(), tools.boundingBox()]);
-    assert.ok(queueBox && insertBox && queueBox.x < insertBox.x, `${width}: the default queue button comes first`);
-    assert.ok(linkBox && insertBox && toolsBox && insertBox.x + insertBox.width >= toolsBox.x + toolsBox.width - 2 && linkBox.x < insertBox.x, `${width}: the insert button is at the row's right end`);
+    // One send key at the right end, the 排队 / 插话 switch before it (对话与确认, ChatAsk; replaces b411de20's two buttons).
+    const ways = composer.getByRole("radiogroup", { name: "发送方式" });
+    const send = composer.getByRole("button", { name: "发送（排队）", exact: true });
+    const insert = ways.getByRole("radio", { name: "插话" });
+    assert.equal(await ways.getByRole("radio", { name: "排队" }).getAttribute("aria-checked"), "true", `${width}: 排队 is the default`);
+    const [linkBox, sendBox, waysBox] = await Promise.all([link.boundingBox(), send.boundingBox(), ways.boundingBox()]);
+    assert.ok(sendBox && waysBox && waysBox.x < sendBox.x, `${width}: the switch comes before the send key`);
+    assert.ok(linkBox && waysBox && (linkBox.x < waysBox.x || linkBox.y < waysBox.y), `${width}: 关联当前任务 comes before the send choices`);
+    assert.equal(await insert.count(), 1);
     await link.click();
     assert.equal(await link.getAttribute("aria-pressed"), "false");
     assert.equal(await composer.getByText(/^关联任务 · /).count(), 0, "unlinking takes the chip away");
@@ -140,28 +146,25 @@ test("the agent page draws the activity card, the composer card, one header band
     const name = await header.getByRole("heading", { level: 1 }).boundingBox();
     assert.ok(name && name.width >= 60, `${width}: the name keeps its room (${name?.width})`);
     if (width === 1440) {
-      const chip = await header.getByText("运行中").boundingBox();
+      const chip = await header.locator("[data-header-status]").boundingBox();
       assert.ok(chip && name && Math.abs((chip.y + chip.height / 2) - (name.y + name.height / 2)) < 14, "the state chip is on the name's row");
     }
 
     if (width >= 1100) {
-      // The right column starts with the switch: the shell's own row (信息) gives way on this page.
+      // The right column starts with 手上的活 (the drawing's four cards, then one line of 运行环境与诊断).
       const panel = page.locator(".session-panel").filter({ visible: true }).first();
-      await panel.getByRole("tab", { name: "动态" }).waitFor();
-      assert.equal(await page.getByRole("tab", { name: "信息", exact: true }).filter({ visible: true }).count(), 0, "no 信息 row above the switch");
+      const hands = panel.locator("section[aria-label=手上的活]");
+      await hands.waitFor();
       const aside = await page.locator("aside[aria-label=右栏]").boundingBox();
-      const switchBox = await panel.getByRole("tablist", { name: "动态与资料库" }).boundingBox();
-      assert.ok(aside && switchBox && switchBox.y - aside.y < 30, `the switch is the column's first row (${switchBox && aside ? switchBox.y - aside.y : "?"}px from its top)`);
-      // 它能用的资料 ends 动态: the runtime is asked when the block comes into view, not before.
-      const live = panel.locator("section[aria-label=它能用的资料]");
-      const below = await live.evaluate((el: HTMLElement) => { const box = el.getBoundingClientRect(), column = el.closest("aside")!.getBoundingClientRect();
-        return box.top >= Math.min(innerHeight, column.bottom); });
-      if (below) { await page.waitForTimeout(400); assert.equal(runtimeReads.length, 0, "the runtime is not asked before 它能用的资料 is in view"); }
-      await live.scrollIntoViewIfNeeded();
-      await live.locator("[data-material=skill]").first().waitFor();
-      assert.equal(runtimeReads.length, 1, "seeing it asks the runtime once");
-      await panel.getByRole("tab", { name: "资料库" }).click();
+      const handsBox = await hands.boundingBox();
+      assert.ok(aside && handsBox && handsBox.y - aside.y < 80, `手上的活 is the column's first card (${handsBox && aside ? handsBox.y - aside.y : "?"}px from its top)`);
+      for (const name of ["最近做完", "花了多少", "你能对它做什么"]) await panel.locator(`section[aria-label=${name}]`).waitFor();
+      // 它能用的资料 is folded under 运行环境与诊断: the runtime is not asked until the reader opens it and it is in view.
+      await page.waitForTimeout(400);
+      assert.equal(runtimeReads.length, 0, "the runtime is not asked while 运行环境与诊断 is folded");
+      await panel.locator("[data-agent-diagnostics]").getByRole("button", { name: /运行环境与诊断/ }).first().click();
       const materials = panel.locator("section[aria-label=它能用的资料]");
+      await materials.scrollIntoViewIfNeeded();
       await materials.locator("[data-material=skill]").first().waitFor();
       const duty = materials.locator("[data-material=duty]");
       assert.match(await duty.innerText(), /职责说明 · 功能开发\s*第 3 版/);
@@ -174,7 +177,7 @@ test("the agent page draws the activity card, the composer card, one header band
       assert.deepEqual(await read.evaluateAll((items: HTMLElement[]) => items.map(item => item.innerText.replace(/\s+/g, " ").trim())), ["core-layout-design.md 这段对话里"]);
       assert.equal(await read.locator("[title]").first().getAttribute("title"), "docs/frontend/core-layout-design.md", "the full path is the hint");
       assert.equal(await materials.locator("[data-material] .tone-tile").count(), 4, "every row has its icon tile");
-      assert.equal(runtimeReads.length, 1, "opening 资料库 asks no second time");
+      assert.equal(runtimeReads.length, 1, "seeing it asks the runtime once");
       if (shots) await page.screenshot({ path: `${shots}/library-${width}.png` });
     }
     else assert.equal(runtimeReads.length, 0, `${width}: the runtime is not asked while the right column is closed`);
@@ -183,25 +186,20 @@ test("the agent page draws the activity card, the composer card, one header band
     await context.close();
   }
 
-  // The reads above come back 3 s late: 它能用的资料 is on screen meanwhile only because the cards above are short, which is not the reader coming to it.
-  // The runtime is not asked while they are on the way, nor once they are back and the block is below the fold; scrolling to it asks, once.
+  // While the cards above are still being read, an opened 运行环境与诊断 does not ask the runtime yet; once they are back and the block is in view, it asks once.
   {
     const { page, errors, context, runtimeReads, held } = await open(1440, 900, "ok", 3000);
     const panel = page.locator(".session-panel").filter({ visible: true }).first();
+    await panel.locator("[data-agent-diagnostics]").getByRole("button", { name: /运行环境与诊断/ }).first().click();
     const live = panel.locator("section[aria-label=它能用的资料]");
     await live.waitFor();
     assert.ok(held.length > 0, "the reads above are held back");
-    assert.ok(await live.evaluate((el: HTMLElement) => el.getBoundingClientRect().top < innerHeight), "meanwhile the block is on screen, under short cards");
-    await page.waitForTimeout(1800);
+    await page.waitForTimeout(1500);
     assert.equal(runtimeReads.length, 0, "not asked while the reads above are on the way");
     await Promise.all(held);
-    await page.waitForTimeout(800);
-    const below = await live.evaluate((el: HTMLElement) => el.getBoundingClientRect().top >= Math.min(innerHeight, el.closest("aside")!.getBoundingClientRect().bottom));
-    assert.ok(below, "once the reads are back, the cards above push the block below the fold");
-    assert.equal(runtimeReads.length, 0, "not asked after they are back either, before the reader comes to it");
     await live.scrollIntoViewIfNeeded();
     await live.locator("[data-material=skill]").first().waitFor();
-    assert.equal(runtimeReads.length, 1, "scrolling to it asks the runtime once");
+    assert.equal(runtimeReads.length, 1, "seeing it asks the runtime once");
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -210,8 +208,9 @@ test("the agent page draws the activity card, the composer card, one header band
   {
     const { page, errors, context } = await open(1440, 900, "failed");
     const panel = page.locator(".session-panel").filter({ visible: true }).first();
-    await panel.getByRole("tab", { name: "资料库" }).click();
+    await panel.locator("[data-agent-diagnostics]").getByRole("button", { name: /运行环境与诊断/ }).first().click();
     const materials = panel.locator("section[aria-label=它能用的资料]");
+    await materials.scrollIntoViewIfNeeded();
     await materials.getByRole("alert").filter({ hasText: /^技能没有读到/ }).waitFor();
     assert.equal(await materials.locator("[data-material=skill]").count(), 0, "no made-up skill rows");
     await materials.locator("[data-material=duty]").waitFor();

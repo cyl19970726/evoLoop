@@ -1,0 +1,38 @@
+# Synthetic IDs. The first Role of an empty project: role.bootstrap, so no firstTaskId.
+apiVersion: evoloop/v1
+kind: Role
+projectId: 10000000-0000-4000-8000-000000000401
+roleId: 20000000-0000-4000-8000-000000000401
+expectedVersion: 0
+reason: 项目的第一个职责，随项目创建引导
+spec:
+  title: 统筹
+  roleClass: system
+  templateKey: lead
+  goal: 群里的请求有人接、有结论
+  independentResponsibility: 看每日汇总和立即通知，安排跨群的事
+  ownerScope: 本项目的任务和席位
+  inputs: [每日汇总, 立即通知]
+  writableAssets: [任务排序]
+  deliverables: [每日汇总]
+  triggers: [每日汇总, 立即通知]
+  workflow: 每天看一次汇总，只在立即通知上介入
+  handoffBoundary: 不接群消息，不替群助手回复
+  evidence:
+    - { kind: omission, observation: 演练中这类工作没人接，靠统筹转述, sourceRef: 'project:10000000-0000-4000-8000-000000000401', observedAtUtc: '2026-12-01T10:00:00Z' }
+    - { kind: effect, observation: 演练中转述让每单多等一轮, sourceRef: 'fixture:team-1', observedAtUtc: '2026-12-01T10:05:00Z' }
+    - { kind: cost, observation: 演练中统筹每单多花十分钟, sourceRef: 'fixture:team-1', observedAtUtc: '2026-12-01T10:10:00Z' }
+  alternatives:
+    - { kind: method, assessment: 只写方法仍要有人接手执行, estimatedCost: 一小时 }
+    - { kind: knowledge, assessment: 规则页不能替人做和核对, estimatedCost: 两小时 }
+    - { kind: another-instance, assessment: 已有同职责时只加会话, estimatedCost: 一个会话 }
+    - { kind: temporary-assignment, assessment: 临时指派缺少持续责任, estimatedCost: 每单十分钟 }
+  baseline: 记录每单经统筹转述的次数和等待时间
+  expectedEffect: 连续五单不经统筹转述就到下一步
+  costLimit: 每个席位一个会话
+  trialDays: 14
+  reviewAtUtc: '2026-12-28T10:00:00Z'
+  exitCriteria: 出现越权或串任务立即停用并复核
+# How the Role runs, apart from its decided text. Identities and tokens stay in the private files.
+skills: [evoloop-workflow]
+settingsVersion: 0

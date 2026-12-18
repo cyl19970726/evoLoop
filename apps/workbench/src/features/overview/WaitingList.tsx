@@ -277,7 +277,11 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     to={sessionHref(projectId, item.sessionId)} title={item.reason} caption="会话卡住" tone="blocked" note={item.nextStep}
     meta={<ClockWhen label="开始于" at={item.startedAt} />}>
     <AgentWho projectId={projectId} sessionId={item.sessionId} />
-    <FullIdentifiers rows={[{ label: "会话", value: item.sessionId }, { label: "原因消息", value: item.causeMessageId ?? "未关联普通消息" }]} />
+    <FullIdentifiers rows={[
+      { label: "会话", value: item.sessionId },
+      { label: "原因消息", value: item.causeMessageId ?? "未关联普通消息" },
+      ...(item.causeQueueEntryId ? [{ label: "队伍项", value: item.causeQueueEntryId }] : []),
+    ]} />
   </Row>);
   for (const item of otherDecisions ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
   for (const item of acceptance.data?.items ?? []) rows.push(<AcceptanceRow key={`acceptance:${item.relayId}`} projectId={projectId} actorId={actorId} item={item} first={first("acceptance")} />);
@@ -319,27 +323,25 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
     {/* The title line as drawn: the title, the count, 完整清单只在这里 (a phone draws the title and the count only, 14px). */}
     <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 compact:gap-x-2.5">
       <h2 id="today-waiting" className="text-small font-semibold text-foreground compact:text-figure">等你处理的</h2>
-      {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理` : "有类别没有读全，数目不是全部"}
+      {(rows.length > 0 || !total.reading) && <span data-waiting-count={total.settled ? total.listed : ""} title={total.settled ? `${total.listed} 件等你处理${total.empty.length > 0 ? `；当前没有事项的类别：${total.empty.map(kind => kind === waitingKindLabel.decision && requestsAbove ? "提案和讨论问题" : kind).join("、")}` : ""}` : "有类别没有读全，数目不是全部"}
         className={cn("inline-flex h-[1.375rem] min-w-[1.375rem] items-center justify-center rounded-(--radius-pill) px-1.5 font-numeric text-figure font-semibold tabular-nums",
           total.settled && total.listed > 0 ? "bg-count-bg text-count-fg" : "bg-field text-muted-foreground")}>{waitingCountText(total)}</span>}
-      {requestsAbove && <span className={muted}>决定请求在上方作答</span>}
     </div>
     {/* The row the list puts first is the one that needs the reader first, so its title is the heavier one (the drawing's first row). A phone shows three rows until the rest is opened. */}
     {rows.length > 0 && <ul aria-label="等你处理的" data-waiting-list="" className={cn("m-0 flex list-none flex-col p-0", rows.length > 1 && "[&>li:first-child_[data-waiting-title]]:font-semibold",
       !open && "max-compact:[&>li:nth-child(n+4)]:hidden")}>{open ? rows : rows.slice(0, waitingRowLimit)}</ul>}
     {more > 0 && <p className="m-0 max-compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2" data-waiting-more="">{open ? "收起" : `还有 ${more} 项`}</Button></p>}
     {rows.length > phoneRowLimit && <p className="m-0 compact:hidden"><Button variant="ghost" size="compact" aria-expanded={open} onClick={() => setOpen(value => !value)} className="-ml-2 h-10 font-normal text-primary" data-waiting-more-phone="">{open ? "收起" : `还有 ${rows.length - phoneRowLimit} 件`}</Button></p>}
-    {rows.length === 0 && total.reading && <p className={cn(muted, "m-0")} role="status">正在读取…</p>}
+    {rows.length === 0 && total.reading && <p className="m-0 text-small text-text-secondary" role="status">正在读取…</p>}
     {rows.length === 0 && total.settled && <div className="flex min-w-0 items-center gap-3.5 rounded-xl border border-dashed border-line-strong px-4 py-3.5 compact:px-[18px]" data-waiting-empty="">
       <Icon name="tray" size={44} filled={false} className="shrink-0 text-idle" />
       <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">{requestsAbove ? "这里没有其他待处理事项。" : "现在没有等你处理的事。有了会列在这里，并计在“今天”的数上。"}</p>
     </div>}
-    {rows.length > 0 && total.empty.length > 0 && <p className={cn(muted, "m-0 mt-1.5")} data-waiting-folded="">这些类别当前没有事项：{total.empty.map(kind => kind === waitingKindLabel.decision && requestsAbove ? "提案和讨论问题" : kind).join("、")}。</p>}
-    {partial && <p className={cn(muted, "m-0")} role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
-    {total.failed.length > 0 && <p className={cn(muted, "m-0")} role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
+    {partial && <p className="m-0 text-small text-text-secondary" role="status">等我使用的交付只读了前 {deliveries.data!.tasksRead} 项未关闭的任务，后面的还没有读到，不能说没有。</p>}
+    {total.failed.length > 0 && <p className="m-0 text-small text-text-secondary" role="status" data-waiting-failed="">有 {total.failed.length} 类没读到（{total.failed.join("、")}）：读取失败不代表没有事{rows.length ? "，上面只是读到的部分" : ""}。
       {total.stale.length > 0 && `其中${total.stale.join("、")}的行是上次读回的，当前待核对。`}{retry}</p>}
-    <p className={cn(muted, "m-0")} data-waiting-todo-line="">待办任务另在
-      <a href={todoTasksHref(projectId)} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="">任务表格的待办</a>里。</p>
+    <p className="m-0 text-label" data-waiting-todo-line="">
+      <a href={todoTasksHref(projectId)} className="rounded-sm text-primary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-waiting-todo="">看待办任务</a></p>
   </section></DayContext.Provider>;
 }
 
@@ -348,8 +350,7 @@ export function StalledList({ projectId, stalled, failed }: { projectId: string;
   if (!stalled.length && !failed) return null;
   return <section aria-labelledby="today-stalled" data-today-block="stalled" className="flex min-w-0 flex-col gap-1">
     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-      <h2 id="today-stalled" className="text-figure font-semibold text-foreground">卡住的任务{stalled.length ? ` · ${stalled.length}` : ""}</h2>
-      <span className={muted}>受阻或待返工，三天以上没有进展；不计入上面的数</span>
+      <h2 id="today-stalled" title="受阻或待返工，三天以上没有进展；不计入上面的数" className="text-figure font-semibold text-foreground">卡住的任务{stalled.length ? ` · ${stalled.length}` : ""}</h2>
     </div>
     {stalled.length > 0 && <ul aria-label="卡住的任务" className="m-0 flex list-none flex-col p-0">{stalled.map(task => <li key={task.taskId} data-stalled-row={task.taskId} className="border-t border-border first:border-t-0">
       <a href={href(projectId, "task", task.taskId)} className="group -mx-3 flex min-h-14 items-center gap-3.5 rounded-row px-3 py-2 outline-none transition-colors duration-150 hover:bg-selected focus-visible:shadow-[var(--focus-ring)] motion-reduce:transition-none">
@@ -361,6 +362,6 @@ export function StalledList({ projectId, stalled, failed }: { projectId: string;
         <Chip tone="blocked" className="font-numeric tabular-nums">卡了 {task.days} 天</Chip>
         <Icon name="arrow-right" size={18} className="hidden shrink-0 -translate-x-1 text-muted-foreground opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100 motion-reduce:transition-none compact:block" />
       </a></li>)}</ul>}
-    {failed && <p className={cn(muted, "m-0")} role="status">卡住的任务这次没有读到：读取失败不代表没有。</p>}
+    {failed && <p className="m-0 text-small text-text-secondary" role="status">卡住的任务这次没有读到：读取失败不代表没有。</p>}
   </section>;
 }

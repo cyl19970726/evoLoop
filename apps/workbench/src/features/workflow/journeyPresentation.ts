@@ -58,25 +58,6 @@ export function stageNextStep(stage: Pick<Stage, "state">, tasks: readonly Stage
 
 export { orderStageTasks } from "../../shared/taskTag";
 
-export interface StageGroups<T> {
-  byStage: Map<string, T[]>;
-  /** Tasks with no stage, or a stage that is not among the stages read. */
-  outside: T[];
-}
-
-/** Each read task under its stage. A task naming a stage that was not read counts as outside, never as that stage's. */
-export function groupByStage<T extends Pick<LeaderWorkTask, "stage">>(tasks: readonly T[], stages: readonly Pick<Stage, "id">[]): StageGroups<T> {
-  const known = new Set(stages.map(stage => stage.id));
-  const byStage = new Map<string, T[]>();
-  const outside: T[] = [];
-  for (const task of tasks) {
-    const id = task.stage?.stageId;
-    if (id && known.has(id)) byStage.set(id, [...byStage.get(id) ?? [], task]);
-    else outside.push(task);
-  }
-  return { byStage, outside };
-}
-
 /** "运行中 1 · 待验收 2 · 已关闭 3": the phases of a stage's tasks, in the order of the status table. */
 export function phaseCounts(tasks: readonly StageTask[], label: (phase: LeaderWorkTask["phase"]) => string): string {
   const counts = new Map<LeaderWorkTask["phase"], number>();
@@ -124,13 +105,13 @@ export function defaultJourneyGoal<G extends Pick<Goal, "id" | "outcome">>(
   return (stage && byId.get(stage.goalId)) ?? choices[0];
 }
 
-/** Goals and their stages for the rail; stages whose goal was not read are listed apart. */
-export function goalTree<G extends Pick<Goal, "id">, S extends Pick<Stage, "goalId">>(goals: readonly G[], stages: readonly S[]):
-  { items: { goal: G; stages: S[] }[]; orphans: S[] } {
+/** Group the projected milestones by goal for the rail's counts and its unread-goal fallback. */
+export function goalTree<G extends Pick<Goal, "id">, M extends { stage: Pick<Stage, "goalId"> }>(goals: readonly G[], milestones: readonly M[]):
+  { items: { goal: G; milestones: M[] }[]; orphans: M[] } {
   const ids = new Set(goals.map(goal => goal.id));
   return {
-    items: goals.map(goal => ({ goal, stages: stages.filter(stage => stage.goalId === goal.id) })),
-    orphans: stages.filter(stage => !ids.has(stage.goalId)),
+    items: goals.map(goal => ({ goal, milestones: milestones.filter(row => row.stage.goalId === goal.id) })),
+    orphans: milestones.filter(row => !ids.has(row.stage.goalId)),
   };
 }
 

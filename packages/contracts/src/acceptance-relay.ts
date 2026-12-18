@@ -88,6 +88,8 @@ export const retirementApprovalSchema=z.strictObject({operationId:id,decisionId:
 export const acceptanceQueueChangeSchema = z.strictObject({
   projectId: id, deliveryId: id, operationId: id, expectedVersion: z.number().int().positive(),
   action: z.enum(["first", "withdraw"]), reason: text,
+  /** The Flow check step of the item; omitted for a Task's declared consumer. */
+  checkId: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(),
 });
 export type AcceptanceQueueChange = z.infer<typeof acceptanceQueueChangeSchema>;
 export interface DeliveryAcceptanceTiming {

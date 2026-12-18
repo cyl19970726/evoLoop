@@ -3,7 +3,7 @@ import { hasDecisionAuthority, hasPermission, type Operation, type Principal, ty
 import { createHash } from "node:crypto";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import { leaderNoticePostCommand } from "@evoloop/contracts/leader-notices";
+import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
 import type { WorkflowService } from "@evoloop/core";
 import { canonicalJson } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
@@ -22,7 +22,7 @@ export interface LeaderResultRecipient {
 export interface LeaderResultNotice {
   projectId: string;
   id: string;
-  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"task_question"|"task_blocker"|
+  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"task_question"|"task_blocker"|
     "run_without_submission"|"run_submission_blocked"|"task_attention"|"acceptance_blocked";
   sourceEventId: string;
   sourceSessionId: string | null;
@@ -59,7 +59,9 @@ export interface LeaderResultNoticeConfig {
   enabled: boolean;
   /** Notices created from now on travel in packets (private configuration, default off). */
   packets?: boolean;
-  targets: Array<{projectId:string;sessionId:string;receiverRoleId:string;receiverActorId:string;senderActorId:string}>;
+  targets: Array<{projectId:string;sessionId:string;receiverRoleId:string;receiverActorId:string;senderActorId:string;
+    /** `immediate` (team.yml notices.level): digest notices are not sent to this target; they stay for the daily summary. */
+    level?: "all"|"immediate"|undefined}>;
 }
 
 export interface LeaderResultNoticePumpDeps {
@@ -82,7 +84,7 @@ export interface LeaderResultNoticePumpDeps {
   packetDebounceSeconds?: number;
 }
 
-const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",schedule_skips_escalated:"定时任务连续跳过",
+const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",schedule_skips_escalated:"定时任务连续跳过",
   task_question:"Task 接收者提了问题",task_blocker:"Task 接收者报告阻塞",run_without_submission:"终态 Run 没有已签提交",
   run_submission_blocked:"已签提交无法封存",task_attention:"Task 关注项需要 Leader 跟进",acceptance_blocked:"验收交接受阻"};
 /** One packet message carries at most this many bytes (design: 8 KB) and this many items. */
@@ -222,7 +224,8 @@ export class LeaderResultNoticePump {
     }
     if(!eligibility.recipient||!service)return;
     const recipient=eligibility.recipient;
-    const { chosen, withdraw } = await this.scanCandidates(projectId);
+    const scanned = await this.scanCandidates(projectId), withdraw = scanned.withdraw;
+    const chosen = target?.level === "immediate" ? scanned.chosen.filter(item => item.level === "immediate") : scanned.chosen;
     // Stale items are withdrawn (recorded, never read) whether or not a packet can be sent now; each batch is judged again in its transaction.
     for(let at=0;at<withdraw.length&&at<5*PACKET_ITEMS;at+=PACKET_ITEMS){
       const packetId=randomUUID();
@@ -423,6 +426,7 @@ export class LeaderResultNoticePump {
   private async process(notice: LeaderResultNotice, config: LeaderResultNoticeConfig,
     principals: Principal[]): Promise<void> {
     if(notice.state!=="pending")return;
+    if(config.targets.find(t=>t.projectId===notice.projectId)?.level==="immediate"&&noticeLevelOf(notice.kind)!=="immediate")return;
     if(notice.kind==="task_attention"){
       const state=await this.deps.store.attentionSourceCurrent(notice.projectId,notice.id);
       if(state!=="current"){

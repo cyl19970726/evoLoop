@@ -119,7 +119,9 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
     if (command.cwd.split("/").some((segment, index) => index > 0 && (segment === "" || segment === "." || segment === ".."))) {
       throw new DomainError("INVALID_CWD", "runtime cwd must be a normalized absolute path");
     }
-    const defaultProvider = runtimeProvider ?? "codex";
+    // role.yml `runtime.provider` binds the Role at its first Session and refuses a Session of another runtime.
+    const declaredProvider = (await tx.roleSettings?.get(command.roleId))?.spec?.runtime?.provider;
+    const defaultProvider = declaredProvider ?? runtimeProvider ?? "codex";
     let resolved: Awaited<ReturnType<typeof sessionRuntimeProvider>>;
     try {
       resolved = await sessionRuntimeProvider(tx, { projectId: command.projectId, roleId: command.roleId, operationId: command.operationId,
@@ -129,6 +131,8 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
       throw error;
     }
     const provider = resolved.provider;
+    if (declaredProvider && provider !== declaredProvider)
+      throw new DomainError("ROLE_RUNTIME_MISMATCH", `The Role's role.yml names ${declaredProvider}, but the Role is bound to ${provider}`);
     if(command.reasoningEffort&&(command.sandbox!=="danger-full-access"||command.approvalPolicy!=="never"||!command.model))
       throw new DomainError("EXECUTION_PROFILE_UNSUPPORTED","Initial effort requires an explicit model and full Session profile");
     if(command.reasoningEffort&&!KNOWN_REASONING_EFFORTS.has(command.reasoningEffort))

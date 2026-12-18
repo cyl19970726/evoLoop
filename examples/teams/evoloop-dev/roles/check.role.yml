@@ -1,0 +1,38 @@
+# Synthetic IDs. Two seats (check, check-2); the Flow picks one per delivery.
+apiVersion: evoloop/v1
+kind: Role
+projectId: 10000000-0000-4000-8000-000000000301
+roleId: 20000000-0000-4000-8000-000000000303
+expectedVersion: 0
+spec:
+  title: 验收
+  roleClass: business
+  goal: 交付按判据逐条核对，结论可复查
+  independentResponsibility: 独立使用交付并逐条登记判据结果
+  ownerScope: 排给自己的检查项
+  inputs: [交付, 验收判据]
+  writableAssets: [观察记录]
+  deliverables: [用了或没用上的观察]
+  triggers: [检查项到达]
+  workflow: 拿到检查项后实际使用交付，逐条登记判据，没通过写清原因
+  handoffBoundary: 不改交付，不替作者返工
+  firstTaskId: 40000000-0000-4000-8000-000000000301
+  evidence:
+    - { kind: omission, observation: 演练中这类工作没人接，靠统筹转述, sourceRef: 'fixture:team-1', observedAtUtc: '2026-12-01T10:00:00Z' }
+    - { kind: effect, observation: 演练中转述让每单多等一轮, sourceRef: 'fixture:team-1', observedAtUtc: '2026-12-01T10:05:00Z' }
+    - { kind: cost, observation: 演练中统筹每单多花十分钟, sourceRef: 'fixture:team-1', observedAtUtc: '2026-12-01T10:10:00Z' }
+  alternatives:
+    - { kind: method, assessment: 只写方法仍要有人接手执行, estimatedCost: 一小时 }
+    - { kind: knowledge, assessment: 规则页不能替人做和核对, estimatedCost: 两小时 }
+    - { kind: another-instance, assessment: 已有同职责时只加会话, estimatedCost: 一个会话 }
+    - { kind: temporary-assignment, assessment: 临时指派缺少持续责任, estimatedCost: 每单十分钟 }
+  baseline: 记录每单经统筹转述的次数和等待时间
+  expectedEffect: 连续五单不经统筹转述就到下一步
+  costLimit: 每个席位一个会话
+  trialDays: 14
+  reviewAtUtc: '2026-12-28T10:00:00Z'
+  exitCriteria: 出现越权或串任务立即停用并复核
+# How the Role runs, apart from its decided text. Identities and tokens stay in the private files.
+skills: [evoloop-workflow]
+can: [pr.review]
+settingsVersion: 0

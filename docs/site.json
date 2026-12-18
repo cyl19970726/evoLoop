@@ -349,6 +349,11 @@
       }
     },
     {
+      "path": "docs/architecture/chat-media-diff-preview.md",
+      "title": "对话里的图片、附件、改动、PR 与页面",
+      "group": "架构 · 运行"
+    },
+    {
       "path": "docs/architecture/hub.md",
       "title": "Hub",
       "group": "架构 · 运行",
@@ -434,6 +439,11 @@
     {
       "path": "docs/development/standards.md",
       "title": "开发规范",
+      "group": "开发与维护"
+    },
+    {
+      "path": "docs/development/merge-architecture-review.md",
+      "title": "高风险 PR 的架构审核",
       "group": "开发与维护"
     },
     {

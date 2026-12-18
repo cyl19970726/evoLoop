@@ -22,14 +22,22 @@ export interface MessageBubbleProps {
    * Leave it false when the footer says something the reader must see (a failure, a message still queued).
    */
   quietFooter?: boolean | undefined;
+  /**
+   * How the bubble stands (the drawings ChatFlow 3-4 and ChatSend 5, 7): `sending` is the copy shown at once, half see-through until the service has the message;
+   * `queued` is a message that waits its turn, a dashed outline; `failed` is one that did not go out, a red outline. Without it the bubble is a sent message.
+   */
+  tone?: "sending" | "queued" | "failed" | undefined;
   className?: string | undefined;
 }
 
-/** What a person sent (the drawing's .bubble): a light bubble on the right, 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
-export function MessageBubble({ children, footer, quietFooter = false, className }: MessageBubbleProps) {
+/** What a person sent (the drawing's .bubble): a bubble on the right (light grey; dark grey in the dark theme, 12-15), 16px text, 12px above and below and 14px at the sides, the corner under it cut. */
+export function MessageBubble({ children, footer, quietFooter = false, tone, className }: MessageBubbleProps) {
   return (
-    <div className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
-      <div className="min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) bg-user-bubble px-3.5 py-3 text-body leading-(--leading-reading) text-on-user-bubble">{children}</div>
+    <div data-bubble-tone={tone} className={cn("group/bubble relative flex min-w-0 max-w-[80%] flex-col items-end gap-1.5 self-end", className)}>
+      <div className={cn("min-w-0 max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl rounded-br-(--radius-bar) px-3.5 py-3 text-body leading-(--leading-reading) transition-[opacity,background-color,border-color] duration-150 motion-reduce:transition-none",
+        tone === "queued" ? "border border-dashed border-primary bg-transparent text-foreground"
+          : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
+            : cn("bg-user-bubble text-on-user-bubble", tone === "sending" && "opacity-70"))}>{children}</div>
       {footer && <div data-bubble-footer={quietFooter ? "quiet" : ""} className={cn("flex items-center gap-1.5 text-caption text-muted-foreground", quietFooter && quietLine)}>{footer}</div>}
     </div>
   );
@@ -95,6 +103,15 @@ export interface ToolStep {
   verb?: string | undefined;
   /** In the card: the path or command the step worked on, as the record gives it. */
   target?: string | undefined;
+  /** In the card: the step ran this many times in a row and is shown once (×18). */
+  count?: number | undefined;
+  /** In the card: what an edit added and removed, green and red, before the time. */
+  delta?: { added: number; removed: number } | undefined;
+  /** In the card: a thought between the steps: one quiet line, no state mark at its end. */
+  thought?: boolean | undefined;
+  /** In the card: the row itself opens and closes the step's detail (a click, Enter or Space on it); `expanded` says whether it is open. */
+  onToggle?: (() => void) | undefined;
+  expanded?: boolean | undefined;
 }
 
 export interface ToolSummaryProps {
@@ -157,24 +174,44 @@ function CardRow({ step }: { step: ToolStep }) {
   const running = visual.state === "running";
   const failed = visual.state === "failed";
   const words = step.verb ?? step.text;
-  const quiet = !step.detail;
+  // Only the 详情 control waits for hover; the row's own point (exit code and time, ×N 全过, +added −removed) is what the row says, so it always shows
+  // (drawing ChatSteps 1). A failed step's 看报错 always shows too.
+  const quiet = !step.detail && !failed;
   const stateMeta = visual.state === "unknown" || visual.state === "stale";
-  const quietMeta = quiet && !stateMeta && !failed;
+  // The row is a control when it has a detail to open: a click anywhere on it (not on a link or button inside, not while text is selected) opens it; the words
+  // of the step are the keyboard's way in (Enter or Space), so the button inside the row (详情) is not nested in another button.
+  const toggle = step.onToggle;
+  const mouse = toggle ? {
+    onClick: (event: React.MouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("button,a,summary,pre") === null && window.getSelection()?.isCollapsed !== false) toggle();
+    },
+  } : {};
+  const key = toggle ? {
+    role: "button" as const, tabIndex: 0, "aria-expanded": step.expanded ?? false,
+    onKeyDown: (event: React.KeyboardEvent<HTMLSpanElement>) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+    },
+  } : {};
   return (
-    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", className)}>
-      <div className="flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5">
+    <li {...rowProps} className={cn("group/step flex min-w-0 flex-col border-t border-border first:border-t-0", failed && "relative bg-danger-soft shadow-[inset_0_0_0_1px_var(--danger)]", running && "relative shadow-[inset_0_0_0_1px_var(--running)]", className)}>
+      <div {...mouse} className={cn("flex min-h-[42px] min-w-0 items-center gap-2.5 px-3 py-1.5", toggle && "cursor-pointer", step.thought && "min-h-9 py-1")}>
         {step.icon && <span aria-hidden="true" data-step-kind="" className={cn("flex shrink-0", running ? "text-running" : failed ? "text-destructive" : "text-muted-foreground")}>{step.icon}</span>}
         <span className="sr-only">{visual.label}：</span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-          <span className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption",
+        <span {...key} className={cn("flex min-w-0 flex-1 items-baseline gap-2.5", toggle && "rounded-sm outline-none focus-visible:shadow-[var(--focus-ring)]")}>
+          <span {...(!step.verb && step.code ? { "data-step-target": "" } : {})} className={cn(step.target ? "shrink-0" : "min-w-0 truncate", !step.verb && step.code && "font-mono text-caption text-foreground",
             running ? "font-semibold text-foreground" : failed ? "text-destructive" : "text-text-secondary")} title={step.target ? undefined : words}>{words}</span>
           {step.target && <span data-step-target="" className="min-w-0 truncate font-mono text-caption text-foreground" title={step.target}>{step.target}</span>}
         </span>
-        {step.meta && <span data-step-meta={quietMeta ? "quiet" : ""} className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : "text-muted-foreground", quietMeta && quietStep)}>{step.meta}</span>}
+        {step.count && step.count > 1 && <span data-step-count="" className="shrink-0 rounded-sm bg-muted px-1.5 text-caption tabular-nums text-text-secondary">×{step.count}</span>}
+        {step.delta && <span data-step-delta="" className="shrink-0 text-caption tabular-nums"><span className="text-done">+{step.delta.added}</span> <span className="text-destructive">−{step.delta.removed}</span></span>}
+        {step.meta && <span data-step-meta="" className={cn("shrink-0 text-caption tabular-nums", stateMeta ? "text-warning" : failed ? "text-destructive" : "text-text-secondary")}>{step.meta}</span>}
         {step.action && <span data-step-action={quiet ? "quiet" : ""} className={cn("flex shrink-0", quiet && quietStep)}>{step.action}</span>}
-        <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
-          <Icon name={markIcon[visual.icon]} size={16} spin={running} />
-        </span>
+        {step.thought ? (toggle && <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", step.expanded && "rotate-90")} />) : (
+          <span aria-hidden="true" data-step-state={visual.state} className={cn("flex shrink-0", visual.state === "completed" ? "text-idle" : visual.tone)}>
+            <Icon name={markIcon[visual.icon]} size={16} spin={running} />
+          </span>
+        )}
       </div>
       {step.detail && <div className="min-w-0 px-3 pb-3">{step.detail}</div>}
     </li>
@@ -356,7 +393,8 @@ export interface TodoItem {
 }
 
 /** The agent's checklist, pinned above the composer. Folds into one line once everything is done. */
-export function TodoList({ items, note, className }: { items: TodoItem[]; note?: React.ReactNode | undefined; className?: string | undefined }) {
+/** `fold`: on a short window the page folds an unfinished checklist to one line (how far, and what runs now) that opens in place. */
+export function TodoList({ items, note, className, fold }: { items: TodoItem[]; note?: React.ReactNode | undefined; className?: string | undefined; fold?: boolean | undefined }) {
   const done = items.filter(item => item.status === "done").length;
   const list = (
     <ol className="m-0 flex list-none flex-col gap-2 p-0">
@@ -386,7 +424,9 @@ export function TodoList({ items, note, className }: { items: TodoItem[]; note?:
       {note && <p className="m-0 mb-2 text-caption text-muted-foreground">{note}</p>}
       {done === items.length && items.length > 0
         ? <CollapsibleRow summary={`待办 ${done} / ${items.length} 已完成`}>{list}</CollapsibleRow>
-        : list}
+        : fold && items.length > 1
+          ? <CollapsibleRow summary={`待办 ${done} / ${items.length}${items.find(item => item.status === "active") ? ` · 正在：${items.find(item => item.status === "active")!.text}` : ""}`}>{list}</CollapsibleRow>
+          : list}
     </section>
   );
 }
@@ -451,22 +491,25 @@ export function QueuedMessages({ items, note = "排在这一轮之后", visibleC
 }
 
 export interface TurnSummaryProps {
-  /** What this turn produced, for example 改了 3 个文件. */
-  produced: string;
+  /** What this turn produced, for example 改了 3 个文件. Left out where the round's steps line already says it. */
+  produced?: string | undefined;
   delivered?: React.ReactNode;
   /** Who moves next, for example 下一步等你验收. */
   next?: string | undefined;
+  /** Ways forward after a turn that did not end well (buttons or links). */
+  actions?: React.ReactNode;
   className?: string | undefined;
 }
 
 /** One line closing a turn: output, delivery, and who is next. */
-export function TurnSummary({ produced, delivered, next, className }: TurnSummaryProps) {
+export function TurnSummary({ produced, delivered, next, actions, className }: TurnSummaryProps) {
   return (
     <p className={cn("m-0 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2.5 text-label text-text-secondary", className)}>
       <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
-      <span>本轮：{produced}</span>
-      {delivered && <span>· {delivered}</span>}
-      {next && <span className="font-medium text-foreground">· {next}</span>}
+      {produced && <span>本轮：{produced}</span>}
+      {delivered && <span>{produced ? "· " : ""}{delivered}</span>}
+      {next && <span className="font-medium text-foreground">{produced || delivered ? "· " : ""}{next}</span>}
+      {actions && <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-turn-exits="">{actions}</span>}
     </p>
   );
 }

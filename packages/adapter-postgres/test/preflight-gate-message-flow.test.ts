@@ -23,7 +23,7 @@ import { listSessionAttention, openOwnerSessionAttention, pgSessionAttentionStor
 import { refreshSessionStalls } from "../src/session-attention.ts";
 import { buildServer } from "../../../apps/coordinator/src/server.ts";
 import { SchedEventHub } from "../../../apps/coordinator/src/work-board/hub.ts";
-import { headSeq, readSchedEvents, readWorkBoard } from "../src/work-board.ts";
+import { headSeq, readSchedEvents, readWorkBoard, readWorkBoardRecovery, readWorkBoardRecoveryDecision } from "../src/work-board.ts";
 import type { WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 
 /**
@@ -172,7 +172,11 @@ for (const [signal, description] of [["SIGTERM", "child termination"], ["SIGUSR2
     const requirements = lossRequirementsSession ??= await newSession();
     const requirementReader: Principal = { ...lead, actorId: "fixture-requirements", sessionIds: [requirements], senderClass: "requirements" };
     const token = randomUUID() + randomUUID();
-    const reads = { board: (id: string) => readWorkBoard(pool, id), events: (id: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, id, query) };
+    const reads = {
+      board: (id: string) => readWorkBoard(pool, id), events: (id: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, id, query),
+      recovery: (id: string, from: string, to: string) => readWorkBoardRecovery(pool, id, from, to),
+      recoveryDecision: (id: string, decisionId: string) => readWorkBoardRecoveryDecision(pool, id, decisionId),
+    };
     const hub = new SchedEventHub({ head: id => headSeq(pool, id), read: (id, after, limit) => readSchedEvents(pool, id, { after, limit }) }, 500);
     const playwrightModule = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
     const webRoot = playwrightModule ? resolve("apps/workbench/dist") : undefined;

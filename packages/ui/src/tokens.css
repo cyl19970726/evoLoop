@@ -5,9 +5,10 @@
    app sets unless the person chose 浅色 or 跟随系统. No page hard-codes colours since the old global sheets were removed (#229 PR10). */
 
 /* The two faces of the drawings, both Latin subsets (digits, Latin letters and general punctuation), so Chinese text in the same run falls
-   through to the system face. Barlow is the Latin face of all interface text (--font-sans): upright in the three weights the interface uses,
-   and italic in 400 and 600 for English emphasis wherever Markdown is rendered (MarkdownBody: documents, task text, the conversation, briefs, knowledge…; base.css forbids a synthesised slant, so without these files English emphasis
-   would show upright). Barlow Semi Condensed is the narrow numeric face for dates and counts (--font-numeric), in two weights. A file is
+   through to the system face. Since 2026-12-15 (the owner's choice after a side-by-side comparison) interface text is set in the system face
+   (--font-sans), not Barlow: Barlow's digits and letters read thinner and narrower than PingFang, and its quotes and middle dot are cramped inside
+   Chinese. The Barlow faces below stay declared, but nothing uses them, so they are never fetched. Barlow Semi Condensed is still the narrow
+   numeric face for dates and counts drawn as figures (--font-numeric), in two weights. A file is
    fetched only when text needs it, and until it arrives the text shows in the system face. Files, source and licences (SIL OFL 1.1):
    packages/ui/src/fonts/ and apps/workbench/THIRD_PARTY.md. */
 @font-face {
@@ -166,8 +167,8 @@
   --tone-lean: #000000; /* chip text is its tone leaned towards this, so it reads on the tone's own tint */
 
   /* Type */
-  /* Interface text: Barlow for Latin letters and digits, as drawn; Chinese comes from the system face, which is also what shows when the files have not arrived. */
-  --font-sans: "Barlow", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* Interface text: the system face — SF for Latin letters, digits and punctuation, PingFang for Chinese (on Windows Segoe UI and YaHei). */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* Dates and counts drawn as figures (rings, legends, time axes): the narrow numeric face, in weights 500 and 600, then the system face. */
   --font-numeric: "Barlow Semi Condensed", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -185,7 +186,7 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
-  --leading-reading: 1.8;
+  --leading-reading: 1.65;
   --leading-body: 1.55;
   --leading-tight: 1.3;
 
@@ -246,6 +247,7 @@
   --duration-fast: 150ms;
   --duration-base: 200ms;
   --duration-slow: 250ms;
+  --duration-switch: 220ms; /* 对话 / 并排 / 阅读: the reading column opening, widening or closing (agent-chat ReaderStates 7) */
   /* A figure growing from zero when it first appears, and moving from its last reading to the new one when the data is read again: columns, bars, rings (300 to 500ms) */
   --duration-grow-short: 300ms;
   --duration-grow: 400ms;
@@ -253,6 +255,8 @@
   /* The two motions that keep going (graphics.css): the pulse of a running dot, one turn of the step-in-progress mark */
   --duration-pulse: 2000ms;
   --duration-spin: 1100ms;
+  --duration-arrive: 180ms;   /* a decision card that arrives: fade in and move down 8px (对话与确认 drawing) */
+  --duration-undo: 5000ms;    /* the undo window after an answer; the bar drains once, it is a deadline and not motion */
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -301,8 +305,9 @@
   --brand-soft-hover: #1f2633;
   --brand-soft-pressed: #283142;
 
-  --user-bubble: #eceff4;
-  --on-user-bubble: #0b0e14;
+  /* Dark grey, not a light block on a dark page (owner 12-15: the white bubble glared). */
+  --user-bubble: #232a37;
+  --on-user-bubble: #ebe9e6;
 
   --count-bg: #ff6b7d;
   --count-fg: #0b0e14;
@@ -356,5 +361,6 @@
     --duration-grow-short: 0ms;
     --duration-grow: 0ms;
     --duration-grow-long: 0ms;
+    --duration-arrive: 0ms;
   }
 }

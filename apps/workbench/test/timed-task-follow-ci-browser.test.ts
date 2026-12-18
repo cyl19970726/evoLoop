@@ -131,7 +131,7 @@ test("日程：landing on a timed Task keeps it in view while 例行健康 above
     const focusItem = all[1], rest = [all[0], all[2]];
     // A short viewport, as the second sub-test above uses: with only the one page (one row) loaded, the page must
     // already be taller than this so scrolling away is a real move, not a no-op at a position it was already at.
-    const page = await browser.newPage({ viewport: { width: 1440, height: 400 } }); t.after(() => page.close());
+    const page = await browser.newPage({ viewport: { width: 1440, height: 300 } }); t.after(() => page.close());
     await page.addInitScript(() => { document.addEventListener("DOMContentLoaded", () => {
       const style = document.createElement("style"); style.textContent = "html, body { overflow-anchor: none; }"; document.head.append(style);
     }); });

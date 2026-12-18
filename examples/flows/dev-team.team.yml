@@ -1,0 +1,34 @@
+# Synthetic names and IDs. Replace them with approved Roles, actual signers and ready Sessions.
+# The three implementation seats and the two check seats share one Role; names tell them apart.
+apiVersion: evoloop/v1
+kind: Team
+projectId: 10000000-0000-4000-8000-000000000101
+expectedVersion: 0
+reason: Name the dev seats so a Flow can route checks to them
+spec:
+  members:
+    - name: leader
+      actorId: demo-leader
+      roleId: 20000000-0000-4000-8000-000000000101
+      sessionId: 30000000-0000-4000-8000-000000000101
+    - name: impl
+      actorId: demo-dev-impl
+      roleId: 20000000-0000-4000-8000-000000000102
+      sessionId: 30000000-0000-4000-8000-000000000102
+    - name: impl-hard
+      actorId: demo-dev-impl-hard
+      roleId: 20000000-0000-4000-8000-000000000102
+      sessionId: 30000000-0000-4000-8000-000000000103
+    - name: check
+      actorId: demo-dev-check
+      roleId: 20000000-0000-4000-8000-000000000102
+      sessionId: 30000000-0000-4000-8000-000000000104
+    - name: check-2
+      actorId: demo-dev-check-2
+      roleId: 20000000-0000-4000-8000-000000000102
+      sessionId: 30000000-0000-4000-8000-000000000105
+    - name: architecture
+      actorId: demo-architecture
+      roleId: 20000000-0000-4000-8000-000000000103
+      sessionId: 30000000-0000-4000-8000-000000000106
+  routes: []

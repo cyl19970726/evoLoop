@@ -189,7 +189,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 **Codex 拒绝恢复仍加载着的线程。** `thread/resume` 在 `turn/start` 之前，这个方法被拒本身就证明没有发出过任何 Turn，适配器也还没有消耗这次操作（`fullTurnAttempts` 在发出 `turn/start` 前才登记），所以同一个已保留的操作可以再试：
 
 - **触发条件。** 只有 `thread/resume` 被 `-32600` 拒绝且不是“已有活跃写入者”（那条走 `preTurnWriterConflict` 路径）。已有原生 Turn 的消息、`turn/start` 的拒绝、别的错误码都不走这条路径。
-- **处理。** 消息保持 `processing/dispatching` 与原操作 ID（不新开派发，不会重复），记一条 `RESUME_REJECTED_RETRY: …` 阻塞说明（只有方法、分类、错误码、第几次），恢复门不关；5 秒、30 秒、2 分钟后各再试一次，共 4 次。第 2 次失败后、第 2 次重试之前换一次 Codex 子进程：每条消息最多一次，且只在没有任何别的工作跑在 Codex 上时（没有其他 Codex 消息 Turn，没有 Run 在 `dispatching`、`running`、`unknown`，没有进行中的原生 Turn；Claude 的 Turn 不算也不受影响）；有别的工作就不换，说明里写 “not replaced”。4 次都被拒就 `failed` 并关恢复门，原因里写明 “after 4 attempts”，仍由有权者处理。每次明确拒绝按原处理号、派发操作、尝试序号、连接、请求号和输入摘要入账，重启沿用已登记的次数和退避截止时间。派发尚持有会话输入锁时，历史读取保留本次领取。历史返回时消息或处理版本已变化，就丢弃这次过时的未启动判断。这条路径不调用 `thread/unsubscribe`：固定的协议面里没有它。
+- **处理。** 消息保持 `processing/dispatching` 与原操作 ID（不新开派发，不会重复），记一条 `RESUME_REJECTED_RETRY: …` 阻塞说明（只有方法、分类、错误码、第几次），恢复门不关；5 秒、30 秒、2 分钟后各再试一次，共 4 次。第 2 次失败后、第 2 次重试之前换一次 Codex 子进程：每条消息最多一次，且只在没有任何别的工作跑在 Codex 上时（没有其他 Codex 消息 Turn，没有 Run 在 `dispatching`、`running`、`unknown`，没有进行中的原生 Turn；Claude 的 Turn 不算也不受影响）；有别的工作就不换，说明里写 “not replaced”。4 次都被拒就 `failed` 并关恢复门，原因里写明 “after 4 attempts”，仍由有权者处理。每次明确拒绝按原处理号、派发操作、尝试序号、连接、请求号和输入摘要入账，重启沿用已登记的次数和退避截止时间。协调器在领取前取得项目和消息专属的 PostgreSQL 咨询锁，直至原生结果落库。接任者可以先读历史；若原持有者仍在登记结果，空历史或缺少 rollout 的观察跳过本次状态更新。连接断开会释放锁，后续扫描继续核对原操作。历史返回时消息或处理版本已变化，就丢弃这次过时的未启动判断。这条路径不调用 `thread/unsubscribe`：固定的协议面里没有它。
 - **私有诊断。** 每次拒绝，原生拒绝的方法、错误码、分类、原文与数据写进主机私有诊断目录的 `codex-refusal-<时间>-<消息前 8 位>-<第几次>.json`（文件 0600，目录 0700，每个文本最多 4000 字符，保留最新 50 个）；日志只有一行，写方法、分类、错误码和文件路径。原文不进数据库、API、阻塞说明、失败原因和日志正文：`RuntimeServerError.privateNative` 不可枚举，不在 `message`、JSON 或错误对象的任何拷贝里。
 
 **子进程退出时留下的私有诊断。** 子进程 stdio 关闭后，它的 stderr 末尾（最多 16 KiB）和退出前最后 40 条协议行（只有方向、种类、方法名和 ID，不含参数和结果）写成这台主机上的一个文件：`$EVOLOOP_DIAGNOSTICS_DIR`（默认 `~/.evoloop/diagnostics`，目录 0700）下的 `codex-child-<退出时间>-<startId 前 8 位>.json`，文件 0600，每行最多 600 字符，保留最新 20 个。服务日志只有一行：退出码或信号、首次丢失原因、stderr 字节数和这个文件的路径。stderr 不进数据库、不进任何 API 答复、不进 `nativeChildDiagnostics`、不进日志正文，因为它可能含私有路径或内容；读它要有这台主机上的文件权限。
@@ -232,6 +232,34 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 原生返回“不可补入的回合”时，才由 `rejectSteerAndQueue` 在发送之后转排队，回执同样带 `queuedMessageId`。只有原生结构化字段 `codexErrorInfo.activeTurnNotSteerable`（例如 `turnKind: "review"` 或 `"compact"`），或 0.167 的精确文字 `cannot steer a review/compact turn`，才表示这一回合不能补入。`TurnError.misalignment.steer` 是失败回合附带的继续指令，不是 `turn/steer` 的拒绝。
 
 **结果未知的输入不转**：它们在预占之后，从不走这两条路径。空闲直启被转排队时，回执行的形状是“`mode=start`、`rejected`、没有处理槽位”（迁移 096 放宽了 `session_direct_input` 的约束）。
+
+### 把已排队的消息插进正在进行的这一轮
+
+一条已排队的消息可以一步送进正在运行的这一轮：`direct input` 命令带可选的 `fromMessageId`（同一发送人、同一 Session、状态 `queued`、文字和任务上下文完全一致），工作台和 CLI 不必先取消再重发。规则：
+
+- 预占时在同一事务里给那条消息加行锁并校验，不合格返回 `INTERJECT_SOURCE_INVALID`，什么也不预占；Session 空闲返回 `INTERJECT_NOT_RUNNING`，消息留在队里自己发；人看到的那一轮已变、主回合未绑定，返回 `INTERJECT_REFUSED`，消息仍在原位，**不会**像普通插入那样另存一条排队消息。
+- 原生确认接收（`accept`，无论哪条路径先得知）时，同一事务把原消息置为 `cancelled`，`blockedReason` 以 `INTERJECTED:` 开头并写明输入编号；时间线上这条消息的 `outcome` 是 `interjected`。
+- 预占到确认之间，`listPendingSessionMessages` 不再提供这条消息（输入处于 `attempted` 或 `unknown`），所以崩溃或回执丢失时队列不会把同一句话再开一轮；输入被拒绝后消息自动回到原来的位置。
+- 一条消息同时只能有一个未被拒绝的插话（迁移 172 的部分唯一索引）；`fromMessageId` 写入后不可改。
+
+### 排队消息的等待原因和不能收消息的原因
+
+`session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
+
+`session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
+
+### 步骤怎样实时显示
+
+会话时间线在不改变既有字段的前提下增加了可选字段（工作台可忽略）：
+
+- 消息：`blockedCode`、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
+- 工具步骤：文件改动 `files[]`（路径、改动类型、增删行数）、`filesTruncated`、`changeTotals`；网页搜索 `search`（动作、搜索词、去掉查询串的网址）；运行中命令输出的末尾 `outputTail`（最多 4000 字符）与 `outputTruncated`。
+- Turn：`failure`（类别、一句话摘要、原生报错、HTTP 状态、提供方代码；原生没报时类别为 `unreported`）和 `changes`（本页该 Turn 的文件数与增删行数）。
+- 一轮的文件改动：`GET /api/projects/:projectId/session-work/:key/turns/:turnId/changes`，按文件给增删行和统一 diff，合计不受 200 个文件的列表上限限制；它只读这一轮自己的文件改动（patch）步骤，命令（如 `sed`、`git` 拉取或合并）带来的改动不在其中，响应里的 `scope` 与 `limitations` 如实说明。不新增表，读原生历史。
+
+**经使用者同意的放宽（2026-12-15，原话“同意，只给能看详情的人”）：** 搜索词和命令输出末尾以前不进入实时流和条目。现在先脱敏（密钥、令牌格式；拼接后再脱敏，跨两段的密钥也遮得住），且只给能打开这一步原始详情的读者——有 Session 类别并在 `sessionIds` 范围内。只有项目成员身份或范围之外的读者，条目里的摘要只剩“Web search”，看不到 `search`、`outputTail` 和预览。文件改动的 diff 原文仍然只走详情读取。
+
+Claude 适配器现在也推送实时步骤（Turn 开始、每段文字、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有逐字符的文字增量，也没有命令的流式输出，所以 Claude 一侧的 `outputTail` 为空。
 
 ### 一个输入 ID 只表示一个意图
 

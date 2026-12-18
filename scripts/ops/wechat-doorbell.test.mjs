@@ -688,9 +688,10 @@ test('entry point reads a configured Python tool and queues only the generated f
   assert.equal(storage(c).state.lastWake.id, stableId('doorbell-jun-42'));
 });
 
-function coverageFixture(t, { outgoing = true, late = false, sameScan = false } = {}) {
+function coverageFixture(t, { outgoing = true, late = false, sameScan = false, pendingInternal = false } = {}) {
   const at = time => Date.parse('2026-12-14T' + time + 'Z');
-  const f = fixture(t, 'live', undefined, { at: at('08:07:44'), unansweredSeconds: 600, autoTick: false });
+  const f = fixture(t, 'live', undefined, { at: at('08:07:44'), unansweredSeconds: 600, autoTick: false,
+    internalSenderIds: pendingInternal ? [ownerSender] : undefined });
   const state = () => storage(f.c).state;
   const original = stableId('doorbell-jun-337');
   const followUp = stableId('doorbell-jun-348');
@@ -702,6 +703,7 @@ function coverageFixture(t, { outgoing = true, late = false, sameScan = false } 
   tick('08:07:45');
   f.inputStates.set(original, 'processing');
   f.add(...Array(11).fill('incoming'));
+  if (pendingInternal) f.add(incomingFrom(ownerSender));
   if (sameScan) f.add('outgoing');
   tick('08:29:49');
   f.restart(); // The older input was still processing when the channel recovered.
@@ -833,4 +835,192 @@ test('a reply from the original follow-up covers it while its same-cursor retry 
   assert.equal(state().unanswered, null);
   tick('08:59:48');
   assert.equal(f.decisions.length, 0);
+});
+
+const ownerSender = 'wxid_fixture_owner';
+const customerSender = 'wxid_fixture_customer';
+const incomingFrom = sender => ({ direction: 'incoming', kind: 'message_observed',
+  message: { sender, sender_name: 'Example member', content: { Text: 'PRIVATE-BODY' } } });
+
+test('an omitted sender list keeps the old read contract and an empty list still requires sender evidence', t => {
+  const legacy = fixture(t);
+  const classified = fixture(t, 'live', undefined, { internalSenderIds: [] });
+  for (const f of [legacy, classified]) {
+    f.add(incomingFrom(undefined));
+    f.tick();
+    assert.ok(f.wakes.length === 1);
+  }
+  assert.equal(storage(legacy.c).state.unanswered.cursor, 1);
+  assert.equal(storage(classified.c).state.unanswered, null);
+  for (const invalid of [null, ownerSender, [''], [' user'], [42]]) {
+    assert.throws(() => configFrom({ ...legacy.c, internalSenderIds: invalid }), /internalSenderIds/);
+  }
+});
+
+test('Chell incident: 352–353 wake once and never enter unanswered health, retry or decision', t => {
+  const at = time => Date.parse('2026-12-14T' + time + 'Z');
+  const f = fixture(t, 'live', undefined, {
+    at: at('09:01:39'), autoTick: false, unansweredSeconds: 600, internalSenderIds: [ownerSender],
+  });
+  f.events.length = 349;
+  f.tick();
+  // Only 352 and 353 have a fixed sender in the incident account.
+  f.add('unknown', 'unknown', incomingFrom(ownerSender), incomingFrom(ownerSender));
+  f.time = at('09:01:40');
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  f.state = 'completed_without_reply';
+  f.time = at('09:12:04');
+  f.restart();
+  f.tick();
+  f.time = at('09:22:04');
+  f.tick();
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-353')]);
+  assert.deepEqual(f.decisions, []);
+  const { customerMessages, unanswered, unansweredSince } = f.reports.at(-1).health;
+  assert.deepEqual({ customerMessages, unanswered, unansweredSince }, { customerMessages: 0, unanswered: 0, unansweredSince: null });
+  assert.doesNotMatch(JSON.stringify([f.logs, f.wakes, f.reports, storage(f.c).state]), /PRIVATE-BODY|wxid_fixture_owner/);
+});
+
+test('external wait in a mixed batch keeps its cursor and deadline across an internal-only wake and restart', t => {
+  const at = time => Date.parse('2026-12-14T' + time + 'Z');
+  const f = fixture(t, 'live', undefined, {
+    at: at('09:01:39'), autoTick: false, unansweredSeconds: 600, internalSenderIds: [ownerSender],
+  });
+  const tick = time => { f.time = at(time); f.tick(); };
+  const state = () => storage(f.c).state;
+  f.events.length = 349;
+  f.tick();
+  f.add(incomingFrom(customerSender), incomingFrom(customerSender), incomingFrom(ownerSender), incomingFrom(ownerSender));
+  tick('09:01:40');
+  const wait = { cursor: 351, seenAt: at('09:01:40'), retriedAt: null };
+  assert.deepEqual(state().unanswered, wait);
+  f.state = 'completed_without_reply';
+  f.add(incomingFrom(ownerSender));
+  tick('09:08:14');
+  f.restart();
+  assert.deepEqual(state().unanswered, wait);
+  tick('09:11:39');
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-353'), stableId('doorbell-jun-354')]);
+  tick('09:12:04');
+  tick('09:22:03');
+  assert.equal(f.decisions.length, 0);
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-353'), stableId('doorbell-jun-354'), stableId('doorbell-jun-351-retry')]);
+  tick('09:22:04');
+  f.restart();
+  tick('09:32:04');
+  assert.deepEqual(f.decisions.map(d => d.requestId), [stableId('doorbell-jun-351-unanswered')]);
+  assert.equal(f.reports.at(-1).health.customerMessages, 2);
+  assert.equal(f.reports.at(-1).health.unanswered, 2);
+});
+
+test('the group list uses exact sender IDs and an unidentified incoming cannot advance a customer wait', t => {
+  const local = fixture(t, 'live', undefined, { internalSenderIds: [ownerSender] });
+  const other = fixture(t, 'live', undefined, { internalSenderIds: ['wxid_fixture_other'], groupKey: 'other', conversationId: 'other-conversation' });
+  local.add(incomingFrom(ownerSender));
+  other.add(incomingFrom(ownerSender));
+  local.tick();
+  other.tick();
+  assert.deepEqual([local.wakes.length, other.wakes.length], [1, 1]);
+  assert.equal(storage(local.c).state.unanswered, null);
+  assert.equal(storage(other.c).state.unanswered.cursor, 1);
+
+  local.state = 'completed_without_reply';
+  local.add(incomingFrom(customerSender)); // Same display name, different sender.
+  local.tick();
+  const wait = storage(local.c).state.unanswered;
+  assert.equal(wait.cursor, 2);
+  local.time += 500;
+  local.add(incomingFrom(undefined), incomingFrom(''), incomingFrom({ id: ownerSender }),
+    { ...incomingFrom(undefined), sender: ownerSender, senderId: ownerSender });
+  local.tick();
+  assert.equal(storage(local.c).state.lastWake.cursor, 6);
+  assert.deepEqual(storage(local.c).state.unanswered, wait);
+  assert.equal(local.logs.filter(row => row.senderClass === 'unknown').length, 4);
+  assert.doesNotMatch(JSON.stringify([local.logs, other.logs, storage(local.c).state]), /PRIVATE-BODY|wxid_fixture_/);
+});
+
+test('one internal instruction with no prior wait never starts a retry cycle', t => {
+  const f = fixture(t, 'live', undefined, { internalSenderIds: [ownerSender] });
+  f.add(incomingFrom(ownerSender));
+  f.tick();
+  f.state = 'completed_without_reply';
+  f.time += 10_000;
+  f.tick();
+  f.time += 10_000;
+  f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.equal(f.wakes.length, 1);
+  assert.deepEqual(f.decisions, []);
+});
+
+test('covered external wait resolves when the matching follow-up also includes an internal instruction', t => {
+  const { f, tick, state } = coverageFixture(t, { pendingInternal: true });
+  tick('08:39:48');
+  assert.equal(state().unanswered.cursor, 348);
+  assert.equal(state().unanswered.replyEvidence.followUpId, stableId('doorbell-jun-349'));
+  f.restart();
+  f.inputStates.set(stableId('doorbell-jun-349'), 'completed_without_reply');
+  tick('08:41:00');
+  tick('09:01:00');
+  assert.equal(state().unanswered, null);
+  assert.deepEqual(f.wakes.map(wake => wake.id), [stableId('doorbell-jun-337'), stableId('doorbell-jun-349')]);
+  assert.equal(f.decisions.length, 0);
+});
+
+function lateReplyFixture(t) {
+  const f = fixture(t);
+  const wake = cursor => stableId('doorbell-jun-' + cursor);
+  f.add('incoming'); f.tick();                   // 1
+  f.inputStates.set(wake(1), 'replied');
+  f.add('outgoing'); f.tick();                   // 2 answers 1
+  f.add('incoming'); f.time += 1000; f.tick();   // 3 queues a wake behind the earlier turn
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3)]);
+  f.add('outgoing'); f.time += 1000; f.tick();   // 4 is that earlier turn answering 3, seen while wake 3 is queued
+  assert.equal(storage(f.c).state.unanswered.cursor, 3);
+  return { f, wake };
+}
+
+test('a reply sent by the earlier turn settles the wait once the queued wake finishes, without retry or decision', t => {
+  const { f, wake } = lateReplyFixture(t);
+  assert.equal(storage(f.c).state.health.unanswered, 1);
+  f.inputStates.set(wake(3), 'completed_without_reply');
+  f.time += 1000; f.tick();
+  const state = storage(f.c).state;
+  assert.equal(state.unanswered, null);
+  assert.equal(state.health.unanswered, 0);
+  assert.equal(state.health.unansweredSince, null);
+  assert.deepEqual(f.logs.filter(a => a.event === 'settled').map(a => [a.cursor, a.reply]), [[3, 4]]);
+  for (let n = 0; n < 3; n++) { f.time += 20_000; f.tick(); }
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3)]);
+  assert.deepEqual(f.decisions, []);
+});
+
+test('the queued wake still pending keeps the wait, and an open owner request is withdrawn when it settles', t => {
+  const { f, wake } = lateReplyFixture(t);
+  f.time += 10_000; f.tick();
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [wake(1), wake(3), stableId('doorbell-jun-3-retry')]);
+  assert.equal(f.decisions.length, 1);
+  assert.equal(storage(f.c).state.unanswered.cursor, 3);
+  f.inputStates.set(wake(3), 'replied');
+  f.inputStates.set(stableId('doorbell-jun-3-retry'), 'replied');
+  f.time += 1000; f.tick();
+  assert.equal(storage(f.c).state.unanswered, null);
+  assert.deepEqual([f.decisions[1].type, f.decisions[1].requestId], ['decision.request.withdraw', stableId('doorbell-jun-3-unanswered')]);
+  assert.deepEqual(storage(f.c).state.alerts, []);
+});
+
+test('a wake that finished with no reply after the waiting message still retries and alerts', t => {
+  const f = fixture(t);
+  const id = stableId('doorbell-jun-1');
+  f.add('incoming'); f.tick();
+  f.inputStates.set(id, 'replied');
+  f.time += 10_000; f.tick();
+  assert.deepEqual(f.wakes.map(w => w.id), [id, stableId('doorbell-jun-1-retry')]);
+  f.inputStates.set(stableId('doorbell-jun-1-retry'), 'replied');
+  f.time += 10_000; f.tick();
+  assert.equal(f.decisions.length, 1);
+  assert.equal(storage(f.c).state.unanswered.cursor, 1);
+  assert.equal(f.logs.filter(a => a.event === 'settled').length, 0);
 });

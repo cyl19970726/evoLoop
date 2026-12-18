@@ -46,10 +46,10 @@ test("a long message stays in the conversation and folds; a cut reply folds at a
     // the path is on screen from its first character, and the long message is folded with a way to open it
     assert.match(await mine.innerText(), /\/Users\/shared\/workspaces\/evoloop\/deep-directory-name-/);
     const fold = mine.locator("[data-message-fold]");
-    assert.match(await fold.innerText(), /展开，还有 \d+ 行/);
+    assert.match(await fold.innerText(), /展开全文（还有 \d+ 行）/);
     assert.equal(await mine.locator("[data-message-code]").count(), 1, `${label}: the code fence is drawn as code`);
     await fold.click();
-    assert.equal(await fold.innerText(), "收起");
+    assert.equal(await fold.innerText(), "收起全文");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, `${label}: opened, still no sideways scrolling`);
     // a reply cut inside a code block: whole blocks only, the cut said in words, the full text one press away
     const cut = page.locator('article[data-workspace-entry="answer-long"]');
@@ -76,7 +76,10 @@ test("a paused provider is named in the header and above the composer in the ban
     t.after(() => { delete process.env.FIXTURE_HOLD; delete process.env.FIXTURE_HOLD_CATEGORY; });
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       const page = await open(width, height, "light");
-      const status = (await page.locator(".session-status-badge").allInnerTexts()).join(" ");
+      await page.locator(".session-status-badge").first().waitFor({ state: "attached" });
+      // The chip's sentence settles once the provider holds are read (the page draws the header before them).
+      if (category) await page.waitForFunction(() => [...document.querySelectorAll(".session-status-badge")].some(node => node.textContent?.includes("已暂停")), null, { timeout: 8000 }).catch(() => undefined);
+      const status = (await page.locator(".session-status-badge").allTextContents()).join(" ");
       const note = page.getByText("现在发的消息会保存排队，恢复前不会处理。");
       if (!category) {
         assert.doesNotMatch(status, /已暂停/); assert.equal(await note.count(), 0, "an unpaused agent has no pause sentence");

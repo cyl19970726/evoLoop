@@ -2,20 +2,28 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { isAlias, isNode, parseDocument, visit } from "yaml";
 import { z } from "zod";
-import { commandSchema } from "@evoloop/contracts";
-import { roleProposalSchema } from "@evoloop/contracts/roles";
-import { teamSchema } from "@evoloop/contracts/team";
+import { commandSchema, type Command } from "@evoloop/contracts";
+import { roleBootstrapProposalSchema, roleProposalSchema } from "@evoloop/contracts/roles";
+import { teamSchema } from "@evoloop/contracts/team-spec";
+import { flowNameSchema, flowSpecSchema } from "@evoloop/contracts/flow";
+import { manifestCommandSchema } from "@evoloop/contracts/manifests";
+import { roleSettingsSpecSchema } from "@evoloop/contracts/role-settings";
 import { RequestInputError } from "./requests.js";
 
 const base = { apiVersion: z.literal("evoloop/v1"), projectId: z.uuid(), expectedVersion: z.number().int().nonnegative() };
 const reason = z.string().trim().min(1).max(4000);
 const manifestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: roleProposalSchema, reason: reason.optional() }),
+  // Without firstTaskId the file is the first Role of an empty project (role.bootstrap).
+  z.strictObject({ ...base, kind: z.literal("Role"), roleId: z.uuid(), spec: z.union([roleProposalSchema, roleBootstrapProposalSchema]), reason: reason.optional(),
+    // How the Role runs, apart from its decided text: written by role.settings.configure, not by a Role revision.
+    skills: roleSettingsSpecSchema.shape.skills, can: roleSettingsSpecSchema.shape.can, runtime: roleSettingsSpecSchema.shape.runtime,
+    settingsVersion: z.number().int().nonnegative().optional() }),
   z.strictObject({ ...base, kind: z.literal("Team"), spec: teamSchema, reason }),
+  z.strictObject({ ...base, kind: z.literal("Flow"), name: flowNameSchema, spec: flowSpecSchema, reason }),
 ]);
 const maxSize = 256 * 1024;
 
-export async function readManifest(path: string, kind: "role" | "team") {
+export async function readManifest(path: string, kind: "role" | "team" | "flow") {
   const file = await open(path, "r");
   let bytes: Buffer;
   try {
@@ -47,14 +55,33 @@ export async function readManifest(path: string, kind: "role" | "team") {
   const m = parsed.data;
   if (m.kind.toLowerCase() !== kind) throw new RequestInputError("Manifest kind does not match this command.");
   const { projectId, expectedVersion } = m;
-  if (m.kind === "Role" && !expectedVersion && m.reason) throw new RequestInputError("reason applies to a revision only.");
+  const bootstrap = m.kind === "Role" && !("firstTaskId" in m.spec);
+  if (bootstrap && (expectedVersion || !m.reason)) throw new RequestInputError("A first Role (no firstTaskId) has expectedVersion 0 and a reason.");
+  if (m.kind === "Role" && !bootstrap && !expectedVersion && m.reason) throw new RequestInputError("reason applies to a revision only.");
   if (m.kind === "Role" && expectedVersion && !m.reason) throw new RequestInputError("A Role revision needs a reason.");
   const intent = m.kind === "Team"
     ? { type: "team.configure", projectId, expectedVersion, spec: m.spec, reason: m.reason }
+    : m.kind === "Flow" ? { type: "flow.configure", projectId, name: m.name, expectedVersion, spec: m.spec, reason: m.reason }
+    : bootstrap ? { type: "role.bootstrap", projectId, roleId: m.roleId, proposal: m.spec, reason: m.reason }
     : { type: expectedVersion ? "role.revise" : "role.propose", projectId, roleId: m.roleId, proposal: m.spec,
         ...(expectedVersion ? { expectedVersion, reason: m.reason } : {}) };
+  let settingsIntent: Record<string, unknown> | undefined;
+  if (m.kind === "Role") {
+    const settings = { ...(m.skills ? { skills: m.skills } : {}), ...(m.can ? { can: m.can } : {}), ...(m.runtime ? { runtime: m.runtime } : {}) };
+    if (Object.keys(settings).length) {
+      const spec = roleSettingsSpecSchema.safeParse(settings);
+      if (!spec.success) throw new RequestInputError("Invalid manifest fields: " + spec.error.issues.slice(0, 4).map(i => i.message).join(", "));
+      settingsIntent = { type: "role.settings.configure", projectId, roleId: m.roleId, expectedVersion: m.settingsVersion ?? 0, spec: spec.data,
+        reason: m.reason ?? "Set from role.yml" };
+    } else if (m.settingsVersion !== undefined) throw new RequestInputError("settingsVersion applies only with skills, can or runtime.");
+  }
   // The digest covers the exact input, including review edits. An operation ID is issued only at explicit apply.
   const hash = createHash("sha256").update(bytes).digest("hex");
-  const command = (operationId: string) => commandSchema.parse({ ...intent, operationId });
-  return { projectId, hash, intent, command };
+  // `override` lets a directory apply set what the applied project decides: the current versions, revise instead of
+  // propose, the project.create operation of a bootstrap.
+  const command = (operationId: string, override: Record<string, unknown> = {}): Command =>
+    m.kind !== "Role" ? manifestCommandSchema.parse({ ...intent, ...override, operationId }) : commandSchema.parse({ ...intent, ...override, operationId });
+  const settingsCommand = settingsIntent ? (operationId: string, override: Record<string, unknown> = {}): Command =>
+    manifestCommandSchema.parse({ ...settingsIntent, ...override, operationId }) : undefined;
+  return { projectId, hash, intent, command, ...(settingsIntent ? { settingsIntent } : {}), settingsCommand };
 }

@@ -13,7 +13,8 @@ import { runtimeClient } from "../../shared/runtimeClient";
 import { sessionClient } from "../../shared/sessionClient";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { mutedText } from "../../shared/ui/PageParts";
-import { date, href } from "../../shared/ui/shared";
+import { date } from "../../shared/ui/shared";
+import { shortTime } from "../../shared/shanghaiTime";
 
 type CloseRead = {
   session: RuntimeSessionRecord;
@@ -117,26 +118,25 @@ export function SessionClosePanel({ context, snapshot, currentRead, onReadAgain 
     && !!runtime.nativeSessionId && !!runtime.nativeThreadId && !blockers.length && submittedVersion !== runtime.version;
   const fault = read?.fault ?? null;
   return <section className="session-close-panel flex min-w-0 flex-col gap-2.5" aria-label="结束会话与历史归类">
-    <h3 className="text-label font-semibold text-foreground">结束会话与历史归类</h3>
-    <p className={note}>项目列表的“历史会话”只改变归类。关闭受管智能体还要核实原对话线程已归档；外部聊天请在原聊天应用归档。职责退役在<a className="text-primary hover:underline" href={href(projectId, "roles")}>职责页面</a>单独办理。</p>
+    {/* The dialog above it already says what closing does (the agent page's ··· menu); here only whether it can be closed now, and how. */}
     {!ownedId ? <p className={note}>这是外部接入的会话，不能从这里关闭受管智能体。可在展示信息里修改项目归类，并从原聊天入口处理归档。</p> : <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-small font-medium text-foreground">受管智能体</span>
-        <Button size="compact" variant="ghost" disabled={loading} onClick={() => { onReadAgain(); recheck(); }}>重新核对关闭条件</Button>
+        <span className="text-small text-text-secondary">{runtime ? `查于 ${shortTime(read?.observedAt) ?? "刚才"}` : "正在查能不能关…"}</span>
+        <Button size="compact" variant="ghost" disabled={loading} onClick={() => { onReadAgain(); recheck(); }}>再查一次能不能关</Button>
       </div>
       {loading && <p className={mutedText} role="status">{read ? "正在重新核对关闭条件…" : "正在读取关闭条件…"}</p>}
       {readError && <Notice tone="error">关闭条件读取失败：{readError}。{read ? "" : "不能判断能否关闭，"}请重新核对。</Notice>}
       {runtime && <>
-        <p className={note}>登记状态：<strong className="font-medium text-foreground">{runtime.state === "ready" ? "就绪" : runtime.state === "closing" ? "关闭请求已登记" : runtime.state === "closed" ? "已核实关闭" : "状态需核对"}</strong> · 登记版本 {runtime.version} · 核对于 {date(read?.observedAt)}</p>
+        {runtime.state !== "ready" && <p className={note}><strong className="font-medium text-foreground">{runtime.state === "closing" ? "已经请求关闭，正在等它关掉" : runtime.state === "closed" ? "已经关了" : "现在说不清它的状态"}</strong></p>}
         {runtime.closeOperationId && <p className={note}>已登记关闭请求。{runtime.state === "closing" ? runtime.closeAttemptedAt ? "原生归档已尝试；只读核对原操作与原对话线程，不能重发关闭。" : "等待原关闭请求执行；继续按原操作核对。" : "关闭结果以持久记录为准。"}</p>}
         {fault && runtime.state === "closing" && <Notice tone="error">原生归档未完成，记录于 {date(fault.observedAtUtc)}；诊断代码见下方完整标识，请按原操作只读核对。</Notice>}
-        {runtime.state === "closed" && <p className={note} role="status">受管智能体已关闭；此记录不表示外部聊天已归档或职责已退役。</p>}
+        {runtime.state === "closed" && <p className={note} role="status">这个智能体已关闭；它的职责还在，要退役职责请去职责页。</p>}
         {!stateMatches && <p className="text-small text-destructive" role="alert">页面状态与受管登记不一致，请重新读取后再判断。</p>}
-        {blockers.length > 0 && <Notice tone="waiting" title="当前不能关闭"><ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">{blockers.map(item => <li key={item}>{item}</li>)}</ul></Notice>}
-        {read && blockers.length === 0 && runtime.state === "ready" && <p className={note}>未在本次已读范围发现未完成任务、队列占用、在途运行或待处理消息；提交时服务端会再次检查。</p>}
+        {blockers.length > 0 && <Notice tone="waiting" title="现在关不了"><ul className="mt-1 flex list-disc flex-col gap-0.5 pl-5">{blockers.map(item => <li key={item}>{item}</li>)}</ul></Notice>}
+        {read && blockers.length === 0 && runtime.state === "ready" && <p className={note}>没发现没做完的活、排着的活、在跑的运行或没处理的消息；关的时候服务还会再查一遍。</p>}
         {canClose && <ActionForm key={`${ownedId}:${runtime.version}`} context={{ ...context, draftScope: `session-close:${ownedId}`, draftBaseline: `${runtime.version}` }}
           requiredPermissions={["session"]} decision
-          title="请求关闭受管智能体" fields={[{ name: "reason", label: "关闭理由与核对依据", kind: "textarea" }]}
+          title="关闭它" fields={[{ name: "reason", label: "为什么关（会记下来）", kind: "textarea" }]}
           build={values => ({ type: "runtime.session.close", sessionId: ownedId, expectedVersion: runtime.version, reason: values.reason })}
           onApplied={() => { setSubmittedVersion(runtime.version); onReadAgain(); recheck(); }} />}
         {submittedVersion === runtime.version && <p className={note} role="status">关闭请求已保存，正在按原操作读取登记结果；尚未确认原对话线程已归档。</p>}

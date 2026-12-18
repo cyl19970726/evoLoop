@@ -107,7 +107,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `basis_set` / `basis_member` | 001、013 | 见上；`basis_set.retentions`（jsonb 数组）记复核检查点，封存后不变 |
 | `task_document_link` | 001 | 导航链接，见上 |
 | `impact_review` / `basis_decision` | 001 | 改版复核：from 与 to 修订不同；`pending` 只能离开一次，变成 `resolved`（必须有决定）或 `superseded`；不能删除；每条复核至多一个决定，决定不可变 |
-| `task_proposal` | 002、040、062、095、117、121 | 每个 TaskRevision 的提议：阶段、消费者、是否要求实际使用、证据、停止条件；`acceptance_mode`；`acceptance_target`（含由声明的业务身份直接验收的 `named_agent`）；`acceptance_precondition` 写明验收前要满足什么；`completion_boundary` 是 `delivered` 或 `merged`，空表示这一列出现前的 Task、按 `delivered` 关闭，新 Task 必须声明，由 coordinator 的 `requireCompletionBoundary` 强制、不在数据库里强制；`acceptance_purpose` 是 `opinion` 或 `acceptance`，只在 `human_required` 时可填，旧行未知 |
+| `task_proposal` | 002、040、062、095、117、121 | 每个 TaskRevision 的提议：阶段、消费者、是否要求实际使用、证据、停止条件；`acceptance_mode`；`acceptance_target`（含由声明的业务身份直接验收的 `named_agent`）；`acceptance_precondition` 写明验收前要满足什么；`completion_boundary` 是 `delivered` 或 `merged`，空表示这一列出现前的 Task、按 `delivered` 关闭，新 Task 必须声明，由 coordinator 的 `requireCompletionBoundary` 强制、不在数据库里强制；`acceptance_purpose` 是 `opinion` 或 `acceptance`，只在 `human_required` 时可填，旧行未知；`flow_name`、`flow_version`（161）同空或同有，指向登记时固定的流转修订 |
 | `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
 | `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
 | `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
@@ -119,7 +119,8 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_attention_threshold` / `_revision` | 054 | 项目或阶段的关注门槛，以修订留历史，修订不可变 |
 | `task_attention_follow_up` / `_revision` | 054 | 单个 Task 的检查点：在等谁、决定、已采取的动作、下次检查时间，以修订留历史 |
 | `task_attention_item` / `_event` | 054 | 同一 Task 的同一信号同时只有一条打开的关注项；变化逐条追加为不可变事件。语义见[阶段等待](contracts.md#阶段等待由事实推导) |
-| `decision_request` | 102、126 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`、答复与理由、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `decision_request` | 102、126、170 | “请你确认”的结构化来源：请求人、被请求身份、可选 Task、主题、问题、选项、状态 `open`/`answered`/`withdrawn`/`expired`、答复与理由（可空）、发起会话与轮次、到期时间与默认答案、卡片标记、版本；只有被请求的身份能答复；`reader_brief` 是请求人给读者“今天”卡片写的可选说明。语义见[待我决定与决定请求](contracts.md#待我决定与决定请求) |
+| `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
 | `process_document` | 001、012、017、119 | 见上 |
@@ -163,7 +164,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `session_observation_head` / `_change` | 030 | 每个项目一个计数器和按提交顺序的变化日志，只存元数据，可重建，不是正文的第二份权威 |
 | `pre_turn_review_decision` | 056 | 把复核操作 ID 绑定到原始意图与结果，同一 ID 只读回首次结果。配套的 `runtime_run.pre_turn_proof`、`session_message_processing.pre_turn_proof`（055）是带来源的写者冲突凭证和一次性续接许可，由触发器保护；更早的未知操作没有凭证，不能重放 |
 | `session_compaction` | 058 | 每个原生压缩请求一条持久意图；同一 Session 同时至多一条 `unknown` 或 `accepted`，同一恢复门版本至多一次；触发器保证压缩不打开恢复门 |
-| `session_direct_input` | 059、096 | 不可删除、身份不可改的即时输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。允许 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 排队消息的一行：直启在预占时因可证明未送入的原因（主回合未绑定、已有运行中的 Turn）被拒，文字存成一条排队消息 |
+| `session_direct_input` | 059、096、172 | 不可删除、身份不可改的即时输入证据；`start` 必须对应一条消息处理，`steer` 必须有期望 Turn，`accepted` 必须有实际 Turn；原处理终态后只释放对应的恢复门。允许 `mode=start`、`rejected`、没有处理槽位、来源是同 ID 排队消息的一行：直启在预占时因可证明未送入的原因（主回合未绑定、已有运行中的 Turn）被拒，文字存成一条排队消息。迁移 171 增加可空的 `from_message_id`（同 Session 的排队消息，只能用于 `steer`，写入后不可改，一条消息至多一个未被拒绝的插话），见 [Session 运行时 · 把已排队的消息插进正在进行的这一轮](session-runtime.md#把已排队的消息插进正在进行的这一轮) |
 | `session_retirement_decision` | 062 | 临时 Session 退役决定，不可变；`closing` 前由触发器核对 |
 | `session_usage_daily` | 081、112 | 每个 `(project_id, session_id, day)` 一行，只累加运行时报告的输入、输出、缓存输入与成本；`cost_reported=false` 表示至少有一笔没报费用，读取时不能把该日成本显示为 0；`day` 是项目配置时区的日历日，不存原生正文。`cost_scope`：迁移 112 之前的行标 `runs_only`（费用只含 Run，token 含全部轮次），之后默认 `all_turns`；历史不重写，因为过去消息 Turn 的费用没有存进库里；这一列可以单独忽略 |
 | `session_start_event` / `session_attention` / `_delivery` / `_skip` | 111 | Session 启动结果序列（预检失败的 Run、被拒的预留、完成的 Run），不可改。连续三个结果同一原因失败（`RECIPIENT_UNBOUND` 与 `BUSINESS_IDENTITY_UNBOUND` 算同因）时产生一条关注项，给 Leader 一条立即级通知，并给需求 Session 各发一条消息；中间有完成的 Run 或别的原因就重新计数，第四个起不重复。没有需求 Session 可投时记下原因，有了并投递后清除 |
@@ -196,8 +197,10 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `schedule_dispatch_policy` / `direct_dispatch_list` / `schedule_dispatch_log` | 108 | 定时直派：日程的分发模式、状态、等待上限、每日预算、批准时的模板与 Role 修订、连续失败和跳过数；Role 的直派名单；每次到点的派发决定。Task、派发意图和“不发待分诊”在触发的同一事务里，派发在事务外追加队伍，可重启恢复；待分诊触发器在直派意图下对这一次插入静默；函数 `schedule_direct_intent`、`schedule_direct_note_skip`、`schedule_direct_fall_back`；队伍事件上有熔断触发器，日程修订上有模板守卫 |
 | `task_timing_series` / `_revision` / `task_timing_occurrence` / `_revision` / `task_timing` | 057 | 普通 Task 的一次与每日复制：系列以首个 Task 为根且唯一；每个时点 `(series, planned_at_utc)` 唯一并关联生成的 Task；系列修订和时点记录不可变，未生成的时点改期另记修订。语义见[一次与每日复制](contracts.md#普通-task-的一次与每日复制) |
 | `task_timing_dispatch` | 134 | 新观察到的每日时点请求派发，升级不重放历史；视图 `task_timing_dispatch_target` 选目标 Session：有直派名单就以名单为准（空名单也算），没有名单时 Role 恰有一个活的受管 Session 才确定；Session 忙不改变目的地 |
+| `flow_revision` | 160、161、171 | 流转清单按 `(project_id, name)` 追加修订，不可改；每版记所核的团队版本；视图 `flow_current` 取每个名字的最新一版。161 加 `flow_pick_member`（选检查人）、`flow_duration`、视图 `flow_check_not_started` 和 `escalate_flow_checks`；171 加 `flow_of_delivery`（交付所固定的流转修订）。见[流转 Flow](contracts.md#流转-flow) |
+| `role_settings_revision` | 180 | `role.yml` 顶层的 `skills`、`can`、`runtime`，按 `(project_id, role_id)` 追加修订，不可改；`spec` 为空表示清空、私有文件重新生效。视图 `role_settings_current` 取每个职责的最新一版。改设定不追加职责修订。见 [RoleRegistry](contracts.md#roleregistry职责分类与修订) |
 | `team_revision` / `task_handoff_revision` | 135 | 团队有向规则和个人交接分别追加修订。交接固定团队版本、任务修订和接收人，个人待办读本人在每项任务上的最新未结束记录。见[团队通信和点名交接](contracts.md#团队通信和点名交接) |
-| `session_line` / `session_line_entry` / `session_line_event` | 087、113、134、135 | 点名派发的队伍项另存 `pinned_actor_id`，既有项保持空值。 Session 队伍：每个常驻 Session 一条（控制者与版本）；队伍项记 Task、位置、状态（`queued`、`suspended`、`starting`、`started`、`withdrawn`）、步骤、尝试次数与 `step_try`、四个登记的操作 ID、挂起或撤下原因、来源（`leader`、`schedule`、`rework`、`task_timing`）与来源身份、日程 ID、Run ID、`run_ended_at`；队伍事件有序、不可变。`(project_id, task_id)` 在 `queued`、`suspended`、`starting` 上部分唯一。返工项带 `rework_observation_id`、`rework_delivery_id`，每个 Delivery 至多一条；当前 Task 修订已有未取代的 Delivery 或完成或进行中的 Run 时，外部三个派发入口统一拒绝 `TASK_ALREADY_DELIVERED`，只有声明的消费者对最新 Delivery 的 `failed`/`notUsed` 观察可以建一条内部返工项；返工两列只扩队伍存储，不改正文、交付或历史数据。语义见 [Session 队伍](session-runtime.md#session-队伍) |
+| `session_line` / `session_line_entry` / `session_line_event` | 087、113、134、135 | 点名派发的队伍项另存 `pinned_actor_id`，既有项保持空值。 Session 队伍：每个常驻 Session 一条（控制者与版本）；队伍项记 Task、位置、状态（`queued`、`suspended`、`starting`、`started`、`withdrawn`）、步骤、尝试次数与 `step_try`、四个登记的操作 ID、挂起或撤下原因、来源（`leader`、`schedule`、`rework`、`task_timing`）与来源身份、日程 ID、Run ID、`run_ended_at`；队伍事件有序、不可变。`(project_id, task_id)` 在 `queued`、`suspended`、`starting` 上部分唯一。返工项带 `rework_observation_id`、`rework_delivery_id`，每个 Delivery 至多一条；当前 Task 修订已有未取代的 Delivery 或完成或进行中的 Run 时，外部三个派发入口统一拒绝 `TASK_ALREADY_DELIVERED`，只有声明的消费者或流转为这个 Delivery 排过项的检查人，对最新 Delivery 的 `failed`/`notUsed` 观察可以建一条内部返工项；返工两列只扩队伍存储，不改正文、交付或历史数据。语义见 [Session 队伍](session-runtime.md#session-队伍) |
 | `resident_queue` 及 `_revision`、`_entry`、`_unhold_decision`、`_entry_amendment`、`_claim`、`_attempt`、`_release_decision`、`_stop_decision`、`_budget_revision` | 027、034、044 | Session 队伍之前的批量常驻队伍：队伍项、占用、尝试、放行和停止决定、Run 数预算；Leader 和日程派发用的是 Session 队伍 |
 | `orchestration_loop` / `_inbox` / `_dispatch` / `_operation` / `_submission` / `_decision` / `_event` | 016、021 | 编排循环及其收件箱、派发、操作回执、提交和决定；`data` JSON 必须与带索引的列描述同一事实 |
 | `loop_policy_revision` / `runtime_role_binding` | 021 | 分工策略的修订（允许的业务 Role、按 Role 的绑定）和按 Role 的运行绑定（模板、首个 Task、文档修订） |
@@ -207,7 +210,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 
 | 表 | 迁移 | 记录什么，关键约束 |
 | --- | --- | --- |
-| `leader_result_notice` | 046、047、054、062、089、104、106、108、111 | 需要 Leader 处理的事实，在来源事务里登记；`(kind, source_event_id)` 去重；`pending`、`linked`、`blocked`。被拒的投递是历史事实，人的处置另建一条新的通知意图（`recovery_*`）。`level`（立即或汇总）是由 `kind` 决定的生成列，不另存；观察触发器按结论分成 `observation_used`、`observation_failed`，`session_line_event` 上的触发器把队伍挂起和确认退回接成通知。种类包括 `task_attention`、`acceptance_blocked`、`observation_used`、`observation_failed`、`line_entry_suspended`（立即）、`line_confirmation_returned`、`direct_dispatch_blocked`、`direct_circuit_open`、`schedule_skips_escalated`、`session_repeated_failure`（立即）等。`via_packet` 默认 false，开关打开后由插入触发器按 `leader_notice_packet_mode` 置 true。语义见 [Leader 通知层](contracts.md#leader-通知层) |
+| `leader_result_notice` | 046、047、054、062、089、104、106、108、111、161、171 | 需要 Leader 处理的事实，在来源事务里登记；`(kind, source_event_id)` 去重；`pending`、`linked`、`blocked`。被拒的投递是历史事实，人的处置另建一条新的通知意图（`recovery_*`）。`level`（立即或汇总）是由 `kind` 决定的生成列，不另存；观察触发器按结论分成 `observation_used`、`observation_failed`，`session_line_event` 上的触发器把队伍挂起和确认退回接成通知。种类包括 `task_attention`、`acceptance_blocked`、`observation_used`、`observation_failed`、`line_entry_suspended`（立即）、`line_confirmation_returned`、`direct_dispatch_blocked`、`direct_circuit_open`、`schedule_skips_escalated`、`session_repeated_failure`（立即）、`check_not_started`（立即，161）、`condition_failed_repeatedly` 和 `rework_not_converging`（立即，171，由 `consumer_observation` 上的触发器 `flow_escalate_from_observation` 登记）等。`via_packet` 默认 false，开关打开后由插入触发器按 `leader_notice_packet_mode` 置 true。语义见 [Leader 通知层](contracts.md#leader-通知层) |
 | `leader_notice_packet` / `_attempt` / `_item` / `_mode` | 089 | 一个包合并多条通知，每包不超过 8192 字节；每项有独立状态与版本，同一通知同时只在一个未结束的包里；每次送达尝试一行，消息 ID 与即时输入 ID 恰有其一 |
 | 视图 `leader_event_record` | 104、106、108 | 只记录、不是通知的事件：Run 已按请求停止、关注项已解决、通知撤回、队伍追加、开始、结束、直派记录 |
 | `sched_event` / `sched_event_floor` | 105、107 | 调度事件：与引起它的状态变化在同一事务里写一小行，序号与 `leader_work_change` 共用项目锁；只有元数据（种类、从谁到谁、Session、Task、主体种类与编号、前后状态），没有正文列，标题和链接读取时从主体表取。触发器挂在通知、通知包、Task、队伍项（Session 队伍和旧的批量队伍 `resident_queue_entry`）、Run、交付、消息、即时输入、验收安排、观察、关闭、复核表上。Session 队伍项的追加（`task.queued`）、恢复（`task.resumed`）、轮到开始（`task.turn`）、挂起（`task.held`）、撤下（`task.removed`）、移动（`task.reordered`）、Run 结束放行（`task.released`）都写事件；空闲时的即时输入开一轮，只记 `message.started`，不再同时记 `message.queued`。`sched_event_floor` 记每个项目被清理过的最高序号，游标低于它即 `resetRequired`。保留 30 天：协调服务在持有写锁时，启动后 1 分钟和之后每 6 小时调用 `purge_sched_event(days, batch)` |
@@ -235,6 +238,12 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `runtime_provider_hold` | 085、133 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
 | `ops_alert` | 110、120 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。只由告警泵读写，不被业务流程等待；表可单独丢弃。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
 | `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
+| `session_media` | 173 | 对话里的图片与附件：来源（Agent 看过、回复引用、上传、文件读取）、种类、`stored`/`skipped`、类型、大小、宽高、内容 hash、字节文件的键（缩略图另有键）、没存的原因、所属 Turn 与 Item、被哪条输入使用。`stored` 行必有文件键，`skipped` 行必有原因；字节在媒体根目录下，不在表里。详见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md) |
+| `turn_diffs` / `turn_diff_files` | 173 | 每个 Turn 自己的改动：文件数、增删行数、是否截断与完成；每个文件一行（路径、改动类型、增删行数、补丁，补丁过大时为空并标注） |
+| `published_pages` | 173 | Agent 发布的页面：标题、内容高度、HTML 正文（≤ 512 KB；撤回或过期后清空）、发布者、过期时间（默认 7 天）、撤回时间与撤回者 |
+| `published_page_links` | 173 | 打开页面的链接：只存令牌的哈希，种类（发布者的 / 登录读者按需生成的 15 分钟短链接）与过期时间；页面撤回时全部删除 |
+| `direct_input_attachment` | 173 | 即时输入预留时所带的附件编号；同一输入编号带不同附件重试时据此判冲突 |
+| `pull_request_status` | 174 | 项目里某个 PR 最近一次读到的快照与读取时间、最近一次失败原因；只是缓存，不是合并依据 |
 
 ## 5. Hub 的数据库
 

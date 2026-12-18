@@ -37,7 +37,7 @@ export default function BriefReader({ projectId, documentId, active }: { project
         {dayKey && <span className={muted}>{dayLabel(dayKey, todayKey) === shortDate(dayKey) ? weekdayOf(dayKey) : `${dayLabel(dayKey, todayKey)} · ${weekdayOf(dayKey)}`}</span>}
       </div>
       {revision && <p className={cn(muted, "m-0")}>当前修订 · {date(revision.createdAt)} · {origin.author}</p>}
-      {wrongKind && <p className="m-0 text-caption text-warning" role="status">这份文档的类型不是简报，这里照原文显示。</p>}
+      {wrongKind && <p className="m-0 text-small text-warning" role="status">这份文档的类型不是简报，这里照原文显示。</p>}
     </header>
     {read.isError && !detail && <div className={dashed} role="status">
       <p className="m-0 min-w-0 flex-1 text-small text-text-secondary">这份简报这次没有读到（{errorText(read.error)}）。</p>

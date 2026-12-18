@@ -7,7 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
-import { NEVER_STARTED_FAILURE_CATEGORY } from '@evoloop/contracts/session-messages';
+import { NEVER_STARTED_FAILURE_CATEGORY, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -82,7 +82,8 @@ export function neverStartedProof(processing:NeverStartedProcessing,
 }
 
 /** Called inside the shared command journal transaction; the principal supplies sender identity. */
-export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
+export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string,
+  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.sessionMessages;
   if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
   if(command.type==='session.message.post'){
@@ -90,7 +91,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
     if(command.target.kind==='owned'){
       const session=required(await tx.getRuntimeSession(command.target.sessionId),'Session');
       if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-        throw new DomainError('SESSION_NOT_READY','owned recipient must be a ready bound Session');
+        throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'owned recipient must be a ready bound Session');
       if(!mayAccessSession(principal,command.projectId,session.id))
         throw new DomainError('FORBIDDEN','This identity is not granted access to that Session');
     }else{
@@ -105,8 +106,11 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
       if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
     }
+    const nomination = command.context && command.target.kind === "owned" && principal.origin !== "hub"
+      && /^要求架构审核 [a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9]\d*$/.test(command.content);
+    const reviewNominatorClass = nomination ? await classifyNominator?.(command.projectId, principal.actorId) : null;
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
-      target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
+      ...(reviewNominatorClass && {reviewNominatorClass}),target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
       replyToMessageId:command.replyToMessageId??null,state:command.target.kind==='owned'?'queued':'manual_pending',
       version:1,blockedReason:null,readReceipt:null,createdAt:now,updatedAt:now};
     await store.insertSessionMessage(item);
@@ -227,6 +231,7 @@ export class SessionMessageService {
       await reader.sessionMessages?.getSessionMessageManualStopPreflight(messageId)??null);
   }
   constructor(private readonly deps:SessionMessageServiceDeps){}
+  get tryLockMessageDispatch(){return this.deps.uow.tryLockMessageDispatch?.bind(this.deps.uow);}
   private async admission(projectId:string,messageId:string,reader:Reader,retry=false){
     const store=reader.sessionMessages;
     if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
@@ -236,7 +241,7 @@ export class SessionMessageService {
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
-      throw new DomainError('SESSION_NOT_READY','recipient is unavailable');
+      throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
     if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
@@ -309,6 +314,17 @@ export class SessionMessageService {
   async isBusy(projectId:string,sessionId:string){return this.deps.uow.read(projectId,async r=>await r.sessionMessages?.hasActiveSessionMessage(sessionId)??false);}
   async noteBlocked(projectId:string,messageId:string,reason:string|null){await this.deps.uow.transaction(projectId,async tx=>{
     await tx.sessionMessages?.setSessionMessageBlockedReason(messageId,reason);});}
+  async noteMissingRollout(projectId:string,messageId:string,operationId:string):Promise<void>{
+    await this.deps.uow.transaction(projectId,async tx=>{
+      const store=tx.sessionMessages!;
+      if(store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))return;
+      const p=await store.getSessionMessageProcessing(messageId);
+      const m=await store.getSessionMessage(messageId);
+      if(p?.operationId!==operationId||p.state!=='dispatching'||p.nativeTurnId||m?.state!=='processing'||m.blockedReason!==null)return;
+      await store.updateSessionMessage({...m,blockedReason:'ROLLOUT_ABSENT_REVIEW: 原线程暂无记录，等待原操作对账',
+        version:m.version+1,updatedAt:this.deps.clock.now()},m.version);
+    });
+  }
   /** Reserve or consume a pre-start retry under the same transaction as its message. */
   async noteDispatchRetry(projectId:string,messageId:string,operationId:string,reason:string,expectedReason:string|null,claim=false,receipt?:ResumeRefusalReceipt):Promise<boolean>{
     return this.deps.uow.transaction(projectId,async tx=>{
@@ -383,7 +399,8 @@ export class SessionMessageService {
       if(['completed','failed'].includes(p.state))return;
       const m=required(await store.getSessionMessage(messageId),'message');
       // A history read may complete after the pending native request has already settled.
-      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion))return;
+      if(observed&&(m.version!==observed.messageVersion||p.version!==observed.processingVersion||
+        (store.tryLockMessageHistory&&!await store.tryLockMessageHistory(messageId))))return;
       if(writerProof){
         const session=required(await tx.getRuntimeSession(p.sessionId),'Session');
         if(writerProof.threadId!==session.nativeThreadId||writerProof.operationId!==p.operationId||

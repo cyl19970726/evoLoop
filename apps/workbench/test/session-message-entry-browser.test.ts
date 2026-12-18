@@ -98,13 +98,10 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
   await page.getByRole("heading", { name: "关闭自动回复的会话" }).waitFor();
-  // The composer's one line above the box says what saving does (the old 读取范围 block is gone since the one send model, 4c8d2cc5), in the table
-  // of docs/frontend/pages/sessions.md: with ordinary processing off, our words first, then the service's own sentence; nothing anywhere says the
-  // message will be processed in order.
-  const destination = page.locator("[data-destination]");
-  await destination.waitFor();
-  assert.equal((await destination.innerText()).trim(), "它现在空闲。这条消息保存为待处理消息，不会自动处理。普通自动回复未启用；保存后当前不会启动此会话。");
-  assert.equal(await page.locator("[data-composer-hints]").getByText("Enter 保存", { exact: true }).count(), 1, "the hint names the key only");
+  // No small lines around the box (owner 12-15): with ordinary processing off nothing is written above or under it, and nothing anywhere
+  // says the message will be processed in order.
+  await page.getByRole("combobox", { name: "消息" }).waitFor();
+  for (const quiet of ["[data-destination]", "[data-composer-hints]", "[data-composer-meta]"]) assert.equal(await page.locator(quiet).count(), 0, quiet);
   assert.doesNotMatch(await page.locator(".session-composer-host").innerText(), /按顺序处理/, "no line promises processing");
   const composer = page.getByRole("combobox", { name: "消息" });
   assert.equal(await composer.getAttribute("placeholder"), "发消息，/ 调用技能，@ 转给其他智能体");
@@ -115,9 +112,13 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   await composer.fill("");
   assert.equal(await page.locator(".session-composer-host").evaluate(element => getComputedStyle(element).position), "relative", "desktop composer stays in document flow below the activity feed");
   await fetch(`${base}/__fixture/update`);
-  await page.getByRole("button", { name: "重新读取", exact: true }).click();
-  // The reread brings the service's new sentence: wait for it (the old one would pass before the reread came back).
-  await destination.getByText("它现在空闲。这条消息保存为待处理消息，不会自动处理。本次重读确认：普通自动回复仍未启用。", { exact: true }).waitFor();
+  // The reread comes back with the same state: wait for the reading itself, then the line still says the same in plain words.
+  const reread = page.waitForResponse(response => response.request().method() === "GET" && /\/sessions\//.test(response.url()) && response.ok());
+  // 重新读取 lives in the header's ··· menu on the agent page (12-15 drawing).
+  await page.locator("[data-agent-menu]").filter({ visible: true }).first().click();
+  await page.getByRole("menuitem", { name: /^重新读取/ }).click();
+  await reread;
+  assert.equal(await page.locator("[data-destination]").count(), 0, "still nothing above the box");
   await composer.fill("保存后的消息详情");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await page.getByText(/活动暂不可读取：活动暂不可读/).waitFor();
@@ -131,14 +132,17 @@ test("Session message entry distinguishes saving, execution and manual handoff",
   await page.getByRole("heading", { name: "旧版只读会话" }).waitFor();
   assert.equal(await page.getByText("保存后的消息详情", { exact: true }).count(), 0);
   // Nothing can be sent: the line says that and why, once (no second paragraph repeats the reason).
+  const destination = page.locator("[data-destination]");
   assert.equal((await destination.innerText()).trim(), "现在不能在这里发消息。当前身份只有读取权限。");
-  assert.equal(await page.getByText(/当前身份只有读取权限/).count(), 1);
+  // Once around the composer; the right column's 你能对它做什么 card names it again under 发消息 (the 12-15 drawing).
+  assert.equal(await page.locator(".session-composer-host").getByText(/当前身份只有读取权限/).count(), 1);
   assert.equal(await page.getByRole("combobox", { name: "消息" }).isDisabled(), true, "a read-only agent cannot be written to");
 
   await page.evaluate(([project, key]) => { location.hash = `/p/${project}/runtime?session=${encodeURIComponent(key)}`; }, [projectId, keys.manual]);
   await page.getByRole("heading", { name: "外部会话" }).waitFor();
-  assert.equal((await destination.innerText()).trim(), "这是外部智能体：消息只保存，需要人工转交，不会自动处理。");
-  assert.equal(await page.getByText("Enter 保存，保存后需人工转交", { exact: true }).count(), 1);
+  // Saving only, for a person to hand over: said by the placeholder and the 保存 button, no line above the box.
+  await page.getByPlaceholder("写给外部智能体，保存后需人工转交…").waitFor();
+  assert.equal(await destination.count(), 0);
   assert.equal(await page.getByRole("combobox", { name: "消息" }).isDisabled(), false);
 
   await page.evaluate(([project, key]) => { location.hash = `/p/${project}/runtime?session=${encodeURIComponent(key)}`; }, [projectId, keys.revoked]);

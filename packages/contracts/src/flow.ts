@@ -1,0 +1,111 @@
+import { z } from "zod";
+import { taskKindSchema, type TaskKind } from "./index.js";
+
+const id = z.uuid();
+const name = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
+const reason = z.string().trim().min(1).max(4000);
+
+/** `5m` to `24h`. Minutes or hours only, so a duration reads the same in every file. */
+export const flowDurationSchema = z.string().regex(/^[1-9][0-9]{0,3}[mh]$/)
+  .refine(value => { const m = flowDurationMinutes(value); return m >= 5 && m <= 1440; }, "Use 5m to 24h");
+export function flowDurationMinutes(value: string): number {
+  const amount = Number(value.slice(0, -1));
+  return value.endsWith("h") ? amount * 60 : amount;
+}
+
+const check = z.strictObject({
+  id: name,
+  /** Team member names (current team revision); the engine picks one per delivery. */
+  to: z.array(name).min(1).max(10),
+  required: z.boolean().default(true),
+});
+
+/**
+ * One kind of work: which Task kinds it covers, which checks run in parallel after a technically passed Delivery,
+ * who gets a failed or unused check back (only the author in version 1), and when a check that has not started
+ * goes to the Leader. Names are team member names, never Role IDs: two seats of one Role are told apart by name.
+ */
+export const flowSpecSchema = z.strictObject({
+  title: z.string().trim().min(1).max(240),
+  for: z.strictObject({ taskKind: z.array(taskKindSchema).min(1).max(6) }),
+  checks: z.array(check).min(1).max(10),
+  onNotUsed: z.literal("author").default("author"),
+  /**
+   * When the Leader is told, once per case, as an immediate notice: a check not started in time; the same numbered
+   * acceptance condition (same number and wording) failed this many times across the whole Task, every revision and
+   * Delivery counted, since rework changes the revision; this many Deliveries of one Task sent back.
+   */
+  escalate: z.strictObject({
+    notStarted: flowDurationSchema.optional(),
+    sameConditionFailed: z.number().int().min(2).max(10).optional(),
+    roundTrips: z.number().int().min(2).max(10).optional(),
+  }).optional(),
+}).superRefine((spec, ctx) => {
+  const ids = spec.checks.map(c => c.id);
+  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", path: ["checks"], message: "Duplicate check id" });
+  spec.checks.forEach((c, i) => {
+    if (new Set(c.to).size !== c.to.length) ctx.addIssue({ code: "custom", path: ["checks", i, "to"], message: "Duplicate member name" });
+  });
+  if (!spec.checks.some(c => c.required)) ctx.addIssue({ code: "custom", path: ["checks"], message: "At least one check must be required" });
+  if (new Set(spec.for.taskKind).size !== spec.for.taskKind.length)
+    ctx.addIssue({ code: "custom", path: ["for", "taskKind"], message: "Duplicate task kind" });
+});
+export type FlowSpec = z.infer<typeof flowSpecSchema>;
+export type FlowCheck = FlowSpec["checks"][number];
+
+export const flowNameSchema = name;
+/** Append one revision of one named Flow. `spec: null` retires the name; the history stays. See ./manifests.ts. */
+export const flowCommandSchema = z.strictObject({ projectId: id, operationId: id, type: z.literal("flow.configure"), name,
+  expectedVersion: z.number().int().nonnegative(), spec: flowSpecSchema.nullable(), reason });
+export type FlowCommand = z.infer<typeof flowCommandSchema>;
+export type FlowCommandInput = z.input<typeof flowCommandSchema>;
+
+
+export interface FlowRevision {
+  projectId: string; name: string; version: number; spec: FlowSpec | null;
+  /** The team revision the member names were checked against when this revision was written. */
+  teamVersion: number | null;
+  actorId: string; reason: string; at: string;
+}
+
+/** What a Flow refers to, checked when it is written and shown by `flow plan --project`. */
+export interface FlowProblem { path: string; code: "MEMBER_UNKNOWN" | "MEMBER_UNBOUND" | "KIND_CLAIMED" | "TEAM_MISSING"; message: string }
+
+/**
+ * The references a Flow may make: every `to` name is a current team member bound to a Session, and no other current
+ * Flow claims one of its task kinds. Shared by the CLI preview and the command so both report the same problems.
+ */
+export function flowProblems(flowName: string, spec: FlowSpec,
+  team: { members: Array<{ name: string; sessionId?: string | undefined }> } | null,
+  current: ReadonlyArray<Pick<FlowRevision, "name" | "spec">>): FlowProblem[] {
+  const problems: FlowProblem[] = [];
+  if (!team) problems.push({ path: "spec.checks", code: "TEAM_MISSING", message: "The project has no team revision; apply team.yml first" });
+  else spec.checks.forEach((c, i) => c.to.forEach((member, j) => {
+    const found = team.members.find(m => m.name === member);
+    if (!found) problems.push({ path: `spec.checks.${i}.to.${j}`, code: "MEMBER_UNKNOWN", message: `${member} is not a current team member` });
+    else if (!found.sessionId) problems.push({ path: `spec.checks.${i}.to.${j}`, code: "MEMBER_UNBOUND", message: `${member} has no Session in the team` });
+  }));
+  for (const other of current) {
+    if (other.name === flowName || !other.spec) continue;
+    for (const kind of spec.for.taskKind) if (other.spec.for.taskKind.includes(kind))
+      problems.push({ path: "spec.for.taskKind", code: "KIND_CLAIMED", message: `Flow ${other.name} already claims ${kind}` });
+  }
+  return problems;
+}
+
+/** One check step's queue item on one Delivery and the member picked for it. */
+export interface FlowCheckItem { checkId: string; recipient: string }
+
+export interface FlowReader {
+  /** The latest revision of every name, retired ones included (spec null). */
+  current(): Promise<FlowRevision[]>;
+  get(name: string, version?: number): Promise<FlowRevision | null>;
+  /** The check items queued for a Delivery of a pinned Task (empty for a Task without a pin). */
+  checkItems(deliveryId: string): Promise<FlowCheckItem[]>;
+}
+export interface FlowTransaction extends FlowReader {
+  configure(revision: FlowRevision): Promise<void>;
+  /** The member a check step goes to now, by the same rule the queue uses at delivery (null: nobody listed is bound). */
+  pick(input: { taskId: string; checkId: string; names: string[]; teamVersion: number | null }): Promise<string | null>;
+}
+export type { TaskKind };

@@ -63,8 +63,7 @@ export function DispatchFacts({ read }: { read: { data?: ScheduleDispatchRead; i
   const direct = policy?.mode === "direct";
   const waitEscalated = logs.filter(item => item.escalatedAt);
   return <section aria-label="派发方式" className={card} data-dispatch-facts="">
-    <h3 className="text-label font-semibold text-foreground">派发方式</h3>
-    <p className={muted}>每次到点生成的 Task 交给谁：默认交 Leader 安排；设了直派的日程把 Task 直接放进指定会话的队伍。到点只分发，不立即开始。</p>
+    <h3 title="每次到点生成的 Task 交给谁：默认交 Leader 安排；设了直派的日程把 Task 直接放进指定会话的队伍。到点只分发，不立即开始。" className="text-label font-semibold text-foreground">派发方式</h3>
     <dl className="m-0 flex flex-col gap-2">
       <Fact label="派发方式">{direct ? "直派到队伍" : policy ? `交 Leader 安排${policy.revertReason ? `（直派已退回：${dispatchReasonKnown(policy.revertReason) ? policy.revertReason : "原因见完整标识"}）` : ""}` : "交 Leader 安排（没有登记直派策略，按默认）"}</Fact>
       {policy && <Fact label="策略状态">{policyStateLabel[policy.state]}</Fact>}
@@ -77,7 +76,7 @@ export function DispatchFacts({ read }: { read: { data?: ScheduleDispatchRead; i
         {waitEscalated.length > 0 && <span className="block text-text-secondary">另有 {waitEscalated.length} 次直派的任务在队伍里等过上限，已告知 Leader（最近一次 {date(waitEscalated.at(-1)!.escalatedAt!)}）。</span>}
       </Fact>}
     </dl>
-    {data.truncated && <p className={muted}>派发记录较多，只读到最早的 {MAX_PAGES * 100} 条；更新的记录没有列出。</p>}
+    {data.truncated && <p className="text-small text-text-secondary">派发记录较多，只读到最早的 {MAX_PAGES * 100} 条；更新的记录没有列出。</p>}
     {policy && <FullIdentifiers rows={[{ label: "策略修订", value: policy.setRevisionId }, { label: "批准时的职责修订", value: policy.roleRevisionId },
       { label: "策略设置人", value: policy.actorId }, { label: "退回原因原文", value: policy.revertReason, text: true }]} />}
   </section>;
@@ -98,7 +97,7 @@ export function TriggerList({ rows, zoneOf, taskHref, dispatchProblem }: {
         <span className={cn("text-caption", toneClass[row.tone])} data-trigger-label="">{row.label}</span>
       </span>
       {row.reasonText && <span className="text-small text-text-secondary">{row.reasonText}</span>}
-      {row.dispatch?.state === "dispatched" && <span className={muted}>{row.dispatch.dispatchedAt ? `${date(row.dispatch.dispatchedAt)} 放进队伍` : "已放进队伍"}{row.dispatch.escalatedAt ? ` · 等待超过上限，已告知 Leader（${date(row.dispatch.escalatedAt)}）` : ""}。放进队伍不等于已开始或已完成。</span>}
+      {row.dispatch?.state === "dispatched" && <span className={muted}>{row.dispatch.dispatchedAt ? `${date(row.dispatch.dispatchedAt)} 放进队伍` : "已放进队伍"}{row.dispatch.escalatedAt ? ` · 等待超过上限，已告知 Leader（${date(row.dispatch.escalatedAt)}）` : ""}</span>}
       {row.taskId && <a href={taskHref(row.taskId)} className="w-fit text-caption text-foreground underline">{row.taskLabel}</a>}
       <FullIdentifiers rows={[{ label: "操作", value: row.occurrence?.operationId ?? null }, { label: "任务", value: row.taskId }, { label: "日程修订", value: row.revisionId },
         { label: "队伍会话", value: row.dispatch?.sessionId ?? null }, { label: "队伍项", value: row.dispatch?.entryId ?? null },
