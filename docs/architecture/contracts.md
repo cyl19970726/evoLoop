@@ -666,14 +666,14 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **引擎怎么用它（迁移 161）。**
 
-- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者或验收对象的 Task 从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定。
+- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者或验收对象的 Task 从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定；它从不补固定，所以 Flow 启用或改版前登记的 Task 永远照旧。
 - **选谁（迁移 183 起按席位选）。** 数据库函数 `flow_pick_seat` 在一步的成员名单里选一个席位（身份和它的 Session）：同一 Task 同一步上次选过的席位优先，但只在那一席 Session 就绪、恢复门打开时（返工回到看过的人；那一席关了或恢复门没开，就给同一身份的其他席位）；第一个必需步再优先登记时补上的验收人；再按 Session 就绪、恢复门打开、这一席手上没做完的项少（待派、已预留，或已发出、属于 Task 当前交付、本身份还没记观察的；交付被替换或 Task 已关闭的不算）、名单顺序；作者本人排最后。不同身份的成员之间也按这套顺序挑，所以和第一版的挑法不完全相同。名单里没人绑定 Session 时，排队项记 Flow 版本所核团队里第一个成员的身份、不记席位，团队修好后这个身份的路由就派它。排队项记下选中的席位 `seat_session_id`，只有这一席 Session 的路由派它；当前团队里这个身份已经没有这一席（换了 Session 或删了成员）时，算没记席位，这个身份的任何一席路由都接手。没记席位的旧项和声明验收人项照旧按身份派。`flow_pick_member` 保留，只返回身份，登记任务补验收人时用。
 - **并行排队。** 技术检查通过的交付，按固定的 Flow 版本每个检查步排一项，同时进各自检查人的队伍。待派队列 `delivery_acceptance_queue` 多了 `check_id`（旧 Task 是空串），主键是 `(project_id, delivery_id, check_id)`；派发、预留、回执核对和旧的自动验收共用同一套代码，每项按自己的 `message_id` 推进。
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
 - **没人开工。** 写了 `escalate.notStarted` 的 Flow，检查项排队超过这个时长还没有开始回执、检查人也没记观察，就给 Leader 加一条立即级 `check_not_started`（来源是这一项的消息编号，每项一次）。协调服务每分钟查一次，函数是 `escalate_flow_checks`。
 - **反复打回、来回不收敛（迁移 171）。** 写了 `sameConditionFailed: N` 的，检查人的 `failed` 或 `notUsed` 让同一条编号判据（措辞相同；返工会让 Task 换修订，所以按编号和措辞认，不按修订）在这个 Task 上第 N 次被判失败时，给 Leader 加一条立即级 `condition_failed_repeatedly`。写了 `roundTrips: N` 的，第 N 个被检查人退回的交付出现时，加一条立即级 `rework_not_converging`。两条都在记观察的同一事务里由触发器判断，各只在恰好达到 N 时发一次，来源是这条观察；返工照旧直接回作者，Leader 只收通知。“超出这项任务”和“要人定”不在 Flow 里：照旧是新登记 Task 和决定请求。
-- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。同一接收身份或同一 Session 两边都配了时 Flow 优先，`automaticAcceptance` 那条不再用，启动和改动时日志各记一行。
+- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。团队成员 Session 建出的路由只派 Flow 的检查项（`check_id` 非空），从不派没固定 Flow 的 Task 的声明验收人项：所以启用 Flow 前登记的 Task 一项也不会被自动派出，照旧由 Leader 安排，`business_session` 那种发件人没有安排权的项也不会被反复重排。私有 `automaticAcceptance` 的路由照旧派声明验收人项；同一接收身份或同一 Session 两边都配了时各派各的（完全相同的一条路由两种都派），启动和改动时日志各记一行。
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
 

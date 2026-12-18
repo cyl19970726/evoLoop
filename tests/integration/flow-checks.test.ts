@@ -131,13 +131,15 @@ test("a dev-team Flow queues both checks at once, sends a not-used back to the a
     WHERE project_id=$1 AND delivery_id=$2 ORDER BY check_id`, [projectId, deliveryId])).rows;
   assert.deepEqual(await items(), [{ check_id: "check", recipient: "dev-check", state: "waiting" }, { check_id: "review", recipient: "architect", state: "waiting" }]);
 
-  // Routes come from team members' Sessions; the old private route for dev-check gives way to the Flow.
+  // Routes come from team members' Sessions and send only check items; the old private route for dev-check keeps only
+  // the declared-consumer items.
   const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool),
     legacy: [{ projectId, recipient: "dev-check", sessionId: leaderSession, sender: "someone" }],
     senders: [{ projectId, sender: dispatcher.actorId }], leaderSenders: [] });
   assert.deepEqual(merged.overridden, [projectId]);
-  assert.deepEqual(merged.routes.map(r => [r.recipient, r.sessionId]).sort(),
-    [["architect", architectureSession], ["dev-check", checkSession], ["dev-check-2", check2Session]].sort());
+  assert.deepEqual(merged.routes.map(r => [r.recipient, r.sessionId, r.scope]).sort(),
+    [["architect", architectureSession, "checks"], ["dev-check", checkSession, "checks"], ["dev-check", leaderSession, "declared"],
+      ["dev-check-2", check2Session, "checks"]].sort());
   assert.deepEqual(await listAcceptanceQueue(pool, merged.routes.find(r => r.recipient === "architect")!).then(rows => rows.map(r => r.checkId)), ["review"]);
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [dispatcher],
     canWrite: () => true, leaderSession: async () => leaderSession, qualify: async () => null, capabilities: async () => [] });

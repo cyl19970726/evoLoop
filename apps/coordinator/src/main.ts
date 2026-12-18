@@ -798,7 +798,7 @@ const acceptanceRoutes = async () => {
   const log = JSON.stringify([merged.overridden, merged.unsent]);
   if (log !== flowRouteLog) {
     flowRouteLog = log;
-    for (const projectId of merged.overridden) console.log(`Flow routes replace automaticAcceptance for project ${projectId} where both name a recipient or Session.`);
+    for (const projectId of merged.overridden) console.log(`Flow routes send check items and automaticAcceptance routes declared-consumer items for project ${projectId}, where both name a recipient or Session.`);
     for (const projectId of merged.unsent) console.error(`Flow check routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
   }
   return merged.routes;
