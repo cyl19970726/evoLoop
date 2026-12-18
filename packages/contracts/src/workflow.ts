@@ -288,6 +288,13 @@ export interface TaskProposal {
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;
   flowVersion?: number;
+  /**
+   * Present when the creator named a consumer the Flow took over (migration 185): what was written before the Flow
+   * rewrote the acceptance to its own seat. Carried with the pin by later revisions.
+   */
+  flowAdoptedFrom?: { consumer: string; acceptanceTarget: "named_agent" | "business_session" | null };
+  /** On the revision that dropped a pin (migration 185): the Flow revision the Task left. */
+  flowReleasedFrom?: { flowName: string; flowVersion: number };
   evidence: string;
   stopCondition: string;
   createdAt: string;

@@ -31,12 +31,19 @@ export async function applyFlow(tx: Transaction, principal: Principal, c: FlowCo
 /**
  * The Flow revision that claims a Task kind, and the member its first required check goes to now. Null when no current
  * Flow claims the kind or nobody listed for that check is bound: the Task then keeps the acceptance it declared.
+ * With `named`, the creator named a consumer: the Flow takes the Task only when that consumer is a member of the first
+ * check step, and picks the named consumer's seat first.
  */
-export async function flowPin(tx: Transaction, taskId: string, kind: string) {
+export async function flowPin(tx: Transaction, taskId: string, kind: string, named?: string) {
   const flow = (await tx.flows?.current() ?? []).find(f => f.spec?.for.taskKind.some(k => k === kind));
   const first = flow?.spec?.checks.find(c => c.required && !c.when);
   if (!flow || !first) return null;
-  const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion });
+  if (named !== undefined && !(await tx.flows!.stepActors(first.to, flow.teamVersion)).includes(named)) return null;
+  // A named consumer is taken over only as itself: with none of its seats bound to a Session, the Task stays as written
+  // (arranged by hand) rather than going to someone else.
+  if (named !== undefined && !(await tx.flows!.boundStepActors(first.to)).includes(named)) return null;
+  const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion, preferred: named ?? null });
+  if (named !== undefined && consumer !== named) return null;
   return consumer ? { flowName: flow.name, flowVersion: flow.version, consumer } : null;
 }
 

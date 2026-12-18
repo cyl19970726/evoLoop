@@ -104,8 +104,9 @@ test("a dev-team Flow queues both checks at once, sends a not-used back to the a
     ["dev-check", "named_agent", "independent_agent", "code-change", 1]);
   const declared = randomUUID();
   await apply({ type: "task.create", taskId: declared, title: "Declared", content: "Own acceptance.", acceptance: "Used.",
-    owner: roleId, kind: "implementation", consumer: "dev-check-2" });
-  assert.equal((await uow.read(projectId, reader => reader.getTaskProposal(declared)))?.flowName, undefined, "a declared consumer wins");
+    owner: roleId, kind: "implementation", consumer: "architect" });
+  assert.equal((await uow.read(projectId, reader => reader.getTaskProposal(declared)))?.flowName, undefined,
+    "a declared consumer outside the first check step wins");
 
   // The author's Run and its signed Delivery.
   const task = async () => (await uow.read(projectId, reader => reader.getTask(taskId)))!;
