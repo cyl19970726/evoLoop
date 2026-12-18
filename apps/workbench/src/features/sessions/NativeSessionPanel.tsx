@@ -119,7 +119,9 @@ function NativeQuestionCard({ request, projectId, readHealthy, onAnswer, taskHre
   const state = questionState(request, submitted, request.canReply && readHealthy && !uncertain);
   const source = request.sourceKind === "run" ? "来源：任务运行" : request.sourceKind === "message" ? "来源：普通消息" : "暂未关联业务来源";
   const responder = request.respondedBy && !recordId.test(request.respondedBy) ? request.respondedBy : null;
-  const choice = "group flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-muted px-3 py-2.5 text-left text-small text-text-secondary transition-colors duration-150 hover:bg-field has-[[data-state=checked]]:bg-accent has-[[data-state=checked]]:text-foreground has-[:focus-visible]:shadow-[var(--focus-ring)] has-[:disabled]:cursor-default has-[:disabled]:hover:bg-muted";
+  // relative: the visually hidden radio inside sits in its own label. Without it the radio is placed against a far ancestor, and focusing it on a
+  // click scrolled the conversation's clipped column out of sight (the column went blank, the box with it).
+  const choice = "group relative flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-muted px-3 py-2.5 text-left text-small text-text-secondary transition-colors duration-150 hover:bg-field has-[[data-state=checked]]:bg-accent has-[[data-state=checked]]:text-foreground has-[:focus-visible]:shadow-[var(--focus-ring)] has-[:disabled]:cursor-default has-[:disabled]:hover:bg-muted";
   const letter = "flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-field text-caption font-semibold text-text-secondary group-has-[[data-state=checked]]:bg-primary group-has-[[data-state=checked]]:text-primary-foreground";
   return <article className={cn("native-question-card flex min-w-0 flex-col gap-3", compact ? "border-t border-border pt-3 first:border-t-0 first:pt-0" : "rounded-xl bg-raised p-4 shadow-md")}>
     <div className="flex flex-wrap items-center justify-between gap-2">

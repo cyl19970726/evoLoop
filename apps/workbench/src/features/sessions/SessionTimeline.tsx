@@ -1071,7 +1071,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   </details> : null;
   const routing = { held: holdReason, replying: source?.kind === "message",
     taskTitle: source?.kind === "run" && source.taskId && snapshot.currentWork?.id === source.taskId ? shownTaskTitle(snapshot.currentWork.title) : null };
-  return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-hidden" aria-label="活动与对话">
+  // overflow-clip, not hidden: a hidden box can still be scrolled by focus or scrollIntoView, which once left the whole column blank.
+  return <section className="session-conversation unified-session-timeline flex min-h-0 flex-1 flex-col gap-2 overflow-clip" aria-label="活动与对话">
     {snapshot.session.kind === "external" && <p className="flex items-center gap-1.5 text-caption text-muted-foreground"><Info size={13} aria-hidden="true" />外部智能体 · 这里只显示已同步的内容，消息保存后需人工转交。</p>}
     {timeline.error && <Notice tone="error" action={<Button size="compact" onClick={timeline.reread}>现在重试</Button>}>活动暂不可读取：{timeline.error}{items.length > 0 && timeline.page?.observedAt ? ` · 下面是 ${fullTime(timeline.page.observedAt)} 读到的，会自动重试` : ""}
       {timeline.errorOriginal && <details className="mt-1 text-caption text-muted-foreground"><summary className="w-fit cursor-pointer">原文</summary><p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">{timeline.errorOriginal}</p></details>}</Notice>}
