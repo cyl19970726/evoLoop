@@ -3,6 +3,7 @@
 // goes back to the seat that saw the work.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { listAcceptanceQueue } from "@evoloop/adapter-postgres/acceptance-queue";
 import { flowProject } from "./flow-fixture.js";
 
 test("two seats of one check identity share the Flow's checks, each in its own Session, and a rework returns to its seat", async t => {
@@ -80,7 +81,8 @@ test("an item whose seat left the team is taken by the identity's current seat: 
   await p.reserveSeat("check-new", p.principal("dev-check"), p.roleId);
   await p.reviseTeam(members => members.map(m => m.name === "check" ? { ...m, sessionId: p.sessions["check-new"] } : m));
   await p.tickChecks();
-  assert.deepEqual(await p.checkItem(first.deliveryId), { state: "sent", seat_session_id: old, session_id: p.sessions["check-new"] });
+  // The Session that took it is its seat from now on.
+  assert.deepEqual(await p.checkItem(first.deliveryId), { state: "sent", seat_session_id: p.sessions["check-new"], session_id: p.sessions["check-new"] });
 });
 
 test("a removed seat's item goes to the identity's other seat", async t => {
@@ -142,4 +144,34 @@ test("a sent check of a replaced Delivery no longer counts against its seat", as
   const b = await p.createTask();
   const next = await p.firstDelivery(b, "impl");
   assert.equal((await p.checkItem(next.deliveryId)).seat_session_id, p.sessions["check"]);
+});
+
+test("a seat spelled in capitals in team.yml is still that seat: its item is not handed to the identity's other seat", async t => {
+  const p = await seatProject(t);
+  const a = await p.createTask(), b = await p.createTask();
+  await p.firstDelivery(a, "impl");
+  const second = await p.firstDelivery(b, "impl");
+  const seat2 = p.sessions["check-2"]!;
+  assert.equal((await p.checkItem(second.deliveryId)).seat_session_id, seat2);
+  await p.reviseTeam(members => members.map(m => m.name === "check-2" ? { ...m, sessionId: seat2.toUpperCase() } : m));
+  // check's Session does not see check-2's item; check-2's still does.
+  const listed = async (sessionId: string) => (await listAcceptanceQueue(p.pool, { projectId: p.projectId, recipient: "dev-check", sessionId,
+    sender: "owner" } as never)).map(i => i.deliveryId);
+  assert.ok(!(await listed(p.sessions["check"]!)).includes(second.deliveryId));
+  assert.ok((await listed(seat2.toUpperCase())).includes(second.deliveryId));
+});
+
+test("a rework goes to the identity's other seat when the seat that saw it has its recovery gate closed", async t => {
+  const p = await seatProject(t);
+  const a = await p.createTask();
+  const first = await p.firstDelivery(a, "impl");
+  assert.equal((await p.checkItem(first.deliveryId)).seat_session_id, p.sessions["check"]);
+  await p.tickChecks();
+  await p.observe("architecture", a, first.deliveryId, "used");
+  await p.observe("check", a, first.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Misses the edge case" }]);
+  // The Session stays ready, but its recovery gate is blocked.
+  await p.pool.query(`INSERT INTO session_recovery_gate(project_id,session_id,version,phase,reason,updated_at) VALUES($1,$2,1,'blocked','test',now())
+    ON CONFLICT (project_id,session_id) DO UPDATE SET phase='blocked',version=session_recovery_gate.version+1`, [p.projectId, p.sessions["check"]]);
+  const rework = await p.reworkDelivery(a, "impl");
+  assert.equal((await p.checkItem(rework.deliveryId)).seat_session_id, p.sessions["check-2"]);
 });

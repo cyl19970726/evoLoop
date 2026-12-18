@@ -60,10 +60,11 @@ async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId:
  */
 // Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches. A seat the current team no longer
 // has for this identity (its Session was swapped, or the member removed) counts as no seat: any route of the identity takes the item.
-const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR to_jsonb(${q})->>'seat_session_id'=$3::text
+// Session ids are compared as uuids: team.yml may spell one in capitals.
+const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR (to_jsonb(${q})->>'seat_session_id')::uuid=$3::uuid
   OR NOT EXISTS (SELECT 1 FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
     WHERE t.project_id=$1 AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=$1)
-      AND m->>'actorId'=${q}.recipient AND m->>'sessionId'=to_jsonb(${q})->>'seat_session_id'))`;
+      AND m->>'actorId'=${q}.recipient AND (m->>'sessionId')::uuid=(to_jsonb(${q})->>'seat_session_id')::uuid))`;
 
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
 export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promise<AcceptanceJob | null> {
@@ -135,6 +136,10 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       await c.query(`UPDATE delivery_acceptance_queue SET state='reserved',last_reason=NULL,session_id=$3,sender=$4,task_version=$5,
         version=version+1 WHERE project_id=$1 AND message_id=$2`,
         [...at, route.sessionId, route.sender, item.current_version]);
+      // A Session that takes an item whose seat left the team becomes its seat: a rework returns there, and its load counts there.
+      // Only where the column exists (183), like the reads above.
+      if (item.seat_session_id && item.seat_session_id !== route.sessionId.toLowerCase())
+        await c.query("UPDATE delivery_acceptance_queue SET seat_session_id=$3 WHERE project_id=$1 AND message_id=$2", [...at, route.sessionId]);
     }
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
       taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId,

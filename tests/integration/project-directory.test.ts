@@ -45,7 +45,12 @@ test("the dev-team directory sets up an empty project, and one Task goes deliver
   const queued = await p.queue(delivery.deliveryId);
   assert.deepEqual(queued.map(i => i.check_id), ["check", "review"]);
   assert.ok(queued.every(i => i.state === "sent"), JSON.stringify(queued));
-  const checker = queued.find(i => i.check_id === "check")!.recipient === "demo-dev-check" ? "check" : "check-2";
+  // check and check-2 are one identity in two Sessions: the item is kept for the seat it was picked for.
+  const { rows: [picked] } = await p.pool.query("SELECT recipient,seat_session_id FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2 AND check_id='check'",
+    [p.projectId, delivery.deliveryId]);
+  assert.equal(picked.recipient, "demo-dev-check");
+  const checker = picked.seat_session_id === p.sessions.check ? "check" : "check-2";
+  assert.equal(picked.seat_session_id, p.sessions[checker]);
   await p.observe(checker, taskId, delivery.deliveryId, "used");
   await p.observe("architecture", taskId, delivery.deliveryId, "notUsed", [{ number: 1, result: "failed", reason: "Crosses the module boundary" }]);
   const rework = await p.reworkDelivery(taskId, "impl");
@@ -65,13 +70,13 @@ test("the dev-team directory sets up an empty project, and one Task goes deliver
   assert.deepEqual(messages.filter(m => m.sender_actor_id === leader || m.session_id === p.sessions.leader), []);
   assert.ok((await p.notices()).length > 0);
 
-  // Resident-queue actors: the development Role, shared by impl and impl-hard, takes its primary member; the check Role,
-  // shared by check and check-2 without a primary, keeps the private file's entry.
+  // Resident-queue actors: the development Role, shared by impl and impl-hard, takes its primary member; the check Role's
+  // two seats are one identity, so that identity is the Role's actor without a primary.
   const queue = composeTeams({ residentQueue: { roleActors: [{ projectId: p.projectId, roleId: R(2), actorId: "private-dev" },
     { projectId: p.projectId, roleId: R(3), actorId: "private-check" }] }, flowCheckSenders: [] },
   (await readTeamCompositions(p.pool)).filter(c => c.projectId === p.projectId)).residentQueue.roleActors;
   assert.deepEqual(Object.fromEntries(queue.map(r => [r.roleId, r.actorId])),
-    { [R(1)]: "demo-leader", [R(2)]: "demo-dev-impl", [R(3)]: "private-check", [R(4)]: "demo-architecture" });
+    { [R(1)]: "demo-leader", [R(2)]: "demo-dev-impl", [R(3)]: "demo-dev-check", [R(4)]: "demo-architecture" });
 });
 
 const ops = new URL("../../examples/teams/tokentoearn-ops/", import.meta.url);

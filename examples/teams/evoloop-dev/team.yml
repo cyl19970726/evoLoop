@@ -11,7 +11,8 @@ spec:
     - { name: impl, actorId: demo-dev-impl, roleId: 20000000-0000-4000-8000-000000000302, sessionId: 30000000-0000-4000-8000-000000000302, primary: true }
     - { name: impl-hard, actorId: demo-dev-impl-hard, roleId: 20000000-0000-4000-8000-000000000302, sessionId: 30000000-0000-4000-8000-000000000303 }
     - { name: check, actorId: demo-dev-check, roleId: 20000000-0000-4000-8000-000000000303, sessionId: 30000000-0000-4000-8000-000000000304 }
-    - { name: check-2, actorId: demo-dev-check-2, roleId: 20000000-0000-4000-8000-000000000303, sessionId: 30000000-0000-4000-8000-000000000305 }
+    # check-2 is the same check identity in a second Session: one identity, two seats.
+    - { name: check-2, actorId: demo-dev-check, roleId: 20000000-0000-4000-8000-000000000303, sessionId: 30000000-0000-4000-8000-000000000305 }
     - { name: architecture, actorId: demo-architecture, roleId: 20000000-0000-4000-8000-000000000304, sessionId: 30000000-0000-4000-8000-000000000306 }
   routes: []
   channels:
