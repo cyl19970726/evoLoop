@@ -58,7 +58,8 @@ async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId:
  * A route serves its recipient's items that are not kept for another seat: a check item picked for one seat of an identity
  * that signs for several (183) is dispatched only by that seat's Session. `$3` is the route's Session in every query.
  */
-const seat = (q: string) => `(${q}.seat_session_id IS NULL OR ${q}.seat_session_id=$3)`;
+// Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches.
+const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR to_jsonb(${q})->>'seat_session_id'=$3::text)`;
 
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
 export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promise<AcceptanceJob | null> {
@@ -242,7 +243,7 @@ export async function listAcceptanceQueue(pool: Pool, route: AcceptanceRoute) {
   return (await pool.query(`SELECT delivery_id AS "deliveryId",task_id AS "taskId",COALESCE(to_jsonb(q)->>'check_id','') AS "checkId",
     state,version,last_reason AS "reason",enqueued_at AS "enqueuedAt"
     FROM delivery_acceptance_queue q WHERE project_id=$1 AND recipient=$2 AND state IN ('waiting','reserved','reconciliation_required')
-      AND (to_jsonb(q)->>'seat_session_id' IS NULL OR to_jsonb(q)->>'seat_session_id'=$3::text) ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient,route.sessionId])).rows;
+      AND ${seat("q")} ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient,route.sessionId])).rows;
 }
 
 export async function deliveryAcceptanceTiming(pool: Pool, projectId: string, taskId: string): Promise<DeliveryAcceptanceTiming[]> {
