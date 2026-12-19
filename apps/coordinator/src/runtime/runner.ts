@@ -7,7 +7,7 @@ import type { RuntimeBinding, RuntimeCapabilityListing, RuntimeCompactionObserva
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { BlobStore } from "@evoloop/contracts/sources";
 import { DomainError } from "@evoloop/contracts/ports";
-import { nativeChildDiagnosticSchema, ownerOf, providerOfOwner, sessionProvider, RuntimeNotSentError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError,
+import { nativeChildDiagnosticSchema, ownerOf, providerOfOwner, sessionProvider, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError,
   type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";
 import { MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
@@ -18,6 +18,7 @@ import type { WorkerIdentity } from "../workers/types.js";
 import { fixedDocumentMaterial, fixedDocumentSummary } from "./materials.js";
 import { buildLightweightInput, type CliBootstrap, type RoleContextReference } from "./lightweight-input.js";
 import type { SessionSteerLock } from "./session-steer-lock.js";
+import { errorCode, redact } from "../session-messages/error-line.js";
 import { PreflightError, safePreflightReport } from "./preflight-report.js";
 import type { NativeInputBridge } from "./native-input.js";
 import type { NativeObservationBridge } from "./native-observation.js";
@@ -57,6 +58,9 @@ const faultMessage: Record<RuntimeFaultPhase, string> = {
 const faultCategory = (error: unknown): RuntimeFaultCategory => error instanceof RuntimeServerError ?
   error.category === "permission_denied" ? "authorization" : "native_rejected" :
   error instanceof DomainError ? error.code === "FORBIDDEN" ? "authorization" : "verification" : "unavailable";
+/** The native side (or the adapter, before sending) explicitly refused this settings change, so the old profile still applies. */
+const profileChangeRejected = (error: unknown): boolean => error instanceof RuntimeProfileRefusedError ||
+  error instanceof RuntimeServerError && (error.method === "thread/resume" || error.method === "thread/settings/update" && error.category === "invalid_params");
 // Native messages can contain private paths or task material. Persist only bounded protocol facts.
 const dispatchFailureDetail = (error: unknown): string => {
   const method = error instanceof RuntimeServerError || error instanceof RuntimeUnknownError ? error.method : null;
@@ -82,7 +86,9 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
-  inspectExecutionProfileActivation?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null> };
+  inspectExecutionProfileActivation?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null>;
+  /** Repeat an activation whose outcome stayed unknown; null while a Turn is running. Never starts a Turn. */
+  reapplyExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding|null> };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const marker = (operationId: string) => `[evoloop-run-operation:${operationId}]`;
 const object = (value: unknown): Record<string, unknown> | null => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -143,6 +149,8 @@ export class RuntimeRunner {
   private stopped = false;
   private registered = new Set<string>();
   private checkedNames = new Map<string, number>();
+  /** Waits between failed repeats of one unresolved profile activation, by revision. */
+  private profileReapplies = new Map<string, { failures: number; nextAt: number }>();
   private interruptAttempted = new Set<string>();
   private approvalQueue: { id: string | number; projectId?: string; sessionId?: string; threadId?: string; turnId?: string; method: string }[] = [];
   private approvalFlush: Promise<void> | null = null;
@@ -171,6 +179,8 @@ export class RuntimeRunner {
     readExternalMaterials?(principal:Principal,projectId:string,taskId:string,taskRevisionId:string):Promise<string>;
     runtimeFactory(): ManagedRuntime; workflow: WorkflowService; trusted: RuntimeWorkflowService;
     nativeInputs?: NativeInputBridge;
+    /** One line per failed or recovered profile activation, already redacted; the key groups repeats for throttling. */
+    logProfileActivation?: (key: string, line: string) => void;
     nativeObservation?: NativeObservationBridge;
     principals: Principal[]; canWrite(): boolean; allowedCwd(projectId: string, cwd: string): Promise<boolean>;
     hasGrant(scope: RuntimeGrant, session?: RuntimeSessionRecord): boolean | Promise<boolean>;
@@ -906,32 +916,68 @@ export class RuntimeRunner {
           // or fresh-proof consumption. Other protocol errors still have unknown outcomes.
           const safeZeroTurnRejection=error instanceof RuntimeProtocolError&&
             error.message.startsWith("EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
-          const state=safeZeroTurnRejection||error instanceof RuntimeServerError&&
-            (error.method==='thread/resume'||error.method==='thread/settings/update'&&
-              error.category==='invalid_params')?'rejected':'unknown';
+          const refused=error instanceof RuntimeProfileRefusedError;
+          const state=safeZeroTurnRejection||profileChangeRejected(error)?'rejected':'unknown';
+          this.logProfileFailure('activate',session,revisionId,state,error);
           await this.deps.trusted.settleExecutionProfileActivation(session.projectId,session.id,revisionId,state,
             state==='rejected'?(safeZeroTurnRejection?'Native read-only zero-Turn guard rejected the profile before activation':
+              refused?'Refused before any native settings request; the last confirmed profile still applies':
               'Native thread/resume explicitly rejected the chosen profile'):
               'Native profile activation outcome is uncertain; original Thread requires readback');
           this.recordFault(session.projectId,'profile_activation',error,session.id,run?.id,
-            state==='unknown'?'unknown_outcome':safeZeroTurnRejection?'native_rejected':faultCategory(error));
+            state==='unknown'?'unknown_outcome':safeZeroTurnRejection||refused?'native_rejected':faultCategory(error));
           if(state==='rejected'&&run)await this.deps.trusted.rejectDispatch(run.projectId,run.id,
             'Native Thread rejected this execution profile before Turn start');
           return null;
         }
       }
     }
+    let reapplied=false;
     try{
-      const revised=await this.runtime.inspectExecutionProfileActivation(prior,target,revisionId,operationId);
-      if(!revised)return null;
+      let revised=await this.runtime.inspectExecutionProfileActivation(prior,target,revisionId,operationId);
+      if(!revised){
+        // The Thread does not run the target. Where the request never took effect no later read can confirm it, so the
+        // same revision is applied again; the adapter sends nothing unless the Thread is vacant and still has its old settings.
+        if(profile.activationState==='pending'||!this.runtime.reapplyExecutionProfile||!this.reapplyDue(revisionId))return null;
+        reapplied=true;
+        revised=await this.runtime.reapplyExecutionProfile(prior,target,revisionId,operationId);
+        if(!revised)return null;
+      }
       await this.deps.trusted.settleExecutionProfileActivation(session.projectId,session.id,revisionId,
-        'active','Exact original Thread and full configured execution profile independently confirmed');
+        'active',reapplied?'Original Thread was vacant with its previous profile; the same revision was applied again and read back':
+          'Exact original Thread and full configured execution profile independently confirmed');
+      this.profileReapplies.delete(revisionId);
+      if(reapplied)this.deps.logProfileActivation?.(`${revisionId}:recovered`,
+        `Execution profile activation recovered: session=${session.id} revision=${revisionId}; the same revision was applied again and read back.`);
       this.registered.add(session.id);
       return revised;
     }catch(error){
-      this.recordFault(session.projectId,'profile_activation',error,session.id,run?.id,'verification');
+      // Another process may hold the Thread for a moment after a restart: that is a wait, not a refusal of the profile.
+      const rejected=reapplied&&profileChangeRejected(error)&&!(error instanceof RuntimeServerError&&error.category==='writer_conflict');
+      this.logProfileFailure(reapplied?'reapply':'readback',session,revisionId,rejected?'rejected':'unknown',error);
+      this.recordFault(session.projectId,'profile_activation',error,session.id,run?.id,rejected?'native_rejected':'verification');
+      if(rejected){
+        await this.deps.trusted.settleExecutionProfileActivation(session.projectId,session.id,revisionId,'rejected',
+          'The repeated profile change was explicitly refused; the last confirmed profile still applies');
+        this.profileReapplies.delete(revisionId);
+      }else if(reapplied)this.reapplyLater(revisionId);
       return null;
     }
+  }
+  /** Failed repeats only; a busy Thread costs one read per cycle and is not counted. */
+  private reapplyDue(revisionId:string):boolean{return Date.now()>=(this.profileReapplies.get(revisionId)?.nextAt??0);}
+  private reapplyLater(revisionId:string):void{
+    const failures=(this.profileReapplies.get(revisionId)?.failures??0)+1;
+    this.profileReapplies.set(revisionId,{failures,nextAt:Date.now()+Math.min(600_000,15_000*2**(failures-1))});
+  }
+  /** The fault list keeps a fixed sentence and only until the next cycle; the log keeps what the native side actually said, redacted. */
+  private logProfileFailure(stage:'activate'|'readback'|'reapply',session:RuntimeSessionRecord,revisionId:string,
+    outcome:'unknown'|'rejected',error:unknown):void{
+    const native=error instanceof RuntimeServerError?error.privateNative?.message:undefined;
+    const text=error instanceof Error?[error.message,native].filter(Boolean).join('; native: '):'not an Error';
+    this.deps.logProfileActivation?.(`${revisionId}:${stage}:${outcome}:${errorCode(error)}`,
+      `Execution profile activation failed: stage=${stage} outcome=${outcome} session=${session.id} revision=${revisionId} `+
+      `code=${errorCode(error)} error=${redact(text.replace(/\s+/g,' ').slice(0,4000)).slice(0,400)}`);
   }
   /** Register provenance and inspect metadata for reads without opening another native writer. */
   private async readBinding(session: RuntimeSessionRecord): Promise<RuntimeBinding> {

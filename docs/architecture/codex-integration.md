@@ -109,7 +109,7 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 | `0.167.0-alpha.3.2` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
 | `0.170.0` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
 
-- **托管压缩和执行配置切换只在 alpha.6。** 运行时声明的 `executionProfileActivation` 只有 alpha.6 为 `true`，其余版本都是 `false`；没有 `thread/settings/update` 的版本不能在已加载的 Thread 上改思考强度，强度随下一次 `turn/start` 生效。
+- **托管压缩和执行配置切换只在 alpha.6。** 运行时声明的 `executionProfileActivation` 只有 alpha.6 为 `true`，其余版本都是 `false`；没有 `thread/settings/update` 的版本不能在已加载的 Thread 上改思考强度，强度随下一次 `turn/start` 生效。这个开关只管强度；只换模型不看它，连接以 `experimentalApi` 握手时就能用 `thread/settings/update`。
 - **0.167 和 0.170.0。** 标准 v2 schema 都有 `turn/steer`，`thread/settings/update` 只出现在实验 schema；两版的固定能力表都开补入、关执行配置切换。0.167 的 `CodexErrorInfo.activeTurnNotSteerable` 序列化为 `{"activeTurnNotSteerable":{"turnKind":"review"|"compact"}}`，适配器只按这个结构或精确文字判断不可补入，不按泛化的 `review`／`compaction` 文字匹配。0.167 在 `turn/start` 刚返回时会短暂以 `-32601` 拒绝 `thread/turns/list`（实测约 50 毫秒），适配器对这个读取做有界重试。0.170.0 另增加账号安全和模型提供方 RPC，以及实验的 `thread/prepareApprovedPlan`。
 - **实验能力何时开。** 适配器在下面任一情况下以 `experimentalApi` 握手，并改核实验 schema 指纹：启用工作区实验时间线（协调服务只在所选版本为 alpha.6 时自动打开 `workspaceExperimental`）、配置了动态工具（浏览器阅读桥）、或现代协议下有原生提问的监听者。
 - **`currentTime/read`。** 现代协议里，适配器只对注册表中精确绑定的 owned Thread 回答当前 Unix 秒数；缺少绑定、Thread 不符或使用 0.154 时拒绝。它只是只读时间能力，不授予 Thread／Turn 控制，也不改变权限或启动策略。
@@ -209,9 +209,13 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 
 | 情况 | 适配器怎样激活 | 什么时候算 active |
 | --- | --- | --- |
-| 只改模型、沙箱、审批 | `thread/resume`（新配置）；新 App Server 进程可以对已卸载的旧 Thread 这样做 | 回执确认同一 Thread、模型、cwd、`never` 和完全访问。同一进程里仍加载着、回显的权限不符时保持 unknown，不报成功 |
-| 同时改思考强度（只在 alpha.6） | Thread 空闲时 `thread/settings/update` 同时改模型和强度，空回包只表示已入队；最多 10 次 `thread/read` 读回 | 读回的模型、强度精确等于目标且 Thread 空闲；否则 unknown。从没跑过首个 Turn、没有 rollout 的 Thread 拒绝（`EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED`），先在原配置下跑完首个 Turn |
-| 激活回执丢失 | 只读 `thread/read` 对账，不重复激活 | 模型和强度一致且空闲才认；`thread/read` 没有沙箱和审批字段，旧的非完全访问 Thread 不能凭模型读回认定已升到完全访问 |
+| 只改模型、沙箱、审批，Thread 未加载（例如 App Server 刚重启） | `thread/resume`（新配置） | 回执确认同一 Thread、模型、cwd、`never` 和完全访问 |
+| 只改模型、沙箱、审批，Thread 已加载 | `thread/settings/update`。已加载的 Thread 收到 `thread/resume` 只回报原有配置、不改任何东西（0.170.0 实测），所以不能靠它换模型 | `thread/read` 读回的模型等于目标；沙箱或审批也变时，再用 `thread/resume` 的回执核权限，不符就是 unknown |
+| 同时改思考强度（只在 alpha.6） | 未加载的先按原配置加载，再用 `thread/settings/update` 同时改模型和强度，空回包只表示已入队；最多 10 次 `thread/read` 读回 | 读回的模型、强度精确等于目标且 Thread 空闲；否则 unknown。从没跑过首个 Turn、没有 rollout 的 Thread 拒绝（`EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED`），先在原配置下跑完首个 Turn |
+| 发送前就不成立：有一轮在跑、身份或许可不符、这条连接没有 `thread/settings/update` | 不发送 | 记 rejected，原配置继续有效，可以直接保存新目标 |
+| 结果停在 unknown（或协调服务在激活途中停了） | 先只读 `thread/read` 对账；没生效、Thread 空着、模型仍是旧的（或重启前已存成新的），就把同一修订再应用一次。改配置可以重复，也不启动 Turn。有一轮在跑时只读不发；重复失败按 15 秒起翻倍、最长 10 分钟再试 | 模型和强度一致且空着才认，明确被拒转 rejected；`thread/read` 没有沙箱和审批字段，旧的非完全访问 Thread 不能凭模型读回认定已升到完全访问 |
+
+“空着”指 `idle`，或 `systemError` 且最新一轮已确认失败结束：失败的一轮会让 Thread 停在 `systemError`，直到下一次 `turn/start`。激活或对账失败时，协调服务日志写一行 `Execution profile activation failed`，带阶段、会话、修订和已去密的原生报错；自动恢复成功写 `activation recovered`。
 
 只有收到精确的 full/never 确认才标 active；回执丢失或不完整为 unknown，不能因 `thread/read` 能读历史就推断权限丢失或修订成功。active 之后仍要有权者显式 `runtime.session.recovery.resume`。每个 Run 保存启动时的配置快照，这是启动策略，不是 provider 对该 Turn 实际用模的遥测；实际回报的模型和强度另记在 Run 的 `actual` 里。
 

@@ -6,7 +6,7 @@ import type { ManagedRuntime } from "./runner.js";
 /** Binding-scoped optional methods: present when any runtime has them, unsupported for a binding whose runtime lacks them. */
 const routedOptional = ["compactThread", "observeCompaction", "readThreadName", "setThreadName", "readWorkPage", "readWorkspaceHistory",
   "archiveThread", "isThreadArchived", "isThreadListed", "startConversationTurn", "qualifyConversationThread", "activateExecutionProfile",
-  "inspectExecutionProfileActivation", "steerTurn", "qualifyConnectorReceiver", "startConnectorTurn", "observeTurnEffort"] as const;
+  "inspectExecutionProfileActivation", "reapplyExecutionProfile", "steerTurn", "qualifyConnectorReceiver", "startConnectorTurn", "observeTurnEffort"] as const;
 type Subscription = { subscribe: (child: ManagedRuntime) => (() => void) | undefined; codexOnly: boolean;
   active: Map<RuntimeProvider, () => void> };
 
@@ -34,6 +34,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   readonly qualifyConversationThread?: NonNullable<ManagedRuntime["qualifyConversationThread"]>;
   readonly activateExecutionProfile?: NonNullable<ManagedRuntime["activateExecutionProfile"]>;
   readonly inspectExecutionProfileActivation?: NonNullable<ManagedRuntime["inspectExecutionProfileActivation"]>;
+  readonly reapplyExecutionProfile?: NonNullable<ManagedRuntime["reapplyExecutionProfile"]>;
   /** Codex mid-Turn input used by direct input; not part of the runner's runtime type. */
   readonly steerTurn?: (binding: RuntimeBinding, expectedTurnId: string, input: string, inputId: string) => Promise<{ turnId: string; itemId: string | null }>;
   /** Codex Connector receiver Turns; not part of the runner's runtime type. */
