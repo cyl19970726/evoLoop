@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { CodexAppServerAdapter, pinnedSchemaHashes, RuntimeCompactionPreflightError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError, type CodexAppServerOptions } from "../src/index.js";
+import { CodexAppServerAdapter, pinnedSchemaHashes, RuntimeCompactionPreflightError, RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError, type CodexAppServerOptions } from "../src/index.js";
 
 test('compaction readback requires the exact persisted item entry, not a Turn summary', async () => {
   const adapter = new CodexAppServerAdapter({expectedVersion:'codex-cli 0.166.0-alpha.6'});
@@ -262,7 +262,9 @@ test('ordinary Turn reserves the Thread during pre-start work',async t=>{
   const binding=await adapter.create(fullSpec);
   assert.equal((await adapter.qualifyConversationThread(binding)).available,true);
   const first=adapter.startConversationTurn(binding,'first','first-operation');
-  await assert.rejects(()=>adapter.startConversationTurn(binding,'concurrent','first-operation'),RuntimeProtocolError);
+  await assert.rejects(()=>adapter.startConversationTurn(binding,'concurrent','second-operation'),error=>
+    error instanceof RuntimeLocalBusyError && error.method==='turn/start' && error.notSent);
+  await assert.rejects(()=>adapter.startConversationTurn(binding,'first','first-operation'),RuntimeLocalBusyError);
   assert.equal((await first).id,'turn-1');
   assert.equal((await adapter.inspect(binding) as {observedTurnStarts:number}).observedTurnStarts,1);
 });
