@@ -5,7 +5,7 @@ const short = sha => (sha ?? "").slice(0, 8);
  * result of bringing main into the commit below it: exactly two parents, the second one already on main, and
  * its tree equals the clean merge of both parents. A missing proof stops the walk at that commit.
  */
-export async function buildLineage(adapter, headSha, { maxDepth = 8, baseSha, stopAt } = {}) {
+export async function buildLineage(adapter, headSha, { maxDepth = Infinity, baseSha, stopAt } = {}) {
   const lineage = [];
   const visited = new Set();
   let current = headSha;
