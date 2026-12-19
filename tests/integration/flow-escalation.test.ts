@@ -47,8 +47,8 @@ test("a second return on the same condition and the Nth round trip each tell the
   await p.apply(await p.closeCommand(taskId, second.deliveryId));
   assert.equal((await p.task(taskId)).state, "done");
 
-  // A Task with its own declared consumer is not pinned, so none of this applies to it.
-  const declared = await p.createTask({ consumer: "dev-check-2" });
+  // A Task whose declared consumer is not on the Flow's first check step is not pinned, so none of this applies to it.
+  const declared = await p.createTask({ consumer: "architect" });
   assert.equal((await p.uow.read(p.projectId, reader => reader.getTaskProposal(declared)))?.flowName, undefined);
 
   // The Leader's Session neither sent nor received anything: it got notices only.

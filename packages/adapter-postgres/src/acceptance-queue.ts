@@ -2,11 +2,18 @@ import type { Pool, PoolClient } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { AcceptanceArrangeInput, AcceptanceQueueChange, DeliveryAcceptanceTiming } from "@evoloop/contracts/acceptance-relay";
 
-export interface AcceptanceRoute { projectId: string; recipient: string; sessionId: string; sender: string }
+/**
+ * `scope`: which items of the recipient this route dispatches. `checks`: only Flow check items (a route made from a team
+ * member's Session); `declared`: only declared-consumer items (an old automaticAcceptance route beside a team route for
+ * the same recipient or Session); absent: both, as every route did before Flows.
+ */
+export interface AcceptanceRoute { projectId: string; recipient: string; sessionId: string; sender: string; scope?: "checks" | "declared" | undefined }
 export interface AcceptanceJob extends AcceptanceRoute {
   taskId: string; taskRevisionId: string; taskVersion: number; deliveryId: string; target: string | null;
   /** '' for a Task's declared consumer; the Flow check step otherwise. */
   checkId: string;
+  /** The step is settled by a verdict (`accept: verdict`): its message says how to give one. */
+  verdictStep?: boolean;
   operationId: string; relayId: string; messageId: string; messageOperationId: string;
   acceptance: string; artifactRef: string; publicationRef: string | null;
 }
@@ -54,6 +61,21 @@ async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId:
     WHERE project_id=$1 AND delivery_id=$2 AND operation_id=$3 AND state='reserved'`, [projectId,deliveryId,operationId]);
 }
 
+/**
+ * A route serves its recipient's items that are not kept for another seat: a check item picked for one seat of an identity
+ * that signs for several (183) is dispatched only by that seat's Session. `$3` is the route's Session in every query.
+ */
+// Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches. A seat the current team no longer
+// has for this identity (its Session was swapped, or the member removed) counts as no seat: any route of the identity takes the item.
+// Session ids are compared as uuids: team.yml may spell one in capitals.
+const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR (to_jsonb(${q})->>'seat_session_id')::uuid=$3::uuid
+  OR NOT EXISTS (SELECT 1 FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
+    WHERE t.project_id=$1 AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=$1)
+      AND m->>'actorId'=${q}.recipient AND (m->>'sessionId')::uuid=(to_jsonb(${q})->>'seat_session_id')::uuid))`;
+/** The items a route serves: its seat's (above) and of its scope. */
+const served = (route: AcceptanceRoute, q: string) => seat(q) +
+  (route.scope === "checks" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')<>''` : route.scope === "declared" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')=''` : "");
+
 // Reserve one recipient's next item. The durable IDs belong to the delivery and survive coordinator restarts.
 export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promise<AcceptanceJob | null> {
   return transaction(pool, async c => {
@@ -67,7 +89,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       LEFT JOIN runtime_run author ON author.project_id=d.project_id AND author.run_id=d.run_id
       LEFT JOIN task_attention_follow_up f ON f.project_id=d.project_id AND f.task_id=d.task_id AND f.task_revision_id=d.task_revision_id
       JOIN automatic_acceptance_source source ON source.project_id=q.project_id AND source.message_id=q.message_id
-      WHERE q.project_id=$1 AND q.recipient=$2 AND q.state IN ('waiting','reserved')
+      WHERE q.project_id=$1 AND q.recipient=$2 AND q.state IN ('waiting','reserved') AND ${served(route, "q")}
         AND (source.obsolete OR q.state='reserved' OR ((q.retry_after IS NULL OR q.retry_after<=now()) AND source.ready))
       ORDER BY (q.state='reserved') DESC,q.position,q.delivery_id LIMIT 1 FOR UPDATE OF q`,
       [route.projectId, route.recipient, route.sessionId]);
@@ -83,6 +105,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       if (outcome === "committed") {
         await c.query("UPDATE delivery_acceptance_queue SET state='sent',version=version+1,last_reason=NULL WHERE project_id=$1 AND message_id=$2",
           at);
+        await adoptSeat(c,route.projectId,item.message_id);
         return null;
       }
       if (outcome === "unknown") {
@@ -125,8 +148,10 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
         version=version+1 WHERE project_id=$1 AND message_id=$2`,
         [...at, route.sessionId, route.sender, item.current_version]);
     }
+    // Only a Flow check item can be a verdict step (184); a declared item never asks the database, so an older schema still dispatches.
+    const verdictStep = checkId ? (await c.query("SELECT flow_check_accepts_verdict($1,$2,$3) AS v", [route.projectId,item.delivery_id,checkId])).rows[0].v === true : false;
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
-      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId,
+      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId, verdictStep,
       operationId: item.operation_id, relayId: item.relay_id, messageId: item.message_id, messageOperationId: item.message_operation_id,
       acceptance: item.acceptance, artifactRef: item.artifact_ref, publicationRef: item.publication_ref };
   });
@@ -135,6 +160,20 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
 export async function acceptanceSent(pool: Pool, job: AcceptanceJob) {
   await pool.query("UPDATE delivery_acceptance_queue SET state='sent',last_reason=NULL,version=version+1 WHERE project_id=$1 AND delivery_id=$2 AND state='reserved' AND operation_id=$3",
     [job.projectId, job.deliveryId, job.operationId]);
+  await adoptSeat(pool,job.projectId,job.messageId);
+}
+
+/**
+ * Once an item is sent, the Session it went to is its seat: an item whose seat had left the team (taken by another seat of
+ * the identity) now belongs to the Session that took it, so a rework returns there and its load counts there. Only at send:
+ * a reservation that goes back to waiting keeps the old seat, which still counts as no seat, so any seat can take it.
+ * Only where the column exists (183), like the reads above.
+ */
+async function adoptSeat(c: Pick<Pool, "query">, projectId: string, messageId: string) {
+  const { rows: [r] } = await c.query(`SELECT to_jsonb(q) ? 'seat_session_id' AS has FROM delivery_acceptance_queue q
+    WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
+  if (r?.has) await c.query(`UPDATE delivery_acceptance_queue SET seat_session_id=session_id WHERE project_id=$1 AND message_id=$2
+    AND state='sent' AND seat_session_id IS NOT NULL AND session_id IS NOT NULL AND seat_session_id<>session_id`, [projectId, messageId]);
 }
 
 // Only a definite refusal releases a reservation. Unknown outcomes retry with the original IDs.
@@ -208,34 +247,36 @@ export async function changeAcceptance(pool: Pool, input: AcceptanceQueueChange,
 
 export async function hasPendingAcceptance(pool: Pool, route: AcceptanceRoute): Promise<boolean> {
   // Most ticks are idle: avoid taking the project write lock unless this route has work.
-  const queued = await pool.query(`SELECT 1 FROM delivery_acceptance_queue WHERE project_id=$1 AND recipient=$2
-    AND state IN ('waiting','reserved') LIMIT 1`,[route.projectId,route.recipient]);
+  const queued = await pool.query(`SELECT 1 FROM delivery_acceptance_queue q WHERE project_id=$1 AND recipient=$2
+    AND state IN ('waiting','reserved') AND ${served(route, "q")} LIMIT 1`,[route.projectId,route.recipient,route.sessionId]);
   if (!queued.rowCount) return false;
   return transaction(pool, async c => {
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[route.projectId]);
     await c.query(`UPDATE delivery_acceptance_queue q SET state='superseded',version=version+1,
       last_reason='已处理或交付已变更' FROM automatic_acceptance_source s WHERE q.project_id=$1 AND q.recipient=$2
-      AND q.state='waiting' AND s.project_id=q.project_id AND s.message_id=q.message_id AND s.obsolete`,
-      [route.projectId,route.recipient]);
+      AND q.state='waiting' AND ${served(route, "q")} AND s.project_id=q.project_id AND s.message_id=q.message_id AND s.obsolete`,
+      [route.projectId,route.recipient,route.sessionId]);
     const pending = await c.query(`SELECT 1 FROM delivery_acceptance_queue q JOIN automatic_acceptance_source s USING(project_id,message_id)
-      WHERE q.project_id=$1 AND q.recipient=$2 AND (q.state='reserved' OR
+      WHERE q.project_id=$1 AND q.recipient=$2 AND ${served(route, "q")} AND (q.state='reserved' OR
         (q.state='waiting' AND s.ready AND (q.retry_after IS NULL OR q.retry_after<=now()))) LIMIT 1`,
-      [route.projectId,route.recipient]);
+      [route.projectId,route.recipient,route.sessionId]);
     return !!pending.rowCount;
   });
 }
 
 export async function noteAcceptanceRouteProblem(pool: Pool, route: AcceptanceRoute, problem: string) {
-  await pool.query(`UPDATE delivery_acceptance_queue SET last_reason=$3 WHERE project_id=$1 AND recipient=$2
-    AND state IN ('waiting','reserved') AND last_reason IS DISTINCT FROM $3`,[route.projectId,route.recipient,problem]);
+  await pool.query(`UPDATE delivery_acceptance_queue q SET last_reason=$4 WHERE project_id=$1 AND recipient=$2
+    AND state IN ('waiting','reserved') AND ${served(route, "q")} AND last_reason IS DISTINCT FROM $4`,[route.projectId,route.recipient,route.sessionId,problem]);
 }
 
 export async function listAcceptanceQueue(pool: Pool, route: AcceptanceRoute) {
-  // checkId names the Flow check step of an item ('' for a declared consumer); read through to_jsonb so older schemas still list.
+  // checkId names the Flow check step of an item ('' for a declared consumer); check_id and seat_session_id are read through to_jsonb so
+  // older schemas still list.
   return (await pool.query(`SELECT delivery_id AS "deliveryId",task_id AS "taskId",COALESCE(to_jsonb(q)->>'check_id','') AS "checkId",
     state,version,last_reason AS "reason",enqueued_at AS "enqueuedAt"
     FROM delivery_acceptance_queue q WHERE project_id=$1 AND recipient=$2 AND state IN ('waiting','reserved','reconciliation_required')
-    ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient])).rows;
+      AND ${served(route, "q")}
+      ORDER BY (state='reserved') DESC,position,delivery_id`,[route.projectId,route.recipient,route.sessionId])).rows;
 }
 
 export async function deliveryAcceptanceTiming(pool: Pool, projectId: string, taskId: string): Promise<DeliveryAcceptanceTiming[]> {

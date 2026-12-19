@@ -587,7 +587,7 @@
 
 - 分类沿 Role 的不可变修订与 reviewer CAS 决定更新。持续的新责任走 `role.propose` 与试行审阅；业务 Role 走普通的 `role.propose` / `role.decide`。
 - **空项目的第一个 Role** 用 `role.bootstrap`：项目已有 `project.create` 操作，但尚无任何 Role（连 candidate、retired 也算已有）时，具备 `management` 类别与决定权的身份可提交不含 `firstTaskId`、但保留其余 proposal 规则与四条备选的同一个 system `lead` 提案，并给出 `projectCreateOperationId` 与理由。服务端校验该操作确为同项目已应用的 `project.create`，原子创建版本 1 的 trial Lead、该修订及 `accept-trial` 决定；proposal 至少一条依据须引用 `project:<projectId>`。
-- **修订既有职责**用 `role.revise`（`roleId`、`expectedVersion`、同 `role.propose` 的 `proposal`、可选 `reason`）：只给同一 Role 追加一条不可变修订（版本加一、新修订 ID，不新建 Role 行；旧修订、旧决定、Task owner 与 Session 都不动），要求 `management` 类别、决定权与版本 CAS，Role 须是 candidate、trial 或 active；proposal 与 `role.propose` 一样校验分类与模板、受限的试行期和仍未完成的首 Task。新修订的状态是 candidate，须再经 `role.decide` 才回到 trial。
+- **修订既有职责**用 `role.revise`（`roleId`、`expectedVersion`、同 `role.propose` 的 `proposal`、可选 `reason`）：只给同一 Role 追加一条不可变修订（版本加一、新修订 ID，不新建 Role 行；旧修订、旧决定、Task owner 与 Session 都不动），要求 `management` 类别、决定权与版本 CAS，Role 须是 candidate、trial 或 active；proposal 与 `role.propose` 一样校验分类与模板、受限的试行期和仍未完成的首 Task。例外是项目引导出的第一个 Role（Lead）：它现行的 proposal 本来没有 `firstTaskId`，修订也可以不写，只校验分类、模板和试行期，而且必须仍是 `templateKey: lead`、`roleClass: system`，否则拒绝 `INVALID_BOOTSTRAP_ROLE`（不能借这条路把统筹改成业务职责）；别的 Role 的修订不写首 Task 时拒绝 `FIRST_TASK_REQUIRED`。新修订的状态是 candidate，须再经 `role.decide` 才回到 trial。
 - **待定的修订不生效。** 修订被接受之前（candidate 或 deferred），已绑定的 Session 仍按此前接受的文本工作：职责说明通知、每个消息 Turn 的 Role 指针和受管 Run 首包都指向该 Session 生效的修订（`session_effective_role_description`），不指向 Role 的当前修订；从未被接受的 Role（首个提案待定）没有生效修订，消息指针、队列首包和非队列首包都写明尚无生效职责（只保留已固定的 skill 读取），不回退到候选。`role.decide` 对修订作 `defer` 时修订仍待定；作 `reject` 时，曾被接受过的 Role（已记试行开始时间）回到最近一条 trial/active 修订的状态、文本、回看日与合并目标（追加一条新修订，拒绝决定记在其上），不关闭 Role，也不发新的职责说明；从未接受过的首个提案被拒仍关闭为 rejected。
 - **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
 - 只读领域路由仅对当前 trial/active Role 给出承载状态。
@@ -616,7 +616,7 @@
 
 即时输入和验收转交从准入到发送前复查都使用同一任务及固定修订。即时输入转为普通排队消息时，回执与消息保留原依据，领取时复核当前参与关系。
 
-团队成员名用于点名交接。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
+团队成员名用于点名交接。成员名和 Session 在成员表里各唯一；一个身份可以出现在几个成员上，条件是它们职责相同、各绑一个自己的 Session，这就是一个身份的几个席位（例如两个验收 Session 都签同一个验收身份）。`to` 写某一席的成员名，就只通到那一席的 Session。`routes`、`roleRoutes` 已废弃，历史表保留。三条规则适用于普通消息、即时输入和派单入口。项目权限、会话范围、即时输入启动或插入授权及运行授权仍分别核对。决定请求的发起、简报和撤回按各自命令权限处理。[YAML 和派单命令](../development/agent-cli.md#用-yaml-定义职责并点名派单)
 
 **通道和通知写进 `team.yml`。** 团队清单可以再写两项，写了就由它决定这个项目的通路，私有 integrations 里同一项目的对应条目不再生效；没写的项目照旧用私有文件。
 
@@ -651,7 +651,9 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | --- | --- |
 | `name` | 项目内唯一，`^[a-z][a-z0-9-]{0,62}$`，按名字各自追加版本 |
 | `spec.for.taskKind` | 至少一种 Task 类型（`kind`）；同一项目两份现行 Flow 不能认领同一种 |
-| `spec.checks[]` | 1 到 10 步，`id` 在 Flow 内唯一；`to` 是 1 到 10 个当前团队成员名，成员须绑定 Session；`required` 默认 `true`，全为 `false` 时拒绝 |
+| `spec.checks[]` | 1 到 10 步，`id` 在 Flow 内唯一；`to` 是 1 到 10 个当前团队成员名，成员须绑定 Session；`required` 默认 `true`；至少一步是必需且没写 `when` 的（每份交付都有人查） |
+| `spec.checks[].when` | 可选，只收 `nominated`：这一步只对被点名要架构审核的 Task 存在（迁移 184） |
+| `spec.checks[].accept` | 可选，只收 `verdict`：这一步按具名结论（通过／要改／不通过／要使用者定）判，不按“使用”判（迁移 184） |
 | `spec.onNotUsed` | 第一版只收 `author` |
 | `spec.escalate.notStarted` | 可选，`5m` 到 `24h` |
 | `spec.escalate.sameConditionFailed` | 可选，2 到 10：同一条编号判据（措辞相同）在一个 Task 上被打回这么多次 |
@@ -666,14 +668,27 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 **引擎怎么用它（迁移 161）。**
 
-- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者或验收对象的 Task 从不固定，照旧规则走。`task.update` 不改验收三项时沿用原固定，改了就不再固定。
-- **选谁。** 数据库函数 `flow_pick_member` 在一步的成员名单里选一个：同一 Task 同一步上次选过的人优先（返工回到看过的人），第一个必需步再优先登记时补上的验收人；再按 Session 就绪、恢复门打开、手上待派项少、名单顺序；作者本人排最后。名单里没人绑定时退回 Flow 版本所核团队里的第一个成员。
+- **登记时固定。** `task.create` 带了 `kind`、没写 `consumer` 也没写 `acceptanceTarget` 时，找认领这种 `kind` 的现行 Flow：消费者填第一个必需检查步选中的成员，验收对象写 `named_agent`，并把 Flow 名和版本记在这一版 `task_proposal`（`flow_name`、`flow_version`）。写了消费者、验收对象是 `named_agent`、`business_session` 或没写，而这个消费者正是第一个必需检查步里某个成员的身份时，也固定（迁移 185）：先选这个身份的席位，验收对象改写成 `named_agent`，原来写的消费者和验收对象记在 `task_proposal.flow_adopted_from`（Task 详情的 `proposal.flowAdoptedFrom`），后续修订沿用固定时一起带上。验收对象是人、Leader 或 `decision`，或者消费者不在那一步里的，从不固定，照旧规则走；消费者在那一步里、但当前团队里它没有一个席位绑定 Session 的，也不固定（不换成别的身份），照旧手工安排。`task.update` 不改验收三项时沿用原固定；再写一次 `flowAdoptedFrom` 里记的原值（统筹照老写法写 `consumer` 和 `acceptanceTarget: business_session`）算没改，固定照旧；写了别的值就不再固定，这一版 proposal 记 `flowReleasedFrom`（离开的 Flow 名和版本，Task 详情可见），以后的修订不再带。`task.update` 从不补固定，所以 Flow 启用或改版前登记的 Task 永远照旧。
+- **选谁（迁移 183 起按席位选）。** 数据库函数 `flow_pick_seat` 在一步的成员名单里选一个席位（身份和它的 Session）：同一 Task 同一步上次选过的席位优先，但只在那一席 Session 就绪、恢复门打开时（返工回到看过的人；那一席关了或恢复门没开，就给同一身份的其他席位）；第一个必需步再优先登记时补上的验收人；再按 Session 就绪、恢复门打开、这一席手上没做完的项少（待派、已预留，或已发出、属于 Task 当前交付、本身份还没记观察的；交付被替换或 Task 已关闭的不算）、名单顺序；作者本人排最后。不同身份的成员之间也按这套顺序挑，所以和第一版的挑法不完全相同。名单里没人绑定 Session 时，排队项记 Flow 版本所核团队里第一个成员的身份、不记席位，团队修好后这个身份的路由就派它。排队项记下选中的席位 `seat_session_id`，只有这一席 Session 的路由派它；当前团队里这个身份已经没有这一席（换了 Session 或删了成员）时，算没记席位，这个身份的任何一席路由都接手；发出去以后，接手的 Session 记成这一项的新席位（以后返工回这里，手上项数也算在这里）。只预留、后来被退回待派的，席位不改，仍算没记席位，别的席也能接。Session 编号按 uuid 比较，`team.yml` 里大小写不同也是同一席。没记席位的旧项和声明验收人项照旧按身份派。`flow_pick_member` 保留，只返回身份，登记任务补验收人时用。
 - **并行排队。** 技术检查通过的交付，按固定的 Flow 版本每个检查步排一项，同时进各自检查人的队伍。待派队列 `delivery_acceptance_queue` 多了 `check_id`（旧 Task 是空串），主键是 `(project_id, delivery_id, check_id)`；派发、预留、回执核对和旧的自动验收共用同一套代码，每项按自己的 `message_id` 推进。
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
 - **没人开工。** 写了 `escalate.notStarted` 的 Flow，检查项排队超过这个时长还没有开始回执、检查人也没记观察，就给 Leader 加一条立即级 `check_not_started`（来源是这一项的消息编号，每项一次）。协调服务每分钟查一次，函数是 `escalate_flow_checks`。
 - **反复打回、来回不收敛（迁移 171）。** 写了 `sameConditionFailed: N` 的，检查人的 `failed` 或 `notUsed` 让同一条编号判据（措辞相同；返工会让 Task 换修订，所以按编号和措辞认，不按修订）在这个 Task 上第 N 次被判失败时，给 Leader 加一条立即级 `condition_failed_repeatedly`。写了 `roundTrips: N` 的，第 N 个被检查人退回的交付出现时，加一条立即级 `rework_not_converging`。两条都在记观察的同一事务里由触发器判断，各只在恰好达到 N 时发一次，来源是这条观察；返工照旧直接回作者，Leader 只收通知。“超出这项任务”和“要人定”不在 Flow 里：照旧是新登记 Task 和决定请求。
-- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。同一接收身份或同一 Session 两边都配了时 Flow 优先，`automaticAcceptance` 那条不再用，启动和改动时日志各记一行。
+- **按风险决定要不要架构、按结论判（迁移 184）。** 写了 `when: nominated` 的一步，只在 Task 被点名（统筹或需求发的 `要求架构审核 <仓库>#<PR>` 消息带着这个 Task，表 `session_message_review_nomination`），或这一步的成员已经对它下过结论时才存在；没点名的交付不排这一步，关闭也不等它。写了 `accept: verdict` 的一步，结论跟交付的提交绑定（交付的 `artifact_revision`）：
+  - **排不排。** 被点名的 Task 每登记一份技术通过的交付，如果这份交付的提交还没有这一步成员的结论，就给这一步排一项；已经有结论的提交不再排。点名在交付之后到的，点名那一刻给当前交付补排。点名消息本身不算任何一份交付的派单。作者本人不算这一步的成员（作者取交付的 `submitted_by_actor_id`，空时取 `actor_id`，各处一样）。
+  - **派单怎么写。** 这一步的派单消息在原句后加一句“这一步要给结论：记观察时带 verdict（……），不带 verdict 会被拒。”回执核对（视图 `automatic_acceptance_reservation_outcome`）按同一句算。这个人在这份交付上还有没撤下（不是 superseded、cancelled、withdrawn）、自己还没给过结论的结论步项时，记观察不带 `verdict` 拒绝 `VERDICT_REQUIRED`，哪怕他同时还有普通检查项；带结论的一条观察同时算他的普通检查项。
+  - **同一提交又交付一次。** 不再排这一步。提交上最新结论是交付上记的“要改”或“不通过”时，给作者建返工项（沿用那条结论的观察）；是“要使用者定”时，给 Leader 再加一条 `review_needs_owner`；关闭照旧被拒，直到这个提交得到“通过”。
+  - **结论从哪来。** 两处都认：一是成员在被审交付上记观察时带 `verdict`（`pass` 记 `used`，`changes`／`reject` 记 `failed`，`owner` 记 `notUsed`，对不上拒绝 `VERDICT_RESULT_MISMATCH`；不是这一步成员或是作者本人拒绝 `VERDICT_NOT_REVIEWER`；`pass` 而交付技术结果不是 passed 拒绝 `TECHNICAL_CHECK_FAILED`），这样复审不需要另登记审核任务；二是合并闸门已经在读的结论行——成员自己封存的交付里写 `架构审核 <仓库>#<PR> <Task> <提交> <结论>`。视图 `flow_review_verdicts` 合并两处；同一提交以最新一条为准，同一时刻并列时取不通过的那条。
+  - **关不关。** 这一步存在时，只有当前交付的提交上最新结论是“通过”才算满足；旧提交的“通过”不带到新提交。缺了 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出这一步现在的结论和提交前缀。
+  - **要改、不通过** 照常给作者建返工项；**要使用者定** 不建返工，给 Leader 加一条立即级 `review_needs_owner`（不再另加 `observation_failed`，也不算 `sameConditionFailed` 和 `roundTrips` 的次数），Task 等人决定后同一提交再记“通过”。
+  - **两种来源的差别。** 返工和通知只由交付上的观察触发。结论行（成员自己交付里写的那行）只决定排不排、关不关：结论行给的“要改”“不通过”不给作者建返工，“要使用者定”不通知 Leader。所以启用流转当天，架构职责文字要同步改成“在被审交付上记 verdict”。
+  - 合并闸门的结论读取（`apps/coordinator/src/merge-review.ts`）照旧读结论行，另加读观察上的结论：交付的 `artifact_ref` 指向这个 PR，提交取交付的 `artifact_revision`；观察人的资格和结论行一样核：观察时生效的团队版本里，这个身份的某一席 Session 已绑定审核职责（绑定记录里的 `actor_id` 是做绑定的人，不拿它认人），当时生效的修订是 trial 或 active，职责在那之前没有被合并或退役。
+- **检查人和作者直接说话。** 当前交付上有还开着的 Flow 检查项（待派、已预留或已发出，检查人还没在这份交付上记观察）时，这些检查人（含排给的席位 Session）和交付作者（含交付那次 Run 的 Session）算这个 Task 的参与者，标 `flowRole`（`checker`／`author`）。检查人和作者之间在这个 Task 内互发消息不受 `team.yml` 的 `channels` 限制；其余成员之间照旧按团队通道。
+- **不重复派。** 固定了 Flow 的 Task，交付由 Flow 派给检查席位；对同一份交付再人工安排验收（验收接力 `arrange`）拒绝 `ACCEPTANCE_FLOW_DISPATCHED`，原因里列出 Flow 名和每一步派给的身份与会话。
+- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。团队成员 Session 建出的路由只派 Flow 的检查项（`check_id` 非空），从不派没固定 Flow 的 Task 的声明验收人项：所以启用 Flow 前登记的 Task 一项也不会被自动派出，照旧由 Leader 安排，`business_session` 那种发件人没有安排权的项也不会被反复重排。私有 `automaticAcceptance` 的路由照旧派声明验收人项；同一接收身份或同一 Session 两边都配了时各派各的，启动和改动时日志各记一行。“启用前登记的 Task 不受影响”有两个例外，都是私有路由本来的行为：
+  - 私有路由和某个成员路由完全相同（同一接收身份、同一 Session、同一发件人，常见于私有路由正好写的是成员自己的 Session、又没配 `flowCheckSenders`，发件人回落成私有路由的）时，两条合成一条、两种项都派：启用前登记、写了这个验收人的 Task 的交付，仍会自动派到这个 Session。
+  - 有 Flow 时，私有路由与成员路由的身份或 Session 有一项相同，第一版会丢掉私有路由；现在保留它，只派声明验收人项。也就是说第一版启用 Flow 时停掉的私有路由，这一版恢复派声明验收人项。
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。
 
@@ -935,7 +950,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
-| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛） |
+| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定） |
 | 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 

@@ -103,13 +103,22 @@ export class AcceptanceRelayService {
       // The declared acceptance policy is read right after the replay check, so a direct-acceptance Task is refused for what it is
       // (not as a missing Delivery or a stale version).
       // Execution/basis revisions inherit the most recent declared policy; they do not insert a new proposal row.
-      const proposal = (await client.query(`SELECT p.consumer,p.acceptance_mode,p.acceptance_target,p.acceptance_purpose
+      const proposal = (await client.query(`SELECT p.consumer,p.acceptance_mode,p.acceptance_target,p.acceptance_purpose,to_jsonb(p)->>'flow_name' AS flow_name
         FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY r.version DESC LIMIT 1`,
         [input.projectId, input.taskId])).rows[0];
       if (proposal?.acceptance_purpose === "opinion")
         throw new DomainError("ACCEPTANCE_PURPOSE_MISMATCH", "本次交付用于征求意见，请使用任务上的给意见入口。");
+      if (proposal?.flow_name) {
+        // A pinned Task's checks are the Flow's: a manual arrangement would be a second dispatch of the same Delivery.
+        const seats = (await client.query(`SELECT q.check_id,q.recipient,COALESCE(to_jsonb(q)->>'session_id',to_jsonb(q)->>'seat_session_id') AS session_id
+          FROM delivery_acceptance_queue q WHERE q.project_id=$1 AND q.delivery_id=$2 AND COALESCE(to_jsonb(q)->>'check_id','')<>'' ORDER BY q.check_id`,
+          [input.projectId, input.deliveryId])).rows.map(r => `${r.check_id} → ${r.recipient}${r.session_id ? `（会话 ${String(r.session_id).slice(0, 8)}）` : ""}`);
+        throw new DomainError("ACCEPTANCE_FLOW_DISPATCHED", seats.length
+          ? `这份交付已由流转 ${proposal.flow_name} 派给席位：${seats.join("；")}。不另安排验收；要换人请改流转或等检查人记观察。`
+          : `该 Task 固定在流转 ${proposal.flow_name} 上，交付由流转派给检查席位，不另安排验收。`);
+      }
       if (proposal?.acceptance_target === "named_agent")
         throw new DomainError("ACCEPTANCE_NAMED_AGENT",
           `该 Task 由声明的业务身份 ${proposal.consumer || "（未写明）"} 直接验收，不经验收接力；不要安排接力，由该身份用 consumer observation 直接签署。`);
