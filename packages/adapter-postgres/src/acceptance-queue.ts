@@ -12,6 +12,8 @@ export interface AcceptanceJob extends AcceptanceRoute {
   taskId: string; taskRevisionId: string; taskVersion: number; deliveryId: string; target: string | null;
   /** '' for a Task's declared consumer; the Flow check step otherwise. */
   checkId: string;
+  /** The step is settled by a verdict (`accept: verdict`): its message says how to give one. */
+  verdictStep?: boolean;
   operationId: string; relayId: string; messageId: string; messageOperationId: string;
   acceptance: string; artifactRef: string; publicationRef: string | null;
 }
@@ -65,10 +67,11 @@ async function holdReceiptConflict(c: PoolClient, projectId: string, deliveryId:
  */
 // Read through to_jsonb, like check_id, so a database not yet migrated to 183 still dispatches. A seat the current team no longer
 // has for this identity (its Session was swapped, or the member removed) counts as no seat: any route of the identity takes the item.
-const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR to_jsonb(${q})->>'seat_session_id'=$3::text
+// Session ids are compared as uuids: team.yml may spell one in capitals.
+const seat = (q: string) => `(to_jsonb(${q})->>'seat_session_id' IS NULL OR (to_jsonb(${q})->>'seat_session_id')::uuid=$3::uuid
   OR NOT EXISTS (SELECT 1 FROM team_revision t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m
     WHERE t.project_id=$1 AND t.version=(SELECT max(x.version) FROM team_revision x WHERE x.project_id=$1)
-      AND m->>'actorId'=${q}.recipient AND m->>'sessionId'=to_jsonb(${q})->>'seat_session_id'))`;
+      AND m->>'actorId'=${q}.recipient AND (m->>'sessionId')::uuid=(to_jsonb(${q})->>'seat_session_id')::uuid))`;
 /** The items a route serves: its seat's (above) and of its scope. */
 const served = (route: AcceptanceRoute, q: string) => seat(q) +
   (route.scope === "checks" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')<>''` : route.scope === "declared" ? ` AND COALESCE(to_jsonb(${q})->>'check_id','')=''` : "");
@@ -102,6 +105,7 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
       if (outcome === "committed") {
         await c.query("UPDATE delivery_acceptance_queue SET state='sent',version=version+1,last_reason=NULL WHERE project_id=$1 AND message_id=$2",
           at);
+        await adoptSeat(c,route.projectId,item.message_id);
         return null;
       }
       if (outcome === "unknown") {
@@ -144,8 +148,10 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
         version=version+1 WHERE project_id=$1 AND message_id=$2`,
         [...at, route.sessionId, route.sender, item.current_version]);
     }
+    // Only a Flow check item can be a verdict step (184); a declared item never asks the database, so an older schema still dispatches.
+    const verdictStep = checkId ? (await c.query("SELECT flow_check_accepts_verdict($1,$2,$3) AS v", [route.projectId,item.delivery_id,checkId])).rows[0].v === true : false;
     return { ...route, taskId: item.task_id, taskRevisionId: item.task_revision_id,
-      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId,
+      taskVersion: item.task_version ?? item.current_version, deliveryId: item.delivery_id, target: item.target, checkId, verdictStep,
       operationId: item.operation_id, relayId: item.relay_id, messageId: item.message_id, messageOperationId: item.message_operation_id,
       acceptance: item.acceptance, artifactRef: item.artifact_ref, publicationRef: item.publication_ref };
   });
@@ -154,6 +160,20 @@ export async function nextAcceptance(pool: Pool, route: AcceptanceRoute): Promis
 export async function acceptanceSent(pool: Pool, job: AcceptanceJob) {
   await pool.query("UPDATE delivery_acceptance_queue SET state='sent',last_reason=NULL,version=version+1 WHERE project_id=$1 AND delivery_id=$2 AND state='reserved' AND operation_id=$3",
     [job.projectId, job.deliveryId, job.operationId]);
+  await adoptSeat(pool,job.projectId,job.messageId);
+}
+
+/**
+ * Once an item is sent, the Session it went to is its seat: an item whose seat had left the team (taken by another seat of
+ * the identity) now belongs to the Session that took it, so a rework returns there and its load counts there. Only at send:
+ * a reservation that goes back to waiting keeps the old seat, which still counts as no seat, so any seat can take it.
+ * Only where the column exists (183), like the reads above.
+ */
+async function adoptSeat(c: Pick<Pool, "query">, projectId: string, messageId: string) {
+  const { rows: [r] } = await c.query(`SELECT to_jsonb(q) ? 'seat_session_id' AS has FROM delivery_acceptance_queue q
+    WHERE project_id=$1 AND message_id=$2`, [projectId, messageId]);
+  if (r?.has) await c.query(`UPDATE delivery_acceptance_queue SET seat_session_id=session_id WHERE project_id=$1 AND message_id=$2
+    AND state='sent' AND seat_session_id IS NOT NULL AND session_id IS NOT NULL AND seat_session_id<>session_id`, [projectId, messageId]);
 }
 
 // Only a definite refusal releases a reservation. Unknown outcomes retry with the original IDs.

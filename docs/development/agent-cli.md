@@ -154,13 +154,23 @@ evoloop flow show --project "$PROJECT"
 2. 带 `--project` 时还读当前团队和现行 Flow，指出步骤引用了不存在或没绑会话的成员、和别的 Flow 认领了同一种任务。有问题时以退出码 2 列出，不写入。
 3. `expectedVersion` 填这个名字的当前版本，新名字填 0。`flow apply` 核对项目和摘要后提交，服务再按同样规则核一遍。改版后用 `flow show` 读回。
 
-写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow：交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
+写好以后，带 `kind`、不写验收人的新 Task 会固定这份 Flow；写了验收人、而验收人正是第一个检查步里某个成员的身份（验收对象 `named_agent`、`business_session` 或不写）的新 Task 也固定，原来写的记在 Task 详情的 `proposal.flowAdoptedFrom`；那个身份在团队里没有绑定 Session 的席位时不接管。以后 `task update` 再写同样的原值不会解除固定；写了别的验收人或验收对象才解除，那一版的 `proposal.flowReleasedFrom` 写着离开的流转。固定后的交付不能再人工安排验收（`ACCEPTANCE_FLOW_DISPATCHED`）。交付后每个检查步同时排一项，进检查人自己的 Session；任何一位记了没用上，作者队伍里多一条返工；每一步都记了用上才能关闭；超过 `escalate.notStarted` 没开工、同一条判据被打回 `sameConditionFailed` 次、来回 `roundTrips` 轮，Leader 各收到一条立即通知，活本身不经过它。发件身份在协调器私有配置里按项目写一次：
 
 ```json
 { "flowCheckSenders": [{ "projectId": "00000000-0000-4000-8000-000000000001", "sender": "acceptance-dispatcher" }] }
 ```
 
 不写时用这个项目 `automaticAcceptance` 的发件人，再没有就用 Leader 通知的发件人。发件身份的授权要求和[交付自动排入独立验收](#交付自动排入独立验收)相同。
+
+架构这一步可以只对点名的任务存在、按结论判：
+
+```yaml
+checks:
+  - { id: check, to: [check, check-2], required: true }
+  - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
+```
+
+统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
 
 ### 用一个目录组成团队
 
@@ -173,7 +183,7 @@ evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--crea
 
 1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
 2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
-3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。
+3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。Lead 是引导出来的，没有 `firstTaskId`，它的文字改了也照样 `role.revise`，不用补首 Task；单文件 `role plan` 时写当前版本和 `reason` 即可。这种不写 `firstTaskId` 的修订必须保持 `templateKey: lead`、`roleClass: system`，计划时就拒绝。
 4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
 5. 空项目要分几轮，中间几步故意不在 YAML 里：
    - 第一轮：没有 `firstTaskId` 的职责是项目的第一个职责（Lead），用 `role.bootstrap`，要 `--create-operation` 传 `project.create` 的操作 ID，并在证据里引用 `project:<项目>`。其他职责要引用一个未完成的首个 Task，而 Task 要有负责职责，所以这一轮停在第一个 `role.propose`。

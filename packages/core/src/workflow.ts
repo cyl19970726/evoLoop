@@ -23,7 +23,8 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
-import { flowRecipients, requireFlowChecksUsed } from "./flow.js";
+import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, requireFlowChecksUsed } from "./flow.js";
+import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
   Command,
@@ -527,7 +528,14 @@ export async function applyWorkflow({
         contentHash: c.contentHash, technicalResult: c.technicalResult,
         technicalEvidence: c.technicalEvidence, reason: c.reason, actorId, createdAt: now };
       await tx.insertDelivery(delivery);
-      return result(c.operationId, task.id, delivery.id, revision.version);
+      const delivered = result(c.operationId, task.id, delivery.id, revision.version);
+      // The same commit delivered again after a 要改 / 不通过 verdict on it: back to the author, as that verdict asked.
+      const returned = delivery.technicalResult === "passed" ? await flowReturnedCommitObservation(tx, await tx.getTaskProposal(task.id), delivery) : null;
+      const verdict = returned && (await tx.listObservations(task.id)).find(o => o.id === returned.id);
+      const rework = verdict ? await appendObservationRework({ tx, task: found(await tx.getTask(task.id), "task"), delivery,
+        observation: verdict, now, nextId }) : null;
+      if (rework) delivered.effects.push({ kind: "line.append", entityId: rework.id, version: rework.version });
+      return delivered;
     }
     case "observation.record": {
       const delivery = found(await tx.getDelivery(c.deliveryId), "delivery");
@@ -540,8 +548,20 @@ export async function applyWorkflow({
         throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。");
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
+      // A verdict comes from a member of the pinned Flow's `accept: verdict` step, on this Delivery's commit.
+      const reviewers = c.verdict ? await flowVerdictReviewers(tx, proposal, delivery) : [];
+      if (c.verdict) {
+        if (c.observerKind !== "agent" || c.observer !== actorId || !reviewers.includes(actorId))
+          throw new DomainError("VERDICT_NOT_REVIEWER", "只有本任务所钉流转里 accept: verdict 那一步的成员（不含作者）能给这份交付下结论。");
+        if (flowVerdictResult[c.verdict] !== c.result)
+          throw new DomainError("VERDICT_RESULT_MISMATCH", `结论 ${flowVerdictWords[c.verdict]} 对应的 result 是 ${flowVerdictResult[c.verdict]}。`);
+        // As the gate reads a line: only 通过 needs a technically passed Delivery.
+        if (c.verdict === "pass" && delivery.technicalResult !== "passed")
+          throw new DomainError("TECHNICAL_CHECK_FAILED", "“通过”只能给技术检查通过的交付。");
+      } else if (await flowVerdictRequired(tx, proposal, delivery.id, c.observer))
+        throw new DomainError("VERDICT_REQUIRED", "这一步要给结论：记观察时带 verdict（pass 配 result used，changes 或 reject 配 failed，owner 配 notUsed）。");
       // A pinned Task is also checked by the members its Flow queued for this Delivery.
-      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer &&
+      if (proposal?.acceptanceMode && proposal.consumer && c.observer !== proposal.consumer && !reviewers.includes(c.observer) &&
           !(await flowRecipients(tx, proposal, delivery.id)).includes(c.observer))
         throw new DomainError("CONSUMER_MISMATCH", "observation must come from the declared consumer actor");
       if (proposal?.acceptanceMode === "independent_agent") {
@@ -615,7 +635,7 @@ export async function applyWorkflow({
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
         evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now,
-        ...(conditionReview ? { conditionReview } : {}) };
+        ...(conditionReview ? { conditionReview } : {}), ...(c.verdict ? { reviewVerdict: c.verdict } : {}) };
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);
