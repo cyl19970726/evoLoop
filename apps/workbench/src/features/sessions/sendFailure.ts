@@ -25,6 +25,8 @@ const causes: Record<string, string> = {
   VERSION_CONFLICT: "它的状态刚变过，读一下再发",
   RECEIPT_NOT_SAVED: "浏览器存不下恢复记录，所以没有发出去，换个窗口或清理浏览器空间后再发",
   TURN_CHANGED: "你看到的那一轮已经换了或已结束",
+  IMAGE_INPUT_UNSUPPORTED: "它的运行环境不收图片，这条没发出去；去掉图片再发，或换一个能看图的智能体",
+  MEDIA_NOT_STORED: "附上的图或文件已经不在了，重新加一次再发",
 };
 
 /** The first sentence of a message: the page's older failure text carries a second sentence about keeping the draft, which the bubble does not need. */

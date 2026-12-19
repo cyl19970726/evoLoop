@@ -434,6 +434,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const door = useMemo<ReaderDoor>(() => ({
     open: item => setReader(state => openItem(state, item)),
     showing: key => reader.mode !== "chat" && reader.active === key,
+    quote: next => setQuote(next),
   }), [reader.mode, reader.active]);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>

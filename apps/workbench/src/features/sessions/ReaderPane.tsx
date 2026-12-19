@@ -3,19 +3,22 @@
 // opens by itself. The line between it and the conversation is dragged (snaps at either end), moved by the keyboard and reset by a double click;
 // 对话 / 并排 / 阅读 say the same thing from the header. Selecting words in it gives 引用着问它, which puts them above the composer.
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, MessageSquareQuote, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, Image as ImageIcon, MessageSquareQuote, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { Button, IconButton, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 import { pageDocument } from "../../shared/ui/HtmlPage";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import type { ReaderItem } from "../../shared/ui/readerContext";
 import { SubHead, readingWidth } from "./readerParts";
+import { ImageTab } from "./ChatMedia";
+import { PageTab } from "./ChatDev";
 import { dragOutcome, givenLabel, readerLimits, readerWidth, sizeText, type GivenItem, type ReaderMode, type ReaderQuote, type ReaderState } from "./readerModel";
 
 // The document view brings in the document page's HTML reader; it loads the first time a document is opened here.
 const DocumentTab = lazy(() => import("./ReaderDocument").then(module => ({ default: module.DocumentTab })));
 
 const kindIcon = (kind: ReaderItem["kind"], size = 15) => kind === "document" ? <FileText size={size} aria-hidden="true" />
-  : kind === "html" ? <Code2 size={size} aria-hidden="true" /> : kind === "diff" ? <FileDiff size={size} aria-hidden="true" /> : <SquareTerminal size={size} aria-hidden="true" />;
+  : kind === "html" ? <Code2 size={size} aria-hidden="true" /> : kind === "diff" ? <FileDiff size={size} aria-hidden="true" />
+    : kind === "image" ? <ImageIcon size={size} aria-hidden="true" /> : kind === "page" ? <ShieldCheck size={size} aria-hidden="true" /> : <SquareTerminal size={size} aria-hidden="true" />;
 
 /** 对话 / 并排 / 阅读 (ReaderStates 7): beside the conversation's title, and in the reading column's own head while it reads alone. */
 export function ReaderSwitch({ mode, onMode, narrow }: { mode: ReaderMode; onMode(mode: ReaderMode): void; narrow?: boolean }) {
@@ -179,7 +182,9 @@ export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, o
         {active.kind === "document" ? <Suspense fallback={<div className="flex-1" role="status" aria-label="正在读取文档" />}><DocumentTab projectId={projectId} item={active} wide={state.mode === "read"} /></Suspense>
           : active.kind === "html" ? <HtmlTab item={active} />
             : active.kind === "output" ? <OutputTab item={active} wide={state.mode === "read"} />
-              : <DiffTab item={active} wide={state.mode === "read"} />}
+              : active.kind === "image" ? <ImageTab item={active} />
+                : active.kind === "page" ? <PageTab item={active} />
+                  : <DiffTab item={active} wide={state.mode === "read"} />}
       </div> : <GivenList given={given} onOpen={onOpen} />}
       <SelectionBar root={body} source={active?.title ?? ""} onQuote={onQuote} />
     </div>
