@@ -538,9 +538,10 @@ test("new Task defaults to independent use; a registrar cannot make the submitte
   assert.equal(closed.status,"applied");
 });
 
-test("closure uses the latest persisted observation from any observer and enforces the declared consumer only after that", async () => {
+test("closure uses the latest persisted observation and enforces the declared consumer only after that", async () => {
   const f=fixture();
   const reviewer:Principal={actorId:"reviewer",projectIds:[projectId],permissions:["task","document","session"],identityKind:"agent"};
+  const unauthorizedObserver:Principal={...reviewer,actorId:"another-reviewer"};
   await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
   assert.equal((await f.service.execute(principal,{type:"task.create",projectId,operationId:f.operation(),taskId:taskA,
     title:"Independent Task",content:"Deliver evidence",acceptance:"Different actor uses result",owner:ownerRoleId,
@@ -557,10 +558,14 @@ test("closure uses the latest persisted observation from any observer and enforc
     observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Read current artifact",reason:"Checked"});
   assert.equal((await recordUse()).status,"applied");
   f.uow.state.observations.at(-1)!.createdAt="2026-10-20T00:02:00.000Z";
-  // Persist a later observation from another permitted observer, with an earlier timestamp to model a service clock rollback.
+  const rejected=await f.service.execute(unauthorizedObserver,{type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,
+    deliveryId,observer:"another-reviewer",observerKind:"agent",result:"failed",evidence:"Rejected counterexample",reason:"Only the declared consumer may observe"});
+  assert.equal(rejected.status==="rejected"?rejected.code:null,"CONSUMER_MISMATCH");
+  assert.equal(f.uow.state.observations.length,1);
+  // Persist a later observation from the declared consumer, with an earlier timestamp to model a service clock rollback.
   f.uow.state.observations.push({projectId,id:"00000000-0000-4000-8000-000000009901",taskId:taskA,deliveryId,
-    observer:"another-reviewer",observerKind:"agent",result:"failed",evidence:"Later review failed",reason:"Found a defect",
-    actorId:"another-reviewer",createdAt:"2026-10-20T00:01:00.000Z"});
+    observer:reviewer.actorId,observerKind:"agent",result:"failed",evidence:"Later review failed",reason:"Found a defect",
+    actorId:reviewer.actorId,createdAt:"2026-10-20T00:01:00.000Z"});
   const close=()=>f.service.execute(principal,{type:"task.close",projectId,operationId:f.operation(),taskId:taskA,
     expectedVersion:3,deliveryId,acceptanceResult:"met",acceptanceEvidence:"Independent review passed",reason:"Close"});
   const blocked=await close();
