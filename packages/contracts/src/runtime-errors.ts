@@ -43,6 +43,14 @@ export class RuntimeLocalBusyError extends RuntimeNotSentError {
   }
 }
 
+/**
+ * An execution profile change was refused before any request that could change the native Thread: a Turn is running, or this
+ * connection cannot change a loaded Thread. The old settings still apply, so the caller may record a rejection, never an unknown.
+ */
+export class RuntimeProfileRefusedError extends RuntimeNotSentError {
+  constructor(reason: string) { super("thread/settings/update", reason); this.name = "RuntimeProfileRefusedError"; }
+}
+
 export type RuntimeServerErrorCategory = "rollout_not_found" | "thread_unavailable" | "writer_conflict" | "invalid_params" |
   "method_not_found" | "permission_denied" | "server_rejected";
 export type RuntimeSteerRejection = "non_steerable_turn";
