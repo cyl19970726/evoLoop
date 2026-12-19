@@ -181,7 +181,9 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     const where = `Task ${id.slice(0, 8)} 的交付 ${delivery.id.slice(0, 8)}`;
     const problem = pathProblem(at);
     if (problem) return { note: `${where}对应 ${short(chain[at].sha)},但${problem}` };
-    const latest = data.observations.filter(item => item.deliveryId === delivery.id && (!consumer || item.observer === consumer)).at(-1);
+    // The task read preserves the service's persistent write order. A later observation by any permitted
+    // observer wins, so a non-used result cannot be hidden by looking only at the designated consumer.
+    const latest = data.observations.filter(item => item.deliveryId === delivery.id).at(-1);
     if (!latest) return { note: `${where}对应 ${short(chain[at].sha)},但还没有验收观察(约定验收者是 ${consumer ?? "未指定"}，需签 used)` };
     if (latest.result !== "used") return { note: `${where}的最新观察是 ${latest.result}(${latest.observer}, ${latest.createdAt}),不是 used` };
     if (consumer && latest.observer !== consumer) return { note: `${where}的 used 由 ${latest.observer} 签,约定验收者是 ${consumer}` };

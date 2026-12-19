@@ -79,11 +79,46 @@ test("refuses, and says what is missing, when the acceptance is absent, failed, 
     [[obs({ result: "notUsed" })], /最新观察是 notUsed/],
     [[obs({ observer: "someone-else" })], /约定验收者是 requirements-claude-agent/],
     [[obs({ result: "used", createdAt: "2026-11-11T11:00:00Z" }), obs({ id: "o2", result: "failed", createdAt: "2026-11-11T12:00:00Z" })], /最新观察是 failed/],
+    [[obs(), obs({ id: "o2", observer: "another-reviewer", observerKind: "agent", result: "failed", createdAt: "2026-11-11T10:00:00Z" })], /最新观察是 failed\(another-reviewer/],
   ];
   for (const [observations, pattern] of cases) {
     const result = evaluate({ tasks: new Map([[T2, taskData(T2, [delivery()], observations)]]) });
     assert.equal(result.verdict, "refuse");
     assert.match(result.reasons.join("\n"), pattern);
+  }
+});
+
+test("acceptance follows persistent write order when the service clock moves backwards", () => {
+  const result = evaluate({ tasks: new Map([[T2, taskData(T2, [delivery()], [
+    obs({ id: "o-failed", observer: "another-reviewer", observerKind: "agent", result: "failed", createdAt: "2026-11-11T12:00:00Z" }),
+    obs({ id: "o-used", createdAt: "2026-11-11T10:00:00Z" }),
+  ])]]) });
+  assert.equal(result.verdict, "allow");
+  assert.equal(result.accepted.observer, "requirements-claude-agent");
+});
+
+test("every task selector blocks a later non-used observation from another permitted observer", () => {
+  const observations = [
+    obs({ id: "o-used", createdAt: "2026-11-11T11:00:00Z" }),
+    obs({ id: "o-failed", observer: "another-reviewer", observerKind: "agent", result: "failed", createdAt: "2026-11-11T10:00:00Z" }),
+  ];
+  const cases = [
+    ["automatic", false, { automatic: true }, true],
+    ["legacy text", false, {}, false],
+    ["manual", false, manualOptions(), false],
+    ["merged automatic", true, {}, true],
+    ["merged manual", true, manualOptions(), true],
+  ];
+  for (const [name, merged, options, withUrl] of cases) {
+    const fixed = signedDelivery(339);
+    const data = taskData(T2, [fixed], observations, "requirements-claude-agent");
+    data.task.currentRevisionId = fixed.taskRevisionId = "current";
+    if (merged) data.proposal.completionBoundary = "merged";
+    const result = evaluatePr({ pr: pr({ headRefOid: H, ...(withUrl ? { url: prUrl(339) } : {}), mergeStateStatus: "CLEAN" }),
+      files: [], taskIds: [T1, T2], options, tasks: new Map([[T2, data]]) });
+    assert.equal(result.verdict, "refuse", name);
+    assert.equal(result.accepted, undefined, name);
+    assert.match(result.reasons.join("\n"), /最新观察是 failed\(another-reviewer/, name);
   }
 });
 
@@ -805,6 +840,28 @@ test("timer refuses failed or missing checks, missing acceptance and unavailable
     assert.match(reports[0][2], reason);
     assert.deepEqual(log, []);
   }
+});
+
+test("manual and resident entries refuse a later failed observation before updating a branch or merging", async () => {
+  const observations = () => [
+    obs({ id: "o-used", observer: "dev-check", actorId: "dev-check", createdAt: "2026-11-11T12:00:00Z" }),
+    obs({ id: "o-failed", observer: "another-reviewer", observerKind: "agent", actorId: "another-reviewer", result: "failed",
+      createdAt: "2026-11-11T10:00:00Z" }),
+  ];
+  const manual = world({ behind: true, tasks: new Map([[T2, taskData(T2, [signedDelivery(339)], observations(), "dev-check")]]) });
+  const manualOptions = { manual: { taskId: T2, deliveryId: "d1111111-0000-4000-8000-000000000001" }, updateBranch: true };
+  const manualOutcome = await mergePr({ adapter: manual.adapter, number: 339, options: manualOptions,
+    execute: true, log: () => {}, waits: fast, sleep: quick });
+  assert.equal(manualOutcome.merged, false);
+  assert.match(manualOutcome.result.reasons.join("\n"), /最新观察是 failed\(another-reviewer/);
+  assert.deepEqual(manual.log, []);
+
+  const resident = timerFixture({ observations: observations(), behind: true });
+  resident.adapter.openNumbers = () => [339];
+  const swept = await resident.tick();
+  assert.equal(swept.merged, false);
+  assert.match(resident.reports.at(-1)[2], /最新观察是 failed\(another-reviewer/);
+  assert.deepEqual(resident.log, []);
 });
 
 test("a successful update cannot reuse the previous architecture result", async () => {

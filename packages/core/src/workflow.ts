@@ -671,11 +671,14 @@ export async function applyWorkflow({
             if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
           }
         } else if (proposal?.useRequired || proposal?.acceptanceMode) {
-          const observations = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id &&
-            (!proposal.consumer || x.observer === proposal.consumer) &&
-            (!queueAcceptance || x.observer === queueAcceptance.consumerId));
-          const observed = observations.at(-1);
-          if (observed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+          // listObservations preserves the service's persistent write order. Evaluate every permitted
+          // observer's latest observation first, then require that the decisive used signer is the
+          // declared consumer; a later failed or notUsed observation must not be filtered away.
+          const observed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id).at(-1);
+          if (observed?.result !== "used" ||
+              (proposal.consumer && observed.observer !== proposal.consumer) ||
+              (queueAcceptance && observed.observer !== queueAcceptance.consumerId))
+            throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
           if (proposal?.acceptanceMode === "independent_agent" &&
             (!latest.submittedByActorId || observed.observerKind !== "agent" || observed.actorId !== observed.observer ||
               observed.actorId === latest.submittedByActorId))

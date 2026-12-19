@@ -538,6 +538,39 @@ test("new Task defaults to independent use; a registrar cannot make the submitte
   assert.equal(closed.status,"applied");
 });
 
+test("closure uses the latest persisted observation from any observer and enforces the declared consumer only after that", async () => {
+  const f=fixture();
+  const reviewer:Principal={actorId:"reviewer",projectIds:[projectId],permissions:["task","document","session"],identityKind:"agent"};
+  await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
+  assert.equal((await f.service.execute(principal,{type:"task.create",projectId,operationId:f.operation(),taskId:taskA,
+    title:"Independent Task",content:"Deliver evidence",acceptance:"Different actor uses result",owner:ownerRoleId,
+    consumer:reviewer.actorId,acceptanceTarget:"named_agent"})).status,"applied");
+  assert.equal((await f.service.execute(principal,{type:"task.start",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:1,reason:"Start"})).status,"applied");
+  const delivered=await f.service.execute(principal,{type:"delivery.record",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:2,artifactRef:"repo/result",artifactRevision:"r1",contentHash:"a".repeat(64),
+    technicalResult:"passed",technicalEvidence:"Checks passed",reason:"Registered by Lead"});
+  assert.equal(delivered.status,"applied");
+  const deliveryId=delivered.status==="applied"?delivered.revisionId!:"";
+  const recordUse=()=>f.service.execute(reviewer,{
+    type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,deliveryId,
+    observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Read current artifact",reason:"Checked"});
+  assert.equal((await recordUse()).status,"applied");
+  f.uow.state.observations.at(-1)!.createdAt="2026-10-20T00:02:00.000Z";
+  // Persist a later observation from another permitted observer, with an earlier timestamp to model a service clock rollback.
+  f.uow.state.observations.push({projectId,id:"00000000-0000-4000-8000-000000009901",taskId:taskA,deliveryId,
+    observer:"another-reviewer",observerKind:"agent",result:"failed",evidence:"Later review failed",reason:"Found a defect",
+    actorId:"another-reviewer",createdAt:"2026-10-20T00:01:00.000Z"});
+  const close=()=>f.service.execute(principal,{type:"task.close",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:3,deliveryId,acceptanceResult:"met",acceptanceEvidence:"Independent review passed",reason:"Close"});
+  const blocked=await close();
+  assert.equal(blocked.status==="rejected"?blocked.code:null,"USE_NOT_OBSERVED");
+  // A newer persisted observation by the declared consumer again makes closure valid even when its time is earlier.
+  assert.equal((await recordUse()).status,"applied");
+  assert.equal(f.uow.state.observations.at(-1)!.createdAt,"2026-10-20T00:00:00.000Z");
+  assert.equal((await close()).status,"applied");
+});
+
 test("human-required use needs the configured human principal; a reviewer can close after genuine use", async () => {
   const f=fixture();
   await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
