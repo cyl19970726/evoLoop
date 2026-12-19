@@ -573,6 +573,13 @@ test("closure uses the latest persisted observation and enforces the declared co
   // A newer persisted observation by the declared consumer again makes closure valid even when its time is earlier.
   assert.equal((await recordUse()).status,"applied");
   assert.equal(f.uow.state.observations.at(-1)!.createdAt,"2026-10-20T00:00:00.000Z");
+  // Directly persist a historical observation from a Task that predates its acceptance policy; this did not pass through observation.record.
+  f.uow.state.observations.push({projectId,id:"00000000-0000-4000-8000-000000009902",taskId:taskA,deliveryId,
+    observer:"legacy-observer",observerKind:"agent",result:"failed",evidence:"Historical review failed",reason:"Retained historical evidence",
+    actorId:"legacy-observer",createdAt:"2026-10-19T00:00:00.000Z"});
+  const historicalBlocked=await close();
+  assert.equal(historicalBlocked.status==="rejected"?historicalBlocked.code:null,"USE_NOT_OBSERVED");
+  assert.equal((await recordUse()).status,"applied");
   assert.equal((await close()).status,"applied");
 });
 
