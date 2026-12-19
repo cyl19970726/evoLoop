@@ -337,6 +337,32 @@ test('explicit native rejection and failed unstarted Run permit a new target whi
   });
 });
 
+test('an unresolved activation may still end as rejected, which frees the Session for a new target',async()=>{
+  const owned=randomUUID(),revisionId=randomUUID(),operationId=randomUUID(),now=new Date().toISOString();
+  const client=await pool.connect();
+  try{await client.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,model,sandbox,approval_policy,
+    state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'project','old-model','danger-full-access','never','ready',1,$5,$5,$6,'worker',$7,$7)`,
+    [project,owned,role,grant.cwd,`native-${owned}`,randomUUID(),now]);}finally{client.release();}
+  await uow.transaction(project,async tx=>{
+    const original=(await tx.getRuntimeSession(owned))!,prior=original.executionProfile!.revision;
+    const next=(id:string,operation:string,previous:typeof prior,model:string)=>({...previous,revisionId:id,previousRevisionId:previous.revisionId,
+      version:previous.version+1,model,provenance:'revised' as const,operationId:operation,actorId:'lead',reason:'Reviewed model grant',
+      evidenceRef:'review://model',createdAt:now});
+    await tx.recovery!.adoptExecutionProfile(next(revisionId,operationId,prior,'new-model'),original.version);
+    assert.equal(await tx.recovery!.beginExecutionProfileActivation(owned,revisionId,operationId),true);
+    await tx.recovery!.settleExecutionProfileActivation(owned,revisionId,'unknown','Lost native acknowledgement');
+    await assert.rejects(tx.recovery!.settleExecutionProfileActivation(owned,revisionId,'unknown','again'),/original activation attempt/);
+    await tx.recovery!.settleExecutionProfileActivation(owned,revisionId,'rejected','The repeated change was explicitly refused');
+    const after=(await tx.getRuntimeSession(owned))!;
+    assert.equal(after.executionProfile!.activationState,'rejected');
+    assert.equal(after.executionProfile!.activeRevisionId,prior.revisionId);
+    assert.equal((await tx.recovery!.getRecoveryGate(owned))!.phase,'blocked','a refusal does not open the gate');
+    await tx.recovery!.adoptExecutionProfile(next(randomUUID(),randomUUID(),after.executionProfile!.revision,'old-model'),after.version);
+    assert.equal((await tx.getRuntimeSession(owned))!.executionProfile!.activationState,'pending');
+  });
+});
+
 test('a running original Turn keeps its fixed profile while a model and effort target waits',async()=>{
   const owned=randomUUID(),originalRun=randomUUID(),targetRevision=randomUUID(),targetOperation=randomUUID();
   const client=await pool.connect();

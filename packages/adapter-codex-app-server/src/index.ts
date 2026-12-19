@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
-import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
+import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
@@ -93,6 +93,10 @@ const sameBinding = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
 const effortRevisionOnly = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
   (["sessionId", "roleId", "projectId", "nativeThreadId", "nativeSessionId", "cwd", "authorizationScope", "owner"] as const).every(key => a[key] === b[key]) &&
   (["actorId", "model", "sandbox", "approvalPolicy"] as const).every(key => (a.resumeProfile?.[key] ?? null) === (b.resumeProfile?.[key] ?? null));
+const ZERO_TURN_REFUSAL = 'EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED';
+/** A failed local check before the first settings request is a refusal. A lost connection or an unanswered read is not: it says nothing about the change. */
+const refusedBeforeSending = (error: unknown): unknown => error instanceof RuntimeProtocolError && !(error instanceof RuntimeServerError) &&
+  !(error instanceof RuntimeNotSentError) && !error.message.startsWith(ZERO_TURN_REFUSAL) ? new RuntimeProfileRefusedError(error.message) : error;
 const nonempty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const safeModelIdentity = (value:unknown):string|null => typeof value==="string"&&
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value)?value:null;
@@ -112,7 +116,7 @@ function runtimeTurn(value: unknown): RuntimeTurn | null {
 }
 
 // Provider-neutral outcome errors live in contracts; re-exported for existing importers.
-export { RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError };
+export { RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError };
 export type { RuntimeServerErrorCategory } from "@evoloop/contracts/runtime";
 
 export type RuntimeCompactionPreflightStage = "request_validation" | "owner_resume" | "thread_read" | "history" | "send_connection";
@@ -1317,80 +1321,145 @@ export class CodexAppServerAdapter implements RuntimePort {
   /** Called only after the coordinator has durably claimed this one revision's activation. */
   async activateExecutionProfile(current:RuntimeBinding,target:RuntimeSessionSpec,
     revisionId:string,operationId:string):Promise<RuntimeBinding>{
-    if(target.reasoningEffort){
-      // A newly created Thread can be notLoaded with no rollout. Resuming it
-      // consumes its one first-dispatch proof without loading a usable Thread.
-      // Reject before marking an activation attempt; the original first Turn
-      // can still use its exact saved profile.
-      this.owned(current);
-      const result=object(await this.request('thread/read',{threadId:current.nativeThreadId,includeTurns:false}));
-      const thread=object(result?.thread);
-      if(thread?.id!==current.nativeThreadId||thread?.sessionId!==current.nativeSessionId||
-        thread?.cwd!==current.cwd)throw new RuntimeProtocolError('profile activation lost the owned Thread');
-      if(['idle','notLoaded'].includes(String(object(thread.status)?.type))&&this.hasFreshStartProof(current))
-        throw new RuntimeProtocolError('EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED: original first Turn has not started; complete it under the current profile');
-      if(object(thread.status)?.type==='notLoaded'){
-        let hasRollout=false;
-        try{hasRollout=(await this.listTurns(current)).data.length>0;}
-        catch(error){
-          if(!(error instanceof RuntimeServerError&&error.method==='thread/turns/list'&&
-            error.code===-32600&&error.category==='rollout_not_found'))throw error;
-        }
-        if(!hasRollout)throw new RuntimeProtocolError('EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED: zero-turn Thread has no rollout for effort activation; complete its first Turn under the current profile');
+    let revised:RuntimeBinding,status:'idle'|'failed'|'notLoaded';
+    try{({revised,status}=await this.prepareActivation(current,target,revisionId,operationId));}
+    catch(error){throw refusedBeforeSending(error);}
+    return this.applyExecutionProfile(current,target,revised,status);
+  }
+
+  /** Every local check of a first activation. Reads only; nothing here can change the native Thread. */
+  private async prepareActivation(current:RuntimeBinding,target:RuntimeSessionSpec,
+    revisionId:string,operationId:string):Promise<{revised:RuntimeBinding;status:'idle'|'failed'|'notLoaded'}>{
+    // After a restart nothing is registered yet: the permit comes first then, because the checks below read through the registration.
+    let revised=this.bindings.has(current.nativeThreadId)?null:
+      await this.authorizeRevision(current,target,revisionId,operationId);
+    this.owned(current);
+    // A newly created Thread lives on its one first-dispatch proof, which names the old profile. Resuming it
+    // consumes the proof without loading a usable Thread. Reject before marking an activation attempt; the
+    // original first Turn can still use its exact saved profile.
+    if(this.hasFreshStartProof(current))
+      throw new RuntimeProtocolError('EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED: original first Turn has not started; complete it under the current profile');
+    if(target.reasoningEffort&&(await this.profileChangeState(current)).status==='notLoaded'){
+      let hasRollout=false;
+      try{hasRollout=(await this.listTurns(current)).data.length>0;}
+      catch(error){
+        if(!(error instanceof RuntimeServerError&&error.method==='thread/turns/list'&&
+          error.code===-32600&&error.category==='rollout_not_found'))throw error;
       }
+      if(!hasRollout)throw new RuntimeProtocolError('EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED: zero-turn Thread has no rollout for effort activation; complete its first Turn under the current profile');
     }
+    revised??=await this.authorizeRevision(current,target,revisionId,operationId);
+    const state=await this.profileChangeState(current);
+    if(state.status==='busy')
+      throw new RuntimeProtocolError('owned Thread has a running or unsettled Turn; execution profile cannot be applied');
+    if(target.reasoningEffort&&!fullProfile(current.resumeProfile!))
+      throw new RuntimeProtocolError('model and effort activation requires a previously confirmed full-access profile');
+    return {revised,status:state.status};
+  }
+
+  /**
+   * Second and later attempts of one activation whose outcome stayed unknown. Changing settings is idempotent and starts no Turn,
+   * so it may be repeated, but only on a vacant Thread that still shows the old settings (or already the new ones, e.g. stored
+   * before a restart). Returns null while a Turn is running or unsettled: nothing is sent then.
+   */
+  async reapplyExecutionProfile(current:RuntimeBinding,target:RuntimeSessionSpec,
+    revisionId:string,operationId:string):Promise<RuntimeBinding|null>{
     const revised=await this.authorizeRevision(current,target,revisionId,operationId);
-    if(!sameBinding(this.bindings.get(current.nativeThreadId)!,current))
-      throw new RuntimeProtocolError('execution profile activation was already attempted in this adapter');
-    if(!await this.nativeThreadIdle(current,true))
-      throw new RuntimeProtocolError('owned Thread is active; execution profile cannot be applied');
+    if(!sameBinding(this.bindings.get(current.nativeThreadId)!,current)||
+      this.conversationTurnInFlight.has(current.nativeThreadId))return null;
+    const state=await this.profileChangeState(current);
+    if(state.status==='busy')return null;
+    const prior=current.resumeProfile!;
+    // The model decides. Effort may lag: some runtimes carry it on the next turn/start only.
+    if(prior.model!=null&&state.model!==prior.model&&state.model!==target.model&&
+      !(state.model===null&&state.status==='notLoaded'))
+      throw new RuntimeProtocolError('owned Thread shows neither the old nor the new settings; execution profile was not applied again');
+    return this.applyExecutionProfile(current,target,revised,state.status);
+  }
+
+  /** What an execution profile change needs to know about the owned Thread. Reads only. */
+  private async profileChangeState(binding:RuntimeBinding):Promise<{
+    status:'idle'|'failed'|'notLoaded'|'busy';model:string|null;reasoningEffort:string|null}>{
+    const result=object(await this.request('thread/read',{threadId:binding.nativeThreadId,includeTurns:false}));
+    const thread=object(result?.thread);
+    if(thread?.id!==binding.nativeThreadId||thread?.sessionId!==binding.nativeSessionId||thread?.cwd!==binding.cwd)
+      throw new RuntimeProtocolError('profile activation lost the owned Thread');
+    const native=object(thread.status)?.type;
+    const status=native==='idle'||native==='notLoaded'?native:
+      native==='systemError'&&await this.latestTurnFailed(binding)?'failed':'busy';
+    return {status,model:nonempty(thread.model)?thread.model:null,
+      reasoningEffort:nonempty(thread.reasoningEffort)?thread.reasoningEffort:null};
+  }
+
+  /** systemError stays on a loaded Thread after a failed Turn until the next turn/start; the Thread is vacant once that Turn is settled. */
+  private async latestTurnFailed(binding:RuntimeBinding):Promise<boolean>{
+    const latest=(await this.listTurns(binding)).data[0];
+    return latest?.status==='failed'&&!!latest.completedAtUtc;
+  }
+
+  private async applyExecutionProfile(current:RuntimeBinding,target:RuntimeSessionSpec,
+    revised:RuntimeBinding,status:'idle'|'failed'|'notLoaded'):Promise<RuntimeBinding>{
+    const prior=current.resumeProfile!;
+    if(status==='notLoaded'&&!target.reasoningEffort){
+      // Only an unloaded Thread takes new settings from thread/resume.
+      await this.resumeRevisedProfile(current,target);
+      return this.confirmRevision(current,revised);
+    }
     if(target.reasoningEffort){
-      if(!fullProfile(current.resumeProfile!))
-        throw new RuntimeProtocolError('model and effort activation requires a previously confirmed full-access profile');
-      const before=object(await this.request('thread/read',{threadId:current.nativeThreadId,includeTurns:false}));
-      const priorThread=object(before?.thread);
-      if(priorThread?.id!==current.nativeThreadId||priorThread?.sessionId!==current.nativeSessionId||
-        priorThread?.cwd!==current.cwd)throw new RuntimeProtocolError('profile activation lost the owned Thread');
-      if(object(priorThread.status)?.type==='notLoaded'){
-        const prior=current.resumeProfile!;
+      if(status==='notLoaded')
         await this.resume(current,{actorId:prior.actorId,sessionId:current.sessionId,roleId:current.roleId,
           projectId:current.projectId,cwd:current.cwd,authorizationScope:current.authorizationScope,
           ...(prior.model?{model:prior.model}:{}),
           ...(prior.reasoningEffort?{reasoningEffort:prior.reasoningEffort}:{}),
           sandbox:prior.sandbox,approvalPolicy:prior.approvalPolicy,
           ...(prior.executionProfileRevisionId?{executionProfileRevisionId:prior.executionProfileRevisionId}:{})});
-      }
-      if(!await this.nativeThreadIdle(current,false,current.resumeProfile?.model??undefined))
+      const loaded=await this.profileChangeState(current);
+      if(loaded.status!=='idle'&&loaded.status!=='failed'||
+        prior.model!=null&&loaded.model!==prior.model&&loaded.model!==target.model)
         throw new RuntimeUnknownError('thread/resume',null,'original Thread did not become idle under its last confirmed model');
-      // The pinned App Server's loaded-thread resume may retain the old model.
-      // This one durable attempt updates both fields together; the empty reply
-      // merely acknowledges queuing, so only the exact readback can confirm it.
-      await this.request('thread/settings/update',{
-        threadId:current.nativeThreadId,model:target.model,effort:target.reasoningEffort,
-        cwd:target.cwd,sandboxPolicy:FULL_POLICY,approvalPolicy:'never'});
-      for(let attempt=0;attempt<10;attempt++){
-        const result=object(await this.request('thread/read',{threadId:current.nativeThreadId,includeTurns:false}));
-        const thread=object(result?.thread);
-        if(thread?.id!==current.nativeThreadId||thread?.sessionId!==current.nativeSessionId||thread?.cwd!==current.cwd)
-          throw new RuntimeUnknownError('thread/settings/update',null,'profile readback changed owned Thread');
-        if(thread.model===target.model&&thread.reasoningEffort===target.reasoningEffort&&
-          object(thread.status)?.type==='idle'){
-          this.bindings.set(current.nativeThreadId,revised);
-          this.profileTransitionThreads.delete(current.nativeThreadId);
-          return revised;
-        }
-        await new Promise(resolve=>setTimeout(resolve,100));
-      }
-      throw new RuntimeUnknownError('thread/settings/update',null,'queued profile update has no exact model and effort readback');
     }
+    // The pinned App Server's loaded-thread resume keeps the old settings. The empty reply of this
+    // update merely acknowledges queuing, so only the exact readback can confirm it.
+    try{
+      await this.request('thread/settings/update',{threadId:current.nativeThreadId,model:target.model,
+        ...(target.reasoningEffort?{effort:target.reasoningEffort}:{}),
+        cwd:target.cwd,sandboxPolicy:FULL_POLICY,approvalPolicy:'never'});
+    }catch(error){
+      if(error instanceof RuntimeServerError&&(error.category==='method_not_found'||error.code===-32600&&
+        /requires experimentalApi|unknown variant/i.test(error.privateNative.message)))
+        throw new RuntimeProfileRefusedError('this App Server connection cannot change the settings of a loaded Thread');
+      throw error;
+    }
+    for(let attempt=0;attempt<10;attempt++){
+      if(await this.profileReadBack(current,target)){
+        // Thread/read shows no policy. Where the policy changed too, a loaded-thread resume reports the effective one.
+        if(!fullProfile(prior))await this.resumeRevisedProfile(current,target);
+        return this.confirmRevision(current,revised);
+      }
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    throw new RuntimeUnknownError('thread/settings/update',null,'queued profile update has no exact model and effort readback');
+  }
+
+  private async resumeRevisedProfile(current:RuntimeBinding,target:RuntimeSessionSpec):Promise<void>{
     const config=await this.options.threadConfig?.(target);
     const reply=object(await this.request('thread/resume',{
       threadId:current.nativeThreadId,excludeTurns:true,cwd:target.cwd,model:target.model,
       sandbox:target.sandbox,approvalPolicy:target.approvalPolicy,...(config?{config}:{})}));
     this.assertRevisedProfileReply(reply,current,target);
+  }
+
+  /** The loaded, vacant Thread itself shows the target model (and effort). */
+  private async profileReadBack(current:RuntimeBinding,target:RuntimeSessionSpec):Promise<boolean>{
+    const state=await this.profileChangeState(current);
+    return (state.status==='idle'||state.status==='failed')&&state.model===target.model&&
+      (!target.reasoningEffort||state.reasoningEffort===target.reasoningEffort);
+  }
+
+  /** Confirms a profile revision, not a later Run's dispatch operation. */
+  private confirmRevision(current:RuntimeBinding,revised:RuntimeBinding):RuntimeBinding{
     this.bindings.set(current.nativeThreadId,revised);
     this.profileTransitionThreads.delete(current.nativeThreadId);
-    // Activation confirms a model revision, not a later Run's dispatch operation.
     return revised;
   }
 
@@ -1398,19 +1467,11 @@ export class CodexAppServerAdapter implements RuntimePort {
   async inspectExecutionProfileActivation(current:RuntimeBinding,target:RuntimeSessionSpec,
     revisionId:string,operationId:string):Promise<RuntimeBinding|null>{
     const revised=await this.authorizeRevision(current,target,revisionId,operationId);
-    const result=object(await this.request('thread/read',{threadId:current.nativeThreadId,includeTurns:false}));
-    const thread=object(result?.thread);
-    if(!thread||thread.id!==current.nativeThreadId||thread.sessionId!==current.nativeSessionId||thread.cwd!==current.cwd)
-      throw new RuntimeProtocolError('profile readback did not match the owned Thread');
-    if(thread.model!==target.model||target.reasoningEffort&&thread.reasoningEffort!==target.reasoningEffort||
-      object(thread.status)?.type!=='idle')return null;
+    if(!await this.profileReadBack(current,target))return null;
     // Thread/read has no effective sandbox or approval fields. A model-only readback
     // cannot prove that a legacy loaded Thread adopted full permissions.
     if(fullProfile(target)&&!fullProfile(current.resumeProfile!))return null;
-    this.bindings.set(current.nativeThreadId,revised);
-    this.profileTransitionThreads.delete(current.nativeThreadId);
-    // Readback confirms the revision, not a later Run's dispatch operation.
-    return revised;
+    return this.confirmRevision(current,revised);
   }
 
   private async nativeThreadIdle(binding:RuntimeBinding,allowNotLoaded=false,expectedModel?:string):Promise<boolean>{

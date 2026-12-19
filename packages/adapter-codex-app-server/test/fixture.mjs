@@ -196,6 +196,8 @@ for await (const line of lines) {
     }
     send({id,result:{data:[{model:`gpt-6-astra-${modelListReads}`,displayName:"Astra"}],nextCursor:null}}); continue;
   }
+  // Takes the model but stays on its old restricted policy, as thread/resume then reports.
+  if(mode==='full-loaded-old'&&method==='thread/settings/update'){send({id,result:{}});continue;}
   if(mode.startsWith('model-effort')&&method==='thread/settings/update'){
     if(unloaded){send({id,error:{code:-32602,message:'thread is not loaded'}});continue;}
     if(mode==='model-effort-reject'){send({id,error:{code:-32602,message:'unsupported effort'}});continue;}
@@ -357,7 +359,7 @@ for await (const line of lines) {
       ARBITRARY_SECRET: process.env.ARBITRARY_SECRET ?? null,
     } : null;
     const networkFailure=mode.startsWith('full-network-')&&turnStarts===0;
-    const nativeThread={...thread,...(mode.startsWith('name-sync')?{name:threadName}:{}),...(mode.startsWith('full-')||mode.startsWith('zero-turn')||mode==='full-sequence'||mode==='resume-writer-conflict'?{model:mode==='zero-turn-not-loaded'?null:mode==='full-network-model-mismatch'?'other-model':mode==='full-network-model-missing'||unloaded?null:'gpt-6-sol'}:{}),status:{type:mode==='zero-turn-not-loaded'&&turnStarts===0?'notLoaded':networkFailure?(mode==='full-network-active'?'active':mode==='full-network-unknown-status'?'unknown':'systemError'):unloaded?'notLoaded':mode==='full-active'?'active':'idle',activeFlags:[]}};
+    const nativeThread={...thread,...(mode.startsWith('name-sync')?{name:threadName}:{}),...(mode.startsWith('full-')||mode.startsWith('zero-turn')||mode==='full-sequence'||mode==='resume-writer-conflict'?{model:mode==='zero-turn-not-loaded'?null:mode==='full-network-model-mismatch'?'other-model':mode==='full-network-model-missing'||unloaded?null:'gpt-6-sol'}:{}),status:{type:(mode==='zero-turn-not-loaded'&&turnStarts===0)||(mode.startsWith('profile-transition')&&observedResumes===0)?'notLoaded':networkFailure?(mode==='full-network-active'?'active':mode==='full-network-unknown-status'?'unknown':'systemError'):unloaded?'notLoaded':mode==='full-active'?'active':'idle',activeFlags:[]}};
     send({ id, result: { thread: mode === "changed-session" ? { ...nativeThread, sessionId: "different-session" } : nativeThread,
       observedTurnStarts:turnStarts,observedResumes,lastTurnModel,lastTurnSummary,
       ...(observedEnvironment ? { observedEnvironment } : {}) } });
