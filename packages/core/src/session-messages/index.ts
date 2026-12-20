@@ -83,7 +83,7 @@ export function neverStartedProof(processing:NeverStartedProcessing,
 
 type NominatorClass = "leader" | "requirements";
 /**
- * Whether a posted message nominates its Task for architecture review. The Leader or requirements may nominate: what they
+ * Whether a message someone wrote nominates its Task for architecture review. The Leader or requirements may nominate: what they
  * wrote like a nomination but cannot take effect is refused before anything is sent, with the correct form. From anyone
  * else the same line is ordinary text; the message is delivered and the result says that it nominated nothing.
  */
@@ -101,9 +101,9 @@ async function postedNomination(principal:Principal,command:Extract<SessionMessa
   return { reviewNominatorClass: nominator };
 }
 
-/** Called inside the shared command journal transaction; the principal supplies sender identity. */
+/** Called inside the shared command journal transaction; the principal supplies sender identity. Only a `written` message can nominate. */
 export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string,
-  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
+  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>,written=false):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.sessionMessages;
   if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
   if(command.type==='session.message.post'){
@@ -126,7 +126,7 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
       if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
     }
-    const { reviewNominatorClass, notices } = await postedNomination(principal, command, classifyNominator);
+    const { reviewNominatorClass, notices } = written ? await postedNomination(principal, command, classifyNominator) : {};
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
       ...(reviewNominatorClass && {reviewNominatorClass}),target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
       replyToMessageId:command.replyToMessageId??null,state:command.target.kind==='owned'?'queued':'manual_pending',

@@ -41,8 +41,9 @@ export const reviewNominationFormat = "要求架构审核 <仓库>#<PR号>";
 // 186 reads the same line in SQL (session_message_review_nomination.review_ref); keep the two patterns the same.
 const nominationLine = /^[ \t]*要求架构审核[ \t]+([a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9][0-9]*)[ \t]*$/;
 // A line that opens like a nomination: the words (after a list mark, emphasis or 请) followed by something other than
-// running text. Quoted lines (>) and the words inside a sentence are ordinary text.
-const nominationOpening = /^[ \t]*(?:[-*+•][ \t]+|\d{1,3}[.)、][ \t]*)?[*_`"“「]*请?要求架构审核(?:[ \t]*$|[ \t]*[:：,，(（"“「`*_#A-Za-z0-9]|[ \t]+\S)/;
+// running text. Quoted lines (>) and the words inside a sentence are ordinary text. \s also covers the full-width and
+// no-break spaces a Chinese input method leaves, which the line above does not accept.
+const nominationOpening = /^\s*(?:[-*+•]\s+|\d{1,3}[.)、]\s*)?[*_`"“「]*请?要求架构审核(?:\s*$|\s*[:：,，(（"“「`*_#A-Za-z0-9]|\s+\S)/;
 
 /**
  * The architecture-review nomination in a message. One line of its own names the PR (`ref`); the rest of the message is
@@ -54,7 +55,9 @@ export function reviewNomination(content: string): { ref: string } | { problem: 
   for (const line of content.split(/\r?\n/)) {
     const ref = nominationLine.exec(line)?.[1];
     if (ref) refs.add(ref);
-    else if (nominationOpening.test(line)) return { problem: `这一行不合格式：「${line.trim().slice(0, 120)}」` };
+    else if (nominationOpening.test(line)) return { problem: `这一行不合格式：「${line.trim().slice(0, 120)}」` +
+      // The two lines look the same on screen, so the space itself has to be named.
+      (nominationLine.test(line.replace(/\s/g, " ")) ? "，里面有全角空格或不间断空格，换成普通空格" : "") };
   }
   if (refs.size > 1) return { problem: `一条消息只能点名一个 PR，这条写了 ${refs.size} 个：${[...refs].join("、")}；请分开发` };
   return refs.size ? { ref: [...refs][0]! } : null;

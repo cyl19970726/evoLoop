@@ -23,6 +23,12 @@ test("a line that opens like a nomination but names nothing is a problem that qu
   assert.ok(problem("要求架构审核 a/b#1\n要求架构审核 a/b#2，交付 x"));
 });
 
+test("a full-width or no-break space is named: the line looks right and would otherwise silently nominate nothing", () => {
+  for (const line of ["要求架构审核\u3000a/b#7", "要求架构审核\u00a0a/b#7", "\u3000\u3000要求架构审核 a/b#7", "要求架构审核 a/b#7\u3000"])
+    assert.match(problem(`先说一句。\n${line}\n再说一句。`)!, /全角空格或不间断空格/, JSON.stringify(line));
+  assert.doesNotMatch(problem("要求架构审核：a/b#7")!, /全角空格/);
+});
+
 test("mentioning a nomination is not one", () => {
   for (const text of ["已向架构席发送“要求架构审核 local/duration#1”，等结论。", "要求架构审核的任务还有三件。", "> 要求架构审核 local/duration#1",
     "统筹会要求架构审核 a/b#7", "架构审核 a/b#7 通过", "普通消息"])
