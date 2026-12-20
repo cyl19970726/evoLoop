@@ -24,6 +24,9 @@ export function trialAttentionThreshold(phase:LeaderWorkTimingStage):TaskAttenti
     reason:"Fixed Task trial attention policy",updatedAt:"1970-01-01T00:00:00.000Z"}:null;
 }
 
+/** How long after an agreed recheck time the one waited on has, before the same item is raised to the Leader once more. */
+export const recheckGraceMs = 4*60*60*1000;
+
 const unknown = (signal: TaskAttentionSignal, reason: string): TaskAttentionAssessment =>
   ({signal, status: "unknown", severity: null, reason, evidence: {}});
 const clear = (signal: TaskAttentionSignal, reason: string): TaskAttentionAssessment =>
@@ -43,6 +46,13 @@ function threshold(signal: TaskAttentionSignal, elapsed: number | null, limit: n
     reason: "THRESHOLD_REACHED", evidence: {...evidence, elapsedMs: elapsed, thresholdMs: limit} };
 }
 
+/** Past the agreed time the item is open; past the grace as well it is urgent, which tells the Leader a second and last time. */
+function checkpoint(followUp: TaskAttentionFollowUp, now: string): TaskAttentionAssessment {
+  const missed = Date.parse(now) - Date.parse(followUp.nextCheckAt!) >= recheckGraceMs;
+  return {signal: "stage_overdue", status: "triggered", severity: missed ? "urgent" : "watch",
+    reason: missed ? "NEXT_CHECKPOINT_MISSED" : "NEXT_CHECKPOINT_DUE", evidence: {nextCheckAt: followUp.nextCheckAt}};
+}
+
 /** Pure policy over the fixed Task projection; no Session-only activity can enter this input. */
 export function assessTaskAttention(task: TaskAttentionTimedTask, configured: TaskAttentionThreshold | null,
   now: string, followUp: TaskAttentionFollowUp | null = null): TaskAttentionAssessment[] {
@@ -59,8 +69,7 @@ export function assessTaskAttention(task: TaskAttentionTimedTask, configured: Ta
     followUp.waitingOn.kind !== "unknown" && !!followUp.nextCheckAt &&
     Date.parse(followUp.nextCheckAt) <= Date.parse(now);
   const stage = waiting ? clear("stage_overdue", "WAITING_FOR_NEXT_CHECKPOINT") :
-    checkpointDue ? {signal:"stage_overdue",status:"triggered",severity:"watch",
-      reason:"NEXT_CHECKPOINT_DUE",evidence:{nextCheckAt:followUp!.nextCheckAt}} as TaskAttentionAssessment :
+    checkpointDue ? checkpoint(followUp!, now) :
     threshold("stage_overdue", stageAge, configured?.stageOverdueMs,
       {stage: current.stage, source, startedAt: current.startedAt});
   if(current.stage==="awaiting_publication" && (!followUp?.releaseHandoff ||

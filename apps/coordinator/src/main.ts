@@ -145,6 +145,7 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
+import { remindDueRechecks } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
 import { escalateFlowChecks, listDeclaredRecipients, listFlowRecipients, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
@@ -929,6 +930,15 @@ roleNoticeTimer.unref();
 const taskAttentionPump = new TaskAttentionPump({pool,canWrite:lease.canWrite,now:clock.now,
   projects:async()=> (await currentIdentity()).filter(p=>p.projectIds.some(projectId =>
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p=>p.projectIds),
+  remind:projectId=>remindDueRechecks({pool,canWrite:lease.canWrite,now:clock.now,
+    requirementsRecipient:(id,sessionId)=>uow.read(id,async reader=>requirementsAttentionRecipient(reader,
+      await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE),await currentIdentity(),id,sessionId)),
+    leaderSession:async id=>(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id)?.sessionId??null,
+    post:async(id,sessionId,content,messageId,operationId)=>{
+      const target=(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id);
+      const sender=(await currentIdentity()).find(p=>p.actorId===target?.senderActorId&&mayAccessSession(p,id,sessionId));
+      return postAttentionMessage(service,sender??null,id,sessionId,content,messageId,operationId);
+    }},projectId),
   pollIntervalMs:30000,onError:()=>console.error("Task attention evaluation needs source reconciliation.")});
 // Alerts that leave the workbench (Task 5da8b6d9). Read-only on the system it reports on; the outlet is private configuration.
 const opsAlertPump = new OpsAlertPump({ pool, canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },

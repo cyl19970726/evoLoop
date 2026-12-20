@@ -8,7 +8,9 @@ export class TaskAttentionPump {
   private busy:Promise<void>|null=null;
   private cursors=new Map<string,string>();
   constructor(private readonly deps:{pool:Pool;projects:()=>Promise<string[]>;canWrite:()=>boolean;
-    now:()=>string;onError:(error:unknown)=>void;pollIntervalMs:number;pageSize?:number}){}
+    now:()=>string;onError:(error:unknown)=>void;pollIntervalMs:number;pageSize?:number;
+    /** Tells the waited-on parties of this project whose recheck time has passed. */
+    remind?:(projectId:string)=>Promise<void>}){}
   start():void{
     if(this.timer)return;
     this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);
@@ -35,6 +37,7 @@ export class TaskAttentionPump {
       }
       const last=page.at(-1);
       if(last)this.cursors.set(projectId,last);else this.cursors.delete(projectId);
+      try{if(this.deps.canWrite())await this.deps.remind?.(projectId);}catch(error){this.deps.onError(error);}
     }
   }
   private async evaluateOne(projectId:string,taskId:string):Promise<void>{

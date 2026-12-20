@@ -7,7 +7,7 @@ export { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
 import { applyTaskAttention } from "./task-attention-command.js";
 import { requireTaskTimingReady } from "./task-timing-guard.js";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
-export { assessTaskAttention, trialAttentionThreshold, trialAttentionThresholdMs } from "./task-attention.js";
+export { assessTaskAttention, recheckGraceMs, trialAttentionThreshold, trialAttentionThresholdMs } from "./task-attention.js";
 import type {
   AppliedResult, BasisDecision, BasisSet, Command, CommandInput, CommandResult, Document, DocumentDecision,
   DocumentDetail, DocumentListKind, DocumentRevision, DocumentRevisionPage, DocumentStatusFilter, DocumentTaskReference, Impact, Operation, OutboxEvent, Page, Principal, Project,

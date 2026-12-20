@@ -326,6 +326,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 - **怎样运转。** 没有配置开关：服务运行时，每 30 秒为有 `management` 类别与决定权身份的项目评估一次。
 - **怎样送到 Leader。** 关注项以 `task_attention` 类型的 Leader 通知送达，所以要先打开 [Leader 结果通知](#1-leader-结果通知)；没打开时，关注项照常生成，用 CLI 读取。
+- **到了约定的复查时间。** 等待方的会话会收到一条提醒，4 小时后仍没有变化再提醒 Leader 一次。要停掉，就用 `task.attention.followUp.set` 记下新的时间或处理结果。提醒有没有发出、为什么没发，在 `work attention item` 的 `evidence.reminder` 里。
 - **怎样读。** `work task`、`work attention`、`work attention task`、`work attention item`、`work attention thresholds`（见 [Agent CLI](agent-cli.md#观察会话具体接手与普通消息)）。
 - **怎样调整与跟进。** 项目默认门槛和单 Task 检查点用 `task.attention.thresholds.set` 修订并留历史；跟进、发布交接和处置分别用 `task.attention.followUp.set`、`task.attention.publication.record`、`task.attention.resolve`。
 

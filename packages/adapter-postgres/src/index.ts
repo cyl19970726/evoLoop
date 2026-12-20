@@ -35,7 +35,8 @@ import { PgTaskAttention } from "./task-attention.js";
 export { PgConnectorRoutes, PgConnectorMessageLinks } from "./message-connectors.js";
 export { PgConnectorDeliveryDecisions } from "./connector-delivery-decisions.js";
 export { PgTaskAttention, taskAttentionNoticeCurrent, disposeStaleTaskAttentionNotice,
-  scanTaskAttentionCandidates } from "./task-attention.js";
+  scanTaskAttentionCandidates, listDueRechecks, recordRecheckReminder, teamMemberSession,
+  type DueRecheck, type RecheckReminder } from "./task-attention.js";
 import type { RoleDecision, RoleHandoff, RoleHandoffEvent, RoleRecord, RoleRevision, RoleSessionBinding, RoleTrialReview } from "@evoloop/contracts/roles";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { BusinessDomain, BusinessDomainRevision, HostLink, HostLinkRevision } from "@evoloop/contracts/resident-hosts";
