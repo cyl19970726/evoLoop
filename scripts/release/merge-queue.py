@@ -10,6 +10,21 @@ import time
 import uuid
 from contextlib import contextmanager
 
+# Older macOS Python gives each process its own time.monotonic() origin.
+# Ticket writers and independent status readers must all sample the kernel clock.
+QUEUE_CLOCK = "CLOCK_MONOTONIC"
+NANOSECONDS_PER_SECOND = 1_000_000_000
+
+
+def queue_clock():
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+def elapsed_seconds(start, end):
+    if start is None or end is None or end < start:
+        return None
+    return (end - start) // NANOSECONDS_PER_SECOND
+
 
 def try_lock(file):
     try:
@@ -50,16 +65,17 @@ def status(directory):
         report("snapshot", active=None, waiting=[])
         return
     with queue_guard(directory):
-        now = time.monotonic()
+        now = queue_clock()
         active, waiting = None, []
         for _, row in live_tickets(directory):
             enqueued = row.pop("enqueued")
             acquired = row.pop("acquired", None)
-            row["waitSeconds"] = max(0, int((now if acquired is None else acquired) - enqueued))
+            shared_clock = row.pop("clock", None) == QUEUE_CLOCK
+            row["waitSeconds"] = elapsed_seconds(enqueued, now if acquired is None else acquired) if shared_clock else None
             if acquired is None:
                 waiting.append(row)
             else:
-                active = {**row, "activeSeconds": max(0, int(now - acquired))}
+                active = {**row, "activeSeconds": elapsed_seconds(acquired, now) if shared_clock else None}
         report("snapshot", active=active, waiting=waiting)
 
 
@@ -74,11 +90,12 @@ def run(directory, lock_directory, entry, pr):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     row = {"entry": entry, "pr": int(pr) if pr else None,
            "operator": pwd.getpwuid(os.geteuid()).pw_name, "pid": os.getppid(),
-           "enqueued": time.monotonic()}
+           "clock": QUEUE_CLOCK}
     lock_fd = os.open(lock_directory, os.O_RDONLY)
     try:
         with queue_guard(directory):
-            path = directory / f"{time.monotonic_ns():020d}-{uuid.uuid4().hex}.ticket"
+            row["enqueued"] = queue_clock()
+            path = directory / f"{row['enqueued']:020d}-{uuid.uuid4().hex}.ticket"
             ticket = path.open("x+")
             fcntl.flock(ticket, fcntl.LOCK_EX)
             save(ticket, row)
@@ -87,7 +104,7 @@ def run(directory, lock_directory, entry, pr):
             while True:
                 with queue_guard(directory):
                     if live_tickets(directory, prune=True)[0][0] == path and try_lock(lock_fd):
-                        row["acquired"] = time.monotonic()
+                        row["acquired"] = queue_clock()
                         save(ticket, row)
                         break
                 if entry != "manual":
@@ -99,7 +116,7 @@ def run(directory, lock_directory, entry, pr):
                 readable, _, _ = select.select([sys.stdin], [], [], 0.25)
                 if readable and not sys.stdin.readline():
                     return
-            report("active", waitSeconds=int(row["acquired"] - row["enqueued"]))
+            report("active", waitSeconds=elapsed_seconds(row["enqueued"], row["acquired"]))
             sys.stdin.buffer.read()
         finally:
             with queue_guard(directory):

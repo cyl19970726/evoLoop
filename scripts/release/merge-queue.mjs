@@ -20,9 +20,10 @@ export function readMergeQueue(stateDir) {
 }
 
 export function formatMergeQueue({active, waiting}) {
+  const elapsed = (label, seconds) => seconds === null ? `${label}时长未知` : `${label} ${seconds} 秒`;
   const format = row => [row.operator, row.pr === null ? row.entry : `PR #${row.pr}`,
-    `进程 ${row.pid}`, `排队 ${row.waitSeconds} 秒`].join(" · ");
-  return [active ? `处理中：${format(active)} · 已处理 ${active.activeSeconds} 秒` : "处理中：无",
+    `进程 ${row.pid}`, elapsed("排队", row.waitSeconds)].join(" · ");
+  return [active ? `处理中：${format(active)} · ${elapsed("已处理", active.activeSeconds)}` : "处理中：无",
     ...waiting.map(row => "等待中：" + format(row))].join("\n");
 }
 

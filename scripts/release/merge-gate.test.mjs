@@ -1058,6 +1058,7 @@ function cliFixture(t) {
   const candidate = adapter.prView(339);
   const save = (file, data) => writeFileSync(join(dir, file), JSON.stringify(data));
   const stub = (name, source) => writeFileSync(join(dir, name), source, {mode: 0o700});
+  save("package.json", {type:"commonjs"});
   save("pr.json", candidate);
   save("task.json", adapter.task(T2));
   save("config", {repo: "example/project", apiUrl: "http://fixture.test", project: T2, cli: [join(dir, "cli")],
@@ -1186,12 +1187,25 @@ esac
     });
     assert.equal(snapshot.active.pr, 339);
     assert.equal(snapshot.waiting[0].pr, 340);
-    assert.ok(snapshot.waiting[0].operator && snapshot.waiting[0].waitSeconds >= 0);
+    assert.ok(snapshot.waiting[0].operator);
     assert.deepEqual(JSON.parse((await run("sweep", "--execute")).stdout), {busy:true});
+    await new Promise(resolve => setTimeout(resolve, 2200));
+    const later = await readQueue();
+    assert.equal(later.active.pr, 339);
+    assert.equal(later.waiting[0].pr, 340);
+    assert.ok(later.active.activeSeconds >= snapshot.active.activeSeconds + 2, JSON.stringify(later.active));
+    assert.ok(later.waiting[0].waitSeconds >= snapshot.waiting[0].waitSeconds + 2, JSON.stringify(later.waiting[0]));
+    const text = (await run("queue")).stdout;
+    const activeSeconds = Number(text.match(/PR #339 .*已处理 (\d+) 秒/)?.[1]);
+    const waitingSeconds = Number(text.match(/PR #340 .*排队 (\d+) 秒/)?.[1]);
+    assert.ok(activeSeconds >= later.active.activeSeconds, text);
+    assert.ok(waitingSeconds >= later.waiting[0].waitSeconds, text);
     assert.equal(readFileSync(join(dir, "writes"),"utf8"), "merge 339\n");
     writeFileSync(join(dir, "release-first"), "");
     const [, finished] = await Promise.all([first, second]);
     assert.match(finished.stdout, /已排队[\s\S]*轮到执行[\s\S]*请求 GitHub 更新[\s\S]*等待检查[\s\S]*已请求合并/);
+    const claimedWait = Number(finished.stdout.match(/轮到执行 · 排队 (\d+) 秒/)?.[1]);
+    assert.ok(claimedWait >= waitingSeconds, finished.stdout);
     assert.equal(readFileSync(join(dir,"writes"),"utf8"), "merge 339\nupdate 340\nmerge 340\n");
     assert.deepEqual(await readQueue(), {active:null, waiting:[]});
   } finally {
