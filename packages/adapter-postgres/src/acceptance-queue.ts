@@ -328,6 +328,42 @@ export async function listFlowRecipients(pool: Pool): Promise<FlowRecipient[]> {
   return rows;
 }
 
+/**
+ * The declared consumers a team member's Session can serve: one Session per identity (its `primary` seat, otherwise the first listed), for
+ * members that a declared item still concerns. A sent item counts: its message is admitted only while its route exists.
+ */
+export async function listDeclaredRecipients(pool: Pool): Promise<FlowRecipient[]> {
+  const {rows} = await pool.query(`WITH team AS (
+      SELECT DISTINCT ON (project_id) project_id,spec FROM team_revision ORDER BY project_id,version DESC
+    )
+    SELECT DISTINCT ON (t.project_id,m.value->>'actorId') t.project_id AS "projectId",m.value->>'actorId' AS recipient,(m.value->>'sessionId')::uuid AS "sessionId"
+    FROM team t CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') WITH ORDINALITY m
+    WHERE t.spec IS NOT NULL AND m.value->>'sessionId' IS NOT NULL
+      AND EXISTS (SELECT 1 FROM delivery_acceptance_queue q WHERE q.project_id=t.project_id AND q.recipient=m.value->>'actorId'
+        AND q.check_id='' AND q.state IN ('waiting','reserved','sent'))
+    ORDER BY t.project_id,m.value->>'actorId',COALESCE((m.value->>'primary')::boolean,false) DESC,m.ordinality`);
+  return rows;
+}
+
+/**
+ * The items no route looks at. One that is settled or replaced leaves the queue whoever its recipient is; one that nobody can be sent
+ * stays, with the reason on it, for the recipient's own work list and for the Leader.
+ */
+export async function settleUnroutedAcceptance(pool: Pool, routes: AcceptanceRoute[]): Promise<void> {
+  const projects = (await pool.query("SELECT DISTINCT project_id FROM delivery_acceptance_queue WHERE state='waiting'")).rows.map(r => String(r.project_id));
+  for (const projectId of projects) await transaction(pool, async c => {
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[projectId]);
+    await c.query(`UPDATE delivery_acceptance_queue q SET state='superseded',version=version+1,last_reason='已处理或交付已变更'
+      FROM automatic_acceptance_source s WHERE q.project_id=$1 AND q.state='waiting' AND s.project_id=q.project_id AND s.message_id=q.message_id AND s.obsolete`,
+      [projectId]);
+    await c.query(`UPDATE delivery_acceptance_queue q SET last_reason=x.reason FROM (SELECT message_id,CASE WHEN COALESCE(recipient,'')=''
+        THEN 'NO_CONSUMER: 任务没有写明验收者，需统筹指定' ELSE 'NO_ROUTE: 验收者没有登记受管会话，系统送不到；由本人从任务的交付记录领取' END AS reason
+        FROM delivery_acceptance_queue WHERE project_id=$1 AND state='waiting' AND check_id='' AND NOT (COALESCE(recipient,'')=ANY($2::text[]))) x
+      WHERE q.project_id=$1 AND q.message_id=x.message_id AND q.state='waiting' AND q.last_reason IS DISTINCT FROM x.reason`,
+      [projectId,routes.filter(r => r.projectId === projectId && r.scope !== "checks").map(r => r.recipient)]);
+  });
+}
+
 /** Turn check items that have not started within their Flow's escalate.notStarted into immediate Leader notices. */
 export async function escalateFlowChecks(pool: Pool, now: Date = new Date()): Promise<number> {
   const {rows} = await pool.query("SELECT escalate_flow_checks($1) AS created",[now]);
