@@ -952,12 +952,13 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
 | 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定） |
-| 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），以及较早的种类 `observation` |
+| 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），`close_ready`（关闭条件已全部满足、Task 还开着），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 
 **命令与查询。**
 
 - **入库。** 数据库触发器在源写入的同一事务里登记通知：待编排的 Task（`task_todo`）、封存的 Delivery、独立使用 Observation（按结论拆开：`used` 是 `observation_used`，`failed`、`notUsed` 是 `observation_failed`）、Task 通道里的问题与阻塞、终态却缺少本人提交的 Run、提交被封存阻断的 Run、阶段关注（`task_attention`）、验收安排受阻（`acceptance_blocked`），以及上表其余种类。普通进度、阅读、审阅和计划变化不进入。同一来源只登记一次。
+- **可以关闭了（`close_ready`，迁移 189）。** 验收者往往先签 `used`、PR 后合并，合并在库里不留事件。协调服务每分钟找出“当前修订最新交付已通过、最新观察是 `used` 且已过 30 分钟、没有未结的 Run、验收接力都已满足、还开着”的 Task，用 `task.close` 自己的判定（含合并事实）核一遍，能关的给 Leader 登记一条汇总级通知，每份交付只一条；Task 关闭或换了修订后没送出的撤回（`CLOSE_READY_SUPERSEDED`）。系统不代关：没核的条目能否接受、“关闭后下一步”怎么安排由 Leader 判断。关闭规则不变。
 - **投递。** 协调服务的通知泵（私有配置 `leaderResultNotices`，每个项目至多一个目标）把待投递通知发给 Leader。投递前逐次核对：目标已配置；技术通知者与 Leader 接收者是不同 actor，前者可写 `management`、后者另有 `management` 决定权；项目里恰有一个试行或活跃的 system Lead Role 且与配置一致；该 Role 恰有一个就绪 Session 且与配置一致；Session 执行授权与精确消息授权都在。
 - **通知包开关。** 私有配置 `leaderResultNotices.packets` 默认关闭：关闭时一条通知一条消息（`via_packet` 为 false）。打开后，之后新产生的通知走通知包：通知泵每轮把开关抄进 `leader_notice_packet_mode`，由插入触发器给新通知打标；打开前已有的通知和旧通知的恢复替换件永远走旧路径。再关闭时，还没有进过任何包的通知回到旧路径；已经进过包的项仍按包处理完。出问题时改配置即可退回，不必重新发布。
 - **合包条件。** 一个包把等待中的通知合成一条消息：最早一项等满 60 秒（数据库时间）、Leader 空闲（没有 Run 或消息回合在进行）、没有“可以开始”的人的消息在排队、恢复门打开时才合成。判断“有人的消息在等”与消息泵用同一个条件：缺发送者授权而受阻的消息、被 Run 停止取代而未确认的消息，消息泵自己会跳过，不算在等。每包最多 20 项、8 KB（`PACKET_BYTE_BUDGET`，数据库也限 8192 字节）：先尽量写完整行，放不下的降为摘要行，再放不下只写通知 ID，“上一轮已读到过”标记在各种写法里都保留。包里的立即项在行首标“立即·”。每包送出前沿用对通知消息的开始前检查，达到阈值或预算就不开始，交接后再继续。
@@ -1058,6 +1059,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **待验收。** 只含声明消费者尚未对当前 Delivery 给出结论的 Task。声明的消费者已对当前 Delivery 记 `used` 后，Task 仍是进行中（结论不等于关闭），但转入互斥的三类之一：`awaiting_release`（当前修订的跟进有发布交接，或在等发布者）、`awaiting_prerequisite`（跟进在等另一个仍未关闭、未取消的 Task，投影的 `waitingTask` 给出它的 ID 与当前状态）、`awaiting_close`（其余，由跟进写明的关闭责任者，没写则项目 Leader）。它所等的前置 Task 一旦已关闭或取消，就不再是下一责任，归入 `awaiting_close`。交付的技术结果记为 `failed`、但声明的消费者已对这份交付记 `used` 的，同样按上面三类分，不算 `rework`：消费者的结论已定了验收，不欠作者返工；`nextAction` 另写交付当时记的是 failed，关闭前要写明这条失败为什么不再成立。没人签 `used`、别人签 `used`、或消费者判 `notUsed`／`failed` 的 failed 交付仍是 `rework`。
 - **返工。** 声明消费者对当前 Delivery 的最新结论是 `notUsed` 或 `failed` 时，Task 是返工（`rework`），不是待验收：下一步是作者返工并重新交付，下一责任是作者 Role，`nextAction` 与投影的 `consumerAnswer`（`notUsed`/`failed`，其他情况为 null）说明这是验收者的结论，时间线的阶段同为返工。以**最新**结论为准（`used` 之后又 `notUsed` 按 `notUsed`，反之按 `used`）；作者重新交付后，新的当前 Delivery 还没有结论，Task 回到待验收。别人而非声明消费者签的结论不算。
 - 阶段计数与列表是同一个分类，类别互斥且合计等于总数。时间线的阶段区间仍按事实记录，不改写。
+- 声明了完成边界（`delivered` 或 `merged`）的 Task 签过 `used` 后不等发布：跟进里有发布交接或在等发布者，也归入 `awaiting_close`，由 Leader 关闭，发布后的正式核验另建 Task（DEC-050）。
 - 投影同时给出当前 Task version/revision 与该 Task 自己的 `workChangeSequence`。创建与当前业务变化分别取首个和当前 TaskRevision 时间；“最近进展”另取该 Task 直接关联的持久 `leader_work_change` 事件，返回事件类别、名称、对象、序号和发生时间，没有可靠事件时为空，不能把 `businessChangedAt` 改名冒充业务事件。实际开始取首个 `run.bound` 事件，完成只取当前 TaskRevision 的 closure 时间。闭包或正常交付推进 TaskRevision 时，当前有效 Delivery 的 `runId` 仍保留其来源 Run；重新打开后的旧 closure、Delivery 和 Run 不会挂到新轮次。
 - 依赖只有在前置 Task 的当前 revision 已 closure，或同一 revision 的队列 claim 已 accepted release 时满足。依赖替换在同项目事务内拒绝不存在对象、自依赖和 cycle；计划拒绝截止早于计划开始。
 - 相关写入在同一项目事务锁下分配并提交序号，后来的序号不能越过更早的未提交写入先行提交。Task 与 Document 的派生阶段、状态排序和 `LIMIT/OFFSET` 在 PostgreSQL 内完成，只返回当前页；总数和分类计数在同快照内单独聚合。分页位置绑定当前变化序号与数字偏移，期间出现新变化即 `WORK_INDEX_CHANGED`，必须从首页重读。

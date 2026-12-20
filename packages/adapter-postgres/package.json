@@ -22,6 +22,7 @@
     "./direct-input": "./dist/direct-input.js",
     "./chat-media": "./dist/chat-media.js",
     "./leader-result-notices": "./dist/leader-result-notices.js",
+    "./close-ready": "./dist/close-ready.js",
     "./leader-event-records": "./dist/leader-event-records.js",
     "./schedule-dispatch": "./dist/schedule-dispatch.js",
     "./acceptance-relay": "./dist/acceptance-relay.js",

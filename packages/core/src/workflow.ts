@@ -67,6 +67,8 @@ export interface WorkflowContext {
   personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
+  /** Judge a `task.close` by every check it makes, then stop before anything is written. */
+  checkOnly?: boolean;
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -252,6 +254,7 @@ export async function applyWorkflow({
   nextId,
   personalSubmitter,
   mergeFacts,
+  checkOnly,
   subjectsFor,
   methodResultReview,
 }: WorkflowContext): Promise<WorkflowOutcome> {
@@ -746,6 +749,7 @@ export async function applyWorkflow({
         closureEvidence = {deliveryId:null,decisionId:fact.decisionId,sourceInboxId:fact.sourceInboxId,
           sourceEventId:fact.sourceEventId,sourceTaskId:fact.sourceTaskId,waitingInboxId,handoffDispatchId,handoffTaskId};
       }
+      if (checkOnly) return result(c.operationId, task.id, undefined, task.version);
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "done", c.reason);
       const closure: TaskClosure = { projectId: c.projectId, id: nextId(), taskId: task.id,
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",
