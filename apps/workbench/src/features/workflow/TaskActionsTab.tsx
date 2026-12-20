@@ -24,7 +24,7 @@ import { attributableRuns } from "./deliveryRun";
 import { runStateName } from "./taskExperience";
 import {
   acceptanceResponsibilityCommand, closableDelivery, deliveryRecordCommand, dependenciesCommand, leaderSeen, localInput,
-  observationRecordCommand, olderBasisSources, planCommand, reviewCommand, taskCancelCommand, taskCloseCommand, taskReopenCommand,
+  observationRecordCommand, olderBasisSources, planCommand, reviewCommand, reviewedConditions, taskCancelCommand, taskCloseCommand, taskReopenCommand,
   taskStartCommand, taskUpdateCommand, withoutOperationType,
 } from "./taskCommands";
 import { ActionRow, Fine, Say, TabSection, reasonField } from "./TaskForms";
@@ -66,7 +66,7 @@ function conditionResultFields(conditions: readonly string[], deliveryId: string
       default: return { number, result: "notChecked" };
     }
   });
-  return { conditionResults };
+  return reviewedConditions(values.result, conditionResults);
 }
 
 /** Every Role of the project, read in pages; a partial list is never offered as complete. */

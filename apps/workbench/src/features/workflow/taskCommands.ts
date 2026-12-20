@@ -2,7 +2,7 @@
 // the form recorded when it opened (`seen`, its baseline) and what the person entered. Each one keeps the shape the
 // old forms on main sent, field for field; `task-commands.test.ts` pins them, the expected versions first.
 // useCommand adds the project and a new operation ID.
-import type { DocumentDetail, Impact, TaskDetail, TaskRevisionState } from "@evoloop/contracts";
+import { onlyUnchecked, type ConditionResult, type DocumentDetail, type Impact, type TaskDetail, type TaskRevisionState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { ResidentQueue, ResidentQueueEntry } from "@evoloop/contracts/queues";
 import type { TaskAttentionFollowUp } from "@evoloop/contracts";
@@ -100,7 +100,12 @@ export function deliveryRecordCommand(detail: Detail, seen: TaskSeen, values: { 
   return { taskId: detail.task.id, expectedVersion: seen.taskVersion, type: "delivery.record", ...fields, ...(runId ? { runId } : {}) };
 }
 
-export function observationRecordCommand(detail: Detail, seen: { deliveryId: string }, values: { observer: string; observerKind: string; result: string; evidence: string; reason: string; conditionResults?: import("@evoloop/contracts").ConditionResult[] }) {
+/** 「尝试使用但失败」 with no condition marked 没过: what failed is not one of the conditions, and the author still has to change it. */
+export function reviewedConditions(result: string | undefined, conditionResults: ConditionResult[]): { conditionResults: ConditionResult[]; outsideConditions?: true } {
+  return { conditionResults, ...(result === "failed" && onlyUnchecked(conditionResults) ? { outsideConditions: true as const } : {}) };
+}
+
+export function observationRecordCommand(detail: Detail, seen: { deliveryId: string }, values: { observer: string; observerKind: string; result: string; evidence: string; reason: string; conditionResults?: ConditionResult[]; outsideConditions?: true }) {
   return { type: "observation.record", taskId: detail.task.id, deliveryId: seen.deliveryId, ...values };
 }
 

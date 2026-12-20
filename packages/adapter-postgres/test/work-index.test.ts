@@ -1459,6 +1459,34 @@ test("a Task whose declared consumer signed used leaves 待验收 for exactly on
     .reduce((sum, [, value]) => sum + value, 0), page.total, "the classes are mutually exclusive and cover every Task");
 });
 
+test("a review that only left conditions unchecked keeps its Delivery in 待验收; used on a failed Delivery says how to go on", async () => {
+  const project: Project = { id: randomUUID(), title: "Unchecked", createdAt: now };
+  await uow.transaction(project.id, async tx => { await tx.insertProject(project); });
+  const review = (item: { head: Task }, ...results: string[]) => pool.query(`ALTER TABLE consumer_observation DISABLE TRIGGER USER;
+    UPDATE consumer_observation SET condition_review='${JSON.stringify({ format: "perCondition", taskRevisionId: item.head.currentRevisionId,
+      results: results.map((result, i) => ({ number: i + 1, condition: `c${i + 1}`, result })) })}' WHERE task_id='${item.head.id}';
+    ALTER TABLE consumer_observation ENABLE TRIGGER USER`);
+  const unchecked = await waitFixture(project.id, "One condition waits", { observation: "notUsed" });
+  await review(unchecked, "passed", "notChecked");
+  const sentBack = await waitFixture(project.id, "One condition failed", { observation: "notUsed" });
+  await review(sentBack, "failed", "notChecked");
+  const usedFailed = await waitFixture(project.id, "Used a failed Delivery", { observation: "used" });
+  await pool.query(`ALTER TABLE delivery DISABLE TRIGGER USER; UPDATE delivery SET technical_result='failed' WHERE task_id='${usedFailed.head.id}';
+    ALTER TABLE delivery ENABLE TRIGGER USER`);
+
+  const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
+  const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
+  assert.equal(row(unchecked).phase, "awaiting_acceptance");
+  assert.equal(row(unchecked).consumerAnswer, null);
+  assert.equal(row(unchecked).timing.current.stage, "awaiting_acceptance");
+  assert.deepEqual([row(unchecked).responsible.kind, row(unchecked).responsible.id], ["consumer", "accept-agent"]);
+  assert.match(row(unchecked).nextAction, /不用返工.*accept-agent 对同一份交付重新登记/);
+  assert.equal(row(sentBack).phase, "rework");
+  assert.match(row(sentBack).nextAction, /安排返工并重新交付/);
+  assert.match(row(usedFailed).nextAction, /不能据此关闭.*重新登记一份 passed 的交付/);
+  assert.equal(page.counts.awaiting_acceptance, 1);
+});
+
 /**
  * Defect 422d95ce: the work board's (and the flow view's) 待验收 counted acceptance relays in pending/linked, capped at 100. `linked` only means the arrangement's message is
  * saved and bound; nothing ends a relay when its Task closes, so 212 of 251 formal rows were `linked` on closed Tasks and the number sat at the cap.

@@ -100,12 +100,14 @@ const stageChangeWord: Partial<Record<LeaderWorkTimingStage, ChangeWord>> = {
   unassigned: "登记", awaiting_ack: "分派", awaiting_acceptance: "交付", closed: "关闭", cancelled: "关闭",
 };
 
-function intervalWord({ stage, source }: LeaderWorkTimingInterval): ChangeWord | undefined {
+function intervalWord({ stage, source }: LeaderWorkTimingInterval, item: LeaderWorkTask): ChangeWord | undefined {
   if (!source) return stageChangeWord[stage];
   switch (source.kind) {
     case "assignment": return stage === "awaiting_ack" ? "分派" : undefined;
     case "delivery": return "交付";
-    case "observation": return stage === "rework" ? "验收退回" : stage === "awaiting_acceptance" ? "验收通过" : undefined;
+    case "observation": return stage === "rework" ? "验收退回" : stage !== "awaiting_acceptance" ? undefined
+      // The answer it waits on now was "not checked yet": neither passed nor sent back.
+      : source.id === item.timing?.current.source?.id && item.delivery?.observationResult === "notUsed" ? undefined : "验收通过";
     case "closure": return "关闭";
     default: return stage === "cancelled" ? "关闭" : undefined;
   }
@@ -119,7 +121,7 @@ function eventWord(item: LeaderWorkTask, progress: NonNullable<LeaderWorkTask["l
     case "observation": {
       if (progress.entityId === item.timing?.current.source?.id || progress.entityId === item.timing?.latestEffectiveProgress?.sourceId) {
         const observed = item.delivery?.observationResult;
-        return observed === "used" ? "验收通过" : observed === "failed" || observed === "notUsed" ? "验收退回" : undefined;
+        return observed === "used" ? "验收通过" : observed === "failed" || observed === "notUsed" && item.phase !== "awaiting_acceptance" ? "验收退回" : undefined;
       }
       return undefined;
     }
@@ -137,7 +139,7 @@ export function latestChangePresentation(item: LeaderWorkTask | null | undefined
     if (at && word && Number.isFinite(Date.parse(at))) recorded.push({ at, word });
   };
   add(timing?.createdAt ?? item.dates?.createdAt, "登记");
-  for (const interval of intervals) add(interval.startedAt, intervalWord(interval));
+  for (const interval of intervals) add(interval.startedAt, intervalWord(interval, item));
   if (item.latestProgress) add(item.latestProgress.changedAt, eventWord(item, item.latestProgress));
   const last = recorded.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
   return last ? { time: changeTime(last.at, now), fullTime: last.at, word: last.word } : { time: "", fullTime: "", word: "未记录" };
