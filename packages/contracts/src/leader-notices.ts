@@ -17,7 +17,7 @@ export const leaderNoticeRecoveryRequestSchema = z.union([leaderNoticeRecoverySc
 export const leaderNoticeKinds = ["task_todo", "delivery", "observation", "observation_used", "observation_failed", "task_question", "task_blocker",
   "run_without_submission", "run_submission_blocked", "task_attention", "acceptance_blocked", "line_entry_suspended", "line_confirmation_returned",
   "direct_dispatch_blocked", "direct_circuit_open", "schedule_skips_escalated", "session_repeated_failure", "check_not_started",
-  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner"] as const;
+  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "check_not_recorded"] as const;
 export type LeaderNoticeKind = (typeof leaderNoticeKinds)[number];
 
 /**
@@ -29,7 +29,7 @@ export type LeaderNoticeKind = (typeof leaderNoticeKinds)[number];
 export type LeaderNoticeLevel = "immediate" | "digest";
 const immediateKinds: ReadonlySet<LeaderNoticeKind> = new Set<LeaderNoticeKind>(["acceptance_blocked", "run_submission_blocked", "run_without_submission",
   "task_question", "task_blocker", "observation_failed", "line_entry_suspended", "direct_dispatch_blocked", "direct_circuit_open", "session_repeated_failure", "check_not_started",
-  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner"]);
+  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "check_not_recorded"]);
 export const noticeLevelOf = (kind: LeaderNoticeKind): LeaderNoticeLevel => immediateKinds.has(kind) ? "immediate" : "digest";
 
 /** An event that only gets recorded: it wakes no one. Read from the `leader_event_record` view (`GET /api/projects/:id/leader-records`). */
@@ -97,6 +97,7 @@ export function leaderNoticePostCommand(notice: Pick<LeaderNotice,"projectId"|"k
     direct_circuit_open:"A direct schedule's breaker opened after two failed Runs and the schedule returned to the Leader",
     session_repeated_failure:"A Session failed three Runs in a row in the preflight for the same cause: it cannot start work until the cause is fixed",
     check_not_started:"A Flow check item waited past its escalate.notStarted without starting",
+    check_not_recorded:"A Flow checker's turn on a check item ended without recording an observation, so the Delivery waits with nobody working on it",
     condition_failed_repeatedly:"The same acceptance condition failed again (Flow escalate.sameConditionFailed)",
     rework_not_converging:"Author and checkers went back and forth without converging (Flow escalate.roundTrips)",
     review_needs_owner:"A Flow reviewer's verdict on a Delivery is 要使用者定: someone must decide before the Task can close",

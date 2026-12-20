@@ -22,7 +22,7 @@ export interface LeaderResultRecipient {
 export interface LeaderResultNotice {
   projectId: string;
   id: string;
-  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"task_question"|"task_blocker"|
+  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"check_not_recorded"|"task_question"|"task_blocker"|
     "run_without_submission"|"run_submission_blocked"|"task_attention"|"acceptance_blocked";
   sourceEventId: string;
   sourceSessionId: string | null;
@@ -84,7 +84,7 @@ export interface LeaderResultNoticePumpDeps {
   packetDebounceSeconds?: number;
 }
 
-const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
+const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",check_not_recorded:"检查席看过这份交付但没登记结论，现在没人在做：问清停在哪，让它登记或另派",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
   task_question:"Task 接收者提了问题",task_blocker:"Task 接收者报告阻塞",run_without_submission:"终态 Run 没有已签提交",
   run_submission_blocked:"已签提交无法封存",task_attention:"Task 关注项需要 Leader 跟进",acceptance_blocked:"验收交接受阻"};
 /** One packet message carries at most this many bytes (design: 8 KB) and this many items. */
