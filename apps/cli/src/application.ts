@@ -12,6 +12,7 @@ import { projectHash, projectPlan, projectProblems, readProjectDirectory, type A
 import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import type { Team } from "@evoloop/contracts/team";
+import { inboxView, readLeg } from "./inbox.js";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
 import { sessionStatus } from "./session-status.js";
@@ -143,7 +144,7 @@ const help = {
     "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
     "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
-    "work inbox | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID",
+    "work inbox [--limit N --cursor CURSOR] | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID (inbox: everything waiting for this identity: handoffs in items, decision requests in decisionRequests, deliveries it is to use in deliveriesToUse, human acceptance arrangements in acceptanceRelays; a leg that could not be read says state unread)",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
@@ -752,6 +753,16 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       const query = new URLSearchParams();
       for (const name of ["from", "to"]) { const value = option(args, name); if (value !== undefined) query.set(name, value); }
       return client.get(`${prefix}/work-board/metrics${query.size ? `?${query}` : ""}`);
+    }
+    // The whole of what waits for this identity: handoffs (as always), decision requests addressed to it, deliveries it is to use.
+    if (args.words[1] === "inbox") {
+      check(args, 2, ["project", "limit", "cursor"]);
+      let handoffsPath: string;
+      try { handoffsPath = sessionWorkPath(["inbox"], args.options); }
+      catch (error) { throw new UsageError(error instanceof Error ? error.message : "Invalid Session work read parameters."); }
+      const [handoffs, decisions, deliveries] = await Promise.all([client.get(`${prefix}${handoffsPath}`),
+        readLeg(() => client.get(`${prefix}/decisions-for-me`)), readLeg(() => client.get(`${prefix}/acceptance-relay/mine?direct=1`))]);
+      return inboxView(handoffs, decisions, deliveries);
     }
     let path: string;
     try { path = sessionWorkPath(args.words.slice(1), args.options); }
