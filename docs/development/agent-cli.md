@@ -647,11 +647,15 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 普通消息结果在 `messageQueueWait`。按消息编号配对本窗口的 `message.queued` 与首次从排队进入 `message.processing` 的事件。`count` 只数有完整起止的样本，`longest` 给出秒数及两条事件的序号和时点，时长相同取入队序号较早的样本。将其中任一个序号作为 `SEQ`，用 `work events --project P --after $((SEQ - 1)) --limit 1 --category message` 读回，并核返回的 `seq` 是否等于 `SEQ`。
 
-`waitingAtEnd` 是截至窗末仍在排队的样本数。`longestWaitingAtEnd` 给出这组中等得最久的一条，包括等待秒数、入队事件的序号和时点，以及截止时点 `cutoffAt`。用上面的命令回查入队事件。时长相同取入队序号较早的一条。入队可早于窗首，依据仍保留的工作板事件。开始处理或取消发生在截止时点及以后时，该消息仍计入这次读数。尚未到窗末时，截止时点取读取时刻。
+`waitingAtEnd` 是截至窗末还待接收方处理的排队消息数，`longestWaitingAtEnd` 给出其中的最长等待。窗末前已被取代、截至窗末仍待发件人确认或取消的消息，计入 `awaitingSenderDispositionAtEnd`。统计配对窗末前的入队、处理和取消事件，并用原消息的取代及发件人确认时点复原当时的责任。处理、取消、取代或确认恰好发生在截止时点时，归之后的窗口。尚未到窗末时，截止时点取读取时刻。
 
-没有待处理样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，这两项均为 `null`。事件读取截断时，`truncated` 为真，已开始处理的最长样本来自已读事件。
+`withoutQueueExitAtEnd` 单列原事件口径下的数量和最长值。该口径保留所有截至窗末未见处理或取消事件的入队消息。两种最长值都给出入队事件序号、时点和截止时点 `cutoffAt`，可用上面的命令回查入队，时长相同取入队序号较早的一条。入队可以早于窗首。
+
+没有待接收方处理的样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，窗末统计各项均为 `null`。事件读取截断时，`truncated` 为真，两端同窗最长样本来自已读事件。
 
 `cancelledBeforeProcessing` 数窗内入队后先取消的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消且窗内没有入队记录的数量，常见于等待跨越窗首。
+
+`messageQueueWait.firstProcessedInWindow` 用保留的事件记录按消息找首次离队。首次从排队进入处理的时点落在本窗时，计入 `count`。其中 `queuedInWindow` 是本窗入队，`queuedBeforeWindow` 是窗前入队，`missingEnqueue` 是保留记录中未找到入队事件。只有可配对的样本参与 `longest`，可按上面的命令核两端事件。首次离队是取消的样本另列在这组的 `cancelledBeforeProcessing`。尚未离队的消息看 `waitingAtEnd`。这组从事件存储单独取数，计到 `observedThrough` 前。没有可计时的样本时 `longest` 为 `null`，窗口尚未开始时整组为 `null`。
 
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 
