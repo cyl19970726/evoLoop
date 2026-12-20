@@ -177,7 +177,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     const gate=await this.lockRecoveryGate(sessionId);
     const profile=await this.getCurrentExecutionProfile(sessionId);
     if(!profile||profile.revision.revisionId!==revisionId||
-      !(profile.activationState==='attempting'||(profile.activationState==='unknown'&&state==='active'))||
+      !(profile.activationState==='attempting'||(profile.activationState==='unknown'&&state!=='unknown'))||
       profile.activationOperationId!==profile.revision.operationId)
       throw new DomainError('EXECUTION_PROFILE_CONFLICT','Only the original activation attempt can settle');
     await this.client.query(`UPDATE session_execution_profile SET activation_state=$3,
