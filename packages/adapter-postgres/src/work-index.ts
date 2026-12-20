@@ -1,4 +1,6 @@
 import { pendingPersonalReviewSql } from "./team.js";
+import { uncheckedOnlySql } from "./unchecked-review.js";
+import { claimedQueueAcceptanceSql } from "./queues.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -7,11 +9,13 @@ import type {
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
   LeaderWorkTaskTiming, LeaderWorkTimingInterval, LeaderWorkTimingStage, LeaderWorkWaitingFor,
 } from "@evoloop/contracts/work-index";
-import { acceptanceReadiness, preconditionText } from "@evoloop/contracts/acceptance-convention";
+import { acceptanceReadiness, failedDeliveryNext, preconditionText } from "@evoloop/contracts/acceptance-convention";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
 } from "@evoloop/contracts/work-index";
 import { DomainError } from "@evoloop/contracts/ports";
+import { flowStepText, flowVerdictWords } from "@evoloop/contracts/flow";
+import type { LeaderWorkFlowStep } from "@evoloop/contracts/work-index";
 
 type Database = Pick<Pool | PoolClient, "query">;
 export type LeaderWorkView = "tasks" | "documents";
@@ -82,7 +86,8 @@ function relatedTaskChangeScope(projectColumn: string, taskColumn: string, chang
 /** The wait that is left once the declared consumer has signed `used` (defect b1f5d4c7). The same order as the `phase` CASE in taskFactsSql. */
 function usedWait(row: QueryResultRow): LeaderWorkPhase {
   const waiting = row.follow_up_task_revision_id === row.current_revision_id ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
-  if (row.current_release_handoff && row.follow_up_task_revision_id === row.current_revision_id || waiting?.kind === "publisher") return "awaiting_release";
+  // A declared boundary (`delivered` or `merged`) ends before any release: a publisher does not hold the closure, the check after the release is its own Task (DEC-050).
+  if (!row.completion_boundary && (row.current_release_handoff && row.follow_up_task_revision_id === row.current_revision_id || waiting?.kind === "publisher")) return "awaiting_release";
   if (waiting?.kind === "task" && row.waiting_task_open !== false) return "awaiting_prerequisite";
   return "awaiting_close";
 }
@@ -122,11 +127,13 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.observation_result === "failed" &&
     (!row.run_updated_at || !row.observation_created_at ||
       Date.parse(String(row.observation_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
-  if (row.delivery_id && row.delivery_result === "failed" &&
+  // A Delivery recorded as failed that its declared consumer has since signed used is not owed back to the author: the consumer's answer settles it (see the SQL twin).
+  if (row.delivery_id && row.delivery_result === "failed" && row.consumer_conclusion_result !== "used" &&
     (!row.run_updated_at || !row.delivery_created_at ||
       Date.parse(String(row.delivery_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
   // The declared consumer's latest answer for this Delivery is notUsed or failed (defect a29100df): the acceptance question is answered, the next step is rework, not another acceptance.
   // A newer Delivery has no answer yet, so it is back in 待验收 by itself; this reads the latest answer on the current Delivery only.
+  if (row.state === "in_progress" && row.delivery_id && row.consumer_unchecked_only === true) return "awaiting_acceptance";
   if (row.state === "in_progress" && row.delivery_id && (row.consumer_conclusion_result === "notUsed" || row.consumer_conclusion_result === "failed")) return "rework";
   if (row.state === "in_progress" && row.delivery_id && row.consumer_conclusion_result === "used") return usedWait(row);
   if (row.state === "in_progress" && row.delivery_id) return "awaiting_acceptance";
@@ -140,7 +147,12 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   return "ready";
 }
 
-function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
+/** Whether this schema has the Flow steps (migration 188). A schema migrated only part of the way is read as one without Flows. */
+async function hasFlowSteps(db: Database): Promise<boolean> {
+  return (await db.query("SELECT to_regprocedure('flow_delivery_steps(uuid,uuid)') IS NOT NULL AS present")).rows[0]?.present === true;
+}
+
+function taskFactsSql(includeClosed: boolean, flowSteps: boolean, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
       tr.content_document_id,tr.content_revision_id,tr.acceptance AS task_acceptance,
@@ -160,10 +172,12 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       effective_run.updated_at AS run_updated_at,
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
-      effective_delivery.run_id AS delivery_run_id,
+      effective_delivery.run_id AS delivery_run_id,effective_delivery.source_run_version AS delivery_run_version,
+      effective_delivery.submitted_by_actor_id AS delivery_submitter,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
+      consumer_review.unchecked_only AS consumer_unchecked_only,
       line_entry.session_id AS line_session_id,line_entry.state AS line_state,
       CASE WHEN line_entry.source='task_timing' AND line_entry.state='queued' THEN
         (SELECT count(*)::int FROM session_line_entry ahead WHERE ahead.project_id=t.project_id
@@ -181,9 +195,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       review_latest.created_at AS review_created_at,
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
-      consumer_conclusion.result AS consumer_conclusion_result,
+      consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
+      declared.completion_boundary,
       CASE
         WHEN t.state='cancelled' THEN 'cancelled'
         WHEN t.state='done' OR closure.closure_id IS NOT NULL THEN 'closed'
@@ -202,15 +217,19 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         WHEN observation.result='failed' AND
           (effective_run.updated_at IS NULL OR observation.created_at IS NULL OR
            observation.created_at>=effective_run.updated_at) THEN 'rework'
-        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND
+        -- A Delivery whose technical result is failed but whose declared consumer has answered used for it is not rework: the consumer's answer settles the
+        -- acceptance question and the Task takes the wait that is left (the used branch below). Only a Delivery nobody signed used is the author's to redo.
+        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND consumer_conclusion.result IS DISTINCT FROM 'used' AND
           (effective_run.updated_at IS NULL OR effective_delivery.created_at IS NULL OR
            effective_delivery.created_at>=effective_run.updated_at) THEN 'rework'
         -- The declared consumer has answered used for this Delivery: the acceptance question is settled, only a different wait remains (defect b1f5d4c7).
         -- A release handoff (or a publisher wait) comes first, then another Task that is still open; a prerequisite that is already closed is not a wait.
         -- The declared consumer's latest answer for the current Delivery is notUsed or failed: rework, not 待验收 (defect a29100df). A newer Delivery has no answer, so it is awaiting acceptance again.
+        -- notUsed only because some conditions could not be checked yet: nothing was sent back, the same Delivery still waits for its consumer (Task 456f01b0).
+        WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_review.unchecked_only THEN 'awaiting_acceptance'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result IN ('notUsed','failed') THEN 'rework'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result='used' THEN
-          CASE WHEN follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher' THEN 'awaiting_release'
+          CASE WHEN declared.completion_boundary IS NULL AND (follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher') THEN 'awaiting_release'
                WHEN follow_up_wait.waiting_on->>'kind'='task' AND waiting_task.open IS NOT FALSE THEN 'awaiting_prerequisite'
                ELSE 'awaiting_close' END
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL THEN 'awaiting_acceptance'
@@ -241,7 +260,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id
+    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
         ((closure.delivery_id IS NOT NULL AND d.delivery_id=closure.delivery_id) OR
@@ -263,14 +282,33 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
-      ORDER BY o.sequence DESC LIMIT 1) consumer_conclusion ON true
+      ORDER BY o.sequence DESC LIMIT 1) declared_conclusion ON true
+    -- A Task in a Flow is settled by every required step (188, the function closing uses), not by its one declared consumer.
+    LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'required',s.required,'verdict',s.accepts_verdict,'state',s.state,
+          'actorId',s.actor_id,'sessionId',s.session_id,'observationId',s.observation_id,'unchecked',s.unchecked,
+          'decision',(SELECT jsonb_build_object('requestId',q.request_id,'state',q.state,'requestedFrom',q.requested_from) FROM decision_request q
+            WHERE s.state='owner' AND q.project_id=t.project_id AND q.request_id=s.observation_id)) ORDER BY s.ord) AS steps,
+        bool_or(s.required AND s.state IN ('failed','changes','reject')) AS returned,
+        bool_and(s.state='passed') FILTER (WHERE s.required) AS passed
+      FROM ${flowSteps ? "flow_delivery_steps(t.project_id,CASE WHEN t.state='in_progress' THEN effective_delivery.delivery_id END)"
+        : "(SELECT NULL::int ord,NULL::text check_id,NULL::boolean required,NULL::boolean accepts_verdict,NULL::text state,NULL::text actor_id,NULL::uuid session_id,NULL::uuid observation_id,NULL::boolean unchecked WHERE false)"} s) flow_gate ON true
+    LEFT JOIN LATERAL (SELECT CASE WHEN flow_gate.steps IS NULL OR flow_gate.returned AND declared_conclusion.result='notUsed' THEN declared_conclusion.result
+        WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
+    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
+      AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
         (wt.state NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM task_closure wc
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
+    -- The declared consumer's latest observation, as in consumer_conclusion: did it send anything back?
+    LEFT JOIN LATERAL (SELECT ${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
+      WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
+        AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
+          AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
+      ORDER BY o.sequence DESC LIMIT 1) consumer_review ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
     LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
@@ -386,9 +424,18 @@ function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["
       evidence: String(v.evidence), markedAt: new Date(String(v.markedAt)).toISOString(), satisfiedAt: v.satisfiedAt ? new Date(String(v.satisfiedAt)).toISOString() : null,
       voidedBy: String(v.voidedBy), voidedAt: new Date(String(v.voidedAt)).toISOString(), voidReason: String(v.voidReason) })) };
 }
+/** What closing still needs when the Task declared a boundary: never a release. */
+function closeAction(row: QueryResultRow, base: string): string {
+  if (!row.completion_boundary) return base;
+  return row.completion_boundary === "merged"
+    ? "声明消费者已对当前交付签 used；完成边界是 merged：PR 合并进主干后由负责关闭的责任者关闭，不等发布，发布后的正式核验另建 Task"
+    : "声明消费者已对当前交付签 used；完成边界是 delivered：由负责关闭的责任者按验收结论关闭，不等发布，发布后的正式核验另建 Task";
+}
 /** A delivery that is waiting for its precondition is not "ready to accept"; a named-agent Task needs no arrangement. */
 function conventionAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (phase === "awaiting_close") return closeAction(row, base);
   if (phase !== "awaiting_acceptance" || consumerAnswered(row)) return base;
+  if (row.consumer_unchecked_only === true) return `验收者 ${row.consumer} 还有条目没核到，没有判作者要改，不用返工；安排缺的那份证据，齐了由 ${row.consumer} 对同一份交付重新登记`;
   const waiting = row.acceptance_precondition && row.acceptance_precondition !== "none" && row.precondition_marked !== true;
   const who = row.acceptance_target === "named_agent" ? `由声明的业务身份 ${row.consumer || "（未写明）"} 直接验收，不经验收接力，不要安排接力` : base;
   return waiting ? `等待${preconditionText[row.acceptance_precondition as keyof typeof preconditionText]}后才可验收（尚未标记已满足）；${who}` : who;
@@ -402,14 +449,48 @@ function conventionResponsible(row: QueryResultRow, phase: LeaderWorkPhase, base
     ? { kind: "consumer", id: String(row.consumer), label: `验收者 ${row.consumer}（直接验收）` } : base;
 }
 
+const flowSteps = (row: QueryResultRow): LeaderWorkFlowStep[] => Array.isArray(row.flow_steps) ? row.flow_steps : [];
+/** The required step the Delivery waits for first, when it is only waiting (nothing was sent back). */
+const flowWaiting = (row: QueryResultRow) => flowSteps(row).filter(step => step.required && step.state !== "passed");
+const ownerAnswered = (step: LeaderWorkFlowStep) => step.decision?.state === "answered" || step.decision?.state === "expired";
+/** A Task in a Flow says which steps it waits for: the wording for one declared consumer does not cover an architecture verdict. */
+function flowAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  const open = flowWaiting(row);
+  if (phase === "awaiting_close" && flowSteps(row).length) return "流转要求的检查都已通过；只差负责关闭的责任者按验收结论关闭，不需要再验收";
+  if (phase === "awaiting_acceptance" && open.length)
+    return open.map(step => step.state !== "owner" ? flowStepText(step)
+      : ownerAnswered(step) ? `${step.checkId} 步：使用者已答复，等 ${step.actorId} 按答复重新给架构结论`
+      : `${flowStepText(step)}，等${step.decision?.state === "open" ? ` ${step.decision.requestedFrom} ` : "使用者"}决定`).join("；") + "。这些都通过后才能关闭";
+  const returned = open.filter(step => step.state === "failed" || step.state === "changes" || step.state === "reject");
+  if (phase === "rework" && returned.length)
+    return `${returned.map(flowStepText).join("；")}；在原 Task 安排返工并重新交付，新交付登记后重新检查`;
+  return base;
+}
+function flowResponsible(row: QueryResultRow, phase: LeaderWorkPhase, base: LeaderWorkTask["responsible"]): LeaderWorkTask["responsible"] {
+  const step = phase === "awaiting_acceptance" ? flowWaiting(row)[0] : undefined;
+  if (!step) return base;
+  if (step.state === "owner" && !ownerAnswered(step))
+    return { kind: "user", id: step.decision?.requestedFrom ?? null, label: `使用者（架构结论：${flowVerdictWords.owner}）` };
+  return step.actorId ? { kind: "consumer", id: step.actorId, label: step.verdict ? `架构结论 ${step.actorId}` : `验收者 ${step.actorId}` }
+    : { kind: "unknown", id: null, label: `${step.checkId} 步还没有人接` };
+}
+
 /** The latest Run ended because someone stopped it: say so in the next step instead of reading it as failed work to redo. */
 function consumerRejected(row: QueryResultRow): boolean {
   return row.consumer_conclusion_result === "notUsed" || row.consumer_conclusion_result === "failed";
 }
 /** Rework that comes from the declared consumer's answer says so: the delivery was judged, nobody is owed an acceptance, the author owes a new delivery. */
 function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  // Whatever the phase is called, `task.close` refuses a failed Delivery: say how to get one it accepts.
+  if (["rework", "awaiting_close", "awaiting_release", "awaiting_prerequisite"].includes(phase) && row.delivery_result === "failed" &&
+    row.consumer_conclusion_result === "used") return failedDeliveryNext;
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
+}
+/** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
+function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (!["awaiting_prerequisite", "awaiting_release", "awaiting_close"].includes(phase) || row.delivery_result !== "failed") return base;
+  return `${base}；这份交付的技术结果记的是 failed，关不掉：要作者重新登记一份技术检查通过的交付，使用方再重签`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (!row.latest_run_stopped_at || phase === "running" || phase === "unknown") return base;
@@ -496,6 +577,8 @@ interface TimingEvent {
   targetId?: string | null; runId?: string | null; deliveryId?: string | null;
   reservationRunId?: string | null;
   taskRevisionId?: string | null; sequence?: number | null; taskVersion?: number | null;
+  /** An observation that sent nothing back: see `uncheckedOnlySql`. */
+  uncheckedOnly?: boolean | null;
 }
 const eventOrder: Record<string, number> = {
   task: 0, personal_handoff: 1, assignment: 1, ack: 2, run_reserved: 3, run_bound: 4,
@@ -673,8 +756,12 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
         { kind: "delivery", id: event.id });
       progress(event);
     } else if (event.kind === "observation") {
+      const wasUsed = observationUsed, before = getActive();
       observationUsed = event.state === "used";
-      begin(event.state === "failed" || event.state === "notUsed" ? "rework" : "awaiting_acceptance",
+      // "Could not check it yet" is no step forward: the wait keeps its start, so saying it again cannot put off the overdue notice.
+      const stillWaits = event.uncheckedOnly === true && !wasUsed &&
+        (before?.stage === "awaiting_acceptance" || before?.stage === "rework" && before.source?.kind === "delivery");
+      if (!stillWaits) begin((event.state === "failed" || event.state === "notUsed") && event.uncheckedOnly !== true ? "rework" : "awaiting_acceptance",
         event.at, { kind: "observation", id: event.id });
       const key = `${event.deliveryId}:${event.state}`;
       if (key !== priorObservation) progress(event);
@@ -714,7 +801,18 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
   if (needsReassignment)
     begin("unassigned", validTime(row.business_changed_at),
       { kind: "task_revision", id: String(row.current_revision_id) });
+  // The Flow's steps decide where its Delivery is, whichever observation came last: a check seat's use does not end a wait
+  // for the verdict or undo a 要改, and 要使用者定 is not rework.
+  const flowStep = flowSteps(row).length ? flowWaiting(row).find(step => phase === "rework" ? !["waiting", "owner"].includes(step.state) : true) : undefined;
+  if (flowStep && (phase === "rework" && getActive()?.stage === "awaiting_acceptance" || phase === "awaiting_acceptance" && getActive()?.stage === "rework")) {
+    const decided = uniqueEvents.find(event => event.kind === "observation" && event.id === flowStep.observationId);
+    begin(phase, decided?.at ?? null, decided ? { kind: "observation", id: decided.id } : null);
+  }
   let current = getActive()!;
+  if (flowStep && phase === "awaiting_acceptance" && current.stage === "awaiting_acceptance") {
+    const { kind, id } = flowResponsible(row, phase, { kind: "unknown", id: null, label: "" });
+    current.waitingFor = { kind: kind as LeaderWorkWaitingFor["kind"], id };
+  }
   const followUpWaiting = row.follow_up_task_revision_id === row.current_revision_id
     ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
   if (needsReassignment && followUpWaiting &&
@@ -860,7 +958,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+      : stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
@@ -869,11 +967,12 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
-      : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
+      : flowResponsible(row, phase, conventionResponsible(row, phase, taskResponsibility(row, phase, timing))), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),
+    flowSteps: flowSteps(row).length ? flowSteps(row) : null,
     latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state,
       ...(row.latest_run_stopped_at ? { stopped: { at: iso(row.latest_run_stopped_at), reason: row.latest_run_stop_reason ?? null } } : {}) } : null,
     delivery: row.delivery_id ? {
@@ -881,6 +980,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       technicalResult: row.delivery_result, consumer: row.consumer ?? null,
       useRequired: row.use_required === true, observationResult: row.observation_result ?? null,
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
+      ...(row.resign_consumer ? { resignConsumer: row.resign_consumer } : {}),
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
     sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state,
@@ -985,7 +1085,7 @@ export async function readTimingEvents(db: Database, projectId: string, taskIds:
         WHERE d.project_id=$1 AND d.task_id=ANY($2::uuid[])
       UNION ALL
       SELECT o.task_id,jsonb_build_object('kind','observation','id',o.observation_id,'at',o.created_at,
-        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id)
+        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id,'uncheckedOnly',${uncheckedOnlySql("o")})
         FROM consumer_observation o JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
         WHERE o.project_id=$1 AND o.task_id=ANY($2::uuid[])
       UNION ALL
@@ -1081,7 +1181,7 @@ function assertSnapshot(cursor: SnapshotCursor | null, view: LeaderWorkView, pro
  * 待验收 is `counts.awaiting_acceptance`, so it can only equal the Task list's (defect 422d95ce). Closed and cancelled Tasks are not in it.
  */
 export async function readLeaderWorkPhaseCounts(db: Database, projectId: string): Promise<Record<string, number>> {
-  const result = await db.query(`${taskFactsSql(false)}
+  const result = await db.query(`${taskFactsSql(false, await hasFlowSteps(db))}
     SELECT phase,count(*)::int AS n FROM facts GROUP BY phase`, [projectId]);
   const counts: Record<string, number> = Object.fromEntries(Object.keys(phaseOrder).map(phase => [phase, 0]));
   for (const row of result.rows) counts[row.phase as string] = int(row.n);
@@ -1093,7 +1193,7 @@ export async function readLeaderWorkPhaseCounts(db: Database, projectId: string)
  * `task_stage` ownership row. The stage projection counts from this, so its 卡住 is the Task page's 受阻 and cannot drift from it.
  */
 export async function readTaskStageFacts(db: Database, projectId: string): Promise<Array<{ taskId: string; phase: string; state: string; link: { stageId: string | null } | null }>> {
-  const result = await db.query(`${taskFactsSql(true)}
+  const result = await db.query(`${taskFactsSql(true, await hasFlowSteps(db))}
     SELECT facts.task_id,facts.phase,facts.state,ts.task_id IS NOT NULL AS has_link,ts.stage_id
     FROM facts LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id`, [projectId]);
   return result.rows.map(row => ({ taskId: String(row.task_id), phase: String(row.phase), state: String(row.state),
@@ -1107,7 +1207,8 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const cursor = decodeCursor(query.cursor, "tasks") as SnapshotCursor | null;
     assertSnapshot(cursor, "tasks", projectId, query.includeClosed === true, sequence, query.taskId);
     const offset = cursor?.offset ?? 0;
-    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 2 : undefined)}
+    const flowSteps = await hasFlowSteps(snapshot);
+    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, flowSteps, query.taskId ? 2 : undefined)}
       SELECT count(*)::int AS total,
         ${Object.keys(phaseOrder).map(phase =>
           `count(*) FILTER (WHERE phase='${phase}')::int AS ${phase}`).join(",")},
@@ -1116,7 +1217,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
       FROM facts`, query.taskId ? [projectId, query.taskId] : [projectId]);
     const total = int(summary.rows[0]?.total ?? 0);
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
-    const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
+    const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, flowSteps, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
         proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
@@ -1130,6 +1231,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
           WHERE pm.project_id=facts.project_id AND pm.delivery_id=facts.delivery_id),'[]'::jsonb) AS precondition_voided,
         (SELECT o.result FROM consumer_observation o WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
           AND o.observer=proposal.consumer ORDER BY o.sequence DESC LIMIT 1) AS consumer_own_result,
+        resign.consumer AS resign_consumer,
         stage.stage_id,stage.deliverable AS stage_deliverable,sm.short_name AS stage_short_name,sm.due_on::text AS stage_due_on,
         ts.task_id IS NOT NULL AS has_stage_row,ts.no_stage_reason,
         goal.goal_id,goal.outcome AS goal_outcome,
@@ -1150,11 +1252,37 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,
+          -- The work index also reads historical schemas from before Flow pins were introduced.
+          NULLIF(to_jsonb(p)->>'flow_name','') AS flow_name FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
         ORDER BY r.version DESC LIMIT 1) proposal ON true
+      LEFT JOIN LATERAL (${claimedQueueAcceptanceSql("facts.project_id", "facts.task_id")}) claim_acceptance
+        ON facts.delivery_id IS NOT NULL
+      LEFT JOIN runtime_run delivery_run ON delivery_run.project_id=facts.project_id AND delivery_run.run_id=facts.delivery_run_id
+      LEFT JOIN LATERAL (
+        SELECT recipient.actor AS consumer
+        FROM (SELECT COALESCE(NULLIF(proposal.consumer,''),claim_acceptance.consumer_id) AS actor) recipient
+        WHERE facts.state='in_progress' AND facts.delivery_result='passed'
+          AND facts.delivery_task_revision_id=facts.current_revision_id
+          AND COALESCE(facts.latest_run_state,'') NOT IN ('requested','dispatching','running','unknown')
+          AND proposal.flow_name IS NULL AND proposal.acceptance_purpose IS DISTINCT FROM 'opinion'
+          AND (proposal.use_required OR proposal.acceptance_mode IS NOT NULL)
+          AND (proposal.acceptance_mode IS NULL OR NULLIF(proposal.consumer,'') IS NULL)
+          AND (claim_acceptance.run_id IS NULL OR (claim_acceptance.run_id=facts.delivery_run_id
+            AND recipient.actor=claim_acceptance.consumer_id))
+          AND (proposal.acceptance_mode IS NULL OR facts.delivery_run_id IS NULL OR
+            (delivery_run.state='completed' AND delivery_run.task_id=facts.task_id AND delivery_run.version=facts.delivery_run_version))
+          AND (proposal.acceptance_mode IS DISTINCT FROM 'independent_agent' OR
+            facts.delivery_submitter<>recipient.actor)
+          AND facts.observation_actor_id<>recipient.actor
+          AND (SELECT o.result FROM consumer_observation o
+            WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
+              AND o.observer=recipient.actor
+            ORDER BY o.sequence DESC LIMIT 1)='used'
+      ) resign ON true
       LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id
       LEFT JOIN project_stage stage ON stage.project_id=facts.project_id AND stage.stage_id=ts.stage_id
       LEFT JOIN stage_milestone sm ON sm.project_id=stage.project_id AND sm.stage_id=stage.stage_id

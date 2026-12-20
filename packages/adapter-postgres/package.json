@@ -22,15 +22,18 @@
     "./direct-input": "./dist/direct-input.js",
     "./chat-media": "./dist/chat-media.js",
     "./leader-result-notices": "./dist/leader-result-notices.js",
+    "./close-ready": "./dist/close-ready.js",
     "./leader-event-records": "./dist/leader-event-records.js",
     "./schedule-dispatch": "./dist/schedule-dispatch.js",
     "./acceptance-relay": "./dist/acceptance-relay.js",
     "./acceptance-queue": "./dist/acceptance-queue.js",
     "./client-errors": "./dist/client-errors.js",
     "./instance-drain": "./dist/instance-drain.js",
+    "./provider-recovery": "./dist/provider-recovery.js",
     "./ops-alerts": "./dist/ops-alerts.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
+    "./superseded-messages": "./dist/superseded-messages.js",
     "./session-attention": "./dist/session-attention.js"
   },
   "dependencies": {

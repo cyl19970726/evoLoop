@@ -36,6 +36,32 @@ export const sessionMessageCommands = [
     observedThreadStatus: z.enum(["idle", "notLoaded"]),
     observedItemCount: z.number().int().nonnegative(), observedItemIdsHash: hash, reason: note }),
 ] as const;
+/** The line that nominates a Task for architecture review, and how it is written (migrations 181 and 186). */
+export const reviewNominationFormat = "要求架构审核 <仓库>#<PR号>";
+// 186 reads the same line in SQL (session_message_review_nomination.review_ref); keep the two patterns the same.
+const nominationLine = /^[ \t]*要求架构审核[ \t]+([a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9][0-9]*)[ \t]*$/;
+// A line that opens like a nomination: the words (after a list mark, emphasis or 请) followed by something other than
+// running text. Quoted lines (>) and the words inside a sentence are ordinary text. \s also covers the full-width and
+// no-break spaces a Chinese input method leaves, which the line above does not accept.
+const nominationOpening = /^\s*(?:[-*+•]\s+|\d{1,3}[.)、]\s*)?[*_`"“「]*请?要求架构审核(?:\s*$|\s*[:：,，(（"“「`*_#A-Za-z0-9]|\s+\S)/;
+
+/**
+ * The architecture-review nomination in a message. One line of its own names the PR (`ref`); the rest of the message is
+ * ordinary text. `problem` says why a line that opens like a nomination names nothing: the sender has to be told, since
+ * otherwise the review step would silently not exist. Null: the message has nothing to do with a nomination.
+ */
+export function reviewNomination(content: string): { ref: string } | { problem: string } | null {
+  const refs = new Set<string>();
+  for (const line of content.split(/\r?\n/)) {
+    const ref = nominationLine.exec(line)?.[1];
+    if (ref) refs.add(ref);
+    else if (nominationOpening.test(line)) return { problem: `这一行不合格式：「${line.trim().slice(0, 120)}」` +
+      // The two lines look the same on screen, so the space itself has to be named.
+      (nominationLine.test(line.replace(/\s/g, " ")) ? "，里面有全角空格或不间断空格，换成普通空格" : "") };
+  }
+  if (refs.size > 1) return { problem: `一条消息只能点名一个 PR，这条写了 ${refs.size} 个：${[...refs].join("、")}；请分开发` };
+  return refs.size ? { ref: [...refs][0]! } : null;
+}
 export type SessionMessageCommand = z.infer<(typeof sessionMessageCommands)[number]>;
 export type SessionMessageState = "queued" | "processing" | "replied" | "completed_without_reply" | "failed" | "unknown" | "cancelled" | "manual_pending";
 /** `bounded_unread` is a system note that the native reply exceeded the bounded read, not reply text. */
@@ -52,6 +78,8 @@ export interface SessionMessageRecord {
   /** Set when a Run stop made this queued message superseded; it is not delivered until its sender confirms it (or cancels it). */
   supersededAt?: string | null; supersededConfirmedAt?: string | null;
   blockedReason: string | null;
+  /** Set when the provider had no room for an earlier try of this message (see RateLimitedAttempt): it is not sent again before this time. */
+  retryAt?: string | null;
   readReceipt: { actorId: string; evidence: string; at: string } | null;
   createdAt: string; updatedAt: string;
 }
@@ -143,7 +171,18 @@ export interface SessionMessageReader {
 export interface ResumeRefusalReceipt {
   attempt: number; connectionId: string; requestId: number; inputHash: string;
 }
+/** One try of a message that the provider refused for lack of room. The message itself goes on; this keeps what that try was. */
+export interface RateLimitedAttempt {
+  category: string; failure: string; retryAt: string; failedAt: string; blockedReason: string;
+}
 export interface SessionMessageTransaction extends SessionMessageReader {
+  /** How many tries of this message the provider refused for lack of room. */
+  countRateLimitedAttempts?(messageId: string): Promise<number>;
+  /**
+   * Archive the current, running processing and put its message back in the queue under the same message ID, to be sent as a new
+   * operation after `retryAt`. False when the processing carries evidence that must stay with it (a direct input, a stop, a resume receipt).
+   */
+  requeueRateLimitedMessage?(message: SessionMessageRecord, processing: SessionMessageProcessing, attempt: RateLimitedAttempt): Promise<boolean>;
   /** Fence a negative history observation against a writer settling the original dispatch. */
   tryLockMessageHistory?(messageId: string): Promise<boolean>;
   recordResumeRefusal(processing: SessionMessageProcessing, receipt: ResumeRefusalReceipt): Promise<boolean>;

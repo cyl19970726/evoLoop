@@ -25,11 +25,19 @@ export type MyDeliveryJudgement =
   /** The latest observation is someone else's: whether I recorded 已使用 is read from the task's observations. */
   | { kind: "check-own" };
 
-export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "currentRevisionId" | "delivery" | "reader">, actorId: string): MyDeliveryJudgement {
+export function judgeMyDelivery(item: Pick<LeaderWorkTask, "taskState" | "currentRevisionId" | "delivery" | "reader" | "flowSteps">, actorId: string): MyDeliveryJudgement {
   if (item.taskState === "done" || item.taskState === "cancelled") return { kind: "none", reason: "closed" };
   const delivery = item.delivery;
   if (!delivery) return { kind: "none", reason: "no-delivery" };
   if (delivery.taskRevisionId !== item.currentRevisionId) return { kind: "none", reason: "old-revision" };
+  // A Task in a Flow is checked by its steps' members, not by the one declared consumer: the reviewer sees what waits for them too.
+  if (item.flowSteps?.length && delivery.technicalResult === "passed") {
+    const mine = actorId ? item.flowSteps.filter(step => step.actorId === actorId) : [];
+    if (!mine.length) return { kind: "none", reason: "other-consumer" };
+    if (mine.some(step => step.state === "waiting" || step.state === "owner" && step.decision?.state === "answered")) return { kind: "waiting", last: null };
+    if (mine.some(step => step.state === "owner")) return { kind: "none", reason: "handled" };
+    return mine.every(step => step.state === "passed") ? { kind: "used" } : { kind: "failed" };
+  }
   if (!actorId || delivery.consumer !== actorId) return { kind: "none", reason: "other-consumer" };
   // A delivery whose technical check failed goes back to rework; there is nothing to use until the next one.
   if (delivery.technicalResult !== "passed") return { kind: "none", reason: "not-passed" };

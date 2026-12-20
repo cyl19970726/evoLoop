@@ -2,6 +2,7 @@
 // Query only the latest eligible Session. Unlinked, declared-agent observations are project evidence gaps:
 // never attach their actor to a Session using the current CLI configuration.
 import type { PoolClient } from "pg";
+import { uncheckedOnlySql } from "./unchecked-review.js";
 import type { StaffingReviewFinding, StaffingReviewGroup } from "@evoloop/contracts/staffing";
 
 export async function readStaffingReviews(client: PoolClient, projectId: string, sessionId: string): Promise<StaffingReviewGroup[]> {
@@ -17,6 +18,8 @@ export async function readStaffingReviews(client: PoolClient, projectId: string,
           THEN 'signerMismatch'
         WHEN a.session_id IS NULL THEN 'missingSignerSession'
         WHEN author.session_id=a.session_id OR d.submitted_by_actor_id=o.actor_id THEN 'ownDelivery'
+        -- Only not checked yet: no rework is owed, so none is missing. Nothing was decided on this answer.
+        WHEN e.entry_id IS NULL AND ${uncheckedOnlySql("o")} THEN 'noDecision'
         WHEN o.result IN ('failed','notUsed') AND e.entry_id IS NULL THEN 'missingReworkSource'
         WHEN o.result IN ('failed','notUsed') AND replacement.delivery_id IS NULL THEN 'missingReplacement'
         WHEN o.result='used' AND c.closure_id IS NULL THEN 'noDecision'

@@ -1,5 +1,5 @@
 import type { PoolClient, QueryResultRow } from "pg";
-import { flowSpecSchema, type FlowCheckItem, type FlowReviewState, type FlowRevision, type FlowTransaction } from "@evoloop/contracts/flow";
+import { flowSpecSchema, type FlowCheckItem, type FlowReviewState, type FlowRevision, type FlowStepState, type FlowTransaction } from "@evoloop/contracts/flow";
 
 function revision(r: QueryResultRow): FlowRevision {
   return { projectId: r.project_id, name: r.name, version: r.version,
@@ -22,6 +22,11 @@ export class PgFlows implements FlowTransaction {
         WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id AND o.actor_id=q.recipient AND o.review_verdict IS NOT NULL) AS verdict_given
       FROM delivery_acceptance_queue q WHERE q.project_id=$1 AND q.delivery_id=$2 AND q.check_id<>'' ORDER BY q.check_id`, [this.projectId, deliveryId]);
     return rows.map(r => ({ checkId: r.check_id, recipient: r.recipient, state: r.state, verdictGiven: r.verdict_given }));
+  }
+  async deliverySteps(deliveryId: string): Promise<FlowStepState[]> {
+    const { rows } = await this.client.query("SELECT * FROM flow_delivery_steps($1,$2) ORDER BY ord", [this.projectId, deliveryId]);
+    return rows.map(r => ({ checkId: r.check_id, required: r.required, verdict: r.accepts_verdict, state: r.state,
+      actorId: r.actor_id, sessionId: r.session_id, observationId: r.observation_id, unchecked: r.unchecked }));
   }
   async reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState> {
     const { rows: [r] } = await this.client.query("SELECT * FROM flow_review_state($1,$2,$3,$4,$5,$6)",

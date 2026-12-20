@@ -6,6 +6,8 @@ import os from "node:os";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 import type { BasisSet, Document, DocumentRevision, Project, Task, TaskRevision } from "@evoloop/contracts";
 import { PostgresUnitOfWork, migrate } from "../src/index.ts";
 import { readWorkBoard } from "../src/work-board.ts";
@@ -1375,7 +1377,7 @@ test("change sequence allocation waits for the earlier uncommitted project write
  * Defect b1f5d4c7: a Task whose declared consumer already signed `used` for the current Delivery was still counted as 待验收, with a closed Task as its next
  * responsibility. Real shape per Task: in_progress, one passed Delivery, the declared consumer's observation, and the Leader's follow-up (waiting_on / release handoff).
  */
-async function waitFixture(projectId: string, title: string, options: { observation?: "used" | "failed" | "notUsed" | null; observer?: string;
+async function waitFixture(projectId: string, title: string, options: { observation?: "used" | "failed" | "notUsed" | null; observer?: string; technical?: "passed" | "failed";
   state?: Task["state"]; waitingOn?: { kind: string; id: string | null } | null; handoff?: Record<string, string> | null } = {}) {
   const item = task(projectId, title, options.state ?? "in_progress");
   await uow.transaction(projectId, async tx => {
@@ -1389,8 +1391,8 @@ async function waitFixture(projectId: string, title: string, options: { observat
     VALUES($1,$2,$3,NULL,'accept-agent',true,'evidence','stop',$4)`, [projectId, item.head.id, item.revision.id, now]);
   const deliveryId = randomUUID();
   await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,
-    technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'fixture://pr','r1',$5,'passed','fixture','fixture',$6,$7)`,
-    [projectId, deliveryId, item.head.id, item.revision.id, hash(title), actor, now]);
+    technical_evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'fixture://pr','r1',$5,$8,'fixture','fixture',$6,$7)`,
+    [projectId, deliveryId, item.head.id, item.revision.id, hash(title), actor, now, options.technical ?? "passed"]);
   if (options.observation) await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,
     evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,$5,'agent',$6,'checked','checked',$5,$7)`,
     [projectId, randomUUID(), item.head.id, deliveryId, options.observer ?? "accept-agent", options.observation, now]);
@@ -1400,6 +1402,44 @@ async function waitFixture(projectId: string, title: string, options: { observat
       options.handoff ? JSON.stringify(options.handoff) : null, actor, now]);
   return item;
 }
+
+test("a legacy consumer can find the exact delivery that needs use recorded again", async () => {
+  const project: Project = { id: randomUUID(), title: "Legacy acceptance", createdAt: now };
+  await uow.transaction(project.id, tx => tx.insertProject(project));
+  const fixture = await waitFixture(project.id, "Legacy delivery", { observation: "used" });
+  const taskId = fixture.head.id;
+  const view = await readLeaderWorkTask(pool, project.id, taskId);
+  const deliveryId = view!.delivery!.deliveryId;
+  const clock = { now: () => "2026-10-27T23:59:00.000Z" }, ids = { next: randomUUID };
+  const workflow = new WorkflowService({ uow, clock, ids, hasher: { hash } });
+  const relay = new AcceptanceRelayService({ pool, workflow,
+    messages: new SessionMessageService({ uow, clock, ids, grantFor: async () => null }), principals: async () => [],
+    canWrite: () => false, leaderSession: async () => null, qualify: async () => null, capabilities: async () => [] });
+  const closer = { ...principal, projectIds: [project.id] };
+  const consumer = { ...closer, actorId: "accept-agent", identityKind: "agent" as const };
+  const other = { ...consumer, actorId: "other-reviewer" };
+  const record = (observer: typeof consumer, result: "used" | "failed") => workflow.execute(observer, {
+    type: "observation.record", projectId: project.id, operationId: randomUUID(), taskId, deliveryId,
+    observer: observer.actorId, observerKind: "agent", result, evidence: "Checked the fixed artifact", reason: "Looked again",
+  });
+  const close = () => workflow.execute(closer, { type: "task.close", projectId: project.id, operationId: randomUUID(),
+    taskId, deliveryId, expectedVersion: 1, acceptanceResult: "met", acceptanceEvidence: "Observed use", reason: "Close" });
+
+  assert.equal(await relay.directForTask(consumer, project.id, taskId), null);
+  assert.equal((await record(other, "failed")).status, "applied");
+  const blocked = await close();
+  assert.equal(blocked.status === "rejected" && blocked.code, "USE_NOT_OBSERVED");
+  const outstanding = await relay.directForTask(consumer, project.id, taskId);
+  assert.equal(outstanding?.deliveryId, deliveryId);
+  assert.equal(outstanding?.last, "used");
+  assert.equal(outstanding?.resignRequired, true);
+  assert.match(outstanding?.nextAction ?? "", /重新核对/);
+  assert.deepEqual((await relay.mineDirect(consumer, project.id)).items, [outstanding]);
+  assert.equal(await relay.directForTask(other, project.id, taskId), null);
+  assert.equal((await record(consumer, "used")).status, "applied");
+  assert.equal(await relay.directForTask(consumer, project.id, taskId), null);
+  assert.equal((await close()).status, "applied");
+});
 
 test("a Task whose declared consumer signed used leaves 待验收 for exactly one of 等关闭／等发布／等前置, counts and rows from the same classification", async () => {
   const project: Project = { id: randomUUID(), title: "Used waits", createdAt: now };
@@ -1459,6 +1499,34 @@ test("a Task whose declared consumer signed used leaves 待验收 for exactly on
     .reduce((sum, [, value]) => sum + value, 0), page.total, "the classes are mutually exclusive and cover every Task");
 });
 
+test("a review that only left conditions unchecked keeps its Delivery in 待验收; used on a failed Delivery says how to go on", async () => {
+  const project: Project = { id: randomUUID(), title: "Unchecked", createdAt: now };
+  await uow.transaction(project.id, async tx => { await tx.insertProject(project); });
+  const review = (item: { head: Task }, ...results: string[]) => pool.query(`ALTER TABLE consumer_observation DISABLE TRIGGER USER;
+    UPDATE consumer_observation SET condition_review='${JSON.stringify({ format: "perCondition", taskRevisionId: item.head.currentRevisionId,
+      results: results.map((result, i) => ({ number: i + 1, condition: `c${i + 1}`, result })) })}' WHERE task_id='${item.head.id}';
+    ALTER TABLE consumer_observation ENABLE TRIGGER USER`);
+  const unchecked = await waitFixture(project.id, "One condition waits", { observation: "notUsed" });
+  await review(unchecked, "passed", "notChecked");
+  const sentBack = await waitFixture(project.id, "One condition failed", { observation: "notUsed" });
+  await review(sentBack, "failed", "notChecked");
+  const usedFailed = await waitFixture(project.id, "Used a failed Delivery", { observation: "used" });
+  await pool.query(`ALTER TABLE delivery DISABLE TRIGGER USER; UPDATE delivery SET technical_result='failed' WHERE task_id='${usedFailed.head.id}';
+    ALTER TABLE delivery ENABLE TRIGGER USER`);
+
+  const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
+  const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
+  assert.equal(row(unchecked).phase, "awaiting_acceptance");
+  assert.equal(row(unchecked).consumerAnswer, null);
+  assert.equal(row(unchecked).timing.current.stage, "awaiting_acceptance");
+  assert.deepEqual([row(unchecked).responsible.kind, row(unchecked).responsible.id], ["consumer", "accept-agent"]);
+  assert.match(row(unchecked).nextAction, /不用返工.*accept-agent 对同一份交付重新登记/);
+  assert.equal(row(sentBack).phase, "rework");
+  assert.match(row(sentBack).nextAction, /安排返工并重新交付/);
+  assert.match(row(usedFailed).nextAction, /不能据此关闭.*重新登记一份 passed 的交付/);
+  assert.equal(page.counts.awaiting_acceptance, 1);
+});
+
 /**
  * Defect 422d95ce: the work board's (and the flow view's) 待验收 counted acceptance relays in pending/linked, capped at 100. `linked` only means the arrangement's message is
  * saved and bound; nothing ends a relay when its Task closes, so 212 of 251 formal rows were `linked` on closed Tasks and the number sat at the cap.
@@ -1499,6 +1567,33 @@ test("work board 待验收 is the Leader index's awaiting_acceptance, uncapped; 
   assert.equal(board.graph.counts.acceptanceRelaysUnanswered, 3);
   assert.equal(board.graph.inFlight.filter(item => item.kind === "acceptance").length, 3, "closed Tasks' relays are not in flight");
   assert.notEqual(noRelay.head.id, usedWaitingRelease.head.id);
+});
+
+/**
+ * 今天 listed nine Tasks under 被打回 that their declared consumer had signed used: the Delivery's technical result was recorded as failed, and that branch
+ * came before the consumer's answer. The consumer's used settles it; a failed Delivery nobody signed used, or one the consumer judged notUsed or failed, is still rework.
+ */
+test("a Delivery recorded as failed that the declared consumer signed used is not rework; unsigned or rejected failed Deliveries still are", async () => {
+  const project: Project = { id: randomUUID(), title: "Failed then used", createdAt: now };
+  await uow.transaction(project.id, async tx => { await tx.insertProject(project); });
+  const usedClose = await waitFixture(project.id, "Failed, used, nothing else", { technical: "failed", observation: "used" });
+  const usedRelease = await waitFixture(project.id, "Failed, used, publisher", { technical: "failed", observation: "used", waitingOn: { kind: "publisher", id: "requirements" } });
+  const unsigned = await waitFixture(project.id, "Failed, unsigned", { technical: "failed", observation: null });
+  const signedByOther = await waitFixture(project.id, "Failed, signed used by someone else", { technical: "failed", observation: "used", observer: "not-the-consumer" });
+  const rejected = await waitFixture(project.id, "Failed, consumer said notUsed", { technical: "failed", observation: "notUsed" });
+  const passedUsed = await waitFixture(project.id, "Passed, used", { observation: "used" });
+  const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
+  const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
+  assert.equal(row(usedClose).phase, "awaiting_close");
+  assert.equal(row(usedRelease).phase, "awaiting_release");
+  assert.equal(row(passedUsed).phase, "awaiting_close");
+  assert.match(row(usedClose).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
+  assert.match(row(usedRelease).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
+  assert.doesNotMatch(row(passedUsed).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
+  assert.equal(row(unsigned).phase, "rework");
+  assert.equal(row(signedByOther).phase, "rework", "only the declared consumer's answer settles a failed Delivery");
+  assert.equal(row(rejected).phase, "rework");
+  assert.equal(page.counts.rework, 3); assert.equal(page.counts.awaiting_close, 2); assert.equal(page.counts.awaiting_release, 1);
 });
 
 /**
@@ -1552,4 +1647,29 @@ test("a current Delivery the declared consumer judged notUsed or failed is rewor
     const single = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 1, taskId: item.head.id });
     assert.equal(single.items[0]!.phase, row(item).phase);
   }
+});
+
+test("a Task with a declared completion boundary does not wait for a release once it was used: the Leader closes it", async () => {
+  const project: Project = { id: randomUUID(), title: "Declared boundary", createdAt: now };
+  await uow.transaction(project.id, async tx => { await tx.insertProject(project); });
+  const handoff = { recipient: "requirements", artifactRef: "fixture://release", note: "ready", readyForPublicationAt: now };
+  const declare = (item: { head: Task }, boundary: string) => pool.query(`ALTER TABLE task_proposal DISABLE TRIGGER USER;
+    UPDATE task_proposal SET completion_boundary='${boundary}' WHERE task_id='${item.head.id}'; ALTER TABLE task_proposal ENABLE TRIGGER USER`);
+  const merged = await waitFixture(project.id, "Merged, publisher wait", { observation: "used", waitingOn: { kind: "publisher", id: "requirements" } });
+  const delivered = await waitFixture(project.id, "Delivered, release handoff", { observation: "used", handoff });
+  const undeclared = await waitFixture(project.id, "No boundary, release handoff", { observation: "used", handoff });
+  const open = await waitFixture(project.id, "Open prerequisite", { observation: null });
+  const prerequisite = await waitFixture(project.id, "Merged, the Leader waits for a Task", { observation: "used", waitingOn: { kind: "task", id: open.head.id } });
+  await declare(merged, "merged"); await declare(delivered, "delivered"); await declare(prerequisite, "merged");
+
+  const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
+  const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
+  for (const [item, says] of [[merged, /PR 合并进主干后由负责关闭的责任者关闭，不等发布/], [delivered, /按验收结论关闭，不等发布/]] as const) {
+    assert.equal(row(item).phase, "awaiting_close");
+    assert.equal(row(item).responsible.kind, "leader");
+    assert.match(row(item).nextAction, says);
+  }
+  assert.equal(row(undeclared).phase, "awaiting_release", "a Task that declared no boundary keeps its release wait");
+  assert.equal(row(prerequisite).phase, "awaiting_prerequisite", "a Task the Leader chose to wait for still counts");
+  assert.deepEqual([page.counts.awaiting_close, page.counts.awaiting_release, page.counts.awaiting_prerequisite], [2, 1, 1]);
 });

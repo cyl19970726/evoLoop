@@ -24,7 +24,7 @@ import { providerHoldCommands } from "./provider-hold.js";
 import { nativeInputReplyCommand } from "./native-input.js";
 import { taskAttentionCommands } from "./task-attention.js";
 export * from "./identity.js";
-export { acceptanceConditions, acceptanceLayout } from "./acceptance-conditions.js";
+export { acceptanceConditions, acceptanceLayout, onlyUnchecked, sendsNothingBack } from "./acceptance-conditions.js";
 export * from "./machine.js";
 export { taskAttentionThresholdsSetSchema, taskAttentionFollowUpSetSchema,
   taskAttentionPublicationRecordSchema, taskAttentionResolveSchema,
@@ -236,6 +236,8 @@ export interface BasisDecision {
 export interface AppliedResult {
   status: "applied"; operationId: string; entityId: string; version?: number;
   revisionId?: string; decisionId?: string; impactIds?: string[];
+  /** What the sender should know about a command that was applied: something they may have meant did not happen. */
+  notices?: string[];
   queue?: { claimId: string | null; runId: string | null; held: import("./queues.js").QueueHoldCode | null };
 }
 export interface RejectedResult {

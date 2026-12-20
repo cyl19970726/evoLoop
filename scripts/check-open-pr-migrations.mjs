@@ -2,12 +2,14 @@
 // Before merge: fails when another OPEN pull request takes the same migration number as this one (or, without --pr, when any two open PRs do).
 // `check:migrations` looks at one merged tree and cannot see two open PRs that were both branched before either landed (#442 and #448 both took 110).
 //   node scripts/check-open-pr-migrations.mjs [--pr NUMBER] [--repo OWNER/NAME] [--base origin/main]
+//   node scripts/check-open-pr-migrations.mjs --local     before opening the PR: this branch's new migrations against every open PR
 // Needs the gh CLI with read access to the repository's pull requests (in CI: GH_TOKEN) and the base branch fetched.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { describeOpenPrConflicts, openPrMigrationConflicts } from "./lib/migration-numbers.mjs";
+import { ownMigrationFiles } from "./lib/renumber-migration.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -25,7 +27,7 @@ const inventoryQuery = `query($owner:String!, $name:String!, $after:String) {
   repository(owner:$owner,name:$name) {
     pullRequests(states:OPEN,first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}) {
       totalCount pageInfo { hasNextPage endCursor }
-      nodes { number title isDraft headRefOid changedFiles files(first:100) { nodes { path } } }
+      nodes { number title isDraft headRefName headRefOid changedFiles files(first:100) { nodes { path } } }
     }
   }
 }`;
@@ -68,11 +70,19 @@ export function readOpenPrState({ repo, base = "origin/main", exec = execFileSyn
 
 const isMain = () => process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain()) {
-  const { values } = parseArgs({ options: { pr: { type: "string" }, repo: { type: "string" }, base: { type: "string", default: "origin/main" } } });
-  const only = values.pr === undefined ? null : Number(values.pr);
+  const { values } = parseArgs({ options: { pr: { type: "string" }, repo: { type: "string" }, base: { type: "string", default: "origin/main" }, local: { type: "boolean", default: false } } });
+  let only = values.pr === undefined ? null : Number(values.pr);
   if (only !== null && !Number.isInteger(only)) { console.error("--pr must be a pull request number"); process.exit(2); }
   try {
     const state = readOpenPrState({ repo: values.repo ?? process.env.GITHUB_REPOSITORY, base: values.base });
+    if (values.local) {
+      // This branch, before (or without) a PR: its new migration files stand in as a PR numbered 0. An open PR from the same branch is replaced by it.
+      const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+      const { own } = ownMigrationFiles(root, values.base);
+      state.prs = [...state.prs.filter(pr => pr.headRefName !== branch), { number: 0, title: `本分支 ${branch}（还没有 PR 或本地未推送的改动）`, isDraft: false,
+        files: own.map(file => ({ path: file.path })) }];
+      only = 0;
+    }
     const result = openPrMigrationConflicts({ ...state, only });
     if (result.conflicts.length) { console.error(describeOpenPrConflicts(result)); process.exit(1); }
     console.log(`No open pull request shares a migration number${only === null ? "" : ` with #${only}`} (${state.prs.length} open PRs read). Next free number: ${result.next}.`);

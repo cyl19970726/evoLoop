@@ -1,3 +1,4 @@
+import type { FlowStepState } from "./flow.js";
 import type { TaskReaderState } from "./task-opinion.js";
 import { z } from "zod";
 import type { DocumentKind, DocumentStatus, TaskKind, TaskState } from "./index.js";
@@ -101,6 +102,8 @@ export interface LeaderWorkDeliveryFact {
   observationResult: "used" | "failed" | "notUsed" | null;
   observationActorId: string | null;
   observationKind: "human" | "agent" | null;
+  /** A legacy or queue consumer whose earlier use was superseded by a later observer on this delivery. */
+  resignConsumer?: string;
 }
 
 export type LeaderWorkTimingStage = "unassigned" | "awaiting_ack" | "awaiting_run" |
@@ -137,6 +140,11 @@ export interface LeaderWorkTaskTiming {
   } | null;
   observedAt: string;
 }
+
+/** A step of the Task's Flow on its current Delivery. `decision`: the request a 要使用者定 verdict raised, and whether the owner has answered it. */
+export type LeaderWorkFlowStep = FlowStepState & {
+  decision?: { requestId: string; state: "open" | "answered" | "withdrawn" | "expired" | "pending_recipient"; requestedFrom: string } | null;
+};
 
 /** One current Task projection. Facts remain authoritative in the Task and related records. */
 export interface LeaderWorkTask {
@@ -179,6 +187,11 @@ export interface LeaderWorkTask {
     /** Marks that were withdrawn for this delivery, oldest first: who marked them, on what evidence, and who withdrew them, when and why. */
     preconditionVoided: Array<{ markId: string; actorId: string; evidence: string; markedAt: string; satisfiedAt: string | null; voidedBy: string; voidedAt: string; voidReason: string }>;
   } | null;
+  /**
+   * Where the current Delivery stands in the Task's Flow, step by step: the same answer closing asks for. While a required
+   * step has not passed, the phase is `awaiting_acceptance` (or `rework`), never `awaiting_close`. Null: no Flow or no Delivery yet.
+   */
+  flowSteps?: LeaderWorkFlowStep[] | null;
   latestRun: LeaderWorkRunFact | null;
   delivery: LeaderWorkDeliveryFact | null;
   pendingImpactCount: number;

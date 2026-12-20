@@ -3,6 +3,7 @@ import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { flowVerdictResult } from "@evoloop/contracts/flow";
 import { readLeaderWorkTask, readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
 import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcceptanceMessage, cancelReassignedAcceptanceMessage,
   cancelReleasedAcceptanceMessage, cancelSupersededAcceptanceMessage, insertAcceptanceHumanRead, insertAcceptanceObservationLink,
@@ -250,9 +251,8 @@ export class AcceptanceRelayService {
   }
 
   /**
-   * Deliveries this identity is the declared consumer of and still has to use: the same list, by the same rule
-   * (`judgeMyDelivery`, over the same work index), as the workbench's 待我处理 › 等我使用的交付. Read for any identity, an
-   * Agent included: a consumer that is not woken automatically has to be able to ask. `readiness` says whether the declared
+   * Deliveries this identity still has to use. Ordinary items share `judgeMyDelivery` with the workbench; this query also
+   * reports when a legacy or claimed queue consumer needs to record use again. `readiness` says whether the declared
    * acceptance precondition (release, migration, ...) is marked met for the current delivery.
    */
   async mineDirect(principal: Principal, projectId: string): Promise<{ items: unknown[]; complete: boolean; tasksRead: number }> {
@@ -296,11 +296,14 @@ export class AcceptanceRelayService {
   private async directItem(principal: Principal, projectId: string, task: LeaderWorkTask) {
     const convention = task.acceptanceConvention;
     if (convention?.acceptanceTarget === "human" && principal.identityKind !== "human") return null;
+    const readiness = convention?.readiness ?? "ready";
+    const resignRequired = task.delivery?.resignConsumer === principal.actorId && readiness === "ready";
     const judgement = judgeMyDelivery(task, principal.actorId);
-    if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") return null;
+    if (!resignRequired && (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed")) return null;
     const delivery = task.delivery!;
-    let last = judgement.kind === "waiting" ? judgement.last : null, othersObserved = false;
-    if (judgement.kind === "check-own") {
+    let last: "used" | "notUsed" | null = resignRequired ? "used" : judgement.kind === "waiting" ? judgement.last : null;
+    let othersObserved = resignRequired;
+    if (!resignRequired && judgement.kind === "check-own") {
       // Someone else observed last: my own latest observation of this delivery decides.
       const mine = (await this.deps.pool.query(`SELECT result FROM consumer_observation WHERE project_id=$1 AND delivery_id=$2
         AND observer=$3 ORDER BY created_at DESC,sequence DESC LIMIT 1`, [projectId, delivery.deliveryId, principal.actorId])).rows[0];
@@ -308,19 +311,22 @@ export class AcceptanceRelayService {
       othersObserved = true; last = mine ? "notUsed" : null;
     }
     const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
-    const readiness = convention?.readiness ?? "ready";
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
+    const step = task.flowSteps?.find(item => item.actorId === principal.actorId && item.state !== "passed");
     const observation = directTarget && principal.identityKind !== "human" && task.taskState === "in_progress" && readiness === "ready"
-      ? await this.directObservation(principal, projectId, task.taskId, delivery) : null;
+      ? await this.directObservation(principal, projectId, task.taskId, delivery, step?.verdict === true) : null;
     return { projectId, taskId: task.taskId, title: task.title, taskKind: task.taskKind, taskState: task.taskState,
       deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId, useRequired: delivery.useRequired,
       acceptanceTarget: convention?.acceptanceTarget ?? null, acceptancePrecondition: convention?.acceptancePrecondition ?? null,
-      readiness, last, othersObserved, ...(observation ? { observation } : {}),
+      readiness, last, othersObserved, ...(step ? { flowStep: { checkId: step.checkId, verdict: step.verdict } } : {}), ...(resignRequired ? {
+        resignRequired: true,
+        nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
+      } : {}), ...(observation ? { observation } : {}),
       ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) };
   }
 
   private async directObservation(principal: Principal, projectId: string, taskId: string,
-    delivery: NonNullable<LeaderWorkTask["delivery"]>) {
+    delivery: NonNullable<LeaderWorkTask["delivery"]>, verdict: boolean) {
     const { rowCount } = await this.deps.pool.query(`SELECT 1 FROM task t
       JOIN delivery d ON d.project_id=t.project_id AND d.task_id=t.task_id AND d.task_revision_id=t.current_revision_id
       WHERE t.project_id=$1 AND t.task_id=$2 AND d.delivery_id=$3 AND d.submitted_by_actor_id<>$4
@@ -329,6 +335,8 @@ export class AcceptanceRelayService {
     const fixed = await this.deps.workflow.getTaskRevision(principal, projectId, taskId, delivery.taskRevisionId);
     if (fixed.acceptancePurpose !== undefined) return null; // Includes legacy human policies without an explicit target.
     return { type: "observation.record", observer: principal.actorId, observerKind: "agent",
+      // A Flow's review step is settled by a verdict, and each one goes with one result.
+      ...(verdict ? { verdict: { required: true, result: flowVerdictResult } } : {}),
       conditionResults: { required: false, count: acceptanceConditions(fixed.revision.acceptance).length },
       omit: ["acceptanceBaseline", "opinionBaseline"] };
   }

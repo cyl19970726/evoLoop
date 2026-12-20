@@ -174,3 +174,40 @@ test("the brief carries taskKind and acceptanceConvention under the full view's 
   const single = briefTaskWithRelays(named, { items: [] }) as Record<string, any>;
   assert.equal(single.taskKind, "defect"); assert.equal(single.acceptanceConvention.acceptancePrecondition, "release");
 });
+
+test("work inbox lists what waits for this identity: handoffs as before, the decision requests addressed to it, the deliveries it is to use", async () => {
+  const base = `/api/projects/${project}`;
+  const request = { kind: "decision_request", id: "req-1", title: "合并请求：是否合入", detail: "请决定", proposedBy: "leader", at: "2026-12-20T05:00:00.000Z", taskId, version: 1 };
+  const direct = { taskId, title: "一件等我使用的交付", deliveryId: "delivery-1" };
+  const result = await run(["work", "inbox", "--project", project], {
+    [`${base}/handoffs/inbox`]: { items: [{ taskId, state: "assigned" }], nextCursor: null },
+    [`${base}/decisions-for-me`]: { items: [request], observedAt: "2026-12-20T05:30:00.000Z" },
+    [`${base}/acceptance-relay/mine`]: { items: [], direct: [direct], directComplete: true, directTasksRead: 30 },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.deepEqual(body.items, [{ taskId, state: "assigned" }], "the handoffs page keeps its keys");
+  assert.deepEqual(body.decisionRequests, { state: "ok", items: [request] });
+  assert.deepEqual(body.deliveriesToUse, { state: "ok", items: [direct] });
+  assert.deepEqual(body.waiting, { handoffs: 1, decisionRequests: 1, deliveriesToUse: 1, acceptanceRelays: 0 });
+  assert.deepEqual(result.calls, [`${base}/handoffs/inbox`, `${base}/decisions-for-me`, `${base}/acceptance-relay/mine?direct=1`]);
+});
+
+test("work inbox says which list it could not read: an empty answer is never the answer for a failed read", async () => {
+  const base = `/api/projects/${project}`;
+  // Decision requests cannot be read (404 from the stand-in); the deliveries list is the service's partial answer.
+  const result = await run(["work", "inbox", "--project", project], {
+    [`${base}/handoffs/inbox`]: { items: [], nextCursor: null },
+    [`${base}/acceptance-relay/mine`]: { items: [], direct: [], directComplete: false, directError: "TIMEOUT", directMessage: "待本人验收的列表没有读完整（TIMEOUT）" },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  const body = JSON.parse(result.stdout);
+  assert.equal(body.decisionRequests.state, "unread");
+  assert.equal(body.deliveriesToUse.state, "unread");
+  assert.match(body.deliveriesToUse.reason, /没有读完整/);
+  assert.deepEqual(body.waiting, { handoffs: 0, decisionRequests: null, deliveriesToUse: null, acceptanceRelays: 0 }, "an unread list has no count");
+  // Options that do not apply are refused before any request.
+  const refused = await run(["work", "inbox", "--task", taskId, "--project", project], {});
+  assert.equal(refused.code, 2);
+  assert.equal(refused.calls.length, 0);
+});

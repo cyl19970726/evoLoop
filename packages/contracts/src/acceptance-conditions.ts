@@ -54,3 +54,22 @@ export function acceptanceLayout(text: string): AcceptanceLayout {
 export function acceptanceConditions(text: string): string[] {
   return acceptanceLayout(text).items;
 }
+
+/**
+ * A review that found nothing to change: no condition failed and at least one could not be checked yet (another session's
+ * verdict, a merge, a missing entrance). The author has nothing to rework; the same Delivery waits to be checked again.
+ */
+export function onlyUnchecked(results: readonly { result: "passed" | "failed" | "notChecked" }[] | undefined): boolean {
+  return !!results?.some(item => item.result === "notChecked") && !results.some(item => item.result === "failed");
+}
+
+/**
+ * The observation sends nothing back to the author: not used yet, only because something could not be checked. Stated otherwise by
+ * `outsideConditions` (the problem is not one of the conditions) or a verdict. A Task pinned to a Flow keeps its Flow's answer: there
+ * a missing verdict or check is a step of its own, and a plain step answered notUsed is a return.
+ */
+export function sendsNothingBack(observation: { result: string; reviewVerdict?: string | undefined;
+  conditionReview?: { outsideConditions?: true; results: readonly { result: "passed" | "failed" | "notChecked" }[] } | undefined }, flowName?: string | null): boolean {
+  return !flowName && observation.result === "notUsed" && !observation.reviewVerdict &&
+    !observation.conditionReview?.outsideConditions && onlyUnchecked(observation.conditionReview?.results);
+}

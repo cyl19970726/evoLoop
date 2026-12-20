@@ -19,6 +19,11 @@ export type AcceptanceReadiness = "ready" | "waiting_precondition";
 export const acceptanceReadiness = (precondition: string | null | undefined, marked: boolean): AcceptanceReadiness =>
   !precondition || precondition === "none" || marked ? "ready" : "waiting_precondition";
 
+/** The ways on from a Delivery its own author recorded as `failed`: a `used` on it says it was read or used, and never makes it closable. */
+export const failedDeliveryNext = "作者交付时把技术结果记成了 failed，签 used 只表示用过，不能据此关闭。缺的条件已经补齐：由作者在当前修订重新登记一份 passed 的交付，写明补了什么"
+  + "（delivery.record，可以不开新 Run；签过 used 的同一产物可以原样再交），约定验收者在新交付上登记 used，再关闭。"
+  + "条件补不回来（例如错过了时点）：由需求改验收条件后按新修订交付，或写明理由取消。";
+
 export const acceptanceConventionCommands = [
   /**
    * `satisfiedAt` is when the release (refresh, migration, restart) the evidence names took place. The service refuses a time earlier than the Delivery was recorded (an earlier

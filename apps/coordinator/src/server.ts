@@ -304,7 +304,7 @@ export async function buildServer(options: {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
       // The field's own message carries the accepted form and an example (e.g. executeAtUtc); without it the caller cannot fix the input.
-      const first = error.issues.slice(0, 3).map(x => `${x.path.join(".") || "(根)"}：${x.message}`).join("；");
+      const first = error.issues.slice(0, 10).map(x => `${x.path.join(".") || "(根)"}：${x.message}`).join("；");
       return reply.code(400).send({ code: "INVALID_INPUT", message: `输入不符合当前接口合同。${first}`,
         issues: error.issues.map(x => ({ path: x.path, code: x.code, message: x.message })) });
     }
@@ -508,7 +508,7 @@ export async function buildServer(options: {
     await options.service.checkRequiredLines?.(command); // optional: unit-test doubles of the service do not implement it
     const result = command.type === "session.message.manualStop"
       ? await options.manualStop!.execute(who(request.principal),command)
-      : await options.service.execute(who(request.principal), command, bypassedStaffingChecks);
+      : await options.service.execute(who(request.principal), command, bypassedStaffingChecks, undefined, undefined, true);
     if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });

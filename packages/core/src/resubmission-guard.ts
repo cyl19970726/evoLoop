@@ -1,4 +1,4 @@
-import { pullRequestBinding, pullRequestUrl } from "@evoloop/contracts";
+import { pullRequestBinding, pullRequestUrl, sendsNothingBack } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 
@@ -24,11 +24,14 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
   if (!task) return;
   const observations = await reader.listObservations(taskId);
   const deliveries = await reader.listDeliveries(taskId);
+  const flowName = (await reader.getTaskProposal(taskId))?.flowName;
+  const waits = (observation: (typeof observations)[number]) => sendsNothingBack(observation, flowName);
   const sentBack = new Map<string, (typeof observations)[number]>();
   for (const observation of observations) {
     if (observation.result !== "failed" && observation.result !== "notUsed") continue;
     const earlier = sentBack.get(observation.deliveryId);
-    if (!earlier || observation.createdAt > earlier.createdAt) sentBack.set(observation.deliveryId, observation);
+    // A review that only could not check something does not hide the one that sent the Delivery back.
+    if (!earlier || observation.createdAt > earlier.createdAt && (!waits(observation) || waits(earlier))) sentBack.set(observation.deliveryId, observation);
   }
   const candidates = deliveries.filter(delivery => sentBack.has(delivery.id));
   if (!candidates.length) return;
@@ -46,6 +49,9 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
     const now = canonicalTaskInputJson(await taskInputSignature(reader, task));
     if (judged !== now) return; // the Task changed since: the same artifact against the new Task is a fair new check
   } catch { return; } // what the Task was cannot be read back: do not guess a refusal
+  if (waits(observation)) throw new DomainError(RESUBMIT_REJECTED_CODE,
+    `这份产物（${artifact.artifactRevision.slice(0, 12)}）还在等验收，没有被退回：观察 ${observation.id}（${observation.observer}）对交付 ${delivery.id} 还有条目没核到。`
+    + `产物和任务从那以后都没有变，不用再交一次；把缺的证据交给 ${observation.observer}，由它对同一份交付重新登记观察。`);
   const why = firstSentence(observation.reason || observation.evidence || "");
   throw new DomainError(RESUBMIT_REJECTED_CODE,
     `这份产物（${artifact.artifactRevision.slice(0, 12)}）已被退回：观察 ${observation.id}（${observation.observer}，${observation.result === "failed" ? "没做到" : "没用上"}）对交付 ${delivery.id}，`

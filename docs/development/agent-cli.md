@@ -170,7 +170,7 @@ checks:
   - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
 ```
 
-统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
+统筹或需求发一条带 Task 的消息，里面单独一行写 `要求架构审核 <仓库>#<PR>`，就是点名，点名前后交付都行；说明写在别的行。这一行写错或没带 Task 会被拒收 `INVALID_REVIEW_NOMINATION`，照错误里的写法重发。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
 
 ### 用一个目录组成团队
 
@@ -220,7 +220,7 @@ evoloop work handoff send-back "$TASK" --version "$RESPONSE_VERSION" --condition
 
 接受后，在 Task 详情按交接的 `deliveryId` 回读交付。`technicalEvidence` 是接收人的原文，交付地址指向这段原文的固定文档修订，文档记录原任务修订及交接版本。若任务尚待开始，接受命令在同一事务中按原有开工条件启动它。接受接收人的退回说明会产生技术结果为 failed 的交付。退回重办被拒时，先用 `work handoffs "$TASK"` 回读原回应，再按[个人交接合同](../architecture/contracts.md#团队通信和点名交接)核对当前派单授权和原收件人资格。资格恢复后可重新提交。退回成功时，原收件人可在待办中读原判据和原因，再次接手并提交。
 
-`work inbox` 只列当前身份未处理完的交接。历史按新到旧返回，两个列表都可用 `--limit` 和 `--cursor` 继续读。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
+`work inbox` 列当前身份所有等着它动手的事：`items` 是未处理完的交接（形状同以前，历史按新到旧，`--limit` 和 `--cursor` 只管这一页）；`decisionRequests` 是发给本人、等本人答复的决定请求（含任务讨论里点名问本人的问题和等本人决定的职责、阶段提案）；`deliveriesToUse` 是本人作为声明消费者、还没签的交付，`acceptanceRelays` 是安排给本人的人工验收；`waiting` 给各项件数。哪一项读不到，那一项写 `state: "unread"` 和原因、件数为 `null`，不会用空列表冒充没有。合并请求和决定请求发给需求席或任何被点名答复的身份后，都在这里列出，不用再查库。交接的历史仍用 `work handoffs`。提交证据不会自动签署 Delivery 或关闭 Task。失败后按[未知结果与本地回执](#未知结果与本地回执)回查。写操作可给 `--operation UUID`，未知时保留原 ID，不能换 ID 重发。
 
 ### 示例场景中谁来跟到底
 
@@ -312,7 +312,12 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 先用本 Run 配置的 CLI `session` 核身份，读取固定输入和产物原件。`request schema ordinary.submit` 给出精确正文：`projectId`、原 `operationId`、独立 `submissionId`、`runId`、`taskId`、`sessionId`、`taskRevisionId`、`runInputHash`、预留的 `deliveryOperationId`，以及 `deliveryIntent` 中产物引用、修订、内容 hash、`technicalResult`、检查证据和原因。在 Run 仍有效时用 `request ordinary.submit --project UUID --file PRIVATE_JSON` 署名提交；服务从该 Run 的固定接收者校验作者，不能用请求字段指定作者，队列预留者或 Session 创建者也不能代签。旧 direct Run 若没有固定 assignment／recipient 事实，本路径明确拒绝首次提交；须由有权者核旧产物并按旧合同登记，后续新 Run 再固定接收者，不能从可变的 Session actor 猜作者。`failed`／`interrupted` 的部分成果若提交，技术结果须为 `failed`。
 
-**被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
+**被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。那条观察只是没核到时同样拒绝，但写明产物还在等验收、没有被退回，由验收者对同一份交付重新登记。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
+
+**签了 `used` 却关不掉时怎样走下去。** `task.close` 只认当前任务修订上最新的、技术结果为 `passed`、约定验收者最新结论为 `used` 的交付。两种拒绝各有走法，错误信息里也写着：
+
+- `STALE_DELIVERY`：`used` 签在旧修订的交付上（例如退回后返工没有产出新交付）。作者用 `delivery.record` 在当前修订重新登记，可以不开新 Run；验收者在新交付上登记 `used`，再关闭。同一产物因曾被退回而报 `RESUBMIT_REJECTED_ARTIFACT` 时，作者改产物，或需求把验收条件写清，形成新修订后再交。
+- `TECHNICAL_CHECK_FAILED`：作者交付时自己记了 `failed`，`used` 只表示用过。缺的条件已补齐，作者在当前修订重新登记一份 `passed` 的交付并写明补了什么，验收者再登记 `used`。条件补不回来（例如错过了时点），由需求改验收条件后按新修订交付，或写明理由取消。
 
 产物只填一个位置。项目 Document 可填 `document:DOCUMENT_UUID@REVISION_UUID`，CLI 会规范化为 `#/p/PROJECT_UUID/documents/DOCUMENT_UUID?revision=REVISION_UUID`；也可直接填该固定工作台路由或本机工作台完整 URL。`artifactRevision` 单填同一个修订 UUID，`contentHash` 填回读该修订的 SHA-256。服务在普通与受管 worker 提交事务内核项目、确切修订与 hash，拒绝缺版本、错项目、错修订及错 hash。外部 PR／网页填单个 http(s) URL，修订单填 commit／标签等单个标识；不会联网证明外部内容。既有 `repo:`／`git:` 文件引用可追溯但工作台未必能直接打开，要求收件人点击时应改用固定网页链接。PR、Git 说明和其他位置写进 `technicalEvidence`，不要把多个位置拼进 `artifactRef` 或在 `artifactRevision` 拼说明。旧 Delivery 和已经签署、尚待封存的旧意图保留原值，不由新规则猜测或回写。
 
@@ -388,9 +393,12 @@ Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私�
 
 `work acceptance --project PROJECT [--limit N --cursor CURSOR]` 同屏返回现有 `work leader` 的分页阶段投影和各 Session 的持久占用。`persistedWorkIdle` 只说明数据库中的 Run、消息、队列、assignment 和未观察验收已清；`missingCapabilities` 给出当前执行配置、材料 CLI、业务身份或消息授权的具体缺项，`readyForAcceptance` 要求占用已清且缺项为空。仍须核原生 writer 和实际能力，缺项由有权的配置责任者补齐，模型不能自授权限。`work acceptance TASK --project PROJECT` 读每次安排、消息 processing/Turn、接收读取和本人观察；`work acceptance mine` 是具名人类的待验收列表，工作台收件页同源显示；对 Agent 身份它还在 `direct` 里列出“本人是声明的消费者、当前交付已到且技术检查通过、本人尚未记录已使用或使用失败”的 Task——与工作台“待我处理 › 等我使用的交付”用同一个判断函数（`judgeMyDelivery`）、同一份工作索引，未使用仍列出——并标明验收前置是否已满足（`readiness`：`ready` 或 `waiting_precondition`）。`direct` 只在请求带 `?direct=1` 时计算（CLI 默认带；工作台收件页不带，不为它扫描整个工作索引），翻页中遇工作索引变化会从第一页重读，仍失败时 `items` 照常返回、`directError` 给出原因。声明的消费者对当前交付签了“使用”或“失败”后，该 Task 的责任人与下一步回到普通阶段规则；`directComplete` 为 false 时表示没有读到工作索引的末尾。Task 的 `kind`（含 `defect`、`documentation`、`operation`）、`acceptancePrecondition` 与 `acceptanceTarget: named_agent`（由声明的业务身份直接验收，不经接力，`acceptance.assign` 明确拒绝）在 `task.create` / `task.update` 写入，在 `work task` 与 `work acceptance` 的 `acceptanceConvention` 里读取验收约定；前置满足后由复核者用 `task.acceptancePrecondition.mark`（`command schema` 取结构，必须写所引用发布的时间 `satisfiedAt`，早于交付记录时间会被拒）按交付标记；标错了用 `task.acceptancePrecondition.void` 作废后重标，原标记与原因仍可读。以 `request schema acceptance.assign` 读取完整私有请求字段，再用 `request acceptance.assign --project PROJECT --id TASK --file BODY.json` 保存当前 Delivery 的一个固定范围；Agent 分支的 `senderActorId` 必须是当前安排者的业务 actor。HTTP 成功回执含原 operation ID；回执不明时按原 ID 读取 `work acceptance TASK`，不另造消息 ID。Agent 分支的投递沿普通消息泵，记作使用要求：消息 processing 已完成并保存原生 Turn，本人已用 `session.message.receipt` 记录已读，且本人的观察晚于该已读回执——观察可以在被安排的这一轮内记录，processing 完成后再关联；早于已读回执的观察不能关联。拒绝时 `ACCEPTANCE_NOT_USED` 的信息指出缺哪一项。安排受阻会留下一次 Leader 通知；结果仍由现有观察通知回传。人类本人读取及观察分别用 `work acceptance read RELAY --project PROJECT --task TASK --file BODY.json` 和 `work acceptance observe RELAY --project PROJECT --task TASK --file BODY.json`，Agent 凭据不能冒充人类。
 
+
+旧任务或从队列取得验收者的任务，如果本人签过“已使用”但同一交付后来由另一位观察者签了结果，具名验收者可在上述两个 CLI 查询的 `direct` 项中看到 `resignRequired: true`、待重签的 `deliveryId` 和操作提示。重新核对该交付并登记使用后，待办消失。
+
 **智能体直接登记实际使用。** 以 Task 声明的消费者身份运行 `work acceptance mine --project PROJECT`，或运行不带 `--brief` 的 `work acceptance TASK --project PROJECT` 核对单项。对当前可验收、尚待本人登记且能核对独立性的交付，前者在 `direct` 条目内、后者在 `direct` 对象内返回 `observation`。按其中的 `type`、`observer` 和 `observerKind`，连同条目的 `projectId`、`taskId`、`deliveryId`，写入实际 `result`、`evidence`、`reason` 和本次 `operationId`。要逐条登记时，`conditionResults.count` 是交付固定修订的条件条数，按原顺序从 1 编号。该数组可省略，条数为 0 时省略。直接验收省略 `observation.omit` 列出的字段。两个 baseline 的适用范围可用 `command schema observation.record` 查阅。核对实际使用后以 `command run FILE` 提交。
 
-模型服务额度或鉴权失败会暂停同一提供方的新 Turn（排队消息保留，不失败）：用 `get /api/projects/PROJECT/runtime/provider-holds` 读取暂停中的提供方、受影响 Session 与排队消息数，工作台在所有页面顶部显示“运行受阻”。账户使用者处理后，复核者用 `command schema runtime.providerHold.release` 取结构，以读到的暂停编号 `id`（`holdId`）和 `version` 提交 `command run FILE`——暂停被放行后又新开的暂停编号不同，会被拒绝（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停——一次放行该提供方并恢复被它关闭的各 Session 恢复门。
+模型服务额度或鉴权失败会暂停同一提供方的新 Turn（排队消息保留，不失败）：用 `get /api/projects/PROJECT/runtime/provider-holds` 读取暂停中的提供方、受影响 Session 与排队消息数，工作台在所有页面顶部显示“运行受阻”。账户使用者处理后，复核者用 `command schema runtime.providerHold.release` 取结构，以读到的暂停编号 `id`（`holdId`）和 `version` 提交 `command run FILE`——暂停被放行后又新开的暂停编号不同，会被拒绝（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停——一次放行该提供方并恢复被它关闭的各 Session 恢复门。额度类暂停到恢复时间后，服务会自己试调一次，通了就自动放行（列表里的 `nextProbeAt`、`probeAttempts`、`lastProbe` 说明试到哪一步）；不想等可以照上面的办法随时放行。见[提供方暂停](../architecture/session-runtime.md#提供方暂停)。
 
 `work retirement SESSION --project PROJECT` 给临时实例的关闭阻塞项及原生归档读回。`request schema session.retirement.approve` 给出审阅决定所需字段；`request session.retirement.approve --project PROJECT --id SESSION --file BODY.json` 保存决定，`decisionId` 与 `operationId` 相同，`closeOperationId` 固定给后续 `runtime.session.close`。必须先核业务交接及所有阻塞，关闭后读回 `closed`、`closeVerifiedAt` 和精确 native archive；`closing` 或未知回执不能当完成。
 
@@ -677,7 +685,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 ## 待我决定
 
-需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
+需要某个身份（例如使用者）决定时，不要只在对话里问：用 `command run` 提交 `decision.request.create`（`command schema decision.request.create`：`requestId`、`requestedFrom`、`subject`、`question`、可选 `taskId` 与 `options`，需要 Task 写权限），它出现在对方“待我处理 › 待我决定”里，答复后消失；对方在命令行里用 `work inbox` 的 `decisionRequests` 读到它（同一份数据，`GET /api/projects/PROJECT/decisions-for-me`）。**提完请求就结束这一轮，去做手上别的事：** 答复（或到期）后协调服务会给提请求的会话投一条系统消息，里面有请求编号、问题、答案、理由；收到后从停下的地方接着做，把结果发回原来的对话，不必另等使用者再发消息。请求会自动记下发起的会话和那一轮（取你的身份唯一的 `sessionIds` 项，或以你为接收人、正在跑的那个会话）；也可以显式写 `sessionId`。要让请求在对方睡着时不空等，加 `expiresAt`（ISO 时间）和 `defaultAnswer`（有选项时必须是其中之一，且必须是不花钱、不对外的那一个）：到期没人答就按默认处理，并告诉你“没等到答复，按默认处理”。涉及付款、以使用者名义对外说话、删了找不回来的事，用 `category`（`spend`/`outbound`/`irreversible`）标出来；事实按“标签：值”写（例如“对象：acct-17”“金额：550”“能否撤回：10 分钟内可撤”）。`get /api/projects/PROJECT/decisions-for-me` 以当前身份读自己待决定的事项。收件人须持有本项目 Task 权限，且是人类身份或具有决定权的智能体。发起人凭 Task 权限可用 `decision.request.brief.set` 更新自己的简报，或用 `decision.request.withdraw` 撤回自己的开放请求；本项目具有 Task 决定权的身份也可代办这两项操作。被点名的身份用 `decision.request.answer`（带 `expectedVersion`，选项非空时答案必须是其中之一，需要 Task 决定权；`reason` 可不填）答复。`get /api/projects/PROJECT/decision-requests/REQUEST` 读单条请求和它的送达情况（`delivery.deliveredAt`、`delivery.readAt`）。
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
@@ -707,7 +715,9 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 
 技术检查通过后，交付登记事务按固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。旧交付换版或失效后退出待派队列。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
 
-在协调器的私有 integrations 配置中用 `automaticAcceptance` 指定发件身份与接收会话。例如：
+验收者在当前团队名册里登记了会话时不用另外配置：系统用 `flowCheckSenders`、`automaticAcceptance`、Leader 通知的发件人（按这个顺序取第一个）把交付发到那个会话。没有路由可走的项每分钟核一次：已处理或已换版的退出队列；还有效的留在队列里，`reason` 写明 `NO_ROUTE`（验收者没有受管会话，由本人从交付记录领取）或 `NO_CONSUMER`（任务没写验收者）。
+
+要指定别的发件身份或会话，在协调器的私有 integrations 配置中用 `automaticAcceptance`，它优先于团队名册。例如：
 
 ```json
 {

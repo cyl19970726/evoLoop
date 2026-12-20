@@ -1,11 +1,11 @@
-import { requireRequirementsAttentionRecipient, requirementsAttentionRecipient } from "./session-attention/recipient.js";
+import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "./session-attention/recipient.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
 import { GitDocumentSource, repositoryRegistrationProblem } from "@evoloop/adapter-git-documents";
-import { readFile, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
@@ -33,6 +33,8 @@ import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
 import { gitMergeFacts } from "./completion/merge-facts.js";
+import { CloseReadyPump } from "./completion/close-ready-pump.js";
+import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
 import { HubIdentityVerifier } from "./hub/identity.js";
 import { logHubIdentityRejected } from "./hub/log.js";
@@ -107,6 +109,7 @@ import { loopIntentId } from "./orchestration/runner.js";
 import { pgLeaderPacketPorts } from "./leader-results/packet-ports.js";
 import { readDecisionRequest, readDecisionRequestsWaitingAt, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { DecisionDeliveryPump } from "./decision-delivery/pump.js";
+import { ProviderRecoveryPump } from "./provider-recovery/pump.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
@@ -135,7 +138,8 @@ import { resolveLineRecipient } from "./session-line/recipient.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
-import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { SupersededMessagesPump } from "./superseded-messages/pump.js";
 import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, openOwnerSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
 import { throttledLog } from "./log-throttle.js";
@@ -144,9 +148,10 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
+import { remindDueRechecks } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
-import { escalateFlowChecks, listFlowRecipients } from "@evoloop/adapter-postgres/acceptance-queue";
+import { escalateFlowChecks, listDeclaredRecipients, listFlowRecipients, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
 import { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import { ordinaryRoleContext } from "./session-messages/role-context.js";
 import { ConnectorIngressPump } from "./message-connectors/pump.js";
@@ -276,6 +281,7 @@ const service = new WorkflowService({
     return kind === "leader" || kind === "requirements" ? kind : null;
   },
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
+  projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
@@ -702,10 +708,18 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   ownedCwd: async (_projectId,cwd) => { try { return await realpath(cwd) === cwd; } catch { return false; } },
   }) : null;
 lateRunner.current = runner;
-const taskTiming = new PgTaskTimingStore(pool);
+const taskTiming = new PgTaskTimingStore(pool, { lateStartRuleFor: projectId => integrations.scheduling?.lateStartRuleProjects?.includes(projectId) ?? false });
 const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming, canWrite: lease.canWrite,
   dispatchDailyTasks: (projectId, principal, roleId, scopeId, now) =>
-    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now),
+    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now, async (project, content, key) => {
+      // Too many stale copies to close on our own: tell the Leader's Session (one fixed message per scope and day).
+      const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === project);
+      if (!target) return;
+      const sender = (await currentIdentity()).find(p => p.actorId === target.senderActorId && mayAccessSession(p, project, target.sessionId));
+      const id = (purpose: string) => { const h = createHash("sha256").update(`daily-merge-notice:${purpose}:${project}:${key}`).digest("hex");
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; };
+      await postAttentionMessage(service, sender ?? null, project, target.sessionId, content, id("message"), id("operation"));
+    }),
   directDispatch: new ScheduleDirectDispatcher({ pool, workflow: { execute: (principal, command) => service.execute(principal, command as never) as never }, sessionDenial: sessionDenial(pool, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE) as never),
     sessionLineBusinessActor,
     onError: error => console.error(error.message),
@@ -789,20 +803,20 @@ const acceptanceCapabilityProblems = acceptanceCapabilityProblemsFor({
   senderAuthorized: async (projectId, actorId, sessionId) => (await currentIdentity()).some(p =>
     p.actorId===actorId && mayAccessSession(p,projectId,sessionId)),
   usability: sessionUsability });
-// Routes from team members' Sessions (kind: Flow; they send only Flow check items) plus the old private automaticAcceptance
+// Routes from team members' Sessions (a Flow's check items, and the items that name the member as declared consumer) plus the old private automaticAcceptance
 // routes (beside a team route of the same recipient or Session they send only declared-consumer items; the very same route
 // sends both). Both existing in a project is logged once per change.
 let flowRouteLog = "";
 const acceptanceRoutes = async () => {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-  const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy: current.automaticAcceptance,
+  const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), declared: await listDeclaredRecipients(pool), legacy: current.automaticAcceptance,
     senders: current.flowCheckSenders,
     leaderSenders: (current.leaderResultNotices?.targets ?? []).map(t => ({ projectId: t.projectId, sender: t.senderActorId })) });
   const log = JSON.stringify([merged.overridden, merged.unsent]);
   if (log !== flowRouteLog) {
     flowRouteLog = log;
     for (const projectId of merged.overridden) console.log(`Flow routes send check items and automaticAcceptance routes declared-consumer items for project ${projectId}, where both name a recipient or Session.`);
-    for (const projectId of merged.unsent) console.error(`Flow check routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
+    for (const projectId of merged.unsent) console.error(`Acceptance routes for project ${projectId} have no sender: set flowCheckSenders, automaticAcceptance or leaderResultNotices.`);
   }
   return merged.routes;
 };
@@ -827,14 +841,14 @@ async function acceptanceMessageAdmission(projectId: string, messageId: string) 
     reason => messageService.noteBlocked(projectId,messageId,reason));
 }
 let acceptanceTickBusy=false;
-let flowEscalatedAt=0; // Flow check items not started in time become Leader notices, checked once a minute.
+let flowEscalatedAt=0; // Once a minute: Flow check items not started in time become Leader notices; items no route looks at are settled or say why they wait.
 const acceptanceTimer=setInterval(()=>{
   if(acceptanceTickBusy||!lease.canWrite())return;
   acceptanceTickBusy=true;
   const escalate = Date.now() - flowEscalatedAt >= 60_000;
   if (escalate) flowEscalatedAt = Date.now();
   void Promise.allSettled([acceptanceRelay.tick([...new Set(credentials.flatMap(p=>p.projectIds))]), tickAcceptanceQueue(automaticAcceptance),
-    ...(escalate ? [escalateFlowChecks(pool)] : [])])
+    ...(escalate ? [escalateFlowChecks(pool), acceptanceRoutes().then(routes => settleUnroutedAcceptance(pool, routes))] : [])])
     .then(results => { for (const result of results) if (result.status === "rejected") console.error("Acceptance dispatch failed", result.reason?.code ?? "UNAVAILABLE"); })
     .catch(()=>console.error("Acceptance relay needs original-operation reconciliation."))
     .finally(()=>{acceptanceTickBusy=false;});
@@ -885,6 +899,13 @@ const leaderResultNoticePump = new LeaderResultNoticePump({
   onError: () => reconciliationLog("Leader result notice needs reconciliation; inspect its fixed notice and message operation."),
   onDiagnostic: (projectId, noticeId, reason) => console.error(`Leader result notice ${noticeId} in project ${projectId} waits: ${reason}`),
 });
+const closeReadyPump = new CloseReadyPump({
+  projects: async () => { const notices = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices;
+    return notices?.enabled ? notices.targets.map(target => target.projectId) : []; },
+  candidates: (projectId, after, batch) => closeReadyCandidates(pool, projectId, 30, after, batch),
+  onlyClosingLeft: (projectId, taskId) => onlyClosingLeft(pool, projectId, taskId), refusal: (projectId, taskId, deliveryId) => service.closeRefusal(projectId, taskId, deliveryId),
+  record: (projectId, item) => recordCloseReady(pool, projectId, item),
+  canWrite: lease.canWrite, pollIntervalMs: 60_000, onError: () => console.error("Close-ready evaluation needs source reconciliation.") });
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
@@ -909,8 +930,27 @@ roleNoticeTimer.unref();
 const taskAttentionPump = new TaskAttentionPump({pool,canWrite:lease.canWrite,now:clock.now,
   projects:async()=> (await currentIdentity()).filter(p=>p.projectIds.some(projectId =>
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p=>p.projectIds),
+  remind:projectId=>remindDueRechecks({pool,canWrite:lease.canWrite,now:clock.now,
+    requirementsRecipient:(id,sessionId)=>uow.read(id,async reader=>requirementsAttentionRecipient(reader,
+      await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE),await currentIdentity(),id,sessionId)),
+    leaderSession:async id=>(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id)?.sessionId??null,
+    post:async(id,sessionId,content,messageId,operationId)=>{
+      const target=(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id);
+      const sender=(await currentIdentity()).find(p=>p.actorId===target?.senderActorId&&mayAccessSession(p,id,sessionId));
+      return postAttentionMessage(service,sender??null,id,sessionId,content,messageId,operationId);
+    }},projectId),
   pollIntervalMs:30000,onError:()=>console.error("Task attention evaluation needs source reconciliation.")});
 // Alerts that leave the workbench (Task 5da8b6d9). Read-only on the system it reports on; the outlet is private configuration.
+function attentionPostCheckedBy(checkRecipient: typeof requireAttentionRecipient): SessionAttentionDeps["post"] {
+  return async (projectId, recipient, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipient.sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, recipient.sessionId, content, messageId, operationId, async reader => {
+      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      await checkRecipient(reader, config, await currentIdentity(), projectId, recipient);
+    });
+  };
+}
 const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions" | "post"> = {
   requirementsSessions: async projectId => {
     const live = (await pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready'", [projectId])).rows as Array<{ session_id: string }>;
@@ -925,14 +965,7 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
       return recipients;
     });
   },
-  post: async (projectId, recipient, content, messageId, operationId) => {
-    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipient.sessionId));
-    return postAttentionMessage(service, sender ?? null, projectId, recipient.sessionId, content, messageId, operationId, async reader => {
-      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-      await requireRequirementsAttentionRecipient(reader, config, await currentIdentity(), projectId, recipient);
-    });
-  },
+  post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
 const opsAlertPump = new OpsAlertPump({ pool,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
@@ -1123,10 +1156,16 @@ const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
   onRefused: (projectId, taskId, code) => console.error(`Trial review Task ${taskId} in project ${projectId} was refused (${code}); check the staffing reviewTasks actor and owner.`),
   onError: () => console.error("Trial review round failed; due trials stay listed in the staffing check and are tried again next round.") },
   integrations.staffing?.pollIntervalMs ?? 300000);
-// Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here.
+// Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
   refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
-  ...requirementsMessagePorts,
+  requirementsSessions: requirementsMessagePorts.requirementsSessions,
+  standIn: async item => {
+    const explained = await explainSessionStall(pool, item.projectId, item.attentionId, new Date(), integrations.sessionStallMinutes);
+    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
+    return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
+  },
+  post: attentionPostCheckedBy(requireAttentionRecipient),
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
   onError: () => console.error("Session attention delivery failed; the item stays and is tried again next round.") });
 // An answered or expired decision request tells the Session that raised it (a queued system message from the notice sender); see decision-delivery/pump.ts.
@@ -1143,6 +1182,26 @@ const decisionDeliveryPump = new DecisionDeliveryPump({ pool: pool as never, can
     return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
   },
   onError: () => console.error("Decision delivery failed; the request stays and is tried again next round.") });
+// A spent quota is tried again at its reset time and released only by an answer; a gate a rate limit closed opens by itself. See provider-recovery/pump.ts.
+const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
+  projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
+  canStart: async () => lease.canWrite() && runner.nativeAdapter().isReady() && runner.nativeStartsAvailable() && !await drain.holdNewStarts(),
+  probe: async (provider, model) => {
+    // An empty directory: the request carries no project files or instructions.
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "evoloop-probe-")));
+    try { return await runner.probeModelFor(provider, { model, cwd }); } finally { await rm(cwd, { recursive: true, force: true }); }
+  },
+  execute: (principal, command) => service.execute(principal, command), nextId: randomUUID, now: () => new Date(clock.now()),
+  onNote: line => console.log(line),
+  onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;
+// A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
+const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,
+  post: async (projectId, sessionId, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, sessionId, content, messageId, operationId);
+  },
+  onError: () => console.error("Superseded message follow-up failed; it is tried again next round.") });
 const ordinarySealPump = new OrdinaryRunSealPump({
   canWrite: lease.canWrite,
   listProjects: () => ordinarySubmissions.listUnsettledProjects(),
@@ -1470,8 +1529,8 @@ const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.e
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop();
-    messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); decisionDeliveryPump.stop(); trialReviewPump.stop(); ordinarySealPump.stop(); await managed?.stop();
+  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop();
+    messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
@@ -1482,7 +1541,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); trialReviewPump.start(); messagePump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

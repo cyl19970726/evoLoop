@@ -1,4 +1,5 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import { recordCloseReady } from "../src/close-ready.ts";
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -850,4 +851,21 @@ test("d6dd0a1e: a recovery gate closed 30 minutes with a message behind it is an
   assert.deepEqual(await itemOf(), [], "nothing waits behind the gate any more");
   await pool.query("UPDATE session_recovery_gate SET phase='open',version=version+1 WHERE project_id=$1 AND session_id=$2", [p, sessionA]);
 
+});
+
+test("a waiting close_ready notice is sent while its Task is open on that revision and withdrawn once it is not", async () => {
+  await reset();
+  const started = async (title: string) => { const taskId = await newTask(title); await apply(author, { type: "task.start", taskId, expectedVersion: 1, reason: "started" }); return taskId; };
+  const open = await started("Can be closed"), closed = await started("Closed meanwhile");
+  const closeReady = async (taskId: string) => {
+    const t = (await pool.query("SELECT current_revision_id FROM task WHERE project_id=$1 AND task_id=$2", [p, taskId])).rows[0], deliveryId = randomUUID();
+    await recordCloseReady(pool, p, { taskId, taskRevisionId: t.current_revision_id, deliveryId });
+    return (await pool.query("SELECT notice_id FROM leader_result_notice WHERE kind='close_ready' AND source_event_id=$1", [deliveryId])).rows[0].notice_id as string;
+  };
+  const current = await closeReady(open), gone = await closeReady(closed);
+  await apply(author, { type: "task.cancel", taskId: closed, expectedVersion: 2, reason: "no longer open" });
+  await noticePump.tick();
+  assert.equal((await getLeaderNotice(pool, p, current)).packet?.packetState, "sent");
+  const withdrawn = (await getLeaderNotice(pool, p, gone)).packet;
+  assert.deepEqual([withdrawn?.itemState, withdrawn?.withdrawnReason], ["withdrawn", "CLOSE_READY_SUPERSEDED"]);
 });

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
+import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
@@ -328,6 +328,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   private freshThreads = new Map<string,{connectionId:string;binding:RuntimeBinding;config:string;tools:string;claimed:boolean}>();
   private fullTurnAttempts = new Map<string,Set<string>>();
   private conversationTurnInFlight = new Set<string>();
+  /** Ephemeral threads of probeModel, by native thread ID; never bindings, so no Session can be driven through them. */
+  private probes = new Map<string, (turn: Record<string, unknown>) => void>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
   private nativeInputListeners = new Set<(event:NativeInputEvent)=>void|Promise<void>>();
@@ -884,6 +886,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       }
       const params = object(message.params);
       const threadId = params?.threadId;
+      if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
       if (!nonempty(threadId) || !this.bindings.has(threadId)) return;
       const turn = object(params?.turn);
       const status=object(params?.status)?.type??params?.status;
@@ -1163,6 +1166,44 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!saved || !sameBinding(saved, binding)) throw new RuntimeProtocolError("thread is not registered to this adapter and scope");
     // No connection: nothing for this call can have been written.
     if (!this.ready) throw new RuntimeNotSentError("thread", "App Server not ready");
+  }
+
+  /**
+   * One smallest request to the provider, to learn whether it answers: an ephemeral, read-only thread that belongs to no Session
+   * and leaves no rollout. It says nothing about any Session and starts no work of theirs.
+   */
+  async probeModel(spec: { model: string | null; cwd: string }, timeoutMs = 120_000): Promise<ProviderProbeResult> {
+    if (!this.ready) return { outcome: "error", detail: "App Server not ready" };
+    let threadId: string | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const started = object(await this.request("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}),
+        sandbox: "read-only", approvalPolicy: "never", serviceName: "evoloop", ephemeral: true }, this.timeout, undefined, undefined, true));
+      const id = object(started?.thread)?.id;
+      if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread" };
+      threadId = id;
+      const ended = new Promise<Record<string, unknown> | null>(settle => {
+        timer = setTimeout(() => settle(null), timeoutMs);
+        this.probes.set(id, settle);
+      });
+      const turnId = object(object(await this.request("turn/start", { threadId: id, input: [{ type: "text", text: "Reply with OK and nothing else. Do not use any tool." }] },
+        this.timeout, undefined, undefined, true))?.turn)?.id;
+      const turn = await ended;
+      if (!turn && nonempty(turnId)) void this.request("turn/interrupt", { threadId: id, turnId }, this.timeout, undefined, undefined, true).catch(() => undefined);
+      if (!turn) return { outcome: "error", detail: `no answer within ${Math.round(timeoutMs / 1000)} s` };
+      if (turn.status === "completed") return { outcome: "passed" };
+      const failure = turnFailure(turn.error, new Date());
+      return failure ? { outcome: "refused", failure } : { outcome: "error", detail: `the probe Turn ended ${String(turn.status).slice(0, 40)}` };
+    } catch (error) {
+      return { outcome: "error", detail: (error instanceof Error ? error.message : "probe failed").slice(0, 300) };
+    } finally {
+      clearTimeout(timer);
+      if (threadId) {
+        this.probes.delete(threadId);
+        // A refusal leaves only an idle thread in memory.
+        void this.request("thread/unsubscribe", { threadId }, this.timeout, undefined, undefined, true).catch(() => undefined);
+      }
+    }
   }
 
   async create(spec: RuntimeSessionSpec): Promise<RuntimeBinding> {

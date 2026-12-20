@@ -478,7 +478,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     {detail.task.legacyDecision && <Notice tone="waiting" title={legacyDecisionLabel(detail.task.legacyDecision)}
       action={<Button size="compact" onClick={() => selectTab("history")}>查看历史</Button>}>当前状态为“{taskStateLabel[detail.task.state]}”，请先核对旧判断与理由，再决定是否推进。旧判断理由：{detail.task.legacyDecision.reason}</Notice>}
     {error && <Notice tone="error">当前任务回读失败：{error}。页首保留上次读回的内容，不能视为当前状态；编辑草稿仍留在本页。</Notice>}
-    {hasConditionReview && <TaskAcceptance projectId={projectId} detail={detail} />}
+    {hasConditionReview && <TaskAcceptance projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} />}
     {personal ? personalRecord : <TaskRelay projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} reader={followUp ?? reader} />}
     <TaskReasons projectId={projectId} detail={detail} leader={leaderTask} actorId={context.principal.actorId} includeAcceptance={!hasConditionReview} />
     <TaskVisuals projectId={projectId} detail={detail} reads={documents.reads} />

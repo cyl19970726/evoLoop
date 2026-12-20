@@ -12,9 +12,9 @@ export async function mergeReviewFacts(pool: Pool, projectId: string, repository
            m.sender_actor_id AS "senderActorId", m.nominator_class AS "senderClass", m.message_id AS "messageId"
     FROM session_message_review_nomination m JOIN task_revision t ON t.project_id=m.project_id
       AND t.task_id=m.context_task_id AND t.revision_id=m.context_task_revision_id
-    WHERE m.project_id=$1 AND m.content=$2
+    WHERE m.project_id=$1 AND m.review_ref=$2
     ORDER BY m.created_at,m.message_id
-  `, [projectId, "要求架构审核 " + ref]);
+  `, [projectId, ref]);
 
   const signed = await pool.query<{
     delivery_id:string; submitted_by:string; at:string; role_revision_id:string; session_id:string; evidence:string; result:string;

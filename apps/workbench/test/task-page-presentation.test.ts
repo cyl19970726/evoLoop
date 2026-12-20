@@ -139,3 +139,11 @@ test("closing a task is one event: the revision that sets it done is not listed 
   // Without a closure record the change of state is what the page knows, and is listed.
   assert.equal(texts([]).at(-1), "把任务改为“已完成”");
 });
+
+test("a delivery nobody answered yet is waiting for acceptance, unless its technical check failed: then it never entered acceptance", async () => {
+  const { unansweredDeliveryKind } = await import("../src/features/workflow/taskPagePresentation.ts");
+  assert.equal(unansweredDeliveryKind({ technicalResult: "passed" }, null), "waiting");
+  assert.equal(unansweredDeliveryKind({ technicalResult: "failed" }, null), "check-failed");
+  assert.equal(unansweredDeliveryKind({ technicalResult: "failed" }, { result: "used" }), null, "a delivery with an answer of its own is neither");
+  assert.equal(unansweredDeliveryKind({ technicalResult: "passed" }, { result: "failed" }), null);
+});

@@ -22,6 +22,8 @@ export interface ConditionReview {
   taskRevisionId: string;
   /** New reviews use the shared layout that separates conditions from notes. Older records omit this. */
   format?: "perCondition";
+  /** The author must change something that is not one of the conditions (see `observation.record`). */
+  outsideConditions?: true;
   results: (ConditionResult & { condition: string })[];
 }
 
@@ -132,6 +134,8 @@ export const workflowCommands = [
     opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional()
       .describe("Only for the declared human's response (result: used) to a Task that requests an opinion with a question. Omit for formal acceptance and independent agent acceptance."),
     conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional(),
+    outsideConditions: z.literal(true).optional()
+      .describe("Only with conditionResults and result failed or notUsed: the author must change something that is not one of the conditions; say what in reason. The Delivery goes back for rework even when no condition failed and some are notChecked."),
     observer: text,
     observerKind: z.enum(["human", "agent"]),
     result: z.enum(["used", "failed", "notUsed"]),
@@ -293,6 +297,11 @@ export interface TaskProposal {
    * rewrote the acceptance to its own seat. Carried with the pin by later revisions.
    */
   flowAdoptedFrom?: { consumer: string; acceptanceTarget: "named_agent" | "business_session" | null };
+  /**
+   * The numbered acceptance conditions that ask for the architecture reviewer's verdict (migration 187). The pinned
+   * Flow's `accept: verdict` step guarantees them: it applies to this Task without a nomination, and the check seat leaves them.
+   */
+  flowReviewConditions?: number[];
   /** On the revision that dropped a pin (migration 185): the Flow revision the Task left. */
   flowReleasedFrom?: { flowName: string; flowVersion: number };
   evidence: string;
@@ -368,6 +377,8 @@ export interface ConsumerObservation {
   conditionReview?: ConditionReview;
   /** A Flow review verdict on the Delivery's commit (see `observation.record`). */
   reviewVerdict?: "pass" | "changes" | "reject" | "owner";
+  /** The same value under the name `observation.record` takes it by, so that what was written is found where it was written. */
+  verdict?: "pass" | "changes" | "reject" | "owner";
   createdAt: string;
 }
 export interface TaskClosure {

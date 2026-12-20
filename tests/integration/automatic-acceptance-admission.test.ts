@@ -7,11 +7,12 @@ import { readdir } from "node:fs/promises";
 import { runner } from "node-pg-migrate";
 import { fileURLToPath } from "node:url";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { changeAcceptance, deferAcceptance, deliveryAcceptanceTiming, listAcceptanceQueue, nextAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
+import { changeAcceptance, deferAcceptance, deliveryAcceptanceTiming, listAcceptanceQueue, listDeclaredRecipients, nextAcceptance, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
 import { WorkflowService } from "@evoloop/core";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import type { Principal } from "@evoloop/contracts";
 import { admitAutomaticAcceptance, dispatchAcceptance, tickAcceptanceQueue } from "../../apps/coordinator/src/acceptance-relay/automatic.js";
+import { mergeAcceptanceRoutes } from "../../apps/coordinator/src/acceptance-relay/flow-routes.js";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -505,11 +506,11 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
       [[job.messageOperationId,restored.message_operation_id]])).rows,
   });
   const before = await snapshot();
-  // Migration 154 adds this nullable clock to existing messages. Keep the full
-  // 148 rows as evidence and also verify its value after the upgrade.
+  // Migrations 154 and 190 add these nullable clocks to existing messages. Keep the full
+  // 148 rows as evidence and also verify their values after the upgrade.
   const expected = {
     ...before,
-    messages: before.messages.map(message => ({...message, unknown_since: null})),
+    messages: before.messages.map(message => ({...message, unknown_since: null, retry_at: null})),
   };
   assert.equal(before.claims[0]?.state, stage === "running" || stage === "dispatching" ? stage : undefined);
   const beforeQueue = (await f.pool.query("SELECT to_jsonb(q) AS row FROM delivery_acceptance_queue q WHERE delivery_id=$1",[deliveryId])).rows[0].row;
@@ -622,3 +623,50 @@ for (const path of ["poll","post result"] as const) {
     assert.equal((await f.pool.query("SELECT 1 FROM session_message")).rowCount,0);
   });
 }
+
+/** As the coordinator builds them with no Flow and no private `automaticAcceptance` route: from the team and the Leader notice sender. */
+async function teamRoutes(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'owner','seat',now())",
+    [f.projectId,{members:[{name:"check",actorId:"qa",sessionId:f.sessionId},{name:"outside",actorId:"requirements"}],routes:[]}]);
+  return async () => mergeAcceptanceRoutes({flow:[],declared:await listDeclaredRecipients(f.pool),legacy:[],senders:[],
+    leaderSenders:[{projectId:f.projectId,sender:f.sender.actorId}]}).routes;
+}
+
+for (const target of ["named_agent","business_session"] as const) test(`${target}: a passed delivery reaches its declared consumer's Session from the team alone, once, and its observation settles the item`, async t => {
+  const f=await fixture(t,target), routes=await teamRoutes(f), deps={...f.deps,routes};
+  const {taskId,deliveryId}=await f.register();
+  await tickAcceptanceQueue(deps); await f.relay.tick([f.projectId]);
+  const sent=await f.entry(deliveryId);
+  assert.equal(sent.state,"sent",sent.last_reason);
+  const received=async () => (await f.pool.query("SELECT message_id,content FROM session_message WHERE project_id=$1 AND session_id=$2",[f.projectId,f.sessionId])).rows;
+  const [message,...more]=await received();
+  assert.equal(more.length,0); assert.equal(message.message_id,sent.message_id); assert.ok(message.content.includes(deliveryId));
+  assert.ok(await f.relay.messageAdmission(f.projectId,sent.message_id) && await admitAutomaticAcceptance(deps,f.projectId,sent.message_id,async reason=>assert.fail(reason)),
+    "the route still stands when the sent message starts");
+  await tickAcceptanceQueue(deps);
+  assert.equal((await received()).length,1);
+  // Somebody else already had it looked at: the waiting message is not started any more.
+  await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'qa','agent','used','checked','fixture','qa',now())`,[f.projectId,randomUUID(),taskId,deliveryId]);
+  if (target==="named_agent") {
+    assert.equal(await admitAutomaticAcceptance(deps,f.projectId,sent.message_id,async()=>{}),false);
+    assert.equal((await f.entry(deliveryId)).state,"superseded");
+  }
+});
+
+test("items no route looks at: a settled one leaves the queue, one nobody can be sent stays and says why, and a routed one is left alone", async t => {
+  const f=await fixture(t);
+  const [settled,outside,nobody,routed]=[await f.register(),await f.register(),await f.register(),await f.register("release")];
+  await f.pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'qa','agent','used','checked','fixture','qa',now())`,[f.projectId,randomUUID(),settled.taskId,settled.deliveryId]);
+  for (const [item,recipient] of [[outside,"requirements"],[nobody,""]] as const)
+    await f.pool.query("UPDATE delivery_acceptance_queue SET recipient=$2 WHERE delivery_id=$1",[item.deliveryId,recipient]);
+  const routes=await (await teamRoutes(f))();
+  assert.deepEqual(routes.map(r=>r.recipient),["qa"]);
+  await settleUnroutedAcceptance(f.pool,routes); await settleUnroutedAcceptance(f.pool,routes);
+  const seen=async (id:string)=>{ const e=await f.entry(id); return [e.state,e.last_reason?.split(":")[0] ?? null]; };
+  assert.deepEqual(await seen(settled.deliveryId),["superseded","已处理或交付已变更"]);
+  assert.deepEqual(await seen(outside.deliveryId),["waiting","NO_ROUTE"]);
+  assert.deepEqual(await seen(nobody.deliveryId),["waiting","NO_CONSUMER"]);
+  assert.deepEqual(await seen(routed.deliveryId),["waiting",null]);
+});

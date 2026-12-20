@@ -8,10 +8,12 @@ import { migrate } from '../src/index.ts';
 import { PgResidentQueue } from '../src/queues.ts';
 import { PostgresUnitOfWork } from '../src/index.ts';
 import { RuntimeWorkflowService, WorkflowService } from '@evoloop/core';
+import { SessionMessageService } from '@evoloop/core/session-messages';
 import { queueCommandSchema } from '@evoloop/contracts/queues';
 import { canonicalTaskInputJson, taskInputSignature } from '../../core/src/task-input.ts';
 import { reserveRuntime } from '../../core/src/runtime/reserve.ts';
 import { ResidentQueuePump, queueIntentId } from '../../../apps/coordinator/src/resident-queue/pump.ts';
+import { AcceptanceRelayService } from '../../../apps/coordinator/src/acceptance-relay/service.ts';
 import type { Principal } from '@evoloop/contracts';
 import { loopIntentId } from '../../../apps/coordinator/src/orchestration/runner.ts';
 import { materialHandoff } from '../../../apps/cli/src/lightweight-materials.ts';
@@ -268,6 +270,23 @@ test('official Task and Run lifecycle releases A only after current consumer acc
     assert.equal(wrongClose.status==='rejected'?wrongClose.code:null,'USE_NOT_OBSERVED',
       'a different eligible Agent cannot silently replace the claimed Queue consumer');
     await apply({type:'observation.record',projectId:p,operationId:randomUUID(),taskId:taskA,deliveryId:delivery.revisionId!,observer:'lead',observerKind:'agent',result:'used',evidence:'Read and applied output',reason:'Consumer used A'});
+    const relay = new AcceptanceRelayService({ pool, workflow, messages: new SessionMessageService({
+      uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, grantFor: async () => null,
+    }), principals: async () => [], canWrite: () => false, leaderSession: async () => null, qualify: async () => null, capabilities: async () => [] });
+    await apply({type:'observation.record',projectId:p,operationId:randomUUID(),taskId:taskA,deliveryId:delivery.revisionId!,
+      observer:other.actorId,observerKind:'agent',result:'used',evidence:'Other reviewer read the same delivery again',reason:'Later independent use'},other);
+    const beforeResign = (await uow.read(p,r=>r.getTask(taskA)))!;
+    const blocked = await workflow.execute(principal,{type:'task.close',projectId:p,operationId:randomUUID(),taskId:taskA,
+      expectedVersion:beforeResign.version,deliveryId:delivery.revisionId!,acceptanceResult:'met',acceptanceEvidence:'Prior use',reason:'Close'});
+    assert.equal(blocked.status==='rejected'?blocked.code:null,'USE_NOT_OBSERVED');
+    const outstanding = await relay.directForTask(principal,p,taskA);
+    assert.equal(outstanding?.deliveryId,delivery.revisionId);
+    assert.equal(outstanding?.resignRequired,true);
+    assert.deepEqual((await relay.mineDirect(principal,p)).items,[outstanding]);
+    assert.equal(await relay.directForTask(other,p,taskA),null);
+    await apply({type:'observation.record',projectId:p,operationId:randomUUID(),taskId:taskA,deliveryId:delivery.revisionId!,observer:'lead',observerKind:'agent',
+      result:'used',evidence:'Rechecked current output',reason:'Queue consumer used A again'});
+    assert.equal(await relay.directForTask(principal,p,taskA),null);
     const beforeClose=(await uow.read(p,r=>r.getTask(taskA)))!;
     await apply({type:'task.close',projectId:p,operationId:randomUUID(),taskId:taskA,expectedVersion:beforeClose.version,deliveryId:delivery.revisionId!,acceptanceResult:'met',acceptanceEvidence:'Current delivery used',reason:'A accepted'});
     await work.query('BEGIN');

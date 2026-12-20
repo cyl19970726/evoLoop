@@ -12,7 +12,7 @@ import {
   acceptanceResponsibilityCommand, assignmentAcknowledgeCommand, assignmentObserveCommand, assignmentReleaseCommand, assignmentSetCommand,
   attentionResolveCommand, closableDelivery, deliveryRecordCommand, dependenciesCommand, followUpCommand, handoffRecordCommand, impactSeen,
   instantOrNull, leaderSeen, localInput, observationRecordCommand, olderBasisSources, planCommand, publicationCommand, queueAdoptCommand,
-  queueAmendCommand, queueCreateCommand, queueHoldCommand, queueReorderCommand, queueUnholdCommand, reviewBasisCommand, reviewCommand,
+  queueAmendCommand, queueCreateCommand, queueHoldCommand, queueReorderCommand, queueUnholdCommand, reviewBasisCommand, reviewCommand, reviewedConditions,
   runAbandonCommand, runInterruptCommand, runReserveCommand, seriesCurrentPromptCommand, seriesFuturePromptCommand, taskCancelCommand,
   taskCloseCommand, taskReopenCommand, taskStartCommand, taskUpdateCommand, withoutOperationType,
 } from "../src/features/workflow/taskCommands.ts";
@@ -218,4 +218,14 @@ test("the timing's waiting reason is shown without the record IDs it names", asy
   const { timingWaitingText } = await import("../src/features/workflow/taskTimingPresentation.ts");
   assert.equal(timingWaitingText(`上一份任务 ${uuid(5)} 仍为待办`), "上一份任务仍为待办");
   assert.equal(timingWaitingText(`上一份任务 ${uuid(5)} 的运行尚未结算`), "上一份任务的运行尚未结算");
+});
+
+test("an observation of failure with no condition marked failed says the problem is outside the conditions", () => {
+  const unchecked = [{ number: 1, result: "passed" as const }, { number: 2, result: "notChecked" as const }];
+  assert.deepEqual(reviewedConditions("failed", unchecked), { conditionResults: unchecked, outsideConditions: true });
+  assert.deepEqual(reviewedConditions("notUsed", unchecked), { conditionResults: unchecked });
+  const failed = [{ number: 1, result: "failed" as const, reason: "wrong" }, { number: 2, result: "notChecked" as const }];
+  assert.deepEqual(reviewedConditions("failed", failed), { conditionResults: failed });
+  const command = observationRecordCommand(detail, { deliveryId: uuid(10) }, { observer: "me", observerKind: "agent", result: "failed", evidence: "e", reason: "r", ...reviewedConditions("failed", unchecked) });
+  assert.equal(commandSchema.safeParse({ ...command, projectId: uuid(1), operationId: uuid(2) }).success, true);
 });

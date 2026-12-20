@@ -35,12 +35,13 @@ import { PgTaskAttention } from "./task-attention.js";
 export { PgConnectorRoutes, PgConnectorMessageLinks } from "./message-connectors.js";
 export { PgConnectorDeliveryDecisions } from "./connector-delivery-decisions.js";
 export { PgTaskAttention, taskAttentionNoticeCurrent, disposeStaleTaskAttentionNotice,
-  scanTaskAttentionCandidates } from "./task-attention.js";
+  scanTaskAttentionCandidates, listDueRechecks, recordRecheckReminder, teamMemberSession,
+  type DueRecheck, type RecheckReminder } from "./task-attention.js";
 import type { RoleDecision, RoleHandoff, RoleHandoffEvent, RoleRecord, RoleRevision, RoleSessionBinding, RoleTrialReview } from "@evoloop/contracts/roles";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { BusinessDomain, BusinessDomainRevision, HostLink, HostLinkRevision } from "@evoloop/contracts/resident-hosts";
 import { PgResidentHosts } from "./resident-hosts.js";
-import { PgResidentQueue, type QueueGrantCheck, type QueueLeadCheck, type QueueBindingCheck } from "./queues.js";
+import { claimedQueueAcceptanceSql, PgResidentQueue, type QueueGrantCheck, type QueueLeadCheck, type QueueBindingCheck } from "./queues.js";
 import type { ScheduleDefinition } from "@evoloop/contracts/scheduling";
 import type { DocumentPayloadRevision, RegisteredDocumentBlob } from "@evoloop/contracts/process-documents";
 import type { GitSourceRef } from "@evoloop/contracts/sources";
@@ -140,12 +141,13 @@ const rowMilestone = (r: Row): StageMilestone => ({ projectId:r.project_id,stage
 const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId:r.task_id,version:r.version,stageId:r.stage_id,noStageReason:r.no_stage_reason,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at) });
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}),...(r.flow_adopted_from ? {flowAdoptedFrom:{consumer:r.flow_adopted_from.consumer,acceptanceTarget:r.flow_adopted_from.acceptanceTarget??null}} : {}),
+  ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
   ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
   observer:r.observer,observerKind:r.observer_kind,result:r.result,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at),
-  ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict } : {}) });
+  ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict, verdict: r.review_verdict } : {}) });
 const rowClosure = (r: Row): TaskClosure => ({ projectId:r.project_id,id:r.closure_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,deliveryId:r.delivery_id??null,decisionId:r.decision_id??null,sourceInboxId:r.source_inbox_id??null,sourceEventId:r.source_event_id??null,sourceTaskId:r.source_task_id??null,waitingInboxId:r.waiting_inbox_id??null,handoffDispatchId:r.handoff_dispatch_id??null,handoffTaskId:r.handoff_task_id??null,acceptanceResult:r.acceptance_result,acceptanceEvidence:r.acceptance_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const taskReadProjection = `FROM task t
   JOIN task_revision tr ON tr.project_id=t.project_id AND tr.task_id=t.task_id AND tr.revision_id=t.current_revision_id
@@ -277,16 +279,7 @@ class PgReader implements Reader {
   listRuntimeSessions() { return this.runtime.listRuntimeSessions(); }
   getRuntimeRun(id: string) { return this.runtime.getRuntimeRun(id); }
   async getClaimedQueueAcceptanceForTask(taskId: string): Promise<{consumerId:string;runId:string}|null> {
-    const result = await this.client.query(`SELECT e.consumer_id,a.run_id FROM resident_queue_claim c
-      JOIN resident_queue_entry e ON e.project_id=c.project_id AND e.queue_id=c.queue_id AND e.entry_id=c.entry_id
-      JOIN LATERAL (SELECT a.* FROM resident_queue_attempt a WHERE a.project_id=c.project_id AND a.claim_id=c.claim_id
-        ORDER BY a.sequence DESC LIMIT 1) a ON true
-      JOIN runtime_run r ON r.project_id=a.project_id AND r.run_id=a.run_id
-      WHERE c.project_id=$1 AND c.task_id=$2 AND c.released_at IS NULL AND c.release_kind IS NULL
-        AND e.state='claimed' AND e.claim_id=c.claim_id
-        AND e.task_id=c.task_id AND e.session_id=c.session_id AND e.role_id=c.role_id
-        AND r.task_id=c.task_id AND r.session_id=c.session_id AND r.operation_id=a.operation_id
-      LIMIT 2`, [this.projectId, taskId]);
+    const result = await this.client.query(`${claimedQueueAcceptanceSql("$1", "$2")} LIMIT 2`, [this.projectId, taskId]);
     if(result.rows.length>1)throw new DomainError("QUEUE_AMBIGUOUS","multiple active Queue claims require reconciliation");
     return result.rows[0]?{consumerId:result.rows[0].consumer_id,runId:result.rows[0].run_id}:null;
   }
@@ -910,6 +903,10 @@ class PgTransaction extends PgReader implements Transaction {
       if (p.flowAdoptedFrom) {
         columns.push("flow_adopted_from");
         values.push(JSON.stringify(p.flowAdoptedFrom));
+      }
+      if (p.flowReviewConditions?.length) {
+        columns.push("flow_review_conditions");
+        values.push(p.flowReviewConditions);
       }
     }
     if (p.flowReleasedFrom) {
