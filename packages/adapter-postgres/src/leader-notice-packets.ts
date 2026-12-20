@@ -26,7 +26,7 @@ function flowText(steps: Parameters<typeof flowStepText>[0][]): string {
 /** Candidates: a notice never packaged, a returned item (unknown, requeue), or a deferred one whose time has come. */
 const CANDIDATES = `
   SELECT n.*, i.item_state, i.item_read_before, i.item_version, i.eligible_at,
-    CASE WHEN n.kind='observation_used' THEN (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'verdict',s.accepts_verdict,'state',s.state,'actorId',s.actor_id) ORDER BY s.ord)
+    CASE WHEN n.kind='observation_used' THEN (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'verdict',s.accepts_verdict,'state',s.state,'actorId',s.actor_id,'unchecked',s.unchecked) ORDER BY s.ord)
       FROM consumer_observation o CROSS JOIN LATERAL flow_delivery_steps(o.project_id,o.delivery_id) s
       WHERE o.project_id=n.project_id AND o.observation_id=n.source_event_id AND s.required) END AS flow_steps,
     EXTRACT(EPOCH FROM (now() - COALESCE(i.eligible_at, n.occurred_at))) AS waited_seconds

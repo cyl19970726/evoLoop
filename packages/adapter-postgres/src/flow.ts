@@ -26,7 +26,7 @@ export class PgFlows implements FlowTransaction {
   async deliverySteps(deliveryId: string): Promise<FlowStepState[]> {
     const { rows } = await this.client.query("SELECT * FROM flow_delivery_steps($1,$2) ORDER BY ord", [this.projectId, deliveryId]);
     return rows.map(r => ({ checkId: r.check_id, required: r.required, verdict: r.accepts_verdict, state: r.state,
-      actorId: r.actor_id, sessionId: r.session_id, observationId: r.observation_id }));
+      actorId: r.actor_id, sessionId: r.session_id, observationId: r.observation_id, unchecked: r.unchecked }));
   }
   async reviewState(input: { taskId: string; commit: string; names: string[]; teamVersion: number | null; author: string | null }): Promise<FlowReviewState> {
     const { rows: [r] } = await this.client.query("SELECT * FROM flow_review_state($1,$2,$3,$4,$5,$6)",

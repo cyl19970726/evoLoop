@@ -160,15 +160,18 @@ export interface FlowStepState {
   actorId: string | null; sessionId: string | null;
   /** The observation that decided the state (null: none, or a gate line). */
   observationId: string | null;
+  /** Waiting though the member answered: some conditions could not be checked yet, none failed, nothing was sent back. */
+  unchecked?: boolean;
 }
 /** Whether every required step has passed. An empty list says nothing: the Task follows no Flow. */
 export const flowStepsPassed = (steps: ReadonlyArray<Pick<FlowStepState, "required" | "state">>) => steps.every(s => !s.required || s.state === "passed");
 /** One step in words, as the Leader and the work index say it. */
-export function flowStepText(step: Pick<FlowStepState, "checkId" | "verdict" | "state" | "actorId">): string {
+export function flowStepText(step: Pick<FlowStepState, "checkId" | "verdict" | "state" | "actorId" | "unchecked">): string {
   const who = step.actorId ?? "还没有人接的席位";
   switch (step.state) {
     case "passed": return `${step.checkId} 步已通过（${who}）`;
-    case "waiting": return step.verdict ? `${step.checkId} 步等 ${who} 给架构结论` : `${step.checkId} 步等 ${who} 验收`;
+    case "waiting": return step.unchecked
+      ? `${step.checkId} 步还有条目没核到，没有判作者要改，不用返工；缺的证据到了，由 ${who} 对同一份交付重新登记` : step.verdict ? `${step.checkId} 步等 ${who} 给架构结论` : `${step.checkId} 步等 ${who} 验收`;
     case "failed": return `${step.checkId} 步没过（${who}）`;
     case "owner": return `${step.checkId} 步的结论是要使用者定（${who}）`;
     default: return `${step.checkId} 步判${flowVerdictWords[step.state]}（${who}）`;

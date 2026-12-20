@@ -283,13 +283,13 @@ function taskFactsSql(includeClosed: boolean, flowSteps: boolean, taskParam?: 2 
       ORDER BY o.sequence DESC LIMIT 1) declared_conclusion ON true
     -- A Task in a Flow is settled by every required step (188, the function closing uses), not by its one declared consumer.
     LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'required',s.required,'verdict',s.accepts_verdict,'state',s.state,
-          'actorId',s.actor_id,'sessionId',s.session_id,'observationId',s.observation_id,
+          'actorId',s.actor_id,'sessionId',s.session_id,'observationId',s.observation_id,'unchecked',s.unchecked,
           'decision',(SELECT jsonb_build_object('requestId',q.request_id,'state',q.state,'requestedFrom',q.requested_from) FROM decision_request q
             WHERE s.state='owner' AND q.project_id=t.project_id AND q.request_id=s.observation_id)) ORDER BY s.ord) AS steps,
         bool_or(s.required AND s.state IN ('failed','changes','reject')) AS returned,
         bool_and(s.state='passed') FILTER (WHERE s.required) AS passed
       FROM ${flowSteps ? "flow_delivery_steps(t.project_id,CASE WHEN t.state='in_progress' THEN effective_delivery.delivery_id END)"
-        : "(SELECT NULL::int ord,NULL::text check_id,NULL::boolean required,NULL::boolean accepts_verdict,NULL::text state,NULL::text actor_id,NULL::uuid session_id,NULL::uuid observation_id WHERE false)"} s) flow_gate ON true
+        : "(SELECT NULL::int ord,NULL::text check_id,NULL::boolean required,NULL::boolean accepts_verdict,NULL::text state,NULL::text actor_id,NULL::uuid session_id,NULL::uuid observation_id,NULL::boolean unchecked WHERE false)"} s) flow_gate ON true
     LEFT JOIN LATERAL (SELECT CASE WHEN flow_gate.steps IS NULL OR flow_gate.returned AND declared_conclusion.result='notUsed' THEN declared_conclusion.result
         WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
