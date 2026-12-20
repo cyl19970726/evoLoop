@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
 import { errorText } from "../../shared/api";
+import { useProjectQuery } from "../../shared/query";
 import { sessionClient } from "../../shared/sessionClient";
 
 export type DirectoryMembership = "current" | "historical" | "unclassified";
@@ -23,6 +24,11 @@ export async function readSessionDirectoryPages(client: ReturnType<typeof sessio
     for (const item of page.items) items.set(item.key, item);
   }
   return { page, items: [...items.values()] };
+}
+
+export function useCurrentSessionDirectory(token: string, projectId: string, enabled = true) {
+  return useProjectQuery(projectId, ["arrangement", "agents"],
+    signal => readSessionDirectoryPages(sessionClient(token, projectId), "current", "", 10, signal), { enabled });
 }
 
 export function useSessionDirectoryGroup(token: string, projectId: string, membership: DirectoryMembership,

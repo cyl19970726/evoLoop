@@ -15,10 +15,12 @@ import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { CommandFrame } from "../../shared/command/CommandForm";
 import { useCommand } from "../../shared/command/useCommand";
 import { actorText } from "../../shared/actorPresentation";
+import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { api } from "../../shared/api";
 import { trialElapsed, trialSpan, trialStanding, trialStandingText, useDuties, type Duties } from "../../shared/duties";
 import { failureOf } from "../../shared/errorPresentation";
 import { useProjectQuery } from "../../shared/query";
+import { readerName } from "../../shared/readerNames";
 import { roleClient } from "../../shared/roleClient";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
 import { FactList, mutedText } from "../../shared/ui/PageParts";
@@ -26,7 +28,9 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { TrialBar } from "../../shared/ui/TrialBar";
 import { href } from "../../shared/ui/shared";
+import { nameText, type NameRead } from "../../shared/workPresentation";
 import { AllocationBacklinks } from "../discussions";
+import { useCurrentSessionDirectory } from "../sessions";
 import { RoleHistory } from "./RoleRecords";
 import { RolePresence } from "./RolePresence";
 import { RoleRuntime } from "./RoleRuntime";
@@ -72,13 +76,21 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const duties = useDuties(projectId);
   const reads = useDutyReads(projectId, role, refresh);
   const standing = readable(reads.standing.data) ? reads.standing.data : null;
+  const directory = useCurrentSessionDirectory("", projectId, !!standing?.sessions.length);
   const revisions = useMemo(() => Array.isArray(reads.revisions.data) ? [...reads.revisions.data].sort((a, b) => a.version - b.version) : [], [reads.revisions.data]);
   const reviews = useMemo(() => Array.isArray(reads.reviews.data) ? reads.reviews.data : [], [reads.reviews.data]);
   const kinds = useMemo(() => revisionKinds(revisions, reviews), [revisions, reviews]);
   const [now] = useState(() => Date.now());
   // What is in force: from the live standing, or worked out from the versions and reviews when that read is missing.
   const force = useMemo(() => inForce(role, revisions, kinds, reviews, standing), [role, revisions, kinds, reviews, standing]);
-  const lines = sessionLines(standing?.sessions ?? [], force.version);
+  const agentsByKey = new Map(directory.data?.items.map(agent => [agent.key, agent]));
+  const unreadName: NameRead = directory.isPending ? { state: "reading" }
+    : directory.isError || directory.data?.page.nextCursor ? { state: "failed" } : { state: "missing" };
+  const lines = sessionLines((standing?.sessions ?? []).map(session => {
+    const agent = agentsByKey.get(`owned:${session.sessionId}`);
+    const name = agent ? agentDisplayName(agent) : readerName(session.name ?? "") || nameText("智能体", unreadName);
+    return { ...session, name };
+  }), force.version);
   const tiles = headTiles(role, force, standing, lines, name, now);
   const sentence = headSentence(role, force, standing, lines, name, now);
   const effectiveRevision = revisions.find(revision => revision.id === force.revisionId) ?? null;
