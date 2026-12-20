@@ -46,6 +46,7 @@ export async function standInAttentionRecipient(reader: Reader, config: Configur
   if (!leader) return "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份，也没有可用的统筹会话";
   if (leader.sessionId === item.sessionId) return "LEADER_ITSELF_STUCK: 卡住的就是统筹会话，发给它也读不到；项目所有者在今天页能看到";
   if (explained === "PROVIDER_HELD") return "PROVIDER_HELD: 模型服务暂停中，暂停自己有提醒；放行后仍卡住再告诉统筹";
+  if (explained === "PROVIDER_JUST_RELEASED") return "PROVIDER_JUST_RELEASED: 模型服务刚放行，会话正在接回排队的事；过了卡住时限仍不动再告诉统筹";
   if (explained === "SESSION_WORKING") return "SESSION_WORKING: 会话正在做前一件事，消息在正常排队；等太久再告诉统筹";
   return leader;
 }

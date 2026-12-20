@@ -362,7 +362,7 @@ async function withoutRequirementsSession(t: TestContext) {
       return found;
     }),
     standIn: async item => {
-      const explained = await explainSessionStall(f.pool, item.projectId, item.attentionId, new Date(at));
+      const explained = await explainSessionStall(f.pool, item.projectId, item.attentionId, new Date(at), 10);
       return f.uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
     },
     post: (projectId, to, content, messageId, operationId) => postAttentionMessage(f.workflow, f.sender, projectId, to.sessionId, content, messageId, operationId,
@@ -379,7 +379,8 @@ async function withoutRequirementsSession(t: TestContext) {
     await f.pool.query("UPDATE session_message SET state='processing',version=version+1 WHERE project_id=$1 AND message_id=$2", [f.projectId, message]);
     return message;
   };
-  return { ...f, round, skipped, work };
+  const release = (time: string) => f.pool.query("UPDATE runtime_provider_hold SET state='released',released_at=$2,released_by='lead',release_reason='paid',version=2 WHERE project_id=$1", [f.projectId, time]);
+  return { ...f, round, skipped, work, release };
 }
 
 test("without a managed requirements Session, a stall reaches the Leader's Session, once", async t => {
@@ -403,9 +404,27 @@ test("the Leader is not told of a stall that the provider's pause explains, and 
     VALUES($1,$2,'codex','held','quota_exhausted','spent',1,'2026-12-13T03:50:00Z')`, [f.projectId, randomUUID()]);
   await f.round("2026-12-13T04:02:01Z");
   assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["PROVIDER_HELD"]);
-  await f.pool.query("UPDATE runtime_provider_hold SET state='released',released_at=now(),released_by='lead',release_reason='paid',version=2 WHERE project_id=$1", [f.projectId]);
-  await f.round("2026-12-13T04:03:01Z");
+  await f.release("2026-12-13T04:03:00Z");
+  for (const time of ["2026-12-13T04:03:01Z", "2026-12-13T04:12:59Z"]) {
+    await f.round(time);
+    assert.equal((await f.received()).length, 0, "the Session gets the stall time again to take up its queue"); assert.deepEqual(await f.skipped(), ["PROVIDER_JUST_RELEASED"]);
+  }
+  await f.round("2026-12-13T04:13:01Z");
   assert.equal((await f.received()).length, 1); assert.deepEqual(await f.skipped(), []);
+});
+
+test("after a pause of many hours a Session that is working again is no alarm; the two hours count from the release", async t => {
+  const f = await withoutRequirementsSession(t);
+  await f.queue("2026-12-13T03:52:00Z");
+  await f.pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted','spent',1,'2026-12-13T03:50:00Z')`, [f.projectId, randomUUID()]);
+  await f.round("2026-12-13T23:00:00Z");
+  await f.release("2026-12-13T23:00:30Z");
+  await f.work(f.source);
+  await f.round("2026-12-13T23:30:00Z");
+  assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["SESSION_WORKING"]);
+  await f.round("2026-12-14T01:01:00Z");
+  assert.equal((await f.received()).length, 1);
 });
 
 test("a message waiting behind work in progress is no alarm for the Leader until it has waited two hours", async t => {
