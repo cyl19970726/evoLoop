@@ -844,7 +844,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       window.clearTimeout(rest);
       rest = window.setTimeout(() => {
         putBack.current = null;
-        if (mayKeep.current(node) && !travelling(node) && readingPositions.has(scope)) keepPlace(scope, node, follow.current);
+        // A place still waiting to be opened on (the conversation is being read) is not overwritten by where the empty list stands.
+        if (mayKeep.current(node) && !travelling(node) && !restore.current && readingPositions.has(scope)) keepPlace(scope, node, follow.current);
       }, 300);
     };
     const observer = new ResizeObserver(() => {
@@ -862,6 +863,15 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
     });
     observer.observe(node);
+    // While what is above folds (the 现在 card, the phone tiles) the list moves up the page. Often its own size does not change with it: on a phone it has
+    // its least height, and only the page scrolls back. So the place is put back on every step of the fold, before it is painted.
+    const above = new ResizeObserver(() => {
+      const position = readingPositions.get(scope);
+      if (!position || !mayKeep.current(node) || travelling(node) || restore.current || Math.abs(pageTopOf(node, node) - position.listTop) < .5) return;
+      if (!follow.current && pageTopOf(node, node) < position.listTop) { restorePosition(node, position); putBack.current = node.scrollTop; }
+      atRest();
+    });
+    for (const part of Array.from(agentPage(node)?.children ?? [])) above.observe(part);
     // A jump (a link, 还没选) leaves the end, and where it lands is the reading place: a later change of size keeps it instead of following the end.
     const leave = () => { follow.current = false; };
     const land = () => {
@@ -875,7 +885,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const page = agentPage(node);
     page?.addEventListener("scroll", atRest, { passive: true });
     return () => {
-      observer.disconnect(); node.removeEventListener(placing, leave); node.removeEventListener(placed, land);
+      observer.disconnect(); above.disconnect(); node.removeEventListener(placing, leave); node.removeEventListener(placed, land);
       window.clearTimeout(rest); page?.removeEventListener("scroll", atRest);
     };
   }, [scope]);
