@@ -29,6 +29,15 @@ export function latestDeliveryUse(deliveries: readonly Delivery[], observations:
   return { delivery, use, count: deliveries.length };
 }
 
+/**
+ * What a delivery nobody has answered yet is: still waiting for its acceptance, or one whose technical check failed, which never entered acceptance
+ * (the author owes a new delivery). A delivery with an answer of its own is neither.
+ */
+export function unansweredDeliveryKind(delivery: Pick<Delivery, "technicalResult">, answer: unknown): "waiting" | "check-failed" | null {
+  if (answer) return null;
+  return delivery.technicalResult === "failed" ? "check-failed" : "waiting";
+}
+
 /** The most recent recorded review, including while a newer delivery waits for its own review. */
 export function latestTaskReview(observations: readonly ConsumerObservation[]) {
   return byTime(observations).at(-1) ?? null;
