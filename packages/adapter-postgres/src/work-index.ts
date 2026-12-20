@@ -1,4 +1,6 @@
 import { pendingPersonalReviewSql } from "./team.js";
+import { uncheckedOnlySql } from "./unchecked-review.js";
+import { claimedQueueAcceptanceSql } from "./queues.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -7,7 +9,7 @@ import type {
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
   LeaderWorkTaskTiming, LeaderWorkTimingInterval, LeaderWorkTimingStage, LeaderWorkWaitingFor,
 } from "@evoloop/contracts/work-index";
-import { acceptanceReadiness, preconditionText } from "@evoloop/contracts/acceptance-convention";
+import { acceptanceReadiness, failedDeliveryNext, preconditionText } from "@evoloop/contracts/acceptance-convention";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
 } from "@evoloop/contracts/work-index";
@@ -122,11 +124,13 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.observation_result === "failed" &&
     (!row.run_updated_at || !row.observation_created_at ||
       Date.parse(String(row.observation_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
-  if (row.delivery_id && row.delivery_result === "failed" &&
+  // A Delivery recorded as failed that its declared consumer has since signed used is not owed back to the author: the consumer's answer settles it (see the SQL twin).
+  if (row.delivery_id && row.delivery_result === "failed" && row.consumer_conclusion_result !== "used" &&
     (!row.run_updated_at || !row.delivery_created_at ||
       Date.parse(String(row.delivery_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
   // The declared consumer's latest answer for this Delivery is notUsed or failed (defect a29100df): the acceptance question is answered, the next step is rework, not another acceptance.
   // A newer Delivery has no answer yet, so it is back in 待验收 by itself; this reads the latest answer on the current Delivery only.
+  if (row.state === "in_progress" && row.delivery_id && row.consumer_unchecked_only === true) return "awaiting_acceptance";
   if (row.state === "in_progress" && row.delivery_id && (row.consumer_conclusion_result === "notUsed" || row.consumer_conclusion_result === "failed")) return "rework";
   if (row.state === "in_progress" && row.delivery_id && row.consumer_conclusion_result === "used") return usedWait(row);
   if (row.state === "in_progress" && row.delivery_id) return "awaiting_acceptance";
@@ -160,10 +164,12 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       effective_run.updated_at AS run_updated_at,
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
-      effective_delivery.run_id AS delivery_run_id,
+      effective_delivery.run_id AS delivery_run_id,effective_delivery.source_run_version AS delivery_run_version,
+      effective_delivery.submitted_by_actor_id AS delivery_submitter,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
+      consumer_review.unchecked_only AS consumer_unchecked_only,
       line_entry.session_id AS line_session_id,line_entry.state AS line_state,
       CASE WHEN line_entry.source='task_timing' AND line_entry.state='queued' THEN
         (SELECT count(*)::int FROM session_line_entry ahead WHERE ahead.project_id=t.project_id
@@ -202,12 +208,16 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         WHEN observation.result='failed' AND
           (effective_run.updated_at IS NULL OR observation.created_at IS NULL OR
            observation.created_at>=effective_run.updated_at) THEN 'rework'
-        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND
+        -- A Delivery whose technical result is failed but whose declared consumer has answered used for it is not rework: the consumer's answer settles the
+        -- acceptance question and the Task takes the wait that is left (the used branch below). Only a Delivery nobody signed used is the author's to redo.
+        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND consumer_conclusion.result IS DISTINCT FROM 'used' AND
           (effective_run.updated_at IS NULL OR effective_delivery.created_at IS NULL OR
            effective_delivery.created_at>=effective_run.updated_at) THEN 'rework'
         -- The declared consumer has answered used for this Delivery: the acceptance question is settled, only a different wait remains (defect b1f5d4c7).
         -- A release handoff (or a publisher wait) comes first, then another Task that is still open; a prerequisite that is already closed is not a wait.
         -- The declared consumer's latest answer for the current Delivery is notUsed or failed: rework, not 待验收 (defect a29100df). A newer Delivery has no answer, so it is awaiting acceptance again.
+        -- notUsed only because some conditions could not be checked yet: nothing was sent back, the same Delivery still waits for its consumer (Task 456f01b0).
+        WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_review.unchecked_only THEN 'awaiting_acceptance'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result IN ('notUsed','failed') THEN 'rework'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result='used' THEN
           CASE WHEN follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher' THEN 'awaiting_release'
@@ -241,7 +251,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id
+    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
         ((closure.delivery_id IS NOT NULL AND d.delivery_id=closure.delivery_id) OR
@@ -271,6 +281,12 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
+    -- The declared consumer's latest observation, as in consumer_conclusion: did it send anything back?
+    LEFT JOIN LATERAL (SELECT ${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
+      WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
+        AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
+          AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
+      ORDER BY o.sequence DESC LIMIT 1) consumer_review ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
     LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
@@ -389,6 +405,7 @@ function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["
 /** A delivery that is waiting for its precondition is not "ready to accept"; a named-agent Task needs no arrangement. */
 function conventionAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (phase !== "awaiting_acceptance" || consumerAnswered(row)) return base;
+  if (row.consumer_unchecked_only === true) return `验收者 ${row.consumer} 还有条目没核到，没有判作者要改，不用返工；安排缺的那份证据，齐了由 ${row.consumer} 对同一份交付重新登记`;
   const waiting = row.acceptance_precondition && row.acceptance_precondition !== "none" && row.precondition_marked !== true;
   const who = row.acceptance_target === "named_agent" ? `由声明的业务身份 ${row.consumer || "（未写明）"} 直接验收，不经验收接力，不要安排接力` : base;
   return waiting ? `等待${preconditionText[row.acceptance_precondition as keyof typeof preconditionText]}后才可验收（尚未标记已满足）；${who}` : who;
@@ -408,8 +425,16 @@ function consumerRejected(row: QueryResultRow): boolean {
 }
 /** Rework that comes from the declared consumer's answer says so: the delivery was judged, nobody is owed an acceptance, the author owes a new delivery. */
 function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  // Whatever the phase is called, `task.close` refuses a failed Delivery: say how to get one it accepts.
+  if (["rework", "awaiting_close", "awaiting_release", "awaiting_prerequisite"].includes(phase) && row.delivery_result === "failed" &&
+    row.consumer_conclusion_result === "used") return failedDeliveryNext;
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
+}
+/** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
+function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (!["awaiting_prerequisite", "awaiting_release", "awaiting_close"].includes(phase) || row.delivery_result !== "failed") return base;
+  return `${base}；这份交付的技术结果记的是 failed，关不掉：要作者重新登记一份技术检查通过的交付，使用方再重签`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (!row.latest_run_stopped_at || phase === "running" || phase === "unknown") return base;
@@ -496,6 +521,8 @@ interface TimingEvent {
   targetId?: string | null; runId?: string | null; deliveryId?: string | null;
   reservationRunId?: string | null;
   taskRevisionId?: string | null; sequence?: number | null; taskVersion?: number | null;
+  /** An observation that sent nothing back: see `uncheckedOnlySql`. */
+  uncheckedOnly?: boolean | null;
 }
 const eventOrder: Record<string, number> = {
   task: 0, personal_handoff: 1, assignment: 1, ack: 2, run_reserved: 3, run_bound: 4,
@@ -673,8 +700,12 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
         { kind: "delivery", id: event.id });
       progress(event);
     } else if (event.kind === "observation") {
+      const wasUsed = observationUsed, before = getActive();
       observationUsed = event.state === "used";
-      begin(event.state === "failed" || event.state === "notUsed" ? "rework" : "awaiting_acceptance",
+      // "Could not check it yet" is no step forward: the wait keeps its start, so saying it again cannot put off the overdue notice.
+      const stillWaits = event.uncheckedOnly === true && !wasUsed &&
+        (before?.stage === "awaiting_acceptance" || before?.stage === "rework" && before.source?.kind === "delivery");
+      if (!stillWaits) begin((event.state === "failed" || event.state === "notUsed") && event.uncheckedOnly !== true ? "rework" : "awaiting_acceptance",
         event.at, { kind: "observation", id: event.id });
       const key = `${event.deliveryId}:${event.state}`;
       if (key !== priorObservation) progress(event);
@@ -860,7 +891,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+      : stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
@@ -881,6 +912,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       technicalResult: row.delivery_result, consumer: row.consumer ?? null,
       useRequired: row.use_required === true, observationResult: row.observation_result ?? null,
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
+      ...(row.resign_consumer ? { resignConsumer: row.resign_consumer } : {}),
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
     sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state,
@@ -985,7 +1017,7 @@ export async function readTimingEvents(db: Database, projectId: string, taskIds:
         WHERE d.project_id=$1 AND d.task_id=ANY($2::uuid[])
       UNION ALL
       SELECT o.task_id,jsonb_build_object('kind','observation','id',o.observation_id,'at',o.created_at,
-        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id)
+        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id,'uncheckedOnly',${uncheckedOnlySql("o")})
         FROM consumer_observation o JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
         WHERE o.project_id=$1 AND o.task_id=ANY($2::uuid[])
       UNION ALL
@@ -1130,6 +1162,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
           WHERE pm.project_id=facts.project_id AND pm.delivery_id=facts.delivery_id),'[]'::jsonb) AS precondition_voided,
         (SELECT o.result FROM consumer_observation o WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
           AND o.observer=proposal.consumer ORDER BY o.sequence DESC LIMIT 1) AS consumer_own_result,
+        resign.consumer AS resign_consumer,
         stage.stage_id,stage.deliverable AS stage_deliverable,sm.short_name AS stage_short_name,sm.due_on::text AS stage_due_on,
         ts.task_id IS NOT NULL AS has_stage_row,ts.no_stage_reason,
         goal.goal_id,goal.outcome AS goal_outcome,
@@ -1150,11 +1183,37 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,
+          -- The work index also reads historical schemas from before Flow pins were introduced.
+          NULLIF(to_jsonb(p)->>'flow_name','') AS flow_name FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
         ORDER BY r.version DESC LIMIT 1) proposal ON true
+      LEFT JOIN LATERAL (${claimedQueueAcceptanceSql("facts.project_id", "facts.task_id")}) claim_acceptance
+        ON facts.delivery_id IS NOT NULL
+      LEFT JOIN runtime_run delivery_run ON delivery_run.project_id=facts.project_id AND delivery_run.run_id=facts.delivery_run_id
+      LEFT JOIN LATERAL (
+        SELECT recipient.actor AS consumer
+        FROM (SELECT COALESCE(NULLIF(proposal.consumer,''),claim_acceptance.consumer_id) AS actor) recipient
+        WHERE facts.state='in_progress' AND facts.delivery_result='passed'
+          AND facts.delivery_task_revision_id=facts.current_revision_id
+          AND COALESCE(facts.latest_run_state,'') NOT IN ('requested','dispatching','running','unknown')
+          AND proposal.flow_name IS NULL AND proposal.acceptance_purpose IS DISTINCT FROM 'opinion'
+          AND (proposal.use_required OR proposal.acceptance_mode IS NOT NULL)
+          AND (proposal.acceptance_mode IS NULL OR NULLIF(proposal.consumer,'') IS NULL)
+          AND (claim_acceptance.run_id IS NULL OR (claim_acceptance.run_id=facts.delivery_run_id
+            AND recipient.actor=claim_acceptance.consumer_id))
+          AND (proposal.acceptance_mode IS NULL OR facts.delivery_run_id IS NULL OR
+            (delivery_run.state='completed' AND delivery_run.task_id=facts.task_id AND delivery_run.version=facts.delivery_run_version))
+          AND (proposal.acceptance_mode IS DISTINCT FROM 'independent_agent' OR
+            facts.delivery_submitter<>recipient.actor)
+          AND facts.observation_actor_id<>recipient.actor
+          AND (SELECT o.result FROM consumer_observation o
+            WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
+              AND o.observer=recipient.actor
+            ORDER BY o.sequence DESC LIMIT 1)='used'
+      ) resign ON true
       LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id
       LEFT JOIN project_stage stage ON stage.project_id=facts.project_id AND stage.stage_id=ts.stage_id
       LEFT JOIN stage_milestone sm ON sm.project_id=stage.project_id AND sm.stage_id=stage.stage_id

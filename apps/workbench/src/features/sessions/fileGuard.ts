@@ -23,7 +23,7 @@ export const dragHasFiles = (transfer: { types: readonly string[] } | null | und
  * While the agent page is open a dragged file is refused everywhere on it: the browser's own "open this file" is stopped, the box shows that nothing
  * can be dropped, and a drop says the file was not sent. Text dragged into the box is not touched.
  */
-export function useFileGuard() {
+export function useFileGuard(accept?: { current: ((files: File[]) => void) | null }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
@@ -31,7 +31,7 @@ export function useFileGuard() {
     const over = (event: DragEvent) => {
       if (!dragHasFiles(event.dataTransfer)) return;
       event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      if (event.dataTransfer) event.dataTransfer.dropEffect = accept?.current ? "copy" : "none";
     };
     const enter = (event: DragEvent) => { if (dragHasFiles(event.dataTransfer)) { depth.current += 1; setDragging(true); } };
     const leave = (event: DragEvent) => { if (dragHasFiles(event.dataTransfer)) { depth.current = Math.max(0, depth.current - 1); if (!depth.current) setDragging(false); } };
@@ -39,7 +39,9 @@ export function useFileGuard() {
       depth.current = 0; setDragging(false);
       if (!dragHasFiles(event.dataTransfer)) return;
       event.preventDefault();
-      setNotice(noticeFor([...(event.dataTransfer?.files ?? [])]));
+      const files = [...(event.dataTransfer?.files ?? [])];
+      // Where the agent can take files (canvas ChatImages 5), a drop anywhere on the page gives them to the box.
+      if (accept?.current) accept.current(files); else setNotice(noticeFor(files));
     };
     const end = () => { depth.current = 0; setDragging(false); };
     window.addEventListener("dragenter", enter); window.addEventListener("dragover", over); window.addEventListener("dragleave", leave);

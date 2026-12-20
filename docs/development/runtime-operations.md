@@ -194,7 +194,7 @@ Leader 读到交付后，按 Task 声明的验收方式，用 `acceptance.assign
 
 能力查询和提交使用同一组检查：当前 writer、Session 执行授权、普通消息授权、即时输入授权、cwd、原生资格，以及 Session 实际绑定的运行时能力。只有查询明确返回 `steer` 或 `start` 时，工作台才显示即时发送；否则只保留普通消息入口。`steer` 需要 `delivery.midTurnInput`，`start` 需要 `delivery.idleTurnStart`。
 
-**运行时限制。** Codex 的 `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 和 `0.170.0` 支持运行中补入；所有现代 Codex 协议支持空闲直启。Claude 不支持即时输入。`thread/settings/update` 只属于执行配置切换，目前只在 alpha.6 启用；不要再把补入与配置切换绑成一个开关。
+**运行时限制。** Codex 的 `0.166.0-alpha.6`、`0.167.0-alpha.3.2` 和 `0.170.0` 支持运行中补入；所有现代 Codex 协议支持空闲直启。Claude 不支持即时输入。`thread/settings/update` 只属于执行配置切换：原生改强度目前只在 alpha.6 启用，只换模型在各版本的已加载 Thread 上都用它；不要再把补入与配置切换绑成一个开关。
 
 **发送给 Leader 的两条路与 `TURN_CHANGED`。** 工作台和 CLI 都可以选“插入当前这一轮”或“排队”。插入时若人看到的那一轮已经换了、主回合还没绑定 Turn，或人以为空闲而 Session 已在运行，输入自动转为一条排队消息（原输入 ID 和操作 ID，只有一条），回执 `state=rejected`、`queuedMessageId` 非空、原因以 `TURN_CHANGED:` 或 `NOT_BOUND:` 开头；重复提交同一输入 ID 返回同一份回执，仍只有一条；`session.message.post` 不接受已是即时输入的消息 ID。迁移 096 放宽 `session_direct_input` 的检查约束，允许“被转排队的直启”这一行。缺授权时能力查询在 `detail` 里写出缺哪一项，提交的 `DIRECT_GRANT_MISSING` 也一样（只写项目名称，不回显授权内容）。CLI：`session input send SESSION --project P --mode insert|queue --content TEXT`、`session input show SESSION INPUT --project P`，说明见 [CLI 指南](agent-cli.md)。
 
@@ -326,6 +326,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 - **怎样运转。** 没有配置开关：服务运行时，每 30 秒为有 `management` 类别与决定权身份的项目评估一次。
 - **怎样送到 Leader。** 关注项以 `task_attention` 类型的 Leader 通知送达，所以要先打开 [Leader 结果通知](#1-leader-结果通知)；没打开时，关注项照常生成，用 CLI 读取。
+- **到了约定的复查时间。** 等待方的会话会收到一条提醒，4 小时后仍没有变化再提醒 Leader 一次。要停掉，就用 `task.attention.followUp.set` 记下新的时间或处理结果。提醒有没有发出、为什么没发，在 `work attention item` 的 `evidence.reminder` 里。
 - **怎样读。** `work task`、`work attention`、`work attention task`、`work attention item`、`work attention thresholds`（见 [Agent CLI](agent-cli.md#观察会话具体接手与普通消息)）。
 - **怎样调整与跟进。** 项目默认门槛和单 Task 检查点用 `task.attention.thresholds.set` 修订并留历史；跟进、发布交接和处置分别用 `task.attention.followUp.set`、`task.attention.publication.record`、`task.attention.resolve`。
 
@@ -334,6 +335,8 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 ## 叫停执行中的 Run
 
 业务 Run 的范围变了就叫停，不要等它做完再返工：`command schema runtime.run.stop` 取结构，带 Run 的当前版本和理由，用 `command run FILE` 提交；身份要有 Session 类别与 Session 决定权并持有该 Session 的精确执行授权，原生运行时离线时也能提交（未派发的 Run 在数据库里直接判失败，运行中的由 runner 在运行时恢复后中断）。提交后回读 Run：`stopRequestedAt` 已有、`interruptRequested` 为真表示等运行时中断；终态（`interrupted` 或 `failed`）由运行时观察确认，在此之前仍算未结束，Task 上不能再派新的 Run。用这个 Run 再提交会得到 `RUN_STOPPED`，叫停前已签的意图作废，不会产生交付。停止不会关恢复门，也没有失败通知，只有一条 `run.stopRequested` 运行事件。结果未知的 Run 也可以叫停：标记立即生效，有已知 Turn 的会被中断，Run 仍是 `unknown`，直到读回终态；读回终态后，被它关闭的恢复门自动打开（队列认领持有的门除外）。被叫停作废的排队消息带持久的“被取代”标记，选取与准入都排除，发送人取消或 `session.message.confirmSuperseded` 确认后才重新投递。
+
+**被取代的消息不会一直挂着。** 叫停时，该 Task 在这个会话里排着的消息被标成“已被取代”，要发件人确认（`session.message.confirmSuperseded`）或撤回（`session.message.cancel`）才会处理。协调服务现在有一个后台任务：发现这样的消息就先给发件人自己的在线会话发一条系统通知（写明消息、两种做法、到期时间），**两小时从这条通知发出时算起**，不是从叫停时算起——所以功能上线前就已被取代的消息、协调服务停过的消息，也先被通知、再等满两小时。两小时内没人处理，就按“已被取代”收掉：状态变成已撤回，原因写 `SUPERSEDED_EXPIRED`，被取代的标记和整行记录保留，同时写一条操作记录和一条 outbox 事件（页面和统计随之刷新），并再给发件人发一条“哪条被收掉、发给哪个会话、为什么”的通知；之后要送达需要重新发。发件人在到期前一刻确认或撤回的，以发件人的为准。不会被收掉的：发件人没有自己会话的（人、系统通知发送者）；验收接力、负责人通知包、会话队列、渠道链接另有流程在跟的消息。一轮最多发 10 条通知、收 5 条；一次到期超过 10 条，一条也不自动收，只记日志，等人处理。
 
 ## 处理关不掉的 Task：旧的或卡住的验收接力（迁移 109）
 
@@ -594,6 +597,10 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 ### 会话长时间卡住时
 
-协调服务按私有 integrations 配置的 `sessionStallMinutes`（默认 10 分钟，1 至 10080 的整数）检查会话。恢复闸门持续被挡、消息持续为 unknown，或最早的待派发消息超过阈值时，需求会话各收到一条普通消息。排队时若同时观察到原生连接不可用，提醒会注明；开始时间取排队记录。多个信号同时出现时，同一个会话只开一条注意项。私有 integrations 的 `projectOwners` 登记了项目所有者。所有者用有本项目 Session 读取权限的人类身份打开今天页“全部待处理”，即可看原因、开始时间、原因消息和核对建议。有会话范围时只显示范围内的会话。原阻塞消失后提醒自动收起，同一会话后来发生的另一件故障按自己的原因和开始时间登记。会话注意项的卡住告警历史采用同样的所有者和会话范围。发出通知前会再次核对具名需求身份、会话绑定和读权限。回执丢失时按原操作对账，故障解除后仍可核回已发通知。消息结算和恢复闸门仍走原规程。
+协调服务按私有 integrations 配置的 `sessionStallMinutes`（默认 10 分钟，1 至 10080 的整数）检查会话。恢复闸门持续被挡、消息持续为 unknown，或最早的待派发消息超过阈值时，需求会话各收到一条普通消息。排队时若同时观察到原生连接不可用，提醒会注明；开始时间取排队记录。多个信号同时出现时，同一个会话只开一条注意项。
+
+**没有受管的需求会话时，卡住的提醒发给统筹。** 需求身份若在实例外办公，普通消息到不了它那里，提醒就发到 `leaderResultNotices` 登记的统筹会话，每件故障只发一次。下面几种情况先不发，原因写在 `session_attention_skip`，每轮重新判断：模型服务暂停中（`PROVIDER_HELD`）；刚放行，还没过卡住时限 `sessionStallMinutes`（`PROVIDER_JUST_RELEASED`，过了仍不动才发）；会话正在做前一件事，消息只是排队不到两小时（`SESSION_WORKING`，中间有过暂停的从放行时间算起）；卡住的就是统筹自己（`LEADER_ITSELF_STUCK`，所有者在今天页能看到）。带任务的“Session 不可用”仍走统筹通知，不重复发。
+
+私有 integrations 的 `projectOwners` 登记了项目所有者。所有者用有本项目 Session 读取权限的人类身份打开今天页“全部待处理”，即可看原因、开始时间、原因消息和核对建议。有会话范围时只显示范围内的会话。原阻塞消失后提醒自动收起，同一会话后来发生的另一件故障按自己的原因和开始时间登记。会话注意项的卡住告警历史采用同样的所有者和会话范围。发出通知前会再次核对具名需求身份、会话绑定和读权限。回执丢失时按原操作对账，故障解除后仍可核回已发通知。消息结算和恢复闸门仍走原规程。
 
 Codex 执行连接中断仍在工作台调度动态及时显示。同一原消息或 Run 若持续到长阈值，今天页也会向所有者显示卡住提醒。两种提醒无论先后，每个具名需求收件人沿用先领取的投递及原操作。故障解除后不再写入通知，已送达或被明确拒绝的尝试仍按原凭据结算。

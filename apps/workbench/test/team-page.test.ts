@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readerName } from "../src/shared/readerNames.ts";
 import { legacyTeamAddress } from "../src/shared/routes.ts";
-import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
+import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Person } from "../src/features/team/teamModel.ts";
 import { identityLook } from "../src/features/sessions/identityLook.ts";
 
@@ -190,4 +190,23 @@ test("团队页: every agent is drawn as itself: its saved colour and mark, or t
   assert.deepEqual(identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: { color: "copper", mark: "dot" } as never }), { color: "copper", mark: "dot" });
   const first = identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: null });
   assert.deepEqual(identityLook({ key: "owned:11111111-1111-4111-8111-111111111111", identity: null }), first, "the same agent keeps the same look");
+});
+
+test("团队页: a closed Session is not a person of the team: the old 统筹 closed after a swap is not read as 停住了 or as the 统筹", () => {
+  const session = (id: string, runtimeState: string) => ({ key: `owned:${id}`, kind: "owned", runtimeState, lastProgressAt: null,
+    roles: [{ id: "lead-duty", title: "统筹", templateKey: "lead" }] }) as never;
+  const old = session("old", "closed"), current = session("new", "ready");
+  const groups = groupPeople({ sessions: [old, current], roles: null, tasksOf: () => [], unassigned: [], usedToday: new Map(), now: Date.now(),
+    // The status judgement the page uses reads a closed Session as 生命周期 not ready, i.e. stopped.
+    kindOf: s => (s as { runtimeState: string }).runtimeState === "ready" ? "idle" : "lifecycle",
+    isLeader: s => (s as { roles: Array<{ templateKey: string }> }).roles.some(role => role.templateKey === "lead"), nameOf: s => (s as { key: string }).key });
+  const people = groups.flatMap(group => group.people);
+  assert.deepEqual(people.map(person => person.key), ["owned:new"]);
+  assert.equal(people.filter(person => person.state === "stopped").length, 0);
+  assert.equal(groups.some(group => group.flagged), false);
+  assert.equal(peopleLine(groups[0]!.people), "1 人 · 闲着");
+  // A Session that is closing, or whose lifecycle is unreadable, is still read as it was: that is a stop worth saying.
+  const closing = groupPeople({ sessions: [session("c", "closing")], roles: null, tasksOf: () => [], unassigned: [], usedToday: new Map(), now: Date.now(),
+    kindOf: () => "lifecycle", isLeader: () => true, nameOf: () => "c" });
+  assert.equal(closing[0]!.people[0]!.state, "stopped");
 });

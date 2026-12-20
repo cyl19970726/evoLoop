@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { migrate } from "../src/index.ts";
-import { PgTaskTimingQueries, PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
+import { lateStartRule, withoutLateStartRule, PgTaskTimingQueries, PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -17,9 +17,12 @@ const projectId = randomUUID(), roleId = randomUUID(), actorId = "timing-reviewe
 const first = "2026-11-07T00:00:00.000Z";
 const second = "2026-11-08T00:00:00.000Z";
 const third = "2026-11-09T00:00:00.000Z";
+/** A generated copy carries the late-start rule after the template text; the rest of the text is unchanged. */
+const withRule=(content:string,plannedAtUtc:string)=>content+lateStartRule(plannedAtUtc,"Asia/Taipei").content;
+const acceptWithRule=(acceptance:string,plannedAtUtc:string)=>`${acceptance}\n${lateStartRule(plannedAtUtc,"Asia/Taipei").acceptance}`;
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
 
-async function task(title:string,content:string,priority:number|null=null,convention?:{target:string;precondition:string;purpose?:"opinion"|"acceptance"}):Promise<string> {
+async function task(title:string,content:string,priority:number|null=null,convention?:{target:string;precondition:string;purpose?:"opinion"|"acceptance"},acceptance="accept"):Promise<string> {
   const taskId=randomUUID(),revisionId=randomUUID(),documentId=randomUUID(),contentId=randomUUID();
   const client=await pool.connect();
   try {
@@ -31,12 +34,12 @@ async function task(title:string,content:string,priority:number|null=null,conven
       VALUES($1,$2,$3,$4,'markdown',$5,$6,$7,'test','text/markdown','task.md','[]'::jsonb)`,
       [projectId,documentId,contentId,content,hash(content),actorId,"2026-11-06T00:00:00.000Z"]);
     await client.query(`INSERT INTO task(project_id,task_id,version,current_revision_id,title,acceptance,owner,state,
-      content_document_id,content_revision_id) VALUES($1,$2,1,$3,$4,'accept',$5,'todo',$6,$7)`,
-      [projectId,taskId,revisionId,title,roleId,documentId,contentId]);
+      content_document_id,content_revision_id) VALUES($1,$2,1,$3,$4,$8,$5,'todo',$6,$7)`,
+      [projectId,taskId,revisionId,title,roleId,documentId,contentId,acceptance]);
     await client.query(`INSERT INTO task_revision(project_id,task_id,revision_id,version,title,acceptance,owner,
       state,content_document_id,content_revision_id,actor_id,reason,created_at)
-      VALUES($1,$2,$3,1,$4,'accept',$5,'todo',$6,$7,$8,'test',$9)`,
-      [projectId,taskId,revisionId,title,roleId,documentId,contentId,actorId,"2026-11-06T00:00:00.000Z"]);
+      VALUES($1,$2,$3,1,$4,$10,$5,'todo',$6,$7,$8,'test',$9)`,
+      [projectId,taskId,revisionId,title,roleId,documentId,contentId,actorId,"2026-11-06T00:00:00.000Z",acceptance]);
     await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,consumer,use_required,
       acceptance_mode,evidence,stop_condition,created_at,acceptance_target,acceptance_precondition,acceptance_purpose)
       VALUES($1,$2,$3,'consumer',true,$4,'source','','2026-11-06T00:00:00.000Z',$5,$6,$7)`,
@@ -55,8 +58,8 @@ async function queries<T>(run:(q:PgTaskTimingQueries)=>Promise<T>):Promise<T> {
   }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
 }
 const timing=(executeAtUtc:string,repeat:"none"|"daily"="daily")=>({executeAtUtc,timezone:"Asia/Taipei",repeat});
-const tick=(rootTaskId:string)=>({tick:(projectId:string,nowUtc:string,actorId:string,roleId:string)=>
-  new PgTaskTimingStore(pool).tick(projectId,nowUtc,actorId,roleId,taskTimingScopeId(rootTaskId))});
+const tick=(rootTaskId:string,rule=true)=>({tick:(projectId:string,nowUtc:string,actorId:string,roleId:string)=>
+  new PgTaskTimingStore(pool,{lateStartRuleFor:()=>rule}).tick(projectId,nowUtc,actorId,roleId,taskTimingScopeId(rootTaskId))});
 before(async()=>{
   await migrate(url!,schema);
   const client=await pool.connect();
@@ -107,7 +110,7 @@ test("root due once, open A/B do not prevent independent B/C and tick is idempot
       AND p.task_revision_id=t.current_revision_id
     JOIN task_work_plan w ON w.project_id=t.project_id AND w.task_id=t.task_id
     WHERE t.project_id=$1 AND t.task_id=$2`,[projectId,b.taskId]);
-  assert.equal(check.rows[0].state,"todo");assert.equal(check.rows[0].body,"Review current architecture");
+  assert.equal(check.rows[0].state,"todo");assert.equal(check.rows[0].body,withRule("Review current architecture",second));
   assert.equal(check.rows[0].priority,3);assert.equal(check.rows[0].consumer,"consumer");
   assert.equal(new Date(check.rows[0].planned_start_at).toISOString(),second);
   const cSource=await pool.query(`SELECT r.source_task_id,r.source_task_revision_id,r.template->>'content' AS content
@@ -142,7 +145,7 @@ test("this-only time and prose edits keep future template and audit previous slo
   const body=await pool.query(`SELECT dr.body FROM task t JOIN document_revision dr ON dr.project_id=t.project_id
     AND dr.document_id=t.content_document_id AND dr.revision_id=t.content_revision_id
     WHERE t.project_id=$1 AND t.task_id=$2`,[projectId,b.taskId]);
-  assert.equal(body.rows[0].body,"Original prompt");
+  assert.equal(body.rows[0].body,withRule("Original prompt",second));
   const rootView=await queries(q=>q.get(a));
   assert.equal(rootView?.nextTaskId,b.taskId);
   assert.equal(rootView?.nextAtUtc,third);
@@ -163,7 +166,7 @@ test("future template revision, stop and latest outage are bounded",async()=>{
   assert.equal(count.rows[0].n,2);
   const body=await pool.query(`SELECT dr.body FROM task t JOIN document_revision dr ON dr.project_id=t.project_id
     AND dr.document_id=t.content_document_id AND dr.revision_id=t.content_revision_id WHERE t.project_id=$1 AND t.task_id=$2`,
-    [projectId,b.taskId]);assert.equal(body.rows[0].body,"New prompt");
+    [projectId,b.taskId]);assert.equal(body.rows[0].body,withRule("New prompt",late));
   const stopped=await queries(q=>q.stop({type:"task.timing.stop",projectId,operationId:randomUUID(),
     taskId:a,expectedTimingVersion:2,reason:"End series"},actorId,late));
   assert.equal(stopped.seriesState,"stopped");
@@ -217,7 +220,54 @@ test("this and future changes current prose and later copy, retaining the old Ta
       AND dr.revision_id=t.content_revision_id WHERE t.project_id=$1 AND t.task_id=$2`,
     [projectId,b.taskId]);
   assert.deepEqual([copy.rows[0].title,copy.rows[0].acceptance,copy.rows[0].body],
-    ["After","After acceptance","After prompt"]);
+    ["After",acceptWithRule("After acceptance",second),withRule("After prompt",second)]);
+});
+
+const copyText=async(taskId:string)=>(await pool.query(`SELECT t.acceptance,dr.body FROM task t JOIN document_revision dr
+  ON dr.project_id=t.project_id AND dr.document_id=t.content_document_id AND dr.revision_id=t.content_revision_id
+  WHERE t.project_id=$1 AND t.task_id=$2`,[projectId,taskId])).rows[0] as {acceptance:string;body:string};
+
+test("the late-start rule is off unless the project turns it on: the copy is the template, word for word",async()=>{
+  const owner="rule-off-reviewer",a=await task("Plain","Plain prompt");
+  await queries(q=>q.create(a,timing(first),owner,"2026-11-06T00:00:00.000Z"));
+  await tick(a,false).tick(projectId,first,owner,roleId);
+  const b=(await tick(a,false).tick(projectId,second,owner,roleId))[0]!;
+  const text=await copyText(b.taskId);
+  assert.equal(text.body,"Plain prompt");assert.equal(text.acceptance,"accept");
+});
+
+test("a copy edited with this-and-future goes back to a template without the system rule, so the rule never stacks and carries no old time",async()=>{
+  const owner="rule-stack-reviewer",a=await task("Stack","Stack prompt");
+  await queries(q=>q.create(a,timing(first),owner,"2026-11-06T00:00:00.000Z"));
+  await tick(a).tick(projectId,first,owner,roleId);
+  const b=(await tick(a).tick(projectId,second,owner,roleId))[0]!;
+  assert.equal((await copyText(b.taskId)).body,withRule("Stack prompt",second));
+  const before=(await queries(q=>q.get(a)))!;
+  const view=await queries(q=>q.set({type:"task.timing.set",projectId,operationId:randomUUID(),taskId:b.taskId,
+    expectedTaskVersion:1,expectedTimingVersion:before.version,scope:"this_and_future",...timing(second),
+    reason:"Same words, edit scope only"},owner,"2026-11-08T01:00:00.000Z"));
+  assert.equal(view.futureTemplate.content,"Stack prompt","the template is the author's words");
+  assert.equal(view.futureTemplate.acceptance,"accept");
+  const c=(await tick(a).tick(projectId,third,owner,roleId))[0]!;
+  const text=await copyText(c.taskId);
+  assert.equal(text.body,withRule("Stack prompt",third));
+  assert.equal(text.body.split("迟启规则（系统附加）").length,2,"exactly one rule");
+  assert.equal(text.body.includes("2026/11/08"),false,"no earlier planned time");
+  assert.deepEqual(withoutLateStartRule({content:text.body,acceptance:text.acceptance}),{content:"Stack prompt",acceptance:"accept"});
+});
+
+test("the acceptance line is added to a paragraph or a numbered list, never to a bare bullet list whose conditions it would merge",async()=>{
+  const owner="rule-layout-reviewer";
+  for(const [acceptance,added] of [["Report is written",true],["1. one\n2. two",true],["- one\n- two",false]] as const){
+    const a=await task("Layout "+acceptance.length,"Layout prompt",null,undefined,acceptance);
+    await queries(q=>q.create(a,timing(first),owner,"2026-11-06T00:00:00.000Z"));
+    await tick(a).tick(projectId,first,owner,roleId);
+    const b=(await tick(a).tick(projectId,second,owner,roleId))[0]!;
+    const text=await copyText(b.taskId);
+    assert.equal(text.acceptance.includes("迟启规则"),added,acceptance);
+    assert.equal(text.body.includes("迟启规则（系统附加）"),true,"the body always carries the rule");
+    if(!added)assert.equal(text.acceptance,acceptance,"the bullet conditions are exactly the author's");
+  }
 });
 
 test("an ineligible linked document blocks only its own series",async()=>{

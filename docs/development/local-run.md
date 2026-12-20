@@ -288,6 +288,13 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 `npm run check:migrations` 检查本 PR 的合并候选，看不到两个**都还开着**的 PR 各自占了同一个迁移号（#442 与 #448 都用了 110，合并前验收才发现）。`npm run check:open-pr-migrations -- --pr N`（`scripts/check-open-pr-migrations.mjs`）读开放 PR 的文件列表（`gh pr list --json files`）和基线分支（默认 `origin/main`）上的迁移文件：一个 PR 在某个号上有基线没有的迁移文件就算占了这个号，两个不同的 PR 占同一个号（不管文件名是否相同）就报，**指名两个 PR**（草稿也算并标出），并给一个没人用的号；只有一个 PR 用某个号、或某个 PR 只是改基线上已有的迁移，都不报。给了 `--pr` 只报牵涉该 PR 的冲突，不给则报所有冲突。读不到 PR 列表时退出码为 2（检查没有运行），不当作通过。两个地方运行：CI 的单元切片在 pull request 上运行它（用 `github.token`，工作流已加 `pull-requests: read`）；合并门 `merge-gate.mjs` 在放行一个改了迁移文件的 PR 前再查一次，有冲突就拒绝并指名，读不到开放 PR 也拒绝。限制：`gh` 对每个 PR 只给前 100 个文件，改动极大的 PR 里的迁移文件可能看不到；CI 只在 PR 有新推送时运行，所以后开的冲突 PR 要靠合并门拦。
 
+### 抢号时怎么办
+
+- **提 PR 之前先查。** 在分支上运行 `npm run check:open-pr-migrations -- --local`：把这个分支新增的迁移当作一个 PR，和所有开放 PR 比，号被占了会指出是哪个 PR。
+- **号撞了，一步改号。** 在要改号的分支上运行 `node scripts/renumber-migration.mjs`（先加 `--dry-run` 看计划）：把本分支新增的 `.mjs`、`.sql`（和 `rollback/` 里同号的文件）改成“主干最大号和其他开放 PR 占的号”之后的下一个号，同时改写本分支改动文件里的 `NNN_名字` 引用；文字里写的“迁移 NNN”不自动改，脚本会列出行号。然后运行 `npm run check:migrations`，提交并推送。可用 `--from NNN` 只改某一个，`--to NNN` 指定新号，`--offline` 不读开放 PR。
+- **改号永远往后。** 新号必须大于主干当前最大号：已经迁移到主干的数据库，之后不能再插入更小的号。脚本拒绝小于等于主干最大号的 `--to`。
+- **谁改号。** 先合并的保留号；后到的改。CI 的 `check:open-pr-migrations` 和合并闸门看到撞号，信息里会写出这条命令。
+
 ### 发布脚本
 
 `npm run release -- plan --id ID --ref GIT_REF` 只打印计划；`run ... --execute` 才执行；`rollback --id ID --execute` 把代码切回上一个版本。`--from STEP` 续跑要求该发布记录里前面的步骤都已成功且没有被撤销，`--only A,B` 只跑所列步骤，步骤名拼错直接报错。`--allow-no-previous` 仅用于第一次发布：当前链接不存在时没有可恢复的旧版本，没有该参数一律拒绝。`--allow-off-main` 仅用于演练：发布提交必须已在远端主分支（默认 `origin/main`，可用配置 `remote`、`baseBranch` 改）上，预检会取远端核对，不在就拒绝。不带 `--from` 重跑时，`prepare` 遇到已存在的版本目录，只在它正好是要发布的提交时复用，否则报错。

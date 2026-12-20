@@ -31,6 +31,7 @@
     "./ops-alerts": "./dist/ops-alerts.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
+    "./superseded-messages": "./dist/superseded-messages.js",
     "./session-attention": "./dist/session-attention.js"
   },
   "dependencies": {
