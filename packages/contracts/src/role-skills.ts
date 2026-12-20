@@ -127,7 +127,11 @@ export interface RoleStanding {
   /** A revision waiting for role.decide; agents keep working by `effective` meanwhile. */
   pending: { revisionId: string; version: number; state: "candidate" | "deferred"; proposedBy: string; proposedAtUtc: string; reason: string;
     deferred: { actorId: string; reason: string; atUtc: string } | null } | null;
+  /** Visible Sessions that still carry the duty. Closed Sessions are kept in the delivery history. */
   sessions: RoleDescriptionDelivery[];
+  closedSessions?: RoleDescriptionDelivery[];
+  /** Whether the Session lists cover the project or only the reader's grants. */
+  sessionScope?: "project" | "restricted";
   evidence: {
     firstTask: { id: string; title: string; state: string } | null;
     /** Tasks the Role owns now, by state. */

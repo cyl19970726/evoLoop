@@ -5,6 +5,7 @@
 // thing on the page in the accent colour. The right column (RoleTrialRail) holds the trial and its review.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, Download, Eye, Pencil, Plus } from "lucide-react";
+import { mayAccessSession } from "@evoloop/contracts";
 import type { RoleRecord, RoleRevision, RoleTrialReview } from "@evoloop/contracts/roles";
 import type { RoleStanding } from "@evoloop/contracts/role-skills";
 import {
@@ -34,7 +35,7 @@ import { SourceRef } from "./SourceRef";
 import { bindForm, decideForm, handoffForm, retireForm, reviewForm, type RoleForm } from "./roleForms";
 import { alternativeKindText, evidenceKindText, reviewDecisionText, roleActions, roleClassText, roleGroups, roleStateText } from "./rolePresentation";
 import {
-  confirmation, decisionText, evidenceFigures, excerpt, fieldLabels, headSentence, headTiles, inForce, monthDay, previousInForce, reasonWords, revisionKinds,
+  confirmation, decisionText, evidenceFigures, excerpt, fieldLabels, headSentence, headTiles, inForce, monthDay, noVisibleSessions, previousInForce, reasonWords, revisionKinds,
   sessionLines, stripDuties, textChanges, versionTrack, workText, workingFields, type FieldChange, type InForce, type PendingText, type SessionLine, type Tile,
 } from "./roleStanding";
 import { parseRoleYaml, roleYaml, type ParsedRevision } from "./roleYaml";
@@ -71,7 +72,10 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const name = (actorId: string) => actorText(actorId, me);
   const duties = useDuties(projectId);
   const reads = useDutyReads(projectId, role, refresh);
-  const standing = readable(reads.standing.data) ? reads.standing.data : null;
+  const data = reads.standing.data;
+  const restricted = !mayAccessSession(context.principal, projectId) || !!context.principal.sessionIds?.length;
+  const standing: RoleStanding | null = readable(data) && data.roleId === role.id
+    ? { ...data, sessionScope: data.sessionScope ?? (restricted ? "restricted" : "project") } : null;
   const revisions = useMemo(() => Array.isArray(reads.revisions.data) ? [...reads.revisions.data].sort((a, b) => a.version - b.version) : [], [reads.revisions.data]);
   const reviews = useMemo(() => Array.isArray(reads.reviews.data) ? reads.reviews.data : [], [reads.reviews.data]);
   const kinds = useMemo(() => revisionKinds(revisions, reviews), [revisions, reviews]);
@@ -307,6 +311,7 @@ function TookBlock({ revisions, kinds, force, standing, lines, look, now }: {
   const current = lines.filter(line => line.standing === "current");
   const fold = current.length > 3 && lines.length > 5;
   const visible = fold && !expanded ? exceptions : lines;
+  const closed = sessionLines(standing?.closedSessions ?? [], force.version);
   const hasMinor = track.points.some(point => point.minor);
   return <Block tag="生效" title="现在谁按哪一版在做" aside="职责书不在智能体的系统提示词里，是送到它对话里的一条消息">
     <Waypoints label="职责的各版" minPointWidth="5.5rem" points={track.points.map(point => ({ label: point.label, note: point.note, tone: point.tone, filled: point.filled,
@@ -318,29 +323,40 @@ function TookBlock({ revisions, kinds, force, standing, lines, look, now }: {
       <b className="text-foreground">各智能体收到哪一版，这次没读到</b>
       <p className="m-0 mt-1">读不到不等于没有送到；稍后重新读取，或在“可以查的 → 运行时与 skill”里看职责说明送达情况。</p>
     </div> : lines.length === 0 ? <div className="rounded-lg border border-dashed border-line-strong p-4 text-small text-text-secondary" data-no-sessions="">
-      <b className="text-foreground">还没有智能体担这项职责</b>
-      <p className="m-0 mt-1">{force.version !== null ? `建好会话并绑定后，它会先收到“职责说明 · 第 ${force.version} 版”。` : "接受之后才能绑定智能体。"}</p>
+      <b className="text-foreground">{standing.sessionScope === "restricted" ? noVisibleSessions : "当前还没有智能体担这项职责"}</b>
+      {standing.sessionScope !== "restricted" && <p className="m-0 mt-1">{force.version !== null ? `建好会话并绑定后，它会先收到“职责说明 · 第 ${force.version} 版”。` : "接受之后才能绑定智能体。"}</p>}
     </div> : <div className="flex flex-col" role="table" aria-label="每个智能体收到的版本" data-session-lines="">
       <div role="row" className="hidden grid-cols-[minmax(0,1.4fr)_7rem_8rem_minmax(0,1.6fr)] gap-3 pb-2 text-caption text-muted-foreground compact:grid">
         <span role="columnheader">智能体</span><span role="columnheader">收到的职责书</span><span role="columnheader">送到它手上</span><span role="columnheader">最近一次带着它干活</span>
       </div>
-      {visible.map(line => <div key={line.sessionId} role="row" data-session-line={line.standing}
-        className="grid grid-cols-1 gap-x-3 gap-y-1 border-t border-border py-3 compact:grid-cols-[minmax(0,1.4fr)_7rem_8rem_minmax(0,1.6fr)] compact:items-center">
-        <span role="cell" className="flex min-w-0 items-center gap-2.5">
-          <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={28} label={line.name ?? "智能体"} />
-          <span className="flex min-w-0 flex-col"><span className="truncate text-small font-semibold text-foreground">{line.name ?? "未命名的智能体"}</span>
-            <span className={cn("text-caption", line.standing === "current" ? "text-primary" : line.standing === "behind" ? "text-destructive" : "text-warning")}>{line.standingText}</span></span>
-        </span>
-        <span role="cell" className="inline-flex items-center gap-1.5 text-small"><StatusDot tone={line.standing === "current" ? "running" : line.standing === "behind" ? "blocked" : "waiting"} />第 {line.deliveredVersion ?? line.currentVersion} 版{line.deliveredVersion === null ? "（未送到）" : ""}</span>
-        <span role="cell" className="font-numeric text-small tabular-nums text-text-secondary">{line.deliveredAt ? new Date(line.deliveredAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—"}</span>
-        <span role="cell" className="min-w-0 text-small text-text-secondary">{workText(line, now)}</span>
-      </div>)}
+      {visible.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} />)}
       {fold && <Button variant="link" size="inline" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex w-full items-center justify-start gap-1.5 rounded-none border-t border-border py-3 text-left text-small no-underline">
         <ChevronRight size={14} aria-hidden="true" className={expanded ? "rotate-90" : undefined} />
         {expanded ? "收起" : `另外 ${current.length} 个都收到第 ${force.version ?? "—"} 版`}</Button>}
     </div>}
+    {closed.length > 0 && <Disclosure summary="已关闭会话的送达记录" aside={`${closed.length} 个`}>
+      <div role="table" aria-label="已关闭会话收到的版本">
+        {closed.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} closed />)}
+      </div>
+    </Disclosure>}
     <p className={cn(mutedText, "m-0")}>之后每次执行和每轮对话，开头只带这一版的读取入口；第一次接手、版本变了或上下文丢了才重读全文。</p>
   </Block>;
+}
+
+function SessionDeliveryRow({ line, look, now, closed = false }: {
+  line: SessionLine; look: ReturnType<Duties["lookOf"]>; now: number; closed?: boolean;
+}) {
+  return <div role="row" data-session-line={closed ? "closed" : line.standing}
+    className="grid grid-cols-1 gap-x-3 gap-y-1 border-t border-border py-3 compact:grid-cols-[minmax(0,1.4fr)_7rem_8rem_minmax(0,1.6fr)] compact:items-center">
+    <span role="cell" className="flex min-w-0 items-center gap-2.5">
+      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={28} label={line.name ?? "智能体"} />
+      <span className="flex min-w-0 flex-col"><span className="truncate text-small font-semibold text-foreground">{line.name ?? "未命名的智能体"}</span>
+        <span className={cn("text-caption", closed ? "text-muted-foreground" : line.standing === "current" ? "text-primary" : line.standing === "behind" ? "text-destructive" : "text-warning")}>{closed ? "已关闭" : line.standingText}</span></span>
+    </span>
+    <span role="cell" className="inline-flex items-center gap-1.5 text-small"><StatusDot tone={closed ? "idle" : line.standing === "current" ? "running" : line.standing === "behind" ? "blocked" : "waiting"} />第 {line.deliveredVersion ?? line.currentVersion} 版{line.deliveredVersion === null ? "（未送到）" : ""}</span>
+    <span role="cell" className="font-numeric text-small tabular-nums text-text-secondary">{line.deliveredAt ? new Date(line.deliveredAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—"}</span>
+    <span role="cell" className="min-w-0 text-small text-text-secondary">{workText(line, now)}</span>
+  </div>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

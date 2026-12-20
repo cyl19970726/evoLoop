@@ -111,13 +111,14 @@ export async function effectiveRoleRevisionId(pool: Pick<Pool, "query">, project
  * force for this Session when it was dispatched (`run.dispatching`, when its first packet and Role pointer are built), so a
  * version accepted between reserving and starting is the one it worked by.
  */
-export async function roleDescriptionDeliveries(pool: Pool, projectId: string, roleId: string): Promise<RoleDescriptionDelivery[]> {
+export async function roleDescriptionDeliveries(pool: Pool, projectId: string, roleId: string): Promise<Array<RoleDescriptionDelivery & { closed: boolean }>> {
   const {rows} = await pool.query(`WITH role_text AS (${roleInForceSql})
-    SELECT e.session_id,p.display_name,e.version current_version,last.version,last.delivered_at,
+    SELECT e.session_id,s.state='closed' closed,p.display_name,e.version current_version,last.version,last.delivered_at,
       msg.at message_at,msg.version message_version,run.at run_at,run.version run_version,
       ${text("own")} IS NOT DISTINCT FROM (SELECT ${text("t")} FROM role_text t) same_text
     FROM session_effective_role_description e
     JOIN role_session_binding b ON b.project_id=e.project_id AND b.session_id=e.session_id
+    JOIN runtime_session s ON s.project_id=e.project_id AND s.session_id=e.session_id
     JOIN role_revision own ON own.project_id=e.project_id AND own.role_id=e.role_id AND own.revision_id=e.revision_id
     LEFT JOIN session_profile p ON p.project_id=e.project_id AND p.target_kind='owned' AND p.target_id=e.session_id
     LEFT JOIN LATERAL (SELECT r.version,n.delivered_at FROM role_session_notice n JOIN role_revision r USING(project_id,role_id,revision_id)
@@ -143,7 +144,7 @@ export async function roleDescriptionDeliveries(pool: Pool, projectId: string, r
   return rows.map(row => {
     const runLater = row.run_at && (!row.message_at || row.run_at > row.message_at);
     const at: Date | null = runLater ? row.run_at : row.message_at ?? null;
-    return { sessionId: row.session_id, name: row.display_name, currentVersion: row.current_version,
+    return { sessionId: row.session_id, closed: row.closed, name: row.display_name, currentVersion: row.current_version,
       deliveredVersion: row.version, deliveredAt: row.delivered_at?.toISOString() ?? null, sameTextAsRole: row.same_text,
       lastWorkedAt: at?.toISOString() ?? null, lastWorkedKind: at ? (runLater ? "run" : "message") : null,
       lastWorkedVersion: at ? (runLater ? row.run_version : row.message_version) ?? null : null };
