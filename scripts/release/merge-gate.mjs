@@ -19,12 +19,13 @@ import { notifyAwaitingReview, assessArchitecture, requestReview, reviewerRole }
 import { describeOpenPrConflicts, openPrMigrationConflicts } from "../lib/migration-numbers.mjs";
 import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs";
 
-import { automationProblems, finishIntent, mergeWithJournal, releaseState, requiredCheckProblems, sweep, withReleaseLock } from "./merge-worker.mjs";
+import { automationProblems, finishIntent, mergeWithJournal, releaseState, requiredCheckProblems, sweep } from "./merge-worker.mjs";
 import { pullRequestBinding, pullRequestUrl } from "../../packages/contracts/src/pull-request.ts";
 
 import { reconcileUpdate, updateResolution } from "./merge-update-intent.mjs";
 import { attemptLog, auditRequest, githubRefused, githubRequestId } from "./merge-attempt-log.mjs";
 import { buildLineage } from "./merge-lineage.mjs";
+import { formatMergeQueue, mergeStateDirectory, readMergeQueue, withMergeQueue } from "./merge-queue.mjs";
 export { buildLineage };
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -496,6 +497,7 @@ export function formatPending(rows) {
 }
 
 const defaultSleep = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
+const MAX_BRANCH_UPDATES = 3;
 const DEFAULT_WAITS = { headMs: 120_000, checksMs: 1_200_000, intervalMs: 5_000 };
 
 function submitGitHubWrite(send, includesHeaders = false) {
@@ -529,7 +531,8 @@ async function updateAcceptedBranch({ adapter, number, expectedHead, waits, slee
     if (Date.now() - started > waits.headMs) return { ok: false, reason: `请求更新后 ${Math.round(waits.headMs / 1000)} 秒内 PR 头没有变化,未合并` };
     await sleep(waits.intervalMs);
   }
-  log(`新头 ${short(view.headRefOid)},等待检查…`);
+  const updatedHead = view.headRefOid;
+  log(`新头 ${short(updatedHead)},等待检查…`);
   const waitStart = Date.now();
   for (;;) {
     const progress = checksProgress(view.statusCheckRollup);
@@ -540,6 +543,8 @@ async function updateAcceptedBranch({ adapter, number, expectedHead, waits, slee
     const next = readCandidate(adapter, number);
     if (next.result) return {ok: false, reason: next.result.reasons[0]};
     view = next.pr;
+    if (view.headRefOid !== updatedHead)
+      return {ok: false, reason: `等待检查期间 PR 头从 ${short(updatedHead)} 变为 ${view.headRefOid}，请重新核对。`};
   }
 }
 
@@ -560,36 +565,73 @@ export async function mergePr({ adapter, number, options = {}, baseBranch = "mai
     log(result.reasons.join("\n"));
     return {merged: false, result};
   }
-  let branchUpdated = false;
+  let updateCount = 0;
+  let updatedFromBase;
+  let approved;
   log(`PR #${pr.number} ${pr.headRefName} @ ${short(pr.headRefOid)} — ${pr.title}`);
-  if (options.expectTitle && !pr.title.includes(options.expectTitle)) result.reasons.push(`标题不含 "${options.expectTitle}",实际是 "${pr.title}"(号码输错了吗?)`), result.verdict = "refuse";
+  const checkTitle = () => {
+    if (options.expectTitle && !pr.title.includes(options.expectTitle)) {
+      result.reasons.push(`标题不含 "${options.expectTitle}",实际是 "${pr.title}"(号码输错了吗?)`);
+      result.verdict = "refuse";
+    }
+  };
+  checkTitle();
   const printWarnings = () => { for (const warning of result.warnings) log(`提醒: ${warning}`); };
   printWarnings();
 
-  if (result.needsUpdate && options.updateBranch) {
-    // Only the "behind main" reason is being worked on here; any other reason still refuses.
-    const others = result.reasons.filter(reason => !reason.startsWith("已验收,但 PR 落后于"));
-    if (others.length) result.reasons = others;
-    else if (!execute) { log(`预演:验收头 ${short(result.accepted.headSha)} 已核对,将请求 GitHub 更新分支、等检查,再只合并“把 ${baseBranch} 合进来”的新头。加 --execute 才会执行。`); return { merged: false, result }; }
-    else {
-      const anchor = result.accepted.headSha;
-      beforeUpdate?.({kind: "update", number, head: pr.headRefOid, taskId: result.accepted.taskId});
-      branchUpdated = true;
-      const update = await updateAcceptedBranch({ adapter, number, expectedHead: pr.headRefOid, waits, sleep, log, writeSubmitted });
-      if (!update.ok) { log(`拒绝合并 PR #${number}:\n  - ${update.reason}`); return { merged: false, branchUpdated, result: { ...result, verdict: "refuse", reasons: [update.reason] } }; }
-      if (reconcileUpdate && !await reconcileUpdate()) {
-        const reason = "原分支更新尚未核实，等待按原头对账。";
-        return {merged: false, branchUpdated, waiting: number, result: {...result, verdict: "refuse", reasons: [reason]}};
-      }
-      // Re-check from scratch. For a hand mapping the accepted head is pinned so that an author commit after it still fails.
-      if (options.manual) options = {...options, manual: {...options.manual, anchor}};
-      ({ pr, result } = await readForExecution());
-      log(`更新后重新核对 PR #${number} @ ${short(pr.headRefOid)}`);
-      if (result.unreadable) { log(result.reasons[0]); return {merged: false, result, branchUpdated}; }
-      printWarnings();
-      if (result.accepted) log(`验收头 ${short(anchor)} → 当前头 ${short(pr.headRefOid)}:${result.accepted.updated ? "只是把 main 合进来的更新" : "头没有变化"}`);
+  while (result.needsUpdate && options.updateBranch) {
+    // Only BEHIND may be resolved by updating. Every other stop condition still applies.
+    if (result.reasons.some(reason => !reason.startsWith("已验收,但 PR 落后于"))) break;
+    if (!execute) {
+      log(`预演:验收头 ${short(result.accepted.headSha)} 已核对,将请求 GitHub 更新分支、等检查,再只合并“把 ${baseBranch} 合进来”的新头。加 --execute 才会执行。`);
+      return { merged: false, result };
     }
+    if (updateCount) {
+      // Retry only when the target advanced, and only once the previous intent has settled.
+      if (pr.baseRefOid === updatedFromBase) break;
+      if (updateCount >= MAX_BRANCH_UPDATES) {
+        result.reasons.push(`等待检查时主干再次变化，已达到 ${MAX_BRANCH_UPDATES} 次更新上限，当前 PR 头 ${pr.headRefOid}。`);
+        break;
+      }
+      let advanced = false;
+      try { advanced = await adapter.onMain(updatedFromBase, pr.baseRefOid); }
+      catch { /* The fixed branch relation is unverified. */ }
+      if (!advanced) {
+        result.reasons.push(`无法证明目标主干从 ${updatedFromBase} 前进到 ${pr.baseRefOid}，当前 PR 头 ${pr.headRefOid}。`);
+        break;
+      }
+      log(`主干从 ${short(updatedFromBase)} 前进到 ${short(pr.baseRefOid)}，重新更新 PR #${number}（第 ${updateCount + 1}/${MAX_BRANCH_UPDATES} 次）。`);
+    }
+    approved ??= result.accepted;
+    updatedFromBase = pr.baseRefOid;
+    beforeUpdate?.({kind: "update", number, head: pr.headRefOid, taskId: approved.taskId});
+    updateCount++;
+    const update = await updateAcceptedBranch({ adapter, number, expectedHead: pr.headRefOid, waits, sleep, log, writeSubmitted });
+    if (!update.ok) {
+      log(`拒绝合并 PR #${number}:
+  - ${update.reason}`);
+      return { merged: false, branchUpdated: true, result: { ...result, verdict: "refuse", reasons: [update.reason] } };
+    }
+    if (reconcileUpdate && !await reconcileUpdate()) {
+      const reason = "原分支更新尚未核实，等待按原头对账。";
+      return {merged: false, branchUpdated: true, waiting: number, result: {...result, verdict: "refuse", reasons: [reason]}};
+    }
+    if (options.manual) options = {...options, manual: {...options.manual, anchor: approved.headSha}};
+    ({ pr, result } = await readForExecution());
+    log(`更新后重新核对 PR #${number} @ ${short(pr.headRefOid)}`);
+    if (result.unreadable) { log(result.reasons[0]); return {merged: false, result, branchUpdated: true}; }
+    checkTitle();
+    printWarnings();
+    if (pr.headRefOid !== update.head || (result.accepted &&
+        (result.accepted.deliveryId !== approved.deliveryId || result.accepted.taskId !== approved.taskId ||
+          result.accepted.headSha !== approved.headSha))) {
+      result.reasons.push("更新后 PR 头或采用的交付已变化，等待重新核对。");
+      result.verdict = "refuse";
+      break;
+    }
+    if (result.accepted) log(`验收头 ${short(approved.headSha)} → 当前头 ${short(pr.headRefOid)}:${result.accepted.updated ? "只是把 main 合进来的更新" : "头没有变化"}`);
   }
+  const branchUpdated = updateCount > 0;
   if (result.verdict !== "allow") { if (execute) await notifyAwaitingReview(adapter, pr, result);
     log(`拒绝合并 PR #${pr.number}:\n${result.reasons.map(reason => `  - ${reason}`).join("\n")}`); return { merged: false, result, branchUpdated }; }
   if (result.accepted) log(`验收: ${result.accepted.observer} 对 Task ${result.accepted.taskId.slice(0, 8)} 的交付 ${result.accepted.deliveryId.slice(0, 8)} 签了 used(${result.accepted.passedAt})`);
@@ -645,35 +687,45 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
     : resolveFlags.some(key => values[key] !== undefined);
   const requestedPath = values.config ?? process.env.EVOLOOP_MERGE_CONFIG;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (mismatchedOptions || !["check", "merge", "pending", "sweep", "resolve-update"].includes(command) || (["check","merge"].includes(command) && !/^\d+$/.test(values.pr ?? "")) ||
+  if (mismatchedOptions || !["check", "merge", "pending", "queue", "sweep", "resolve-update"].includes(command) || (["check","merge"].includes(command) && !/^\d+$/.test(values.pr ?? "")) ||
       (values.delivery && !uuid.test(values.delivery)) || (values.task && !uuid.test(values.task)) || (values.task && !values.delivery)) {
-    console.error("usage: merge-gate.mjs resolve-update --execute --pr N --attempt ID --head H --current-head N_SHA --base-head B --disposition settled|superseded --evidence SHA256\n       merge-gate.mjs sweep --execute\n       merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: /etc/evoloop/merge-gate.json (fixed development deployment config)");
+    console.error("usage: merge-gate.mjs resolve-update --execute --pr N --attempt ID --head H --current-head N_SHA --base-head B --disposition settled|superseded --evidence SHA256\n       merge-gate.mjs sweep --execute\n       merge-gate.mjs queue [--json]\n       merge-gate.mjs pending [--all] [--json]\n       merge-gate.mjs check|merge --pr N [--no-task-reason TEXT] [--delivery DELIVERY_UUID [--task TASK_UUID]] [--update-branch] [--expect-title TEXT] [--execute]\nconfig: /etc/evoloop/merge-gate.json (fixed development deployment config)");
     process.exit(2);
   }
   try {
     if (requestedPath !== undefined && requestedPath !== deploymentConfigPath)
       throw new Error("验收只信任开发实例的固定配置 " + deploymentConfigPath + "，请移除其他配置路径。");
     const config = loadConfig(readConfigFile(deploymentConfigPath, "utf8"), deploymentConfigPath);
+    if (command === "queue") {
+      if (positionals.length !== 1 || Object.keys(values).some(key => !["config","json","execute","update-branch","all"].includes(key)) ||
+          values.execute || values["update-branch"] || values.all) throw Error("排队读回命令为 queue [--json]");
+      const snapshot = readMergeQueue(mergeStateDirectory(config));
+      console.log(values.json ? JSON.stringify(snapshot, null, 2) : formatMergeQueue(snapshot));
+      return;
+    }
     const adapter = makeAdapters(config);
+    const queue = (entry, work, pr = null) => withMergeQueue({
+      stateDir: mergeStateDirectory(config), lockDirectory, entry, pr,
+    }, work);
     adapter.audit = attemptLog(config, adapter.repository, command === "sweep" ? "timer" : "manual");
     const options = { requireUpdatedHeadChecks: true, noTaskReason: values["no-task-reason"], expectTitle: values["expect-title"], updateBranch: values["update-branch"],
       manual: values.delivery ? { deliveryId: values.delivery, taskId: values.task } : undefined };
     if (command === "resolve-update") {
       const resolution = updateResolution(values);
-      const outcome = await withReleaseLock(lockDirectory, async () => {
+      const outcome = await queue("resolve-update", async () => {
         const journal = releaseState(config, adapter, {replayReport: false});
         if (journal.alreadyResolved(resolution)) return "本次处置已登记。";
         const intent = journal.intent;
         if (intent?.kind !== "update" || intent.number !== resolution.pr) throw Error("没有对应的旧分支更新意图");
         await reconcileUpdate(adapter, journal, intent, adapter.prView(resolution.pr), resolution);
         return "旧更新意图已归档；下一轮重新核验当前头。";
-      });
+      }, resolution.pr);
       if (outcome.busy) throw Error("发布主机正在处理其他请求，请稍后重新核对");
       console.log(outcome);
     } else if (command === "sweep") {
       if (!values.execute || Object.keys(values).some(k => !["execute","json","all","update-branch","config"].includes(k)) || values.all || values["update-branch"])
         throw Error("定时执行命令为 sweep --execute；只读检查请用 pending");
-      const outcome = await withReleaseLock(lockDirectory, () =>
+      const outcome = await queue("timer", () =>
         sweep({adapter,journal:releaseState(config,adapter),baseBranch:config.baseBranch,checkPr,mergePr}));
       console.log(JSON.stringify(outcome));
     } else if (command === "pending") {
@@ -681,6 +733,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
       console.log(values.json ? JSON.stringify(rows, null, 2) : formatPending(rows));
     } else {
       const execute = command === "merge" && values.execute;
+      if (execute && config.automation?.stateDir) options.updateBranch = true;
       const run = async adapter => {
         const args = { adapter, number: Number(values.pr), options, baseBranch: config.baseBranch, execute };
         if (execute && config.automation?.stateDir) {
@@ -697,7 +750,7 @@ export async function main(readConfigFile = readFileSync, lockDirectory = dirnam
         return mergePr(args);
       };
       const outcome = await auditRequest(adapter, execute ? "merge" : "check", Number(values.pr), observed =>
-        execute ? withReleaseLock(lockDirectory, () => run(observed)) : run(observed));
+        execute ? queue("manual", () => run(observed), Number(values.pr)) : run(observed));
       if (outcome.busy) throw Error("发布主机正在合并或更新分支，请等待下一轮");
       if (outcome.result.verdict !== "allow" || outcome.headMoved) process.exit(1);
     }

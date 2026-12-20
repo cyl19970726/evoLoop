@@ -1,8 +1,8 @@
 // Only emit gate-owned fields. GitHub titles, Task reasons, CLI output and errors can contain secrets.
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
+import { mergeStateDirectory } from "./merge-queue.mjs";
 
 const fullHead = value => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value) ? value : null;
 const requestIdPattern = /^[0-9a-f]{1,24}(?::[0-9a-f]{1,24}){1,8}$/i;
@@ -17,10 +17,9 @@ export function githubRequestId(response) {
 }
 
 export function attemptLog(config, repository, entry) {
-  const directory = config.automation?.stateDir ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "evoloop", "merge-gate");
   return row => {
     try {
-      if (!isAbsolute(directory)) throw Error("relative directory");
+      const directory = mergeStateDirectory(config);
       const scope = [config.project, config.apiUrl, repository().toLowerCase(), config.baseBranch];
       const key = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
       mkdirSync(directory, {recursive: true, mode: 0o700});
@@ -76,7 +75,8 @@ export async function auditRequest(adapter, action, number, work) {
   let recovered = false;
   const observed = Object.create(adapter);
   const attemptId = randomUUID();
-  observed.attemptIds = {merge: attemptId, update: randomUUID()};
+  observed.attemptIds = {merge: attemptId};
+  observed.beginUpdateAttempt = () => (observed.attemptIds.update = randomUUID());
   observed.prView = n => {
     const pr = adapter.prView(n);
     if (n === number && pr.number === number && !wroteMerge) head = fullHead(pr.headRefOid);
@@ -85,7 +85,7 @@ export async function auditRequest(adapter, action, number, work) {
   // Append the logical write once, after the intent is durable and before gh can receive it.
   // Losing the process after dispatch then loses only the receipt. Recovery references this attempt.
   function send(kind, n, sha, invoke) {
-    const originalAttemptId = observed.attemptIds[kind];
+    const originalAttemptId = observed.attemptIds[kind] ?? observed.beginUpdateAttempt();
     const common = {pr: n, head: fullHead(sha), reasons: [], requestId: null};
     adapter.audit({...common, attemptId: originalAttemptId, stage: "dispatch", action: kind, sent: null, result: "pending"});
     const receipt = {...common, originalAttemptId, originalAction: kind, stage: "receipt", action: "receipt", sent: null, result: "unknown"};

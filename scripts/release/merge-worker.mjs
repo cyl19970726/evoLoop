@@ -2,30 +2,10 @@
 import { auditRequest, githubRequestId } from "./merge-attempt-log.mjs";
 import { reconcileUpdate } from "./merge-update-intent.mjs";
 import { notifyAwaitingReview } from "./architecture-review.mjs";
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createHash } from "node:crypto";
-
-export async function withReleaseLock(directory, work) {
-  // The directory inode is stable across atomic config replacements. Closing the pipe releases the kernel lock.
-  const locker = spawn("python3", ["-c", [
-    "import fcntl, os, sys",
-    "fd = os.open(sys.argv[1], os.O_RDONLY)",
-    "try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)",
-    "except BlockingIOError: sys.exit(75)",
-    "print('locked', flush=True)",
-    "sys.stdin.buffer.read()",
-  ].join("\n"), directory], { stdio: ["pipe", "pipe", "inherit"] });
-  const exited = once(locker, "exit");
-  // Consume spawn failures as well as early exits.
-  const ready = await Promise.race([once(locker.stdout, "data").then(([data]) => data.toString().trim() === "locked"),
-    exited.then(([code]) => { if (code === 75) return false; throw Error("无法取得发布主机合并锁"); })]);
-  if (!ready) return { busy: true };
-  try { return await work(); }
-  finally { locker.stdin.end(); await exited; }
-}
 
 const requiredChecks = ["app", "unit", "integration", "docs", "browser"];
 export function requiredCheckProblems(pr) {
@@ -225,7 +205,9 @@ export async function mergeWithJournal({ adapter, journal, mergePr, args, progre
     outcome = await mergePr({ ...args, execute: true,
       options: {...args.options, requireUpdatedHeadChecks: true, needsUpdateChecks: journal.needsUpdateChecks},
       beforeMerge: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.merge ?? null}),
-      beforeUpdate: intent => journal.remember({...intent, attemptId: adapter.attemptIds?.update ?? null}),
+      beforeUpdate: intent => {
+        journal.remember({...intent, attemptId: adapter.beginUpdateAttempt?.() ?? null});
+      },
       writeSubmitted: response => journal.remember({...journal.intent, submitted: true, requestId: githubRequestId(response)}),
       reconcileUpdate: async () => {
         await finishIntent(adapter, journal);
