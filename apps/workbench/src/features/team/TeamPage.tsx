@@ -18,10 +18,9 @@ import { decisionRequestHref } from "../../shared/decisionRequestLink";
 import { href } from "../../shared/routes";
 import { withReturn } from "../../shared/returnLink";
 import { personalHandoffSection, taskSectionHref } from "../../shared/taskNavigation";
-import { sessionClient } from "../../shared/sessionClient";
 import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
 import { taskBlockage } from "../../shared/workPresentation";
-import { buildArrangement, identityLook, isLeaderSession, readSessionDirectoryPages, sessionHref, usageTodayBySession, useAgentStatusOf, useUsageRead, type IdentityLook } from "../sessions";
+import { buildArrangement, identityLook, isLeaderSession, sessionHref, usageTodayBySession, useAgentStatusOf, useCurrentSessionDirectory, useUsageRead, type IdentityLook } from "../sessions";
 import { inboxKeys, readDecisions } from "../workflow";
 import { TeamGroupBlock, TeamGroupFlags, groupDutyLine, useTeamGroups, type GroupReading, type TeamGroups } from "../groups";
 import {
@@ -51,7 +50,7 @@ const stateText: Record<string, string> = { running: "text-running", idle: "text
 
 export function TeamPage({ context, refresh, active = true }: { context: MutationContext; refresh: number; active?: boolean }) {
   const { projectId, token, principal } = context;
-  const sessions = useProjectQuery(projectId, ["arrangement", "agents"], signal => readSessionDirectoryPages(sessionClient(token, projectId), "current", "", 10, signal));
+  const sessions = useCurrentSessionDirectory(token, projectId);
   const tasks = useProjectQuery(projectId, ["team", "tasks"], signal => readOpenTasks(projectId, signal));
   const queues = useProjectQuery(projectId, ["arrangement", "queues"], signal => queueClient(token, projectId).list(signal));
   const usage = useUsageRead(projectId, token);

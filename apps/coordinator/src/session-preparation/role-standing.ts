@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import type { Principal } from "@evoloop/contracts";
+import { mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { RoleStanding } from "@evoloop/contracts/role-skills";
 import type { WorkflowService } from "@evoloop/core";
 import { roleDescriptionDeliveries, roleInForceSql } from "./role-notices.js";
@@ -9,7 +9,7 @@ const counts = (rows: Array<{ state: string; n: number }>) => Object.fromEntries
 
 /**
  * Reads, for one Role, the accepted text in force, any pending revision, each bound Session's version and last work,
- * and the Role's work in the last `days` days. A Session-scoped reader sees only its own Sessions in every part.
+ * and the Role's work in the last `days` days. Session details and work are limited to the reader's Session scope.
  */
 export async function roleStanding(deps: { pool: Pool; service: Pick<WorkflowService, "getRole">; nowUtc?: () => string },
   principal: Principal, projectId: string, roleId: string, days = 7): Promise<RoleStanding> {
@@ -17,7 +17,7 @@ export async function roleStanding(deps: { pool: Pool; service: Pick<WorkflowSer
   const role = await deps.service.getRole(principal, projectId, roleId);
   const { pool } = deps;
   const sinceUtc = new Date(Date.parse(deps.nowUtc?.() ?? new Date().toISOString()) - days * 86_400_000).toISOString();
-  const scope = principal.sessionIds?.length ? principal.sessionIds : null;
+  const scope = !mayAccessSession(principal, projectId) ? [] : principal.sessionIds?.length ? principal.sessionIds : null;
 
   const { rows: [accepted] } = await pool.query(`SELECT r.revision_id,r.version,r.state,r.proposal->>'firstTaskId' first_task_id,x.*
     FROM (${roleInForceSql}) r CROSS JOIN LATERAL (
@@ -54,12 +54,17 @@ export async function roleStanding(deps: { pool: Pool; service: Pick<WorkflowSer
       (SELECT count(DISTINCT c.delivery_id)::int FROM consumer_observation c JOIN d USING(delivery_id)
         WHERE c.project_id=$1 AND c.result='used') used`, [projectId, roleId, sinceUtc, scope]);
 
-  const sessions = (await roleDescriptionDeliveries(pool, projectId, roleId)).filter(row => !scope || scope.includes(row.sessionId));
+  const sessions: RoleStanding["sessions"] = [];
+  const closedSessions: RoleStanding["sessions"] = [];
+  for (const { closed, ...session } of await roleDescriptionDeliveries(pool, projectId, roleId)) {
+    if (scope && !scope.includes(session.sessionId)) continue;
+    (closed ? closedSessions : sessions).push(session);
+  }
   return {
     projectId, roleId, windowDays: days, sinceUtc,
     effective: accepted ? { revisionId: accepted.revision_id, version: accepted.version, state: accepted.state, decision: accepted.decision,
       actorId: accepted.actor_id, reason: accepted.reason, atUtc: iso(accepted.at) } : null,
-    pending, sessions,
+    pending, sessions, closedSessions, sessionScope: scope === null ? "project" : "restricted",
     evidence: {
       firstTask: first ? { id: first.task_id, title: first.title, state: first.state } : null,
       tasks: counts(tasks), runs: counts(runs),

@@ -229,6 +229,8 @@ export function workText(session: RoleDescriptionDelivery, now: number): string 
 
 export interface Tile { label: string; figure: string; unit: string; note: string; tone?: "waiting" | "blocked" | undefined }
 
+export const noVisibleSessions = "当前权限范围内没有可见的承担会话";
+
 /** `standing` null: the live read is missing, and what only it knows (each agent's version, the last work) is said as not read. */
 export function headTiles(role: RoleRecord, force: InForce, standing: RoleStanding | null, lines: readonly SessionLine[], name: (actorId: string) => string, now: number): Tile[] {
   const decision = force.decision;
@@ -236,16 +238,20 @@ export function headTiles(role: RoleRecord, force: InForce, standing: RoleStandi
     ? { label: "谁确认的", figure: name(decision.actorId), unit: decisionText[decision.decision], note: `${when(decision.atUtc, now)} · 第 ${decision.version} 版` }
     : { label: "谁确认的", figure: "还没有", unit: "", note: role.state === "candidate" || role.state === "deferred" ? "提出了，等人定" : "没有被接受过", tone: "waiting" };
   const current = lines.filter(line => line.standing === "current").length;
+  const restricted = standing?.sessionScope === "restricted";
   const took: Tile = !standing ? { label: "有没有生效", figure: "—", unit: "", note: "各智能体收到哪一版，这次没读到" }
     : lines.length
       ? { label: "有没有生效", figure: `${current} / ${lines.length}`, unit: `个按第 ${force.version ?? "—"} 版在做`,
-        note: current === lines.length ? "都收到了，没有落后的" : `${lines.length - current} 个还没跟上，就绪时补发`, tone: current === lines.length ? undefined : "blocked" }
-      : { label: "有没有生效", figure: "0", unit: "个智能体在按它做", note: force.revisionId ? "还没有人担，职责书没发出去" : "接受之后才会发给智能体" };
+        note: (restricted ? "在可见会话中，" : "") + (current === lines.length ? "都收到了，没有落后的" : `${lines.length - current} 个还没跟上，就绪时补发`),
+        tone: current === lines.length ? undefined : "blocked" }
+      : restricted ? { label: "有没有生效", figure: "—", unit: "", note: noVisibleSessions }
+        : { label: "有没有生效", figure: "0", unit: "个智能体在按它做", note: force.revisionId ? "当前还没有智能体担这项职责" : "接受之后才会发给智能体" };
   const latest = [...lines].filter(line => line.lastWorkedAt).sort((a, b) => Date.parse(b.lastWorkedAt!) - Date.parse(a.lastWorkedAt!))[0];
   const stays: Tile = !standing ? { label: "一直生效吗", figure: "—", unit: "", note: "最近一次带着它干活，这次没读到" }
     : latest
       ? { label: "一直生效吗", figure: ago(latest.lastWorkedAt, now), unit: "", note: `最近一次带着第 ${latest.lastWorkedVersion ?? "—"} 版干活 · ${latest.name ?? "未命名的智能体"}` }
-      : { label: "一直生效吗", figure: "—", unit: "", note: lines.length ? "收到了，还没有带着它干过活" : "没有送达，也没有带着它干过活" };
+      : { label: "一直生效吗", figure: "—", unit: "", note: lines.length ? "当前承担会话还没有带着它干过活"
+        : restricted ? "当前权限范围内没有可见的工作记录" : "当前没有承担会话的工作记录" };
   const review = Date.parse(role.reviewAtUtc);
   const days = Number.isFinite(review) ? calendarDaysBetween(now, review) : NaN;
   const back: Tile = role.state !== "trial"
@@ -275,9 +281,11 @@ export function headSentence(role: RoleRecord, force: InForce, standing: RoleSta
   if (!standing) parts.push("各智能体收到哪一版、最近一次带着它干活，这次没读到。");
   else {
     const current = lines.filter(line => line.standing === "current").length;
-    if (!lines.length) parts.push("还没有智能体担这项职责，职责书还没发给任何人。");
-    else if (current === lines.length) parts.push(`${lines.length} 个智能体都收到了第 ${force.version} 版`);
-    else parts.push(`${lines.length} 个智能体里 ${current} 个按第 ${force.version} 版在做，${lines.length - current} 个还没跟上（就绪时补发）`);
+    const restricted = standing.sessionScope === "restricted";
+    const visible = restricted ? "当前可见的 " : "";
+    if (!lines.length) parts.push(restricted ? `${noVisibleSessions}。` : "当前还没有智能体担这项职责。");
+    else if (current === lines.length) parts.push(`${visible}${lines.length} 个智能体都收到了第 ${force.version} 版`);
+    else parts.push(`${visible}${lines.length} 个智能体里 ${current} 个按第 ${force.version} 版在做，${lines.length - current} 个还没跟上（就绪时补发）`);
     const latest = [...lines].filter(line => line.lastWorkedAt).sort((a, b) => Date.parse(b.lastWorkedAt!) - Date.parse(a.lastWorkedAt!))[0];
     if (lines.length) parts[parts.length - 1] += latest ? `，最近一次带着它干活是 ${ago(latest.lastWorkedAt, now)}。` : "，还没有带着它干过活。";
     const delivered = standing.evidence.deliveries;

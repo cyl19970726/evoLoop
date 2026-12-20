@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { initialRoleTemplates } from "@evoloop/contracts/roles";
@@ -34,6 +34,10 @@ const session = (n: number, state: string) => ({ projectId, id: id(n), roleId: i
   sandbox: "danger-full-access", approvalPolicy: "never", state, version: 4, nativeThreadId: "thread", nativeSessionId: "native", operationId: id(n + 50),
   actorId: "lead", createdAt: stamp, updatedAt: stamp });
 const sessions = [session(11, "ready"), session(12, "ready")];
+const deliveryLines = [
+  { sessionId: id(11), name: "前端甲", currentVersion: 3, deliveredVersion: 3, deliveredAt: stamp, lastWorkedAt: stamp, lastWorkedKind: "message", lastWorkedVersion: 3, sameTextAsRole: true },
+  { sessionId: id(12), name: "前端乙", currentVersion: 3, deliveredVersion: null, deliveredAt: null, lastWorkedAt: null, lastWorkedKind: null, lastWorkedVersion: null, sameTextAsRole: true },
+];
 const runs = [{ projectId, id: id(21), taskId: id(90), taskRevisionId: id(91), basisSetId: id(92), sessionId: id(11), operationId: id(21), input: "做", inputHash: "a",
   state: "running", version: 2, nativeTurnId: "turn", interruptRequested: false, resultSummary: null, actorId: "lead", createdAt: stamp, updatedAt: stamp }];
 const runtimeView = { projectId, roleId: id(1), binding: null, history: [], provider: "codex", providerSource: "default", availableProviders: ["codex"], providerAvailable: true,
@@ -45,17 +49,19 @@ const grant = { projectId, actorId: "lead", roleId: id(1), authorizationScope: "
 test("职责 and 运行与接入 read and write in the shell layout, and old runtime links land in place", { skip: !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE" }, async t => {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const commands: Array<Record<string, unknown>> = [];
-  let available = true, recovered = 0;
+  let available = true, recovered = 0, firstSessionClosed = false;
   // Later in the test: a reader who may write but not review, and a Role list with a second page that fails once.
   let permissions = ["task", "document", "session", "management"], paged = false, failNextPage = true, human = true;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname.startsWith("/api/")) {
       const root = `/api/projects/${projectId}`;
+      const scoped = req.headers.authorization === "Bearer scoped-token";
       let value: unknown = { items: [], nextCursor: null };
       // A person reads the page first: a decision (决定是否试行) needs a human identity or an explicit decision grant (hasDecisionAuthority); the second
       // reader below is an agent identity without that grant.
-      if (url.pathname === "/api/session") value = { principal: { actorId: "lead", identityKind: human ? "human" : "agent", decisions: false, projectIds: [projectId], permissions }, capabilities: {} };
+      if (url.pathname === "/api/session") value = { principal: { actorId: scoped ? "reader" : "lead", identityKind: human ? "human" : "agent", decisions: false, projectIds: [projectId],
+        ...(scoped ? { permissions: ["session"], sessionIds: [id(99)] } : { permissions }) }, capabilities: {} };
       // Agents are named by their registered profile (never by the identifier's first characters).
       else if (url.pathname.startsWith(`${root}/session-work/`) && url.pathname.endsWith("/profile")) {
         const sessionKey = decodeURIComponent(url.pathname.split("/").at(-2)!);
@@ -90,10 +96,14 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
       // The live standing: who accepted the text in force, which version each agent has and last worked with, the work of the window.
       else if (url.pathname === `${root}/roles/${id(1)}/standing`) value = { projectId, roleId: id(1), windowDays: 7, sinceUtc: stamp,
         effective: { revisionId: id(31), version: 3, state: "trial", decision: "accept-trial", actorId: "lead", reason: "证据充分，先试两周", atUtc: stamp }, pending: null,
-        sessions: [{ sessionId: id(11), name: "前端甲", currentVersion: 3, deliveredVersion: 3, deliveredAt: stamp, lastWorkedAt: stamp, lastWorkedKind: "message", lastWorkedVersion: 3, sameTextAsRole: true },
-          { sessionId: id(12), name: "前端乙", currentVersion: 3, deliveredVersion: null, deliveredAt: null, lastWorkedAt: null, lastWorkedKind: null, lastWorkedVersion: null, sameTextAsRole: true }],
-        evidence: { firstTask: { id: id(90), title: "首项任务", state: "in_progress" }, tasks: { in_progress: 1, todo: 1 }, runs: { completed: 2, failed: 1 },
-          deliveries: { count: 2, tasks: 2, reworkedTasks: 0, used: 1 } } };
+        sessionScope: scoped ? "restricted" : "project", sessions: scoped ? [] : deliveryLines.slice(firstSessionClosed ? 1 : 0),
+        closedSessions: !scoped && firstSessionClosed ? deliveryLines.slice(0, 1) : [],
+        evidence: { firstTask: { id: id(90), title: "首项任务", state: "in_progress" }, tasks: { in_progress: 1, todo: 1 }, runs: scoped ? {} : { completed: 2, failed: 1 },
+          deliveries: scoped ? { count: 0, tasks: 0, reworkedTasks: 0, used: 0 } : { count: 2, tasks: 2, reworkedTasks: 0, used: 1 } } };
+      else if (url.pathname === `${root}/roles/${id(3)}/standing`) value = { projectId, roleId: id(3), windowDays: 7, sinceUtc: stamp,
+        effective: { revisionId: id(33), version: 3, state: "active", decision: "activate", actorId: "lead", reason: "持续职责", atUtc: stamp }, pending: null,
+        sessionScope: scoped ? "restricted" : "project", sessions: [], closedSessions: [],
+        evidence: { firstTask: null, tasks: {}, runs: {}, deliveries: { count: 0, tasks: 0, reworkedTasks: 0, used: 0 } } };
       else if (url.pathname === `${root}/roles/${id(2)}/standing`) value = { projectId, roleId: id(2), windowDays: 7, sinceUtc: stamp, effective: null,
         pending: { revisionId: id(41), version: 3, state: "candidate", proposedBy: "lead", proposedAtUtc: stamp, reason: "proposed", deferred: null }, sessions: [],
         evidence: { firstTask: null, tasks: {}, runs: {}, deliveries: { count: 0, tasks: 0, reworkedTasks: 0, used: 0 } } };
@@ -281,6 +291,47 @@ test("职责 and 运行与接入 read and write in the shell layout, and old run
   assert.equal(new URL(page.url()).searchParams.get("tab"), "queue");
   await page.evaluate(hash => { location.hash = hash; }, `/p/${projectId}/runtime?session=${id(12)}`);
   await page.locator(`#runtime-session-${id(12)}`).waitFor();
+
+  firstSessionClosed = true;
+  const openRole = async (roleId: string, token: string, width: number) => {
+    const view = await browser.newPage({viewport: {width, height: 900}});
+    view.on("pageerror", error => errors.push(error.message));
+    await view.clock.setFixedTime(new Date(stamp));
+    await view.goto(`${base}/p/${projectId}/roles?role=${roleId}`);
+    await view.getByLabel("访问令牌").fill(token);
+    const readback = view.waitForResponse(response => response.url().includes(`/roles/${roleId}/standing?`) && response.ok());
+    await view.getByRole("button", {name: "进入", exact: true}).click();
+    return {view, standing: await (await readback).json()};
+  };
+  for (const width of [1440, 390]) {
+    const [owner, reader, empty] = await Promise.all([
+      openRole(id(1), "fixture-token", width), openRole(id(1), "scoped-token", width), openRole(id(3), "fixture-token", width),
+    ]);
+    assert.deepEqual(owner.standing.sessions.map((row: {sessionId: string}) => row.sessionId), [id(12)]);
+    assert.deepEqual(owner.standing.closedSessions.map((row: {sessionId: string}) => row.sessionId), [id(11)]);
+    assert.equal(owner.standing.evidence.deliveries.count, 2);
+    assert.equal(reader.standing.sessionScope, "restricted");
+    assert.deepEqual([reader.standing.sessions, reader.standing.closedSessions], [[], []]);
+    assert.equal(empty.standing.sessionScope, "project");
+    await owner.view.locator("[data-tile=有没有生效]").getByText("0 / 1", {exact: true}).waitFor();
+    const history = owner.view.locator("summary", {hasText: "已关闭会话的送达记录"});
+    await history.click();
+    await owner.view.getByRole("table", {name: "已关闭会话收到的版本"}).getByText("前端甲", {exact: true}).waitFor();
+    assert.match(await owner.view.locator("[data-session-line=closed]").innerText(), /已关闭.*第 3 版/s);
+    const restricted = reader.view.locator("[data-no-sessions]");
+    await restricted.getByText("当前权限范围内没有可见的承担会话").waitFor();
+    assert.doesNotMatch(await reader.view.locator("[data-duty-page]").innerText(), /前端甲|前端乙|当前还没有智能体担这项职责/);
+    await empty.view.locator("[data-no-sessions]").getByText("当前还没有智能体担这项职责").waitFor();
+    for (const [scenario, view] of [["closed", owner.view], ["scoped", reader.view], ["empty", empty.view]] as const) {
+      assert.equal(await view.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true);
+      if (shots) {
+        await view.screenshot({path: `${shots}/role-standing-${scenario}-${width}.png`, fullPage: true});
+        const {standing} = scenario === "closed" ? owner : scenario === "scoped" ? reader : empty;
+        await writeFile(`${shots}/role-standing-${scenario}-${width}.json`, JSON.stringify(standing, null, 2));
+      }
+      await view.close();
+    }
+  }
 
   // A reader with the management class but no decision authority can propose a Role (role.propose is non-decision)
   // but not decide it.

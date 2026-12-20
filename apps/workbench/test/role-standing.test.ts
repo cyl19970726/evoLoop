@@ -162,6 +162,20 @@ test("the head: one sentence and four tiles answer the three questions in order"
   assert.equal(ago(new Date(now - 30_000).toISOString(), now), "刚才");
 });
 
+test("the head distinguishes a restricted empty view from a project with no current sessions", () => {
+  const project = standing({ sessions: [], closedSessions: [session({})], sessionScope: "project", pending: null });
+  const restricted = standing({ ...project, closedSessions: [], sessionScope: "restricted" });
+  const duty = role();
+  const force = live(project, duty);
+  const tiles = headTiles(duty, force, restricted, [], name, now);
+  assert.match(tiles[1]!.note, /当前权限范围内没有可见的承担会话/);
+  assert.equal(tiles[1]!.figure, "—");
+  assert.match(tiles[2]!.note, /当前权限范围内没有可见的工作记录/);
+  assert.doesNotMatch(headSentence(duty, force, restricted, [], name, now), /还没有智能体担|没发给任何人/);
+  assert.equal(headTiles(duty, force, project, [], name, now)[1]!.figure, "0");
+  assert.match(headSentence(duty, force, project, [], name, now), /当前还没有智能体担这项职责。近 7 天交付 5 份/);
+});
+
 test("效果: tasks, runs and deliveries of the window as figures", () => {
   const figures = evidenceFigures(standing());
   assert.deepEqual(figures.firstTask, { title: "验收登录改版", id: taskId, done: true, stateText: "做完了" });
