@@ -250,7 +250,7 @@ export function headTiles(role: RoleRecord, force: InForce, standing: RoleStandi
   const stays: Tile = !standing ? { label: "一直生效吗", figure: "—", unit: "", note: "最近一次带着它干活，这次没读到" }
     : latest
       ? { label: "一直生效吗", figure: ago(latest.lastWorkedAt, now), unit: "", note: `最近一次带着第 ${latest.lastWorkedVersion ?? "—"} 版干活 · ${latest.name ?? "未命名的智能体"}` }
-      : { label: "一直生效吗", figure: "—", unit: "", note: lines.length ? "收到了，还没有带着它干过活"
+      : { label: "一直生效吗", figure: "—", unit: "", note: lines.length ? "当前承担会话还没有带着它干过活"
         : restricted ? "当前权限范围内没有可见的工作记录" : "当前没有承担会话的工作记录" };
   const review = Date.parse(role.reviewAtUtc);
   const days = Number.isFinite(review) ? calendarDaysBetween(now, review) : NaN;
