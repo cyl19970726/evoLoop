@@ -40,7 +40,7 @@ import type { RoleDecision, RoleHandoff, RoleHandoffEvent, RoleRecord, RoleRevis
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { BusinessDomain, BusinessDomainRevision, HostLink, HostLinkRevision } from "@evoloop/contracts/resident-hosts";
 import { PgResidentHosts } from "./resident-hosts.js";
-import { PgResidentQueue, type QueueGrantCheck, type QueueLeadCheck, type QueueBindingCheck } from "./queues.js";
+import { claimedQueueAcceptanceSql, PgResidentQueue, type QueueGrantCheck, type QueueLeadCheck, type QueueBindingCheck } from "./queues.js";
 import type { ScheduleDefinition } from "@evoloop/contracts/scheduling";
 import type { DocumentPayloadRevision, RegisteredDocumentBlob } from "@evoloop/contracts/process-documents";
 import type { GitSourceRef } from "@evoloop/contracts/sources";
@@ -277,16 +277,7 @@ class PgReader implements Reader {
   listRuntimeSessions() { return this.runtime.listRuntimeSessions(); }
   getRuntimeRun(id: string) { return this.runtime.getRuntimeRun(id); }
   async getClaimedQueueAcceptanceForTask(taskId: string): Promise<{consumerId:string;runId:string}|null> {
-    const result = await this.client.query(`SELECT e.consumer_id,a.run_id FROM resident_queue_claim c
-      JOIN resident_queue_entry e ON e.project_id=c.project_id AND e.queue_id=c.queue_id AND e.entry_id=c.entry_id
-      JOIN LATERAL (SELECT a.* FROM resident_queue_attempt a WHERE a.project_id=c.project_id AND a.claim_id=c.claim_id
-        ORDER BY a.sequence DESC LIMIT 1) a ON true
-      JOIN runtime_run r ON r.project_id=a.project_id AND r.run_id=a.run_id
-      WHERE c.project_id=$1 AND c.task_id=$2 AND c.released_at IS NULL AND c.release_kind IS NULL
-        AND e.state='claimed' AND e.claim_id=c.claim_id
-        AND e.task_id=c.task_id AND e.session_id=c.session_id AND e.role_id=c.role_id
-        AND r.task_id=c.task_id AND r.session_id=c.session_id AND r.operation_id=a.operation_id
-      LIMIT 2`, [this.projectId, taskId]);
+    const result = await this.client.query(`${claimedQueueAcceptanceSql("$1", "$2")} LIMIT 2`, [this.projectId, taskId]);
     if(result.rows.length>1)throw new DomainError("QUEUE_AMBIGUOUS","multiple active Queue claims require reconciliation");
     return result.rows[0]?{consumerId:result.rows[0].consumer_id,runId:result.rows[0].run_id}:null;
   }

@@ -1,4 +1,5 @@
 import { pendingPersonalReviewSql } from "./team.js";
+import { claimedQueueAcceptanceSql } from "./queues.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -160,7 +161,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       effective_run.updated_at AS run_updated_at,
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
-      effective_delivery.run_id AS delivery_run_id,
+      effective_delivery.run_id AS delivery_run_id,effective_delivery.source_run_version AS delivery_run_version,
+      effective_delivery.submitted_by_actor_id AS delivery_submitter,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
@@ -241,7 +243,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       FROM task_session_assignment a
       WHERE a.project_id=t.project_id AND a.task_id=t.task_id
       ORDER BY a.version DESC LIMIT 1) assignment ON true
-    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id
+    LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at,d.run_id,d.source_run_version,d.submitted_by_actor_id
       FROM delivery d
       WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND
         ((closure.delivery_id IS NOT NULL AND d.delivery_id=closure.delivery_id) OR
@@ -881,6 +883,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       technicalResult: row.delivery_result, consumer: row.consumer ?? null,
       useRequired: row.use_required === true, observationResult: row.observation_result ?? null,
       observationActorId: row.observation_actor_id ?? null, observationKind: row.observation_kind ?? null,
+      ...(row.resign_consumer ? { resignConsumer: row.resign_consumer } : {}),
     } : null,
     pendingImpactCount: int(row.pending_impact_count),
     sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state,
@@ -1130,6 +1133,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
           WHERE pm.project_id=facts.project_id AND pm.delivery_id=facts.delivery_id),'[]'::jsonb) AS precondition_voided,
         (SELECT o.result FROM consumer_observation o WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
           AND o.observer=proposal.consumer ORDER BY o.sequence DESC LIMIT 1) AS consumer_own_result,
+        resign.consumer AS resign_consumer,
         stage.stage_id,stage.deliverable AS stage_deliverable,sm.short_name AS stage_short_name,sm.due_on::text AS stage_due_on,
         ts.task_id IS NOT NULL AS has_stage_row,ts.no_stage_reason,
         goal.goal_id,goal.outcome AS goal_outcome,
@@ -1150,11 +1154,35 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,p.flow_name FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
         ORDER BY r.version DESC LIMIT 1) proposal ON true
+      LEFT JOIN LATERAL (${claimedQueueAcceptanceSql("facts.project_id", "facts.task_id")}) claim_acceptance
+        ON facts.delivery_id IS NOT NULL
+      LEFT JOIN runtime_run delivery_run ON delivery_run.project_id=facts.project_id AND delivery_run.run_id=facts.delivery_run_id
+      LEFT JOIN LATERAL (
+        SELECT recipient.actor AS consumer
+        FROM (SELECT COALESCE(NULLIF(proposal.consumer,''),claim_acceptance.consumer_id) AS actor) recipient
+        WHERE facts.state='in_progress' AND facts.delivery_result='passed'
+          AND facts.delivery_task_revision_id=facts.current_revision_id
+          AND COALESCE(facts.latest_run_state,'') NOT IN ('requested','dispatching','running','unknown')
+          AND proposal.flow_name IS NULL AND proposal.acceptance_purpose IS DISTINCT FROM 'opinion'
+          AND (proposal.use_required OR proposal.acceptance_mode IS NOT NULL)
+          AND (proposal.acceptance_mode IS NULL OR NULLIF(proposal.consumer,'') IS NULL)
+          AND (claim_acceptance.run_id IS NULL OR (claim_acceptance.run_id=facts.delivery_run_id
+            AND recipient.actor=claim_acceptance.consumer_id))
+          AND (proposal.acceptance_mode IS NULL OR facts.delivery_run_id IS NULL OR
+            (delivery_run.state='completed' AND delivery_run.task_id=facts.task_id AND delivery_run.version=facts.delivery_run_version))
+          AND (proposal.acceptance_mode IS DISTINCT FROM 'independent_agent' OR
+            facts.delivery_submitter<>recipient.actor)
+          AND facts.observation_actor_id<>recipient.actor
+          AND (SELECT o.result FROM consumer_observation o
+            WHERE o.project_id=facts.project_id AND o.delivery_id=facts.delivery_id
+              AND o.observer=recipient.actor
+            ORDER BY o.sequence DESC LIMIT 1)='used'
+      ) resign ON true
       LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id
       LEFT JOIN project_stage stage ON stage.project_id=facts.project_id AND stage.stage_id=ts.stage_id
       LEFT JOIN stage_milestone sm ON sm.project_id=stage.project_id AND sm.stage_id=stage.stage_id

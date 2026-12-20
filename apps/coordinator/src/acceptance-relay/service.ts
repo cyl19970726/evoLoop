@@ -250,9 +250,8 @@ export class AcceptanceRelayService {
   }
 
   /**
-   * Deliveries this identity is the declared consumer of and still has to use: the same list, by the same rule
-   * (`judgeMyDelivery`, over the same work index), as the workbench's 待我处理 › 等我使用的交付. Read for any identity, an
-   * Agent included: a consumer that is not woken automatically has to be able to ask. `readiness` says whether the declared
+   * Deliveries this identity still has to use. Ordinary items share `judgeMyDelivery` with the workbench; this query also
+   * reports when a legacy or claimed queue consumer needs to record use again. `readiness` says whether the declared
    * acceptance precondition (release, migration, ...) is marked met for the current delivery.
    */
   async mineDirect(principal: Principal, projectId: string): Promise<{ items: unknown[]; complete: boolean; tasksRead: number }> {
@@ -296,11 +295,14 @@ export class AcceptanceRelayService {
   private async directItem(principal: Principal, projectId: string, task: LeaderWorkTask) {
     const convention = task.acceptanceConvention;
     if (convention?.acceptanceTarget === "human" && principal.identityKind !== "human") return null;
+    const readiness = convention?.readiness ?? "ready";
+    const resignRequired = task.delivery?.resignConsumer === principal.actorId && readiness === "ready";
     const judgement = judgeMyDelivery(task, principal.actorId);
-    if (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed") return null;
+    if (!resignRequired && (judgement.kind === "none" || judgement.kind === "used" || judgement.kind === "failed")) return null;
     const delivery = task.delivery!;
-    let last = judgement.kind === "waiting" ? judgement.last : null, othersObserved = false;
-    if (judgement.kind === "check-own") {
+    let last: "used" | "notUsed" | null = resignRequired ? "used" : judgement.kind === "waiting" ? judgement.last : null;
+    let othersObserved = resignRequired;
+    if (!resignRequired && judgement.kind === "check-own") {
       // Someone else observed last: my own latest observation of this delivery decides.
       const mine = (await this.deps.pool.query(`SELECT result FROM consumer_observation WHERE project_id=$1 AND delivery_id=$2
         AND observer=$3 ORDER BY created_at DESC,sequence DESC LIMIT 1`, [projectId, delivery.deliveryId, principal.actorId])).rows[0];
@@ -308,14 +310,16 @@ export class AcceptanceRelayService {
       othersObserved = true; last = mine ? "notUsed" : null;
     }
     const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
-    const readiness = convention?.readiness ?? "ready";
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
     const observation = directTarget && principal.identityKind !== "human" && task.taskState === "in_progress" && readiness === "ready"
       ? await this.directObservation(principal, projectId, task.taskId, delivery) : null;
     return { projectId, taskId: task.taskId, title: task.title, taskKind: task.taskKind, taskState: task.taskState,
       deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId, useRequired: delivery.useRequired,
       acceptanceTarget: convention?.acceptanceTarget ?? null, acceptancePrecondition: convention?.acceptancePrecondition ?? null,
-      readiness, last, othersObserved, ...(observation ? { observation } : {}),
+      readiness, last, othersObserved, ...(resignRequired ? {
+        resignRequired: true,
+        nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
+      } : {}), ...(observation ? { observation } : {}),
       ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) };
   }
 
