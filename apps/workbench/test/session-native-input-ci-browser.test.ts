@@ -30,6 +30,11 @@ test("native question stays bound to its Session and one exact operation, then d
   let failSnapshot = false;
   let unknownPost = false;
   let postCount = 0;
+  // The notice at the top of every page (等你处理的数目暂时无法判断) comes when this read fails. It takes height from the page, so it comes when the
+  // test says, not seconds after loading: held, then failing, then fine for the next page.
+  let impacts: "failing" | "fine" = "failing";
+  let failImpacts!: () => void;
+  const impactsHeld = new Promise<void>(resolve => { failImpacts = resolve; });
   const commandIds: string[] = [];
   let command: Record<string, unknown> | null = null;
   const nativeInput = () => ({ id: requestId, sessionId: wrongSession ? "other-session" : sessionId, version,
@@ -69,6 +74,7 @@ test("native question stays bound to its Session and one exact operation, then d
       const root = `/api/projects/${projectId}`;
       let value: unknown = { items: [], nextCursor: null, metadata }, status = 200;
       if (url.pathname === "/api/session") value = { principal: { actorId: "operator", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
+      else if (url.pathname === `${root}/impacts`) { if (impacts === "failing") { await impactsHeld; status = 503; value = { message: "暂时不可读取" }; } else value = []; }
       else if (url.pathname === root) value = { id: projectId, title: "测试项目", createdAt: stamp };
       else if (url.pathname === "/api/commands" && req.method === "POST") {
         postCount++;
@@ -125,11 +131,31 @@ test("native question stays bound to its Session and one exact operation, then d
   await page.keyboard.press("Escape");
   await question.getByText("请选择处理方式").waitFor();
   // A real click on a choice keeps the conversation in place: the column does not scroll away (it once went blank, the box with it).
-  const column = page.locator(".session-conversation");
-  const box = page.getByRole("combobox", { name: "消息" });
-  const steady = async (why: string) => {
-    assert.equal(await column.evaluate(node => node.scrollTop), 0, why);
-    assert.equal(await box.evaluate(node => { const rect = node.getBoundingClientRect(); return rect.bottom > 0 && rect.top < window.innerHeight; }), true, `${why}: the box is still in sight`);
+  // The press is a plain mouse press on a choice already in sight: Playwright's own click first scrolls the page to reach it, which is not the reader.
+  const where = (view: typeof page) => view.evaluate(() => {
+    const box = [...document.querySelectorAll("[role=combobox]")].find(node => node.getAttribute("aria-label") === "消息")!.getBoundingClientRect();
+    const column = document.querySelector(".session-conversation")!.getBoundingClientRect(), frame = document.querySelector(".session-workspace")!.getBoundingClientRect();
+    return { box: [Math.round(box.top), Math.round(box.bottom)], column: Math.round(column.top), frame: [Math.round(frame.top), Math.round(frame.bottom)] };
+  });
+  const boxInSight = (at: Awaited<ReturnType<typeof where>>, why: string) =>
+    assert.ok(at.box[0]! >= at.frame[0]! && at.box[1]! <= at.frame[1]!, `${why}: the whole box is in sight: ${JSON.stringify(at)}`);
+  const settle = (view: typeof page) => view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const steady = async (view: typeof page, why: string, act: () => Promise<void>) => {
+    const before = await where(view);
+    boxInSight(before, `before ${why}`);
+    await act();
+    await settle(view);
+    assert.deepEqual(await where(view), before, `${why}: the conversation and the box stay where they are`);
+  };
+  const press = async (view: typeof page, label: string) => {
+    const choice = view.locator(".native-session-panel [data-question='choice'] label", { hasText: label });
+    await choice.evaluate(node => { const list = node.closest(".session-conversation-scroll")!, box = node.getBoundingClientRect(), frame = list.getBoundingClientRect(); list.scrollTop += (box.top + box.bottom - frame.top - frame.bottom) / 2; });
+    await settle(view);
+    await steady(view, `a press on ${label}`, async () => {
+      const at = (await choice.boundingBox())!;
+      await view.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await view.locator(`[data-question='choice'] [role=radio][aria-checked=true][value='${label}']`).waitFor({ state: "attached" });
+    });
   };
   // Where a question's name sits against the part of the conversation you can see (below the cards on top and the list's fade).
   const nameAt = (name: string) => page.locator(`[data-question='${name}'] legend`).evaluate(node => {
@@ -145,14 +171,39 @@ test("native question stays bound to its Session and one exact operation, then d
   await nameInSight("choice", "nothing answered: the first question's name is in sight");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-none-answered-390.png") });
   assert.equal(postCount, 0, "nothing is sent while a question is open");
-  await question.getByText("重新设计").click();
-  await steady("a click on a choice");
+  // A notice comes at the top of the page and takes height from it: the page shows the whole box again, and the question stays where the reader was taken.
+  // The list never moves under a hand: not within 1.5s of a press, nor with the pointer resting on a choice. The pointer leaves and that time passes
+  // first, so what keeps the question in place is the reading place and not the hold.
+  await page.mouse.move(1, 1);
+  const leftAt = await page.evaluate(() => performance.now());
+  await page.waitForFunction(at => performance.now() - at > 1500, leftAt);
+  failImpacts();
+  await page.getByText("等你处理的数目暂时无法判断").waitFor();
+  await page.waitForFunction(() => document.querySelector(".session-composer-host")!.getBoundingClientRect().bottom <= document.querySelector(".session-workspace")!.getBoundingClientRect().bottom + 1);
+  await settle(page);
+  await nameInSight("choice", "after a notice at the top: the question the reader was taken to is still in sight");
+  if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-after-notice-390.png") });
+  // Reading with the last message still showing above the question, the window gets taller: the page scrolls back by itself and
+  // the conversation grows. What is being read keeps its place in the conversation; the page's own scroll is not made up for inside the list.
+  const nameInList = () => page.locator("[data-question='choice'] legend").evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest(".session-conversation-scroll")!.getBoundingClientRect().top));
+  const pageAt = () => page.evaluate(() => ({ page: document.querySelector(".session-workspace")!.scrollTop, list: document.querySelector(".session-conversation-scroll")!.clientHeight }));
+  await question.evaluate(node => { const list = node.closest(".session-conversation-scroll")!; list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - 50; });
+  await settle(page);
+  const readAt = await nameInList(), low = await pageAt();
+  await page.setViewportSize({ width: 390, height: 1250 });
+  await page.waitForFunction(was => document.querySelector(".session-workspace")!.scrollTop < was.page && document.querySelector(".session-conversation-scroll")!.clientHeight > was.list, low);
+  await settle(page);
+  assert.ok(Math.abs(await nameInList() - readAt) <= 2, `a taller window: the question keeps its place in the conversation: ${readAt} → ${await nameInList()}`);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.waitForFunction(was => document.querySelector(".session-conversation-scroll")!.clientHeight === was && document.querySelector(".session-composer-host")!.getBoundingClientRect().bottom <= document.querySelector(".session-workspace")!.getBoundingClientRect().bottom + 1, low.list);
+  await settle(page);
+  await press(page, "重新设计");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-clicked-390.png") });
   // In a choice group the arrow keys move and choose, as native radios do.
-  await page.keyboard.press("ArrowUp");
-  await page.waitForTimeout(100);
-  assert.equal(await question.locator("[data-question='choice'] [role=radio][aria-checked=true]").getAttribute("value"), "采用当前布局", "ArrowUp chooses the one above");
-  await steady("an arrow key");
+  await steady(page, "an arrow key", async () => {
+    await page.keyboard.press("ArrowUp");
+    await question.locator("[data-question='choice'] [role=radio][aria-checked=true][value='采用当前布局']").waitFor({ state: "attached" });
+  });
   assert.equal(await page.locator("body").evaluate(element => element.scrollWidth <= window.innerWidth), true, "mobile workspace has no horizontal overflow");
   // The form says which questions are still open; pressing 确认回答 early marks them and sends nothing.
   assert.match(await question.locator("[data-questions-open]").innerText(), /^还差 范围$/);
@@ -212,15 +263,16 @@ test("native question stays bound to its Session and one exact operation, then d
 
   // At 1440 too, a real click on a choice leaves the conversation where it is (the review saw the column scrolled by 1411 there).
   await fetch(`${base}/__fixture/set?state=pending`);
+  impacts = "fine";
   const wide = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await wide.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
   await wide.getByLabel("访问令牌").fill("fixture-token");
   await wide.getByRole("button", { name: "进入", exact: true }).click();
   const wideQuestion = wide.locator(".native-session-panel > .native-question-card");
   await wideQuestion.getByText("请选择处理方式").waitFor();
-  await wideQuestion.getByText("重新设计").click();
-  assert.equal(await wide.locator(".session-conversation").evaluate(node => node.scrollTop), 0, "a click on a choice at 1440");
-  assert.equal(await wide.getByRole("combobox", { name: "消息" }).isVisible(), true, "the box is still there at 1440");
+  // The conversation has opened where it opens (below the top), so nothing moves it any more but the press.
+  await wide.waitForFunction(() => document.querySelector(".session-conversation-scroll")!.scrollTop > 0);
+  await press(wide, "重新设计");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await wide.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-clicked-1440.png") });
   await wide.close();
 });

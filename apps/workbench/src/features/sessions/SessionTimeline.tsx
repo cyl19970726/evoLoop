@@ -68,13 +68,13 @@ import { PageCard, PullRequestCards, TurnChangesCard } from "./ChatDev";
 import { SelectionBar } from "./SelectionBar";
 import { sessionHref } from "./SessionNavigation";
 import { markSeen, readSeenEntry, saveSeenEntry, seenScope } from "./seenAgents";
-import { placeInView, reaim, travelling } from "./placeInView";
+import { placed, placeInView, placing, reaim, travelling } from "./placeInView";
 import { pullRequestNumbers } from "./chatMediaClient";
 import { longOutputLines, newestFirst, replyArtifacts, type GivenItem, type ReaderQuote } from "./readerModel";
 
 const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "待派发", processing: "原会话处理中", replied: "已回复", completed_without_reply: "已完成但无回复", failed: "失败", unknown: "结果未知", cancelled: "已取消", manual_pending: "待人工转交" };
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
-type ReadingPosition = { top: number; height: number; id: string | null; offset: number; viewportTop: number | null; follow: boolean };
+type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; follow: boolean };
 const readingPositions = new Map<string, ReadingPosition>();
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
@@ -84,12 +84,21 @@ const readCache = new Map<string, WorkspaceEntry>();
 const openDetails = new Map<string, string>();
 let viewCacheGeneration = 0;
 export function clearSessionTimelineViews() { viewCacheGeneration++; readingPositions.clear(); expandedTools.clear(); readCache.clear(); openDetails.clear(); }
+/**
+ * How far down the agent page something is. When a card above folds, the conversation grows upward and what is being read stays where it is on the
+ * page. On a phone the page itself scrolls (to keep the box in sight) or is pushed down by a notice: measured against the window, that move was
+ * made up for inside the list, and carried what was being read out of sight.
+ */
+function pageTopOf(node: HTMLElement, item: Element) {
+  const page = node.closest<HTMLElement>(".session-workspace");
+  return item.getBoundingClientRect().top - (page ? page.getBoundingClientRect().top - page.scrollTop : 0);
+}
 function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   const top = node.getBoundingClientRect().top;
   const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.getBoundingClientRect().bottom > top);
   return { top: node.scrollTop, height: node.scrollHeight, id: entry?.dataset.workspaceEntry ?? null,
     offset: entry ? entry.getBoundingClientRect().top - top : 0,
-    viewportTop: entry?.getBoundingClientRect().top ?? null, follow };
+    pageTop: entry ? pageTopOf(node, entry) : null, follow };
 }
 /**
  * Opening an agent shows its last reply from its beginning, with the line that says where the round came from just above it
@@ -111,8 +120,8 @@ function landOnLastReply(node: HTMLElement) {
 }
 function restorePosition(node: HTMLElement, prior: ReadingPosition) {
   const entry = [...node.querySelectorAll<HTMLElement>("[data-workspace-entry]")].find(item => item.dataset.workspaceEntry === prior.id);
-  node.scrollTop = prior.follow ? node.scrollHeight : entry ? node.scrollTop + entry.getBoundingClientRect().top -
-    (prior.viewportTop ?? node.getBoundingClientRect().top + prior.offset) : prior.top;
+  node.scrollTop = prior.follow ? node.scrollHeight : entry ? node.scrollTop + pageTopOf(node, entry) -
+    (prior.pageTop ?? pageTopOf(node, node) + prior.offset) : prior.top;
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
 const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
@@ -825,7 +834,16 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       else if (!anchor.current) setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90);
     });
     observer.observe(node);
-    return () => observer.disconnect();
+    // A jump (a link, 还没选) leaves the end, and where it lands is the reading place: a later change of size keeps it instead of following the end.
+    const leave = () => { follow.current = false; };
+    const land = () => {
+      const left = node.scrollHeight - node.scrollTop - node.clientHeight;
+      follow.current = left < 4; setNearBottom(left < 90);
+      readingPositions.delete(scope); readingPositions.set(scope, readingPosition(node, follow.current));
+    };
+    node.addEventListener(placing, leave);
+    node.addEventListener(placed, land);
+    return () => { observer.disconnect(); node.removeEventListener(placing, leave); node.removeEventListener(placed, land); };
   }, [scope]);
   useLayoutEffect(() => {
     const node = scroll.current;
