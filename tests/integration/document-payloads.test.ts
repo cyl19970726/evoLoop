@@ -113,7 +113,7 @@ test("real PostgreSQL and BlobStore: immutable inline and bundle revisions, owne
   await assert.rejects(importDocumentPayload(deps, principal,
     { ...createCommand, operationId: randomUUID(), author: "self-reported-other" }), /matching author/);
   const reservedBody = Buffer.from("<html></html>"), reservedAsset = Buffer.from("{}");
-  for (const path of ["manifest.json", "Manifest.JSON"])
+  for (const path of ["manifest.json", "Manifest.JSON", "manifest.json/a.txt"])
   { const rejected = await importDocumentPayload(deps, principal, { ...createCommand, operationId: randomUUID(), mode: "revise",
       expectedVersion: 1, revisionId: randomUUID(), format: "html", mediaType: "text/html", originalName: "index.html",
       source: { storage: "blob", payloadRef: randomUUID(), contentHash: hash(reservedBody), size: reservedBody.length,
@@ -164,7 +164,7 @@ test("real PostgreSQL and BlobStore: immutable inline and bundle revisions, owne
     (SELECT count(*)::int FROM operation_journal WHERE project_id=$1) AS operations,
     (SELECT count(*)::int FROM outbox_event WHERE project_id=$1) AS events,
     (SELECT count(*)::int FROM document_revision WHERE project_id=$1) AS revisions`, [projectId]);
-  assert.deepEqual(counts.rows[0], { operations: 7, events: 2, revisions: 2 } /* 5 earlier + 2 rejected manifest.json imports */);
+  assert.deepEqual(counts.rows[0], { operations: 8, events: 2, revisions: 2 } /* 5 earlier + 3 rejected manifest.json imports */);
   const concurrent = { ...common, operationId: randomUUID(), mode: "revise", expectedVersion: 2,
     revisionId: randomUUID(), format: "markdown", mediaType: "text/markdown",
     source: { storage: "inline", body: "# concurrent" } };
