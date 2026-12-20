@@ -8,8 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { CLAIM_WINDOW, checkPr, deliveryClaims, evaluatePr, formatPending, loadConfig, makeAdapters, mergePr, pendingMerges, repoRoot, resolveTasks, taskReferences } from "./merge-gate.mjs";
 
-import { attemptLog, githubRequestId } from "./merge-attempt-log.mjs";
-import { finishIntent, sweep } from "./merge-worker.mjs";
+import { attemptLog, auditRequest, githubRequestId } from "./merge-attempt-log.mjs";
+import { finishIntent, mergeWithJournal, sweep } from "./merge-worker.mjs";
 
 const T1 = "bcce4633-1111-4222-8333-444455556666"; // the #330 Task: delivered, never accepted
 const T2 = "1a886c5b-d5cb-4d62-b026-58d2660f236b"; // an accepted Task
@@ -267,8 +267,9 @@ test("command-line and environment config selectors must name the deployed devel
   }
 });
 
-test("deployed source gates the merge on its project and acceptance, even with a different ambient API URL", () => {
+test("deployed source gates the merge on its project and acceptance, even with a different ambient API URL", t => {
   const dir = mkdtempSync(join(tmpdir(), "gate-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
   const calls = join(dir, "gh-calls.log");
   const typo = { number: 330, title: "feat(runtime): run stop request", state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "feat/run-stop-request",
     changedFiles: 1, headRefOid: "cafe0000cafe0000cafe0000cafe0000cafe0000", body: `Task ${T1.slice(0, 8)}`, files: [{ path: "packages/adapter-postgres/migrations/078_run_stop_request.mjs" }],
@@ -308,12 +309,12 @@ import { createHash } from "node:crypto";
     }, ${JSON.stringify(dir)});
   `);
   const invoke = extra => spawnSync(process.execPath, [runner, "merge", "--pr", "330", "--execute", ...extra], {
-    encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: dir, PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
+    encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: join(dir, "xdg-state"), PATH: `${dir}:${process.env.PATH}`, EVOLOOP_API_URL: "http://localhost:9999", EVOLOOP_MERGE_CONFIG: deploymentPath }
   });
   for (const extra of [[], ["--no-task-reason", "my docs PR"]]) {
     const run = invoke(extra);
     assert.equal(run.status, 1, run.stderr);
-    assert.match(run.stdout, /拒绝合并 PR #330/);
+    assert.match(run.stdout, /拒绝合并 PR #330/, run.stderr);
   }
   assert.ok(!readFileSync(calls, "utf8").includes("pr merge"));
   writeFileSync(taskFile, JSON.stringify({ ...record, observations: [obs()] }));
@@ -420,6 +421,76 @@ test("an update that still leaves the PR behind main (main moved again) is not m
   assert.equal(outcome.merged, false);
   assert.match(out.join("\n"), /落后于 main/);
   assert.ok(!log.some(call => call[0] === "merge"));
+});
+
+// Show the old main until the new head's checks begin, then advance it while CI is running.
+function advancingMain(moves, unrelatedHead = false) {
+  const {adapter, journal, log} = timerFixture({behind:true});
+  const view = adapter.prView;
+  const bases = [M, ...Array.from({length:moves}, (_, index) => sha(`f000000${index}`))];
+  const heads = [H, H2, sha("b00d0002"), sha("b00d0003")];
+  let base = 0, updates = 0, checking = false;
+  const audit = [];
+  adapter.audit = row => audit.push(row);
+  adapter.prView = number => {
+    const snapshot = {...view(number), baseRefOid:bases[base], headRefOid:heads[updates],
+      mergeStateStatus: updates <= base ? "BEHIND" : "CLEAN",
+      statusCheckRollup: checking ? [{name:"app", status:"IN_PROGRESS"}] : allGreen};
+    if (unrelatedHead && updates && !checking)
+      snapshot.headRefOid = AUTHOR;
+    return snapshot;
+  };
+  adapter.updateBranch = (number, expected) => {
+    assert.equal(expected, heads[updates]);
+    log.push(["update", number, expected]);
+    updates++;
+    checking = true;
+  };
+  adapter.commit = head => {
+    const index = heads.indexOf(head);
+    return index > 0 ? {sha:head, parents:[heads[index - 1], bases[index - 1]],tree:head}
+      : {sha:head, parents:index === 0 ? [] : [H2], tree:head};
+  };
+  adapter.onMain = (ancestor, head) => bases.includes(ancestor) && (!head || bases.indexOf(ancestor) <= bases.indexOf(head));
+  adapter.cleanMergeTree = (first, second) => {
+    const index = heads.indexOf(first);
+    return bases[index] === second ? heads[index + 1] : null;
+  };
+  const sleep = async () => {
+    checking = false;
+    if (base < moves) base++;
+  };
+  const out = lines();
+  const execute = () => auditRequest(adapter, "merge", 339, observed =>
+    mergeWithJournal({adapter:observed, journal, mergePr,
+      args:{adapter:observed, number:339, options:{updateBranch:true}, waits:fast, sleep, log:out.log}}));
+  return {execute, log, audit, out, heads};
+}
+
+test("a main advance while CI runs repeats the verified update with a new persisted attempt", async () => {
+  const {execute, log, audit, out, heads} = advancingMain(1);
+  assert.equal((await execute()).confirmed, true);
+  assert.deepEqual(log.slice(0, 3), [["update",339,heads[0]], ["update",339,heads[1]], ["merge",339,heads[2]]]);
+  assert.match(out.join("\n"), /主干从 .*重新更新 PR #339/);
+  const dispatches = audit.filter(row => row.action === "update" && row.stage === "dispatch");
+  const reconciled = audit.filter(row => row.action === "reconcile" && row.originalAction === "update");
+  assert.equal(dispatches.length, 2);
+  assert.notEqual(dispatches[0].attemptId, dispatches[1].attemptId);
+  assert.deepEqual(reconciled.map(row => row.originalAttemptId), dispatches.map(row => row.attemptId));
+});
+
+test("main advancing during each CI wait stops at three updates and reports the full candidate head", async () => {
+  const {execute, log, out, heads} = advancingMain(3);
+  assert.equal((await execute()).merged, false);
+  assert.deepEqual(log, heads.slice(0, 3).map(head => ["update",339,head]));
+  assert.match(out.join("\n"), new RegExp(`达到 3 次更新上限，当前 PR 头 ${heads[3]}`));
+});
+
+test("a different PR head arriving during CI cannot be taken as a completed branch update", async () => {
+  const {execute, log, out} = advancingMain(1, true);
+  assert.equal((await execute()).merged, false);
+  assert.deepEqual(log, [["update",339,H]]);
+  assert.match(out.join("\n"), /等待检查期间 PR 头从 .*变为/);
 });
 
 test("a head that changes again between the post-update check and the merge stops the merge", async () => {
@@ -1032,6 +1103,102 @@ esac
   });
   return {dir, adapter, candidate, save, stub, invoke};
 }
+
+test("two normal merge commands queue, show the active and waiting PRs, and merge in order", async t => {
+  const {dir, stub, save, candidate} = cliFixture(t);
+  const nextBase = sha("9867abcd"), secondHead = sha("f005ed12"), updatedHead = sha("ce123abc");
+  save("second.json", {...candidate, number:340, url:prUrl(340), title:"second", body:`Task ${T1}`, headRefOid:secondHead});
+  save("additional-task.json", taskData(T1, [signedDelivery(340, {artifactRevision:secondHead, technicalEvidence:"#340 f005ed12"})], [obs()]));
+  stub("gh", String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const changed = fs.existsSync('merged-339');
+const updated = fs.existsSync('updated-340');
+const nextBase = '${nextBase}', secondHead = '${secondHead}', updatedHead = '${updatedHead}';
+const print = value => console.log(JSON.stringify(value));
+if (args[0] === 'pr' && args[1] === 'view') {
+  const number = Number(args[2]);
+  const pr = JSON.parse(fs.readFileSync(number === 339 ? 'pr.json' : 'second.json'));
+  if (number === 340 && changed) {
+    pr.baseRefOid = nextBase;
+    pr.mergeStateStatus = updated ? 'CLEAN' : 'BEHIND';
+    if (updated) pr.headRefOid = updatedHead;
+  }
+  if (fs.existsSync('merged-' + number)) Object.assign(pr, {state:'MERGED', mergeCommit:{oid:nextBase}, mergedAt:'2026-12-14T12:00:00Z'});
+  print(pr);
+} else if (args[0] === 'pr' && args[1] === 'merge') {
+  const number = Number(args[2]);
+  const expected = number === 339 ? '${H}' : updatedHead;
+  if (args.at(-1) !== expected) process.exit(4);
+  fs.appendFileSync('writes', 'merge ' + number + '\n');
+  if (number === 339) {
+    const deadline = Date.now() + 8000;
+    while (!fs.existsSync('release-first') && Date.now() < deadline)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    if (!fs.existsSync('release-first')) process.exit(5);
+  }
+  fs.writeFileSync('merged-' + number, '');
+} else if (args[0] === 'api' && args[1] === '-X') {
+  if (!args.includes('expected_head_sha=' + secondHead) || !changed || updated) process.exit(6);
+  fs.appendFileSync('writes', 'update 340\n');
+  fs.writeFileSync('updated-340', '');
+  process.stdout.write('HTTP/2 202 Accepted\r\nx-github-request-id: 0001:0002\r\n\r\n{}');
+} else if (args.at(-1).includes('/compare/')) {
+  if (![nextBase + '...' + nextBase, 'main...' + nextBase].some(pair => args.at(-1).endsWith(pair))) process.exit(7);
+  print({status:'identical', base_commit:{sha:nextBase}, merge_base_commit:{sha:nextBase}});
+} else if (args.at(-1).endsWith('/commits/' + updatedHead)) {
+  print({sha:updatedHead, parents:[{sha:secondHead},{sha:nextBase}], commit:{tree:{sha:updatedHead}}});
+} else if (args.at(-1).endsWith('/commits/' + secondHead)) {
+  print({sha:secondHead, parents:[], commit:{tree:{sha:secondHead}}});
+} else process.exit(8);
+`);
+  stub("git", `#!/bin/sh
+case "$3" in
+diff) printf README.md ;;
+rev-parse) echo true ;;
+fetch|merge-base) : ;;
+merge-tree) echo '${updatedHead}' ;;
+*) exit 2 ;;
+esac
+`);
+  const env = {...process.env, PATH: dir + ":" + process.env.PATH, EVOLOOP_MERGE_CONFIG:"/etc/evoloop/merge-gate.json"};
+  const run = (...args) => promisify(execFile)(process.execPath, ["entry.mjs", ...args], {cwd:dir, env, timeout:12000});
+  const until = async read => {
+    const stop = Date.now() + 5000;
+    while (Date.now() < stop) {
+      const found = await read();
+      if (found) return found;
+      await new Promise(resolve => setTimeout(resolve,25));
+    }
+    assert.fail("timed out reading the merge queue fixture");
+  };
+  const first = run("merge", "--pr", "339", "--execute");
+  first.catch(() => {});
+  let second;
+  try {
+    await Promise.race([until(() => existsSync(join(dir, "writes"))), first.then(() => assert.fail("first merge returned before release"))]);
+    second = run("merge", "--pr", "340", "--execute");
+    second.catch(() => {});
+    const readQueue = async () => JSON.parse((await run("queue", "--json")).stdout);
+    const snapshot = await until(async () => {
+      const queue = await readQueue();
+      return queue.waiting.length === 1 && queue;
+    });
+    assert.equal(snapshot.active.pr, 339);
+    assert.equal(snapshot.waiting[0].pr, 340);
+    assert.ok(snapshot.waiting[0].operator && snapshot.waiting[0].waitSeconds >= 0);
+    assert.deepEqual(JSON.parse((await run("sweep", "--execute")).stdout), {busy:true});
+    assert.equal(readFileSync(join(dir, "writes"),"utf8"), "merge 339\n");
+    writeFileSync(join(dir, "release-first"), "");
+    const [, finished] = await Promise.all([first, second]);
+    assert.match(finished.stdout, /已排队[\s\S]*轮到执行[\s\S]*请求 GitHub 更新[\s\S]*等待检查[\s\S]*已请求合并/);
+    assert.equal(readFileSync(join(dir,"writes"),"utf8"), "merge 339\nupdate 340\nmerge 340\n");
+    assert.deepEqual(await readQueue(), {active:null, waiting:[]});
+  } finally {
+    writeFileSync(join(dir, "release-first"), "");
+    await Promise.allSettled([first, second]);
+  }
+});
 
 function auditFile(dir) {
   const state = join(dir, "state");
