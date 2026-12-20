@@ -1,7 +1,7 @@
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { isOpenWork, reviewInitiation, type DailyWork } from "./dailyReport";
-import { todayActor } from "../../shared/readerText";
+import { firstReportSentence, todayActor } from "../../shared/readerText";
 import { completedInLastDay, inLastDay, laterWait, plannedStart, returnedObservations, type LaterWait } from "../../shared/taskGroups";
 import { journeyMilestones, type JourneyMilestone } from "../stages";
 
@@ -35,6 +35,20 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
     }
   }
   return { advance, later };
+}
+
+const closingPhases: ReadonlySet<string> = new Set(["awaiting_prerequisite", "awaiting_release", "awaiting_close"]);
+
+/**
+ * What a row under 验收过了，等发布或关闭 says beyond whose turn it is: a delivery recorded as failed that its consumer signed used cannot be closed
+ * by the acceptance alone, so that is said; and the reason the latest follow-up of this revision gives, in its first sentence. Null when neither applies.
+ */
+export function closingNote(item: LeaderWorkTask, followUp: DailyWork["followUp"]): { failedThenUsed: boolean; reason: string | null } | null {
+  if (!closingPhases.has(item.phase)) return null;
+  const failedThenUsed = item.delivery?.taskRevisionId === item.currentRevisionId && item.delivery.technicalResult === "failed";
+  const current = followUp && followUp.taskId === item.taskId && followUp.taskRevisionId === item.currentRevisionId ? followUp : null;
+  const reason = current ? firstReportSentence(current.reason) : "";
+  return failedThenUsed || reason ? { failedThenUsed, reason: reason || null } : null;
 }
 
 /** Live Run activity counts only for the Run it actually describes. */

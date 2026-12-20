@@ -17,7 +17,7 @@ import { taskObservationHref } from "../../shared/taskNavigation";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import type { ReportTaskFacts } from "../../shared/taskFacts";
 import { dayNumberOf, shortWhen, todayReaderText } from "./todayPresentation";
-import { originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
+import { closingNote, originKind, originLabels, returnedObservations, todayActor, todayText, type LastDayFacts, type LaterWork, type OriginKind, type TodayMilestone } from "./todayWork";
 
 const link = pageLink;
 const muted = pageMuted;
@@ -70,9 +70,12 @@ function NextWork({ projectId, actorId, today, now, facts, work }: ReportContext
   const planned = item.taskState === "todo" && work.timing?.seriesState === "active" ? work.timing.executeAtUtc : null;
   const at = work.wait?.kind === "time" ? work.wait.at : planned;
   const observation = item.phase === "rework" ? returnedObservations(item)[0] : null;
+  const closing = closingNote(item, work.followUp);
   return <><WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
     {at && Date.parse(at) > now && item.phase !== "rework" && <span className="block">约在 <When at={at} today={today} /> 处理。</span>}
-    {item.phase === "rework" && <span className="mt-1 block" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}</>;
+    {item.phase === "rework" && <span className="mt-1 block" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}
+    {closing && <span className="mt-1 block" data-closing-note="">{closing.failedThenUsed && "交付时记的是未通过，使用方已签可用，关闭前要写明这条失败为什么不再成立。"}
+      {closing.failedThenUsed && closing.reason && " "}{closing.reason && <>跟进：{closing.reason}</>}</span>}</>;
 }
 
 function LaterWork({ projectId, today, work }: Pick<ReportContext, "projectId" | "today"> & { work: LaterWork }) {

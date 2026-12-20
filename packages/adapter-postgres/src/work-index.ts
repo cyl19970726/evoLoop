@@ -122,7 +122,8 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   if (row.observation_result === "failed" &&
     (!row.run_updated_at || !row.observation_created_at ||
       Date.parse(String(row.observation_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
-  if (row.delivery_id && row.delivery_result === "failed" &&
+  // A Delivery recorded as failed that its declared consumer has since signed used is not owed back to the author: the consumer's answer settles it (see the SQL twin).
+  if (row.delivery_id && row.delivery_result === "failed" && row.consumer_conclusion_result !== "used" &&
     (!row.run_updated_at || !row.delivery_created_at ||
       Date.parse(String(row.delivery_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
   // The declared consumer's latest answer for this Delivery is notUsed or failed (defect a29100df): the acceptance question is answered, the next step is rework, not another acceptance.
@@ -202,7 +203,9 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         WHEN observation.result='failed' AND
           (effective_run.updated_at IS NULL OR observation.created_at IS NULL OR
            observation.created_at>=effective_run.updated_at) THEN 'rework'
-        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND
+        -- A Delivery whose technical result is failed but whose declared consumer has answered used for it is not rework: the consumer's answer settles the
+        -- acceptance question and the Task takes the wait that is left (the used branch below). Only a Delivery nobody signed used is the author's to redo.
+        WHEN effective_delivery.delivery_id IS NOT NULL AND effective_delivery.technical_result='failed' AND consumer_conclusion.result IS DISTINCT FROM 'used' AND
           (effective_run.updated_at IS NULL OR effective_delivery.created_at IS NULL OR
            effective_delivery.created_at>=effective_run.updated_at) THEN 'rework'
         -- The declared consumer has answered used for this Delivery: the acceptance question is settled, only a different wait remains (defect b1f5d4c7).
@@ -410,6 +413,11 @@ function consumerRejected(row: QueryResultRow): boolean {
 function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
+}
+/** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but the Task cannot be closed by the acceptance alone. */
+function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (!["awaiting_prerequisite", "awaiting_release", "awaiting_close"].includes(phase) || row.delivery_result !== "failed") return base;
+  return `${base}；交付当时记的技术结果是 failed，关闭前要先写明这条失败为什么不再成立`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (!row.latest_run_stopped_at || phase === "running" || phase === "unknown") return base;
@@ -860,7 +868,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+      : stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
