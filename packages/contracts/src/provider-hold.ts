@@ -31,12 +31,26 @@ const PROBE_RESET_MARGIN_MS=MINUTE;
 /** A hold opened soon after the system released the last one: the small request passed but real work did not, so wait longer. */
 export const PROBE_REOPENED_WITHIN_MS=60*MINUTE;
 const PROBE_REOPENED_WAIT_MS=30*MINUTE;
-/** When a new hold is first tried, or null for a failure only the account owner can clear (authentication). */
-export function firstProbeAt(hold:{category:string;quotaResetAt:string|null;openedAt:string;reopenedAfterAutoRelease:boolean}):string|null{
-  if(hold.category!=='quota_exhausted')return null;
+/** This many such reopenings in a row and the small request no longer says anything about real work: only a person releases the next one. */
+export const PROBE_MAX_QUICK_REOPENS=2;
+/**
+ * How many times in a row, up to a hold opened at `openedAt`, the provider was paused again soon after a release by the system.
+ * `released`: the provider's earlier holds, latest first. A release by a person starts the count over.
+ */
+export function quickReopens(released:readonly{openedAt:string;releasedAt:string;releasedBy:string|null}[],openedAt:string):number{
+  let count=0,next=Date.parse(openedAt);
+  for(const hold of released){
+    if(hold.releasedBy!==PROVIDER_RECOVERY_ACTOR||next-Date.parse(hold.releasedAt)>=PROBE_REOPENED_WITHIN_MS)break;
+    count++;next=Date.parse(hold.openedAt);
+  }
+  return count;
+}
+/** When a new hold is first tried; null when only a person releases it: a rejected login, or a provider that keeps closing right after it passed a try. */
+export function firstProbeAt(hold:{category:string;quotaResetAt:string|null;openedAt:string;quickReopens:number}):string|null{
+  if(hold.category!=='quota_exhausted'||hold.quickReopens>=PROBE_MAX_QUICK_REOPENS)return null;
   const opened=Date.parse(hold.openedAt),reset=hold.quotaResetAt?Date.parse(hold.quotaResetAt):NaN;
   const due=Number.isFinite(reset)?Math.max(reset,opened)+PROBE_RESET_MARGIN_MS:opened+PROBE_WITHOUT_RESET_MS;
-  return new Date(hold.reopenedAfterAutoRelease?Math.max(due,opened+PROBE_REOPENED_WAIT_MS):due).toISOString();
+  return new Date(hold.quickReopens?Math.max(due,opened+PROBE_REOPENED_WAIT_MS):due).toISOString();
 }
 /** After the `attempt`-th try did not pass; null once the tries are used up. */
 export function nextProbeAt(attempt:number,now:string,quotaResetAt:string|null):string|null{
@@ -74,5 +88,5 @@ export interface ProviderHoldView extends ProviderHold {
   queuedMessages:number;
 }
 export interface ProviderHoldListing { items:ProviderHoldView[]; observedAtUtc:string }
-export const providerHeldMessage=(provider:string,category:string)=>
-  `模型服务${provider}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停该提供方的新 Turn；新消息照常保存排队。${category==='quota_exhausted'?'到恢复时间系统会自动试调，通了就放行；也可以由账户使用者处理后，':'由账户使用者处理后，'}在“运行受阻”处一次放行。`;
+export const providerHeldMessage=(provider:string,category:string,nextProbeAt:string|null)=>
+  `模型服务${provider}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停该提供方的新 Turn；新消息照常保存排队。${category==='quota_exhausted'&&nextProbeAt?'到恢复时间系统会自动试调，通了就放行；也可以由账户使用者处理后，':'由账户使用者处理后，'}在“运行受阻”处一次放行。`;

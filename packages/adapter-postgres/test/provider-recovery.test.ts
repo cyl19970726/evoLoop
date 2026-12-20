@@ -210,3 +210,36 @@ test('nothing is tried while this service may not start work',async()=>{
   const {asked,tick}=recovery(async()=>({outcome:'passed'}),async()=>false);
   await tick();assert.equal(asked.length,0);assert.equal((await holds())[0]!.probeAttempts,0);
 });
+
+test('a pause that twice in a row closes again soon after a system release is left to a person, whose release starts the count over',async()=>{
+  const s=await session(),{asked,tick}=recovery(async()=>({outcome:'passed'}));
+  const spent=async()=>{await failTurn(await send(s),{...SPENT,quotaResetAt:null,quotaResetText:null});return (await holds())[0]!;};
+  const passes=async()=>{time=Date.parse((await holds())[0]!.nextProbeAt!);await tick();assert.equal((await holds())[0]!.releasedBy,PROVIDER_RECOVERY_ACTOR);time+=5*60_000;};
+  await spent();await passes();
+  assert.ok((await spent()).nextProbeAt,'once may be bad luck');await passes();
+  const third=await spent();
+  assert.equal(third.state,'held');assert.equal(third.nextProbeAt,null);
+  assert.equal(asked.length,2);time+=7*24*3600_000;await tick();assert.equal(asked.length,2,'nothing more is asked');
+  await assert.rejects(service.preflightDispatch(projectId,(await send(s)).id),(error:Error)=>/PROVIDER_HELD|暂停/.test(`${(error as {code?:string}).code} ${error.message}`)&&!error.message.includes('自动试调，通了就放行'));
+  const lead={actorId:'lead',projectIds:[projectId],permissions:['session'] as 'session'[],decisions:true};
+  const release=await workflow.execute(lead,{type:'runtime.providerHold.release',projectId,operationId:randomUUID(),provider:'codex',holdId:third.id,
+    expectedVersion:third.version,evidenceRef:'ops://topped-up',reason:'Balance restored'});
+  assert.equal(release.status,'applied',JSON.stringify(release));
+  time+=5*60_000;
+  assert.equal((await spent()).nextProbeAt,new Date(time+30*60_000).toISOString(),'a person released the last one: tried again');
+});
+
+test('a gate closed before this existed stays with the person it was left to',async()=>{
+  const s=await session(),m=await send(s);
+  for(const delay of RATE_LIMIT_RETRY_DELAYS_MS){await failTurn(m,full());time+=delay;}
+  await failTurn(m,full());
+  const since=Date.parse((await gate(s))!.blockedSince!);
+  const {rows:[{started_at:installed}]}=await pool.query('SELECT started_at FROM provider_recovery_start');
+  const {tick}=recovery(async()=>assert.fail('a rate limit is not probed'));
+  try{
+    await pool.query('UPDATE provider_recovery_start SET started_at=$1',[new Date(since+1000)]);
+    time=since+30*24*3600_000;await tick();
+    assert.equal((await gate(s))?.phase,'blocked');
+  }finally{await pool.query('UPDATE provider_recovery_start SET started_at=$1',[installed]);}
+  await tick();assert.equal((await gate(s))?.phase,'open','one closed since then opens');
+});

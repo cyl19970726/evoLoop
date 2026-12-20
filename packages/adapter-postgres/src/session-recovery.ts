@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
-import { PROVIDER_RECOVERY_ACTOR, PROBE_REOPENED_WITHIN_MS, firstProbeAt, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
+import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
 
@@ -352,10 +352,10 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       queuedMessages:row.queued}));
   }
   async openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>{
-    const reopened=await this.client.query(`SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='released'
-      AND released_by=$3 AND released_at>$4::timestamptz-$5*interval '1 millisecond' LIMIT 1`,
-      [this.projectId,hold.provider,PROVIDER_RECOVERY_ACTOR,nowUtc,PROBE_REOPENED_WITHIN_MS]);
-    const probeAt=firstProbeAt({category:hold.category,quotaResetAt:hold.quotaResetAt,openedAt:nowUtc,reopenedAfterAutoRelease:!!reopened.rows[0]});
+    const earlier=await this.client.query(`SELECT opened_at,released_at,released_by FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2
+      AND state='released' ORDER BY released_at DESC LIMIT $3`,[this.projectId,hold.provider,PROBE_MAX_QUICK_REOPENS]);
+    const reopens=quickReopens(earlier.rows.map(row=>({openedAt:row.opened_at.toISOString(),releasedAt:row.released_at.toISOString(),releasedBy:row.released_by})),nowUtc);
+    const probeAt=firstProbeAt({category:hold.category,quotaResetAt:hold.quotaResetAt,openedAt:nowUtc,quickReopens:reopens});
     const r=await this.client.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,
       cause_message_id,reason,version,opened_at,quota_reset_at,quota_reset_text,next_probe_at) VALUES($1,$2,$3,'held',$4,$5,$6,$7,1,$8,$9,$10,$11)
       ON CONFLICT (project_id,provider) WHERE state='held' DO NOTHING`,
@@ -374,7 +374,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       [this.projectId,sessionId])).rows[0]?.runtime_provider as 'codex'|'claude'|undefined;
     // A held provider starts nothing new, for any Session of it; the message stays queued rather than failing.
     const hold=provider?await this.getActiveProviderHold(provider):null;
-    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
+    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
     const gate=await this.lockRecoveryGate(sessionId);
     const profile=await this.getCurrentExecutionProfile(sessionId);
     const permitted=gate.phase==='open'||(kind==='run'&&['retrying','reworking'].includes(gate.phase)&&gate.retryRunId===id)||

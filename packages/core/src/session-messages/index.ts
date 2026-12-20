@@ -244,7 +244,7 @@ export class SessionMessageService {
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
-    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
+    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
     const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||

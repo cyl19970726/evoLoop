@@ -58,3 +58,10 @@ CREATE TABLE runtime_provider_hold_probe (
 -- A quota hold open during the upgrade is tried too: at its reset time, or soon when that passed or is not known.
 UPDATE runtime_provider_hold SET next_probe_at=GREATEST(quota_reset_at+interval '1 minute',now()+interval '5 minutes')
   WHERE state='held' AND category='quota_exhausted';
+
+-- 3. A gate that a rate limit closed opens by itself from now on. Those already closed were left to a person and stay so, however many there are.
+CREATE TABLE provider_recovery_start (
+  only_row boolean PRIMARY KEY DEFAULT true CHECK(only_row),
+  started_at timestamptz NOT NULL
+);
+INSERT INTO provider_recovery_start(started_at) VALUES(now());

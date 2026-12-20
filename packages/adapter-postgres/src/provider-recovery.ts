@@ -46,12 +46,14 @@ export interface RateLimitedGate { sessionId: string; version: number; causeId: 
 
 /**
  * Sessions whose gate was closed, long enough ago, by a Turn that the provider had no room for. Its outcome is known and nothing about
- * the Session is in doubt. A gate inside a queue claim stays with the queue's own retry decision.
+ * the Session is in doubt. A gate inside a queue claim stays with the queue's own retry decision, and one closed before this existed
+ * (migration 190) stays with the person it was left to.
  */
 export async function listRateLimitedGates(db: Queryable, projectId: string, blockedBefore: string): Promise<RateLimitedGate[]> {
   const rows = (await db.query(`SELECT g.session_id,g.version,g.cause_id,g.resume_message_id FROM session_recovery_gate g
     JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id AND s.state='ready'
     WHERE g.project_id=$1 AND g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL AND g.blocked_since<=$2
+      AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
       AND (g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id
           AND p.state='failed' AND p.failure_category IN ('rate_limited','provider_unavailable'))
         OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id
