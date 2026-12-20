@@ -674,6 +674,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **谁能检查、谁收返工。** 这个交付上排过项的检查人都能记观察，不报 `CONSUMER_MISMATCH`。任何一位记 `failed` 或 `notUsed`，都按原规则给作者建一条内部返工项（每个交付最多一条；逐条里没有失败、只有没核到的 `notUsed` 不建）。
 - **关闭。** 固定了 Flow 的 Task，每个必需检查步的检查人在当前交付上最新的一条观察都须是本人以智能体身份记的 `used`，否则 `task.close` 拒绝 `FLOW_CHECKS_INCOMPLETE`，原因里写出缺哪一步、谁。读不到所固定的 Flow 版本时拒绝 `FLOW_UNAVAILABLE`。消费者照旧可以人工验收。没固定的 Task 关闭规则不变。
 - **没人开工。** 写了 `escalate.notStarted` 的 Flow，检查项排队超过这个时长还没有开始回执、检查人也没记观察，就给 Leader 加一条立即级 `check_not_started`（来源是这一项的消息编号，每项一次）。协调服务每分钟查一次，函数是 `escalate_flow_checks`。
+- **看过没登记（迁移 191）。** 检查人处理过这一项、那一轮结束满 5 分钟、仍没有记观察，就给 Leader 加一条立即级 `check_not_recorded`（每项一次）。不需要在 Flow 里配置。检查人正在处理同一任务的另一条消息时先不发。和 `check_not_started` 同一个函数、同一个每分钟的检查。
 - **反复打回、来回不收敛（迁移 171）。** 写了 `sameConditionFailed: N` 的，检查人的 `failed` 或 `notUsed` 让同一条编号判据（措辞相同；返工会让 Task 换修订，所以按编号和措辞认，不按修订）在这个 Task 上第 N 次被判失败时，给 Leader 加一条立即级 `condition_failed_repeatedly`。写了 `roundTrips: N` 的，第 N 个被检查人退回的交付出现时，加一条立即级 `rework_not_converging`。两条都在记观察的同一事务里由触发器判断，各只在恰好达到 N 时发一次，来源是这条观察；返工照旧直接回作者，Leader 只收通知。“超出这项任务”和“要人定”不在 Flow 里：照旧是新登记 Task 和决定请求。
 - **按风险决定要不要架构、按结论判（迁移 184）。** 写了 `when: nominated` 的一步，只在 Task 被点名（统筹或需求发的消息带着这个 Task、有单独一行 `要求架构审核 <仓库>#<PR>`，表 `session_message_review_nomination`；186 起这一行之外可以有别的内容，所点的 PR 存在 `review_ref`，写得像点名却不成立时拒收 `INVALID_REVIEW_NOMINATION`），或这一步的成员已经对它下过结论时才存在；没点名的交付不排这一步，关闭也不等它。写了 `accept: verdict` 的一步，结论跟交付的提交绑定（交付的 `artifact_revision`）：
   - **排不排。** 被点名的 Task 每登记一份技术通过的交付，如果这份交付的提交还没有这一步成员的结论，就给这一步排一项；已经有结论的提交不再排。点名在交付之后到的，点名那一刻给当前交付补排。点名消息本身不算任何一份交付的派单。作者本人不算这一步的成员（作者取交付的 `submitted_by_actor_id`，空时取 `actor_id`，各处一样）。
@@ -953,7 +954,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
-| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定） |
+| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定）、`check_not_recorded`（检查人看过一项但没记观察） |
 | 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），`close_ready`（关闭条件已全部满足、Task 还开着），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 

@@ -47,7 +47,7 @@
 evoloop command run review.json
 ```
 
-`verdict` 和 `result` 必须配对：`pass` 配 `used`（通过），`changes` 配 `failed`（要改，返工回作者），`reject` 配 `failed`（不通过），`owner` 配 `notUsed`（要使用者定：不返工，统筹收一条立即通知 `review_needs_owner`）。不带 `verdict` 拒绝 `VERDICT_REQUIRED`（派单消息里写着这句）；配错拒绝 `VERDICT_RESULT_MISMATCH`；记的人不是这一步的成员、或是作者本人，拒绝 `VERDICT_NOT_REVIEWER`；`pass` 时交付技术结果不是 passed，拒绝 `TECHNICAL_CHECK_FAILED`。结论落在交付的 `artifact_revision`（提交号）上，PR 取交付的 `artifact_ref`，所以被审交付要写 PR 链接和完整 40 位提交号；作者返工出了新提交，要在新交付上重新记。同一提交后来改判（比如要使用者定之后定了），在同一份交付上再记一条。
+`verdict` 和 `result` 必须配对：`pass` 配 `used`（通过），`changes` 配 `failed`（要改，返工回作者），`reject` 配 `failed`（不通过），`owner` 配 `notUsed`（要使用者定：不返工，统筹收一条立即通知 `review_needs_owner`）。不带 `verdict` 拒绝 `VERDICT_REQUIRED`（派单消息里写着这句）；配错拒绝 `VERDICT_RESULT_MISMATCH`；记的人不是这一步的成员、或是作者本人，拒绝 `VERDICT_NOT_REVIEWER`；`pass` 时交付技术结果不是 passed，拒绝 `TECHNICAL_CHECK_FAILED`。结论落在交付的 `artifact_revision`（提交号）上，PR 取交付的 `artifact_ref`，所以被审交付要写 PR 链接和完整 40 位提交号；作者返工出了新提交，要在新交付上重新记。同一提交后来改判（比如要使用者定之后定了），在同一份交付上再记一条。 读回这条观察时，结论在同名的 `verdict` 里（`reviewVerdict` 是同一个值，保留给旧读法）。
 
 返工和给统筹的通知只由交付上记的结论触发；下面的结论行只决定流转排不排、能不能关，以及闸门放不放。
 
