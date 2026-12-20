@@ -712,7 +712,9 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 
 技术检查通过后，交付登记事务按固定修订的验收约定，将需要独立使用的交付排入声明接收者的队列。先登记的先派。验收者已有运行或普通消息时，待派项留在队列中。旧交付换版或失效后退出待派队列。人工验收和征求意见继续使用各自的入口，迁移前的交付保留原安排。
 
-在协调器的私有 integrations 配置中用 `automaticAcceptance` 指定发件身份与接收会话。例如：
+验收者在当前团队名册里登记了会话时不用另外配置：系统用 `flowCheckSenders`、`automaticAcceptance`、Leader 通知的发件人（按这个顺序取第一个）把交付发到那个会话。没有路由可走的项每分钟核一次：已处理或已换版的退出队列；还有效的留在队列里，`reason` 写明 `NO_ROUTE`（验收者没有受管会话，由本人从交付记录领取）或 `NO_CONSUMER`（任务没写验收者）。
+
+要指定别的发件身份或会话，在协调器的私有 integrations 配置中用 `automaticAcceptance`，它优先于团队名册。例如：
 
 ```json
 {

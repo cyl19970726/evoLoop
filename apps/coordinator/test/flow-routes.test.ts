@@ -23,3 +23,17 @@ test("team routes send only Flow check items; an old route beside one keeps the 
   const other = { projectId: "00000000-0000-4000-8000-000000000002", recipient: "x", sessionId: S1, sender: "y" };
   assert.deepEqual(mergeAcceptanceRoutes({ flow, legacy: [other], senders, leaderSenders: [] }).routes.at(-1), other);
 });
+
+test("a declared consumer with a Session in the team has a route without any Flow or private route; a private route wins; no sender is said", () => {
+  const declared = [{ projectId: P, recipient: "dev-check", sessionId: S1 }], leaderSenders = [{ projectId: P, sender: "notifier" }];
+  assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders }).routes,
+    [{ projectId: P, recipient: "dev-check", sessionId: S1, sender: "notifier", scope: "declared" }]);
+  // With a Flow the same Session takes both kinds; the consumer's other seats take only check items.
+  assert.deepEqual(mergeAcceptanceRoutes({ flow: [...declared, { projectId: P, recipient: "dev-check", sessionId: S2 }], declared, legacy: [], senders: [], leaderSenders }).routes
+    .map(r => [r.sessionId, r.scope]), [[S1, undefined], [S2, "checks"]]);
+  const own = { projectId: P, recipient: "dev-check", sessionId: S2, sender: "acceptance-bot" };
+  assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [own], senders: [], leaderSenders }).routes, [own]);
+  const none = mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders: [] });
+  assert.deepEqual([none.routes, none.unsent], [[], [P]]);
+  assert.deepEqual(mergeAcceptanceRoutes({ flow: [], declared, legacy: [], senders: [], leaderSenders: [{ projectId: P, sender: "dev-check" }] }).routes, [], "nobody sends to themself");
+});
