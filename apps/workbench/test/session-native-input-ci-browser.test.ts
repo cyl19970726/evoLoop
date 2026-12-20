@@ -297,36 +297,41 @@ test("native question stays bound to its Session and one exact operation, then d
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await wide.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-clicked-1440.png") });
   await wide.close();
 
-  // On a phone, reading up folds the 现在 card. Where the page had scrolled a little to show the box, it scrolls back by itself as the card folds; that
-  // must not be added to what is being read (it once jumped 146px down in one frame, out of sight). The window is made tall enough that the page
-  // is scrolled by about 70px, less than what folds away.
-  holdImpacts();
-  const tall = await browser.newPage({ viewport: { width: 390, height: 840 } });
-  await tall.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
-  await tall.getByLabel("访问令牌").fill("fixture-token");
-  await tall.getByRole("button", { name: "进入", exact: true }).click();
-  await tall.locator(".native-session-panel > .native-question-card").waitFor();
-  await tall.waitForFunction(() => document.querySelector(".session-conversation-scroll")!.scrollTop > 0 && document.querySelector(".session-workspace")!.scrollTop > 0);
-  await still(tall);
-  // Fonts differ between machines, so the window's height is found, not fixed: each extra pixel takes one off the page's own scroll.
-  const scrolled = () => tall.evaluate(() => Math.round(document.querySelector(".session-workspace")!.scrollTop));
-  for (let tries = 0; tries < 5 && Math.abs(await scrolled() - 70) > 3; tries++) {
-    await tall.setViewportSize({ width: 390, height: tall.viewportSize()!.height + await scrolled() - 70 });
-    await still(tall);
+  // On a phone, reading up folds the 现在 card, and what is being read stays where it is. The page has scrolled to show the box and scrolls back by itself
+  // as the card folds. In a low window (667, 760, 800) it stays scrolled, and the list, at its least height, moves up without changing size; the last
+  // window is made tall enough that the page is scrolled by about 70px, less than what folds away, so it runs out and the list grows.
+  for (const height of [667, 760, 800, "70px"] as const) {
+    holdImpacts();
+    const phone = await browser.newPage({ viewport: { width: 390, height: height === "70px" ? 840 : height } });
+    await phone.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
+    await phone.getByLabel("访问令牌").fill("fixture-token");
+    await phone.getByRole("button", { name: "进入", exact: true }).click();
+    await phone.locator(".native-session-panel > .native-question-card").waitFor();
+    await phone.waitForFunction(() => document.querySelector(".session-conversation-scroll")!.scrollTop > 0 && document.querySelector(".session-workspace")!.scrollTop > 0);
+    await still(phone);
+    if (height === "70px") {
+      // Fonts differ between machines, so the window's height is found, not fixed: each extra pixel takes one off the page's own scroll.
+      const scrolled = () => phone.evaluate(() => Math.round(document.querySelector(".session-workspace")!.scrollTop));
+      for (let tries = 0; tries < 5 && Math.abs(await scrolled() - 70) > 3; tries++) {
+        await phone.setViewportSize({ width: 390, height: phone.viewportSize()!.height + await scrolled() - 70 });
+        await still(phone);
+      }
+      assert.ok(Math.abs(await scrolled() - 70) <= 3, `the page has scrolled by about 70px to show the box: ${await scrolled()}`);
+    }
+    const reading = () => phone.locator("[data-workspace-entry='message:m22']").evaluate(node => {
+      const list = node.closest(".session-conversation-scroll")!, frame = list.getBoundingClientRect();
+      return { top: Math.round(node.getBoundingClientRect().top), list: [Math.round(frame.top), Math.round(frame.bottom)] as const, page: Math.round(document.querySelector(".session-workspace")!.scrollTop) };
+    });
+    const atRest = await reading(), wheel = 150;
+    await phone.mouse.move(195, (atRest.list[0] + atRest.list[1]) / 2);
+    await phone.mouse.wheel(0, -wheel);
+    await phone.locator("[data-now-fold=collapsed]").waitFor();
+    await still(phone);
+    const folded = await reading(), drift = folded.top - (atRest.top + wheel), seen = `${height}: ${JSON.stringify({ atRest, folded })}`;
+    if (height === "70px") assert.equal(folded.page, 0, `the page scrolled back by itself as the card folded: ${seen}`);
+    if (height === 667) assert.ok(folded.page > 0 && folded.page < atRest.page, `the page scrolled back and is still scrolled: ${seen}`);
+    assert.ok(Math.abs(drift) <= 4, `folding the 现在 card moves what is being read by at most 4px: ${drift} at ${seen}`);
+    assert.ok(folded.top >= folded.list[0] && folded.top < folded.list[1], `what is being read is still in sight at ${seen}`);
+    await phone.close();
   }
-  assert.ok(Math.abs(await scrolled() - 70) <= 3, `the page has scrolled by about 70px to show the box: ${await scrolled()}`);
-  const reading = () => tall.locator("[data-workspace-entry='message:m22']").evaluate(node => {
-    const list = node.closest(".session-conversation-scroll")!, frame = list.getBoundingClientRect();
-    return { top: Math.round(node.getBoundingClientRect().top), list: [Math.round(frame.top), Math.round(frame.bottom)] as const, page: Math.round(document.querySelector(".session-workspace")!.scrollTop) };
-  });
-  const atRest = await reading(), wheel = 150;
-  await tall.mouse.move(195, (atRest.list[0] + atRest.list[1]) / 2);
-  await tall.mouse.wheel(0, -wheel);
-  await tall.locator("[data-now-fold=collapsed]").waitFor();
-  await still(tall);
-  const folded = await reading(), drift = folded.top - (atRest.top + wheel);
-  assert.equal(folded.page, 0, "the page scrolled back by itself as the card folded");
-  assert.ok(Math.abs(drift) <= 4, `folding the 现在 card moves what is being read by at most 4px: ${drift}: ${JSON.stringify({ atRest, folded })}`);
-  assert.ok(folded.top >= folded.list[0] && folded.top < folded.list[1], `what is being read is still in sight: ${JSON.stringify(folded)}`);
-  await tall.close();
 });
