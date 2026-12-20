@@ -31,10 +31,10 @@ test("native question stays bound to its Session and one exact operation, then d
   let unknownPost = false;
   let postCount = 0;
   // The notice at the top of every page (等你处理的数目暂时无法判断) comes when this read fails. It takes height from the page, so it comes when the
-  // test says, not seconds after loading: held, then failing, then fine for the next page.
-  let impacts: "failing" | "fine" = "failing";
-  let failImpacts!: () => void;
-  const impactsHeld = new Promise<void>(resolve => { failImpacts = resolve; });
+  // test says, not seconds after loading: each page's read is held until then (holdImpacts before the page opens, failImpacts for the notice).
+  let failImpacts!: () => void, impactsHeld!: Promise<void>;
+  const holdImpacts = () => { impactsHeld = new Promise<void>(resolve => { failImpacts = resolve; }); };
+  holdImpacts();
   const commandIds: string[] = [];
   let command: Record<string, unknown> | null = null;
   const nativeInput = () => ({ id: requestId, sessionId: wrongSession ? "other-session" : sessionId, version,
@@ -74,7 +74,7 @@ test("native question stays bound to its Session and one exact operation, then d
       const root = `/api/projects/${projectId}`;
       let value: unknown = { items: [], nextCursor: null, metadata }, status = 200;
       if (url.pathname === "/api/session") value = { principal: { actorId: "operator", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }, capabilities: {} };
-      else if (url.pathname === `${root}/impacts`) { if (impacts === "failing") { await impactsHeld; status = 503; value = { message: "暂时不可读取" }; } else value = []; }
+      else if (url.pathname === `${root}/impacts`) { await impactsHeld; status = 503; value = { message: "暂时不可读取" }; }
       else if (url.pathname === root) value = { id: projectId, title: "测试项目", createdAt: stamp };
       else if (url.pathname === "/api/commands" && req.method === "POST") {
         postCount++;
@@ -131,7 +131,7 @@ test("native question stays bound to its Session and one exact operation, then d
   await page.keyboard.press("Escape");
   await question.getByText("请选择处理方式").waitFor();
   // A real click on a choice keeps the conversation in place: the column does not scroll away (it once went blank, the box with it).
-  // The press is a plain mouse press on a choice already in sight: Playwright's own click first scrolls the page to reach it, which is not the reader.
+  // The choice is brought into sight first: Playwright's own click scrolls the page to reach what it cannot see, which is not the reader.
   const where = (view: typeof page) => view.evaluate(() => {
     const box = [...document.querySelectorAll("[role=combobox]")].find(node => node.getAttribute("aria-label") === "消息")!.getBoundingClientRect();
     const column = document.querySelector(".session-conversation")!.getBoundingClientRect(), frame = document.querySelector(".session-workspace")!.getBoundingClientRect();
@@ -140,6 +140,18 @@ test("native question stays bound to its Session and one exact operation, then d
   const boxInSight = (at: Awaited<ReturnType<typeof where>>, why: string) =>
     assert.ok(at.box[0]! >= at.frame[0]! && at.box[1]! <= at.frame[1]!, `${why}: the whole box is in sight: ${JSON.stringify(at)}`);
   const settle = (view: typeof page) => view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Nothing in the page has moved or changed size for ten looks in a row, 20ms apart (folding, a late part, a notice).
+  const still = (view: typeof page) => view.evaluate(() => new Promise<void>(resolve => {
+    let last = "", same = 0;
+    const timer = setInterval(() => {
+      const now = [".session-workspace", ".session-conversation-scroll", ".session-composer-host", ".native-question-card", "[data-now-fold]"].map(name => {
+        const node = document.querySelector(name), box = node?.getBoundingClientRect();
+        return box ? [box.top, box.bottom, node!.scrollTop, node!.scrollHeight].join() : "";
+      }).join("|");
+      same = now === last ? same + 1 : 0; last = now;
+      if (same >= 10) { clearInterval(timer); resolve(); }
+    }, 20);
+  }));
   const steady = async (view: typeof page, why: string, act: () => Promise<void>) => {
     const before = await where(view);
     boxInSight(before, `before ${why}`);
@@ -150,13 +162,21 @@ test("native question stays bound to its Session and one exact operation, then d
   const press = async (view: typeof page, label: string) => {
     const choice = view.locator(".native-session-panel [data-question='choice'] label", { hasText: label });
     await choice.evaluate(node => { const list = node.closest(".session-conversation-scroll")!, box = node.getBoundingClientRect(), frame = list.getBoundingClientRect(); list.scrollTop += (box.top + box.bottom - frame.top - frame.bottom) / 2; });
-    await settle(view);
+    await still(view);
+    // In sight and at rest, so this click scrolls nothing; it still checks that the choice is what gets the press.
     await steady(view, `a press on ${label}`, async () => {
-      const at = (await choice.boundingBox())!;
-      await view.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      await choice.click();
       await view.locator(`[data-question='choice'] [role=radio][aria-checked=true][value='${label}']`).waitFor({ state: "attached" });
     });
   };
+  // A notice comes at the top of the page and takes height from it: the page shows the whole box again.
+  const notice = async (view: typeof page) => {
+    failImpacts();
+    await view.getByText("等你处理的数目暂时无法判断").waitFor();
+    await view.waitForFunction(() => document.querySelector(".session-composer-host")!.getBoundingClientRect().bottom <= document.querySelector(".session-workspace")!.getBoundingClientRect().bottom + 1);
+    await still(view);
+  };
+  const nameInList = (view: typeof page) => view.locator("[data-question='choice'] legend").evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest(".session-conversation-scroll")!.getBoundingClientRect().top));
   // Where a question's name sits against the part of the conversation you can see (below the cards on top and the list's fade).
   const nameAt = (name: string) => page.locator(`[data-question='${name}'] legend`).evaluate(node => {
     const box = node.getBoundingClientRect(), list = node.closest(".session-conversation-scroll")!.getBoundingClientRect();
@@ -171,29 +191,25 @@ test("native question stays bound to its Session and one exact operation, then d
   await nameInSight("choice", "nothing answered: the first question's name is in sight");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-none-answered-390.png") });
   assert.equal(postCount, 0, "nothing is sent while a question is open");
-  // A notice comes at the top of the page and takes height from it: the page shows the whole box again, and the question stays where the reader was taken.
+  // When a notice comes, the question stays where the reader was taken.
   // The list never moves under a hand: not within 1.5s of a press, nor with the pointer resting on a choice. The pointer leaves and that time passes
   // first, so what keeps the question in place is the reading place and not the hold.
   await page.mouse.move(1, 1);
   const leftAt = await page.evaluate(() => performance.now());
   await page.waitForFunction(at => performance.now() - at > 1500, leftAt);
-  failImpacts();
-  await page.getByText("等你处理的数目暂时无法判断").waitFor();
-  await page.waitForFunction(() => document.querySelector(".session-composer-host")!.getBoundingClientRect().bottom <= document.querySelector(".session-workspace")!.getBoundingClientRect().bottom + 1);
-  await settle(page);
+  await notice(page);
   await nameInSight("choice", "after a notice at the top: the question the reader was taken to is still in sight");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-after-notice-390.png") });
   // Reading with the last message still showing above the question, the window gets taller: the page scrolls back by itself and
   // the conversation grows. What is being read keeps its place in the conversation; the page's own scroll is not made up for inside the list.
-  const nameInList = () => page.locator("[data-question='choice'] legend").evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest(".session-conversation-scroll")!.getBoundingClientRect().top));
   const pageAt = () => page.evaluate(() => ({ page: document.querySelector(".session-workspace")!.scrollTop, list: document.querySelector(".session-conversation-scroll")!.clientHeight }));
   await question.evaluate(node => { const list = node.closest(".session-conversation-scroll")!; list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - 50; });
   await settle(page);
-  const readAt = await nameInList(), low = await pageAt();
+  const readAt = await nameInList(page), low = await pageAt();
   await page.setViewportSize({ width: 390, height: 1250 });
   await page.waitForFunction(was => document.querySelector(".session-workspace")!.scrollTop < was.page && document.querySelector(".session-conversation-scroll")!.clientHeight > was.list, low);
   await settle(page);
-  assert.ok(Math.abs(await nameInList() - readAt) <= 2, `a taller window: the question keeps its place in the conversation: ${readAt} → ${await nameInList()}`);
+  assert.ok(Math.abs(await nameInList(page) - readAt) <= 2, `a taller window: the question keeps its place in the conversation: ${readAt} → ${await nameInList(page)}`);
   await page.setViewportSize({ width: 390, height: 840 });
   await page.waitForFunction(was => document.querySelector(".session-conversation-scroll")!.clientHeight === was && document.querySelector(".session-composer-host")!.getBoundingClientRect().bottom <= document.querySelector(".session-workspace")!.getBoundingClientRect().bottom + 1, low.list);
   await settle(page);
@@ -263,16 +279,54 @@ test("native question stays bound to its Session and one exact operation, then d
 
   // At 1440 too, a real click on a choice leaves the conversation where it is (the review saw the column scrolled by 1411 there).
   await fetch(`${base}/__fixture/set?state=pending`);
-  impacts = "fine";
+  holdImpacts();
   const wide = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await wide.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
   await wide.getByLabel("访问令牌").fill("fixture-token");
   await wide.getByRole("button", { name: "进入", exact: true }).click();
   const wideQuestion = wide.locator(".native-session-panel > .native-question-card");
   await wideQuestion.getByText("请选择处理方式").waitFor();
-  // The conversation has opened where it opens (below the top), so nothing moves it any more but the press.
   await wide.waitForFunction(() => document.querySelector(".session-conversation-scroll")!.scrollTop > 0);
   await press(wide, "重新设计");
+  // The notice at 1440: the page moves down, and what is being read keeps its place in the conversation.
+  const wideAt = await nameInList(wide);
+  await notice(wide);
+  boxInSight(await where(wide), "a notice at 1440");
+  assert.ok(Math.abs(await nameInList(wide) - wideAt) <= 2, `a notice at 1440: the question keeps its place in the conversation: ${wideAt} → ${await nameInList(wide)}`);
+  await press(wide, "采用当前布局");
   if (process.env.EVOLOOP_AGENT_SCREENSHOT_DIR) await wide.screenshot({ path: join(process.env.EVOLOOP_AGENT_SCREENSHOT_DIR, "question-clicked-1440.png") });
   await wide.close();
+
+  // On a phone, reading up folds the 现在 card. Where the page had scrolled a little to show the box, it scrolls back by itself as the card folds; that
+  // must not be added to what is being read (it once jumped 146px down in one frame, out of sight). The window is made tall enough that the page
+  // is scrolled by about 70px, less than what folds away.
+  holdImpacts();
+  const tall = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  await tall.goto(`${base}/p/${projectId}/runtime?session=${encodeURIComponent(sessionKey)}`);
+  await tall.getByLabel("访问令牌").fill("fixture-token");
+  await tall.getByRole("button", { name: "进入", exact: true }).click();
+  await tall.locator(".native-session-panel > .native-question-card").waitFor();
+  await tall.waitForFunction(() => document.querySelector(".session-conversation-scroll")!.scrollTop > 0 && document.querySelector(".session-workspace")!.scrollTop > 0);
+  await still(tall);
+  // Fonts differ between machines, so the window's height is found, not fixed: each extra pixel takes one off the page's own scroll.
+  const scrolled = () => tall.evaluate(() => Math.round(document.querySelector(".session-workspace")!.scrollTop));
+  for (let tries = 0; tries < 5 && Math.abs(await scrolled() - 70) > 3; tries++) {
+    await tall.setViewportSize({ width: 390, height: tall.viewportSize()!.height + await scrolled() - 70 });
+    await still(tall);
+  }
+  assert.ok(Math.abs(await scrolled() - 70) <= 3, `the page has scrolled by about 70px to show the box: ${await scrolled()}`);
+  const reading = () => tall.locator("[data-workspace-entry='message:m22']").evaluate(node => {
+    const list = node.closest(".session-conversation-scroll")!, frame = list.getBoundingClientRect();
+    return { top: Math.round(node.getBoundingClientRect().top), list: [Math.round(frame.top), Math.round(frame.bottom)] as const, page: Math.round(document.querySelector(".session-workspace")!.scrollTop) };
+  });
+  const atRest = await reading(), wheel = 150;
+  await tall.mouse.move(195, (atRest.list[0] + atRest.list[1]) / 2);
+  await tall.mouse.wheel(0, -wheel);
+  await tall.locator("[data-now-fold=collapsed]").waitFor();
+  await still(tall);
+  const folded = await reading(), drift = folded.top - (atRest.top + wheel);
+  assert.equal(folded.page, 0, "the page scrolled back by itself as the card folded");
+  assert.ok(Math.abs(drift) <= 4, `folding the 现在 card moves what is being read by at most 4px: ${drift}: ${JSON.stringify({ atRest, folded })}`);
+  assert.ok(folded.top >= folded.list[0] && folded.top < folded.list[1], `what is being read is still in sight: ${JSON.stringify(folded)}`);
+  await tall.close();
 });
