@@ -122,6 +122,28 @@ export function reviewStepConditions(acceptance: string): number[] {
     condition.split(/[；;。\n]/).some(s => (asksForReview.test(s) || /架构席/.test(s)) && reviewOutcome.test(s) && !withoutReview.test(s)) ? [i + 1] : []);
 }
 
+const notYet = "(?:还没|还未|没有|没|尚未|尚无|未|无|缺|等|待|查不到|找不到|读不到|看不到)";
+const awaitsReview = [
+  // 架构席还没给结论、架构复审未完成、架构还没审: the reviewer, at most a few adverbs, then what has not come.
+  new RegExp("架构(?:席|方|师|审核|复审|评审|审查|复核|任务|结论)?(?:目前|现在|到现在|至今|也|都|对[^要求的]{1,12})?" + notYet +
+    "(?:有|给|出|下|做|完成|审|复审|复核|开始|交付|登记|记录|通过|到|见|结论|结果)"),
+  // 还没有架构复审、等架构席给结论、无绑定 X 的同头具名架构通过报告: what has not come, ending the clause.
+  new RegExp(notYet + "[^按照依]{0,40}架构(?:席|方|师)?(?:的|对[^要求的]{1,12}|给出?|出具?|下|登记)?(?:具名)?(?:审核|复审|评审|审查|复核|结论|通过|认可|意见|报告|结果|记录|签字|[ 的])+了?$"),
+  // 架构任务 X 仍 in_progress 且零交付
+  /架构(?:席|任务|审核|复审)[^要求的提]{0,16}(?:仍|还)(?:在|是|为|未|没|[ ]*(?:in_progress|todo|进行))/,
+];
+/** Words around it that claim no other failure: the rest passed, or what follows from the missing verdict. */
+const claimsNothingElse = /^(?:且|并|也)?(?:零|没有|无)(?:交付|观察|结论)$|^(?:所以|因此|故|因而|于是)?(?:先|暂|暂时)?(?:(?:这|该|本|此|第)[^，]{0,6}(?:条|项))?(?:先|暂|暂时)?(?:不成立|未满足|不满足|没满足|未通过|不通过|没过|不能算过?|无法判定?|判不了|[记判] ?(?:failed|失败|不通过))$|^(?!.*(?:未|没|不|无法|失败)).*(?:通过|成立|符合|满足|一致|无误)了?$/;
+/**
+ * Whether a failure reason says only that the architecture verdict has not arrived. Any clause that may claim something
+ * else (架构文档没写新表用途, 没按架构意见改, 第二项输出不对) makes it an ordinary failure: when in doubt it is one.
+ */
+export function onlyAwaitsReview(reason: string): boolean {
+  const clauses = reason.split(/[，,。；;！!\n]/).map(s => s.trim().replace(/^(?:但是?|不过|只是|而且?|因为|由于|目前|当前)/, "").trim()).filter(Boolean);
+  const awaits = clauses.map(s => awaitsReview.some(r => r.test(s)));
+  return awaits.includes(true) && clauses.every((s, i) => awaits[i] || claimsNothingElse.test(s));
+}
+
 /** A verdict on one commit of one Task, by the members of a step. */
 export type FlowVerdict = "pass" | "changes" | "reject" | "owner";
 export const flowVerdictWords: Record<FlowVerdict, string> = { pass: "通过", changes: "要改", reject: "不通过", owner: "要使用者定" };

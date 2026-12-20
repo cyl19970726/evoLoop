@@ -39,7 +39,7 @@ $$;
 -- proposal of the Delivery's own Task revision), so the receipt check always rebuilds what was sent.
 CREATE FUNCTION flow_dispatch_content(p_project uuid, p_delivery uuid, p_check text, p_recipient text) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT acceptance_dispatch_content(d.task_id, d.delivery_id, p_recipient, v.verdict) || CASE WHEN p_check<>'' AND NOT v.verdict AND n.numbers IS NOT NULL THEN
-    format('验收条件第 %s 条要的架构结论由流转的审核步给，不由你判：这条其余部分都成立就记 passed，没有其余部分就记 notChecked，不要因为架构还没有结论判失败。',
+    format('验收条件第 %s 条要的架构结论由流转的审核步给，不由你判：这条其余部分都成立就记 passed，没有其余部分就记 notChecked；不要因为架构还没有结论判失败，也不要因此整体记 notUsed，别的条目都通过就整体记 used。',
       array_to_string(n.numbers,'、')) ELSE '' END
   FROM delivery d CROSS JOIN LATERAL (SELECT flow_check_accepts_verdict(p_project, p_delivery, p_check) AS verdict) v
   CROSS JOIN LATERAL (SELECT flow_review_conditions_of(p_project, d.task_id, d.task_revision_id) AS numbers) n
