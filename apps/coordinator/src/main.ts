@@ -111,7 +111,7 @@ import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
-import { currentLeaderRecipientAlert, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { notifyRequirementsOfAmbiguity } from "./ops-alerts/requirements.js";
 import type { SessionAttentionDeps } from "./session-attention/pump.js";
 import { OpsAlertPump } from "./ops-alerts/pump.js";
@@ -862,6 +862,7 @@ const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
 const leaderResultNoticePump = new LeaderResultNoticePump({
   packets: leaderPacketPorts,
   ambiguity: {
+    readyPeriods: (projectId, roleId, since) => leaderReadyPeriods(pool, projectId, roleId, since),
     legacyWaiting: (projectId, immediateOnly) => hasAmbiguousLegacyNotice(pool, projectId, immediateOnly),
     sync: (projectId, alert) => syncLeaderRecipientAlert(pool, projectId, alert),
   },

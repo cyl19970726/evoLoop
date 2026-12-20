@@ -66,6 +66,7 @@ export interface LeaderResultNoticeConfig {
 
 export interface LeaderResultNoticePumpDeps {
   ambiguity?: {
+    readyPeriods?(projectId: string, roleId: string, enabledSince: number): Promise<ReadyPeriod[]>;
     legacyWaiting(projectId: string, immediateOnly: boolean): Promise<boolean>;
     sync(projectId: string, alert: import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null): Promise<void>;
     now?(): number;
@@ -116,7 +117,26 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   return `${head}\n${chosen.join("\n")}`;
 }
 
-type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string;sessionIds?:string[]};
+interface ReadyPeriod { sessionId: string; start: number; end: number | null }
+
+function startOfAmbiguity(periods: ReadyPeriod[], enabledSince: number): number | null {
+  // Sweep the readiness transitions. Changing the participants need not interrupt a continuous overlap.
+  const changes = new Map<number, number>();
+  for (const { start, end } of periods) {
+    const from = Math.max(enabledSince, start);
+    if (end !== null && end <= from) continue;
+    changes.set(from, (changes.get(from) ?? 0) + 1);
+    if (end !== null) changes.set(end, (changes.get(end) ?? 0) - 1);
+  }
+  let ready = 0, since: number | null = null;
+  for (const [at, delta] of [...changes].sort(([a], [b]) => a - b)) {
+    ready += delta;
+    since = ready >= 2 ? since ?? at : null;
+  }
+  return since;
+}
+
+type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string;ambiguousSessions?:RuntimeSessionRecord[]};
 
 function sameRecipient(a: LeaderResultRecipient, b: LeaderResultRecipient): boolean {
   return a.sessionId===b.sessionId && a.receiverRoleId===b.receiverRoleId &&
@@ -126,7 +146,8 @@ function sameRecipient(a: LeaderResultRecipient, b: LeaderResultRecipient): bool
 export class LeaderResultNoticePump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
-  private ambiguousSince = new Map<string, number>();
+  private enabledSince: number | null = null;
+  private intervals = new Map<string, { roster: string; since: number }>();
   private reported = new Map<string, string>();
   private cursors=new Map<string,string>();
   private diagnosed=new Set<string>();
@@ -399,7 +420,7 @@ export class LeaderResultNoticePump {
     const sessions=(await this.deps.workflow.listRuntimeSessions(sender,projectId)).filter(session=>
       session.roleId===target.receiverRoleId&&session.state==="ready"&&
       !!session.nativeThreadId&&!!session.nativeSessionId);
-    if(sessions.length>1)return {recipient:null,reason:"LEADER_SESSION_AMBIGUOUS",sessionIds:sessions.map(s=>s.id).sort()};
+    if(sessions.length>1)return {recipient:null,reason:"LEADER_SESSION_AMBIGUOUS",ambiguousSessions:sessions};
     if(!sessions.length)return {recipient:null,reason:"LEADER_SESSION_UNAVAILABLE"};
     if(sessions[0]!.id!==target.sessionId)return {recipient:null,reason:"LEADER_SESSION_MISMATCH"};
     const session=sessions[0]!;
@@ -411,18 +432,37 @@ export class LeaderResultNoticePump {
   }
 
   private resetAlertClock(): void {
-    this.ambiguousSince.clear();
+    this.enabledSince = null;
+    this.intervals.clear();
     this.reported.clear();
   }
 
   private async observeAmbiguity(projectId: string, eligibility: Eligibility, immediateOnly: boolean): Promise<void> {
     const watch = this.deps.ambiguity!;
-    const ids = eligibility.recipient ? undefined : eligibility.sessionIds;
+    const sessions = eligibility.recipient ? undefined : eligibility.ambiguousSessions;
     let alert = null;
-    if (ids) {
+    if (sessions && this.enabledSince !== null) {
+      const ids = sessions.map(s => s.id).sort();
+      const roster = ids.join(",");
+      let interval = this.intervals.get(projectId);
+      if (interval?.roster !== roster) {
+        const periods = watch.readyPeriods
+          ? await watch.readyPeriods(projectId, sessions[0]!.roleId, this.enabledSince)
+          : sessions.map(s => ({sessionId: s.id, start: Date.parse(s.updatedAt), end: null}));
+        // A transition between the eligibility read and the history read is checked on the next tick.
+        if (periods.filter(p => p.end === null).map(p => p.sessionId).sort().join(",") !== roster) return;
+        const since = startOfAmbiguity(periods, this.enabledSince);
+        if (since === null) return;
+        if (interval && interval.since !== since && this.reported.get(projectId) !== "null") {
+          if (!this.deps.canWrite()) return;
+          await watch.sync(projectId, null);
+          this.reported.set(projectId, "null");
+        }
+        interval = { roster, since };
+        this.intervals.set(projectId, interval);
+      }
+      const { since } = interval;
       const now = watch.now?.() ?? Date.now();
-      const since = this.ambiguousSince.get(projectId) ?? now;
-      this.ambiguousSince.set(projectId, since);
       if (now - since >= 5 * 60_000) {
         const legacyWaiting = await watch.legacyWaiting(projectId, immediateOnly);
         const packetWaiting = !legacyWaiting && this.deps.packets &&
@@ -430,7 +470,7 @@ export class LeaderResultNoticePump {
         if (legacyWaiting || packetWaiting) alert = {since: new Date(since).toISOString(), sessionIds: ids};
       }
     } else {
-      this.ambiguousSince.delete(projectId);
+      this.intervals.delete(projectId);
     }
     const signature = JSON.stringify(alert);
     if (this.reported.get(projectId) === signature || !this.deps.canWrite()) return;
@@ -440,7 +480,10 @@ export class LeaderResultNoticePump {
 
   private async cycle(): Promise<void> {
     if(!this.deps.canWrite()){this.resetAlertClock();return;}
+    const cycleStartedAt = this.deps.ambiguity?.now?.() ?? Date.now();
     const config=await this.deps.configuration();
+    if (config?.enabled) this.enabledSince ??= cycleStartedAt;
+    else if (this.enabledSince !== null) this.resetAlertClock();
     const principals=await this.deps.principals();
     for(const projectId of new Set(principals.flatMap(principal=>principal.projectIds))){
       if(!this.deps.canWrite())return;

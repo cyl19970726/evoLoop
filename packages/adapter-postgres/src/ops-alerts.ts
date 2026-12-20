@@ -42,6 +42,22 @@ export async function recordOpsAlertDeliveryAttempt(db: Queryable, value: { proj
     last_attempt_at=$5::timestamptz, last_error=$4, updated_at=$5::timestamptz WHERE project_id=$1 AND alert_key=$2`, [value.projectId, value.alertKey, value.ok, value.error, value.at]);
 }
 
+/** Read immutable binding/close facts; later model and profile changes also write runtime_session.updated_at. */
+export async function leaderReadyPeriods(db: Queryable, projectId: string, roleId: string, enabledSince: number) {
+  const result = await db.query(`SELECT s.session_id,
+    COALESCE(bound.created_at,s.updated_at) AS start_at, closing.created_at AS end_at
+    FROM runtime_session s
+    LEFT JOIN LATERAL (SELECT created_at FROM runtime_record_event WHERE project_id=s.project_id
+      AND session_id=s.session_id AND run_id IS NULL AND kind='session.bound' ORDER BY sequence DESC LIMIT 1) bound ON true
+    LEFT JOIN LATERAL (SELECT created_at FROM runtime_record_event WHERE project_id=s.project_id
+      AND session_id=s.session_id AND run_id IS NULL AND kind='session.closeRequested' ORDER BY sequence DESC LIMIT 1) closing ON true
+    WHERE s.project_id=$1 AND s.role_id=$2 AND s.native_thread_id IS NOT NULL AND s.native_session_id IS NOT NULL
+      AND (s.state='ready' OR (bound.created_at IS NOT NULL AND closing.created_at >= $3))`,
+    [projectId,roleId,new Date(enabledSince)]);
+  return result.rows.map(row => ({sessionId: String(row.session_id), start: row.start_at.getTime() as number,
+    end: row.end_at ? row.end_at.getTime() as number : null}));
+}
+
 export async function hasAmbiguousLegacyNotice(db: Queryable, projectId: string, immediateOnly: boolean): Promise<boolean> {
   const result = await db.query(`SELECT 1 FROM leader_result_notice WHERE project_id=$1 AND state='pending'
     AND NOT via_packet AND blocked_reason='LEADER_SESSION_AMBIGUOUS' AND (NOT $2 OR level='immediate') LIMIT 1`, [projectId, immediateOnly]);

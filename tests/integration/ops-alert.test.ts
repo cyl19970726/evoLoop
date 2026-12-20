@@ -9,7 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pgLeaderResultStore } from "../../apps/coordinator/src/leader-results/store.js";
 import { LeaderResultNoticePump } from "../../apps/coordinator/src/leader-results/pump.js";
-import { currentLeaderRecipientAlert, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { notifyRequirementsOfAmbiguity } from "../../apps/coordinator/src/ops-alerts/requirements.js";
 import { postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
 import { SessionMessageService } from "@evoloop/core/session-messages";
@@ -481,17 +481,20 @@ test("two ready Leaders block pending results for five minutes after pump restar
   const conf = { enabled: true, targets: [{ projectId: h.projectId, sessionId: first, receiverRoleId: leadRole,
     receiverActorId: h.reviewer.actorId, senderActorId: sender.actorId }] };
   await seedFixtureRole(h.pool, h.projectId, leadRole, { templateKey: "lead", roleClass: "system" });
+  const before = Date.now();
+  let now = before;
   async function ready(id: string, role: string) {
     await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,
       state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
-      VALUES($1,$2,$3,'/tmp','project','danger-full-access','never','ready',1,$4,$4,$5,'fixture',now(),now())`,
-    [h.projectId, id, role, randomUUID(), randomUUID()]);
+      VALUES($1,$2,$3,'/tmp','project','danger-full-access','never','ready',1,$4,$4,$5,'fixture',$6,$6)`,
+    [h.projectId, id, role, randomUUID(), randomUUID(),new Date(now)]);
+    await h.pool.query(`INSERT INTO runtime_record_event(project_id,event_id,session_id,kind,detail,actor_id,created_at)
+      VALUES ($1,$2,$3,'session.bound','fixture binding','fixture',$4)`, [h.projectId,randomUUID(),id,new Date(now)]);
   }
   await ready(first, leadRole);
   await ready(reqSession, h.role);
   const clock = { now: () => new Date().toISOString() }, uow = new PostgresUnitOfWork(h.pool);
   const messages = new SessionMessageService({ uow, clock, ids: { next: randomUUID }, grantFor: async () => null });
-  let now = Date.now();
   const pump = () => new LeaderResultNoticePump({
     store: pgLeaderResultStore(h.pool), workflow: h.workflow, messages,
     configuration: async () => conf, principals: async () => [h.reviewer, sender], canExecuteSession: async () => true,
@@ -500,7 +503,7 @@ test("two ready Leaders block pending results for five minutes after pump restar
       const task = await reader.getTask(taskId);
       return task && { state: task.state, currentRevisionId: task.currentRevisionId, assigned: false };
     }),
-    ambiguity: { now: () => now, legacyWaiting: (p, immediate) => hasAmbiguousLegacyNotice(h.pool,p,immediate),
+    ambiguity: { readyPeriods: (p, roleId, since) => leaderReadyPeriods(h.pool,p,roleId,since), now: () => now, legacyWaiting: (p, immediate) => hasAmbiguousLegacyNotice(h.pool,p,immediate),
       sync: (p,alert) => syncLeaderRecipientAlert(h.pool,p,alert) },
   });
   const workflow = h.workflow;
@@ -518,14 +521,26 @@ test("two ready Leaders block pending results for five minutes after pump restar
   await results.tick();
   assert.equal((await notices(control)).rows[0].linked_session_id, first);
   assert.equal(await readAlert(), null);
+  now = before + 1000;
   await ready(second, leadRole);
   const task = await h.readyTask();
+  // An unrelated row update falls between binding and the first poll. Neither moves the deadline.
+  now = before + 5000;
+  await h.pool.query("UPDATE runtime_session SET updated_at=$3,version=version+1 WHERE project_id=$1 AND session_id=$2",
+    [h.projectId,second,new Date(before+4000)]);
   await results.tick();
-  now += 4 * 60_000;
+  now = before + 300_999;
+  await results.tick();
+  assert.equal(await readAlert(),null);
+  now++;
+  await results.tick();
+  assert.deepEqual(await readAlert(),{since:new Date(before+1000).toISOString(),sessionIds:[first,second]});
+
   results.stop();
   results = pump();
   await results.tick();
   const restartedAt = now;
+  assert.equal(await readAlert(),null,"a new pump starts its own five-minute interval");
   now += 299_999;
   await results.tick();
   assert.equal(await readAlert(), null);
@@ -537,7 +552,7 @@ test("two ready Leaders block pending results for five minutes after pump restar
   h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 1500 };
   const outlet = h.pump();
   await outlet.tick();
-  const opened = h.received.find(item => item.kind === "leader_session_ambiguous");
+  const opened = h.received.filter(item => item.kind === "leader_session_ambiguous" && item.event === "opened").at(-1);
   assert.ok(opened?.text.includes(first) && opened.text.includes(second));
   const notify = () => notifyRequirementsOfAmbiguity(h.pool,h.projectId, { canWrite: () => true,
     requirementsSessions: async () => [{actorId: "requirements",sessionId: reqSession}],
@@ -545,10 +560,11 @@ test("two ready Leaders block pending results for five minutes after pump restar
   await notify();
   await notify();
   const req = await h.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2",[h.projectId,reqSession]);
-  assert.deepEqual(req.rows,[{content: opened.text}]);
+  assert.equal(req.rows.length,2);
+  assert.ok(req.rows.some(r => r.content === opened.text));
   const close = randomUUID();
   const result = await workflow.execute(h.reviewer, {type:"runtime.session.close",projectId:h.projectId,sessionId:second,
-    expectedVersion:1,operationId:close,reason:"Finish isolated dual-Leader sample"});
+    expectedVersion:2,operationId:close,reason:"Finish isolated dual-Leader sample"});
   assert.equal(result.status,"applied",JSON.stringify(result));
   const closing = await workflow.getRuntimeSession(h.reviewer,h.projectId,second);
   await h.runtime.confirmSessionClosed(h.projectId,{projectId:h.projectId,sessionId:second,roleId:leadRole,
@@ -557,6 +573,6 @@ test("two ready Leaders block pending results for five minutes after pump restar
   await results.tick();
   await outlet.tick();
   assert.equal(await readAlert(), null);
-  assert.deepEqual(h.received.filter(item => item.kind === "leader_session_ambiguous").map(item => item.event), ["opened","resolved"]);
+  assert.deepEqual(h.received.filter(item => item.key === opened.key).map(item => item.event), ["opened","resolved"]);
   assert.equal((await notices(task)).rows[0].linked_session_id, first);
 });
