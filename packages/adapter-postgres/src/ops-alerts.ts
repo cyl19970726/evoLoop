@@ -43,19 +43,21 @@ export async function recordOpsAlertDeliveryAttempt(db: Queryable, value: { proj
 }
 
 /** Read immutable binding/close facts; later model and profile changes also write runtime_session.updated_at. */
-export async function leaderReadyPeriods(db: Queryable, projectId: string, roleId: string, enabledSince: number) {
+export async function leaderReadyPeriods(db: Queryable, projectId: string, roleId: string, from: number) {
   const result = await db.query(`SELECT s.session_id,
-    COALESCE(bound.created_at,s.updated_at) AS start_at, closing.created_at AS end_at
+    COALESCE(bound.created_at,s.updated_at) AS start_at, closing.created_at AS end_at,
+    bound.sequence AS start_sequence, closing.sequence AS end_sequence
     FROM runtime_session s
-    LEFT JOIN LATERAL (SELECT created_at FROM runtime_record_event WHERE project_id=s.project_id
+    LEFT JOIN LATERAL (SELECT created_at, sequence FROM runtime_record_event WHERE project_id=s.project_id
       AND session_id=s.session_id AND run_id IS NULL AND kind='session.bound' ORDER BY sequence DESC LIMIT 1) bound ON true
-    LEFT JOIN LATERAL (SELECT created_at FROM runtime_record_event WHERE project_id=s.project_id
+    LEFT JOIN LATERAL (SELECT created_at, sequence FROM runtime_record_event WHERE project_id=s.project_id
       AND session_id=s.session_id AND run_id IS NULL AND kind='session.closeRequested' ORDER BY sequence DESC LIMIT 1) closing ON true
     WHERE s.project_id=$1 AND s.role_id=$2 AND s.native_thread_id IS NOT NULL AND s.native_session_id IS NOT NULL
       AND (s.state='ready' OR (bound.created_at IS NOT NULL AND closing.created_at >= $3))`,
-    [projectId,roleId,new Date(enabledSince)]);
+    [projectId,roleId,new Date(from)]);
   return result.rows.map(row => ({sessionId: String(row.session_id), start: row.start_at.getTime() as number,
-    end: row.end_at ? row.end_at.getTime() as number : null}));
+    end: row.end_at ? row.end_at.getTime() as number : null,
+    startSequence: BigInt(row.start_sequence ?? 0), endSequence: BigInt(row.end_sequence ?? 0)}));
 }
 
 export async function hasAmbiguousLegacyNotice(db: Queryable, projectId: string, immediateOnly: boolean): Promise<boolean> {

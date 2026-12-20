@@ -66,6 +66,7 @@ export interface LeaderResultNoticeConfig {
 
 export interface LeaderResultNoticePumpDeps {
   ambiguity?: {
+    current?(projectId: string): Promise<{ since: string } | null>;
     readyPeriods?(projectId: string, roleId: string, enabledSince: number): Promise<ReadyPeriod[]>;
     legacyWaiting(projectId: string, immediateOnly: boolean): Promise<boolean>;
     sync(projectId: string, alert: import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null): Promise<void>;
@@ -118,23 +119,25 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   return `${head}\n${chosen.join("\n")}`;
 }
 
-interface ReadyPeriod { sessionId: string; start: number; end: number | null }
+interface ReadyPeriod {
+  sessionId: string; start: number; end: number | null;
+  startSequence?: bigint; endSequence?: bigint;
+}
 
-function startOfAmbiguity(periods: ReadyPeriod[], enabledSince: number): number | null {
-  // Sweep the readiness transitions. Changing the participants need not interrupt a continuous overlap.
-  const changes = new Map<number, number>();
-  for (const { start, end } of periods) {
-    const from = Math.max(enabledSince, start);
-    if (end !== null && end <= from) continue;
-    changes.set(from, (changes.get(from) ?? 0) + 1);
-    if (end !== null) changes.set(end, (changes.get(end) ?? 0) - 1);
+function startOfAmbiguity(periods: ReadyPeriod[], from: number): number | null {
+  // Closing and binding can share a clock tick; the event sequence records which happened first.
+  const changes: Array<{ at: number; sequence: bigint; delta: number }> = [];
+  for (const p of periods) {
+    changes.push({ at: p.start, sequence: p.startSequence ?? 0n, delta: 1 });
+    if (p.end !== null) changes.push({ at: p.end, sequence: p.endSequence ?? 0n, delta: -1 });
   }
+  changes.sort((a, b) => a.at - b.at || (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0));
   let ready = 0, since: number | null = null;
-  for (const [at, delta] of [...changes].sort(([a], [b]) => a - b)) {
+  for (const { at, delta } of changes) {
     ready += delta;
     since = ready >= 2 ? since ?? at : null;
   }
-  return since;
+  return since === null ? null : Math.max(since, from);
 }
 
 type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string;ambiguousSessions?:RuntimeSessionRecord[]};
@@ -448,19 +451,23 @@ export class LeaderResultNoticePump {
       const roster = ids.join(",");
       let interval = this.intervals.get(projectId);
       if (interval?.roster !== roster) {
+        const persisted = interval ? null : await watch.current?.(projectId);
+        const previousSince = interval?.since ?? (persisted ? Date.parse(persisted.since) : undefined);
+        const from = previousSince ?? this.enabledSince;
         const periods = watch.readyPeriods
-          ? await watch.readyPeriods(projectId, sessions[0]!.roleId, this.enabledSince)
+          ? await watch.readyPeriods(projectId, sessions[0]!.roleId, from)
           : sessions.map(s => ({sessionId: s.id, start: Date.parse(s.updatedAt), end: null}));
         // A transition between the eligibility read and the history read is checked on the next tick.
         if (periods.filter(p => p.end === null).map(p => p.sessionId).sort().join(",") !== roster) return;
-        const since = startOfAmbiguity(periods, this.enabledSince);
+        const since = startOfAmbiguity(periods, from);
         if (since === null) return;
-        if (interval && interval.since !== since && this.reported.get(projectId) !== "null") {
+        if (previousSince !== undefined && previousSince !== since && this.reported.get(projectId) !== "null") {
           if (!this.deps.canWrite()) return;
           await watch.sync(projectId, null);
           this.reported.set(projectId, "null");
         }
-        interval = { roster, since };
+        // A restart continues an already open episode only while the same overlap is unbroken.
+        interval = { roster, since: since === previousSince ? since : Math.max(since, this.enabledSince) };
         this.intervals.set(projectId, interval);
       }
       const { since } = interval;

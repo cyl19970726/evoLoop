@@ -29,7 +29,7 @@ if (!database || !/^\/evoloop(?:_[a-z0-9]+)*_test$/.test(new URL(database).pathn
  * outside the workbench. The pauses here are the real ones (a Run failing on the account opens the hold; the real release command lifts it); the outlet is
  * a real HTTP receiver or a real local command; the database is real. Only the clock the pump is given is ours, to move past the stall time and the retry wait.
  */
-async function harness(t: { after: (fn: () => Promise<void>) => void }) {
+async function harness(t: { after: (fn: () => Promise<void>) => void }, now = () => new Date().toISOString()) {
   const schema = `ops_alert_${randomUUID().replaceAll("-", "")}`;
   await migrate(database!, schema);
   const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema}` });
@@ -45,7 +45,7 @@ async function harness(t: { after: (fn: () => Promise<void>) => void }) {
   };
   t.after(async () => { for (const server of servers) server.close(); await pool.end(); const admin = new pg.Client({ connectionString: database }); await admin.connect();
     try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); } await rm(directory, { recursive: true, force: true }); });
-  const deps = { uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash: (v: string) => createHash("sha256").update(v).digest("hex") } };
+  const deps = { uow: new PostgresUnitOfWork(pool), clock: { now }, ids: { next: randomUUID }, hasher: { hash: (v: string) => createHash("sha256").update(v).digest("hex") } };
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
   const projectId = randomUUID(), role = fixtureRoleId("ops-alert-owner");
   await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Ops alert',now())", [projectId]);
@@ -474,15 +474,15 @@ test("Task 70da6d67 rework: a provider pause that opens while a stall alert is o
   assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["stall:opened", "provider_hold:opened"], "no false 'stall resolved' when a pause opens");
 });
 
-test("two ready Leaders block pending results for five minutes after pump restart; both alerts clear when the original recipient can receive", async t => {
-  const h = await harness(t);
+test("an open Leader alert and its receipts survive a restart; a single-seat gap starts a fresh five-minute interval", async t => {
+  const before = Date.now();
+  let now = before;
+  const h = await harness(t, () => new Date(now).toISOString());
   const leadRole = randomUUID(), first = "a0000000-0000-4000-8000-000000000001", second = "a0000000-0000-4000-8000-000000000006";
   const reqSession = randomUUID(), sender = { ...h.reviewer, actorId: "notifier" };
   const conf = { enabled: true, targets: [{ projectId: h.projectId, sessionId: first, receiverRoleId: leadRole,
     receiverActorId: h.reviewer.actorId, senderActorId: sender.actorId }] };
   await seedFixtureRole(h.pool, h.projectId, leadRole, { templateKey: "lead", roleClass: "system" });
-  const before = Date.now();
-  let now = before;
   async function ready(id: string, role: string) {
     await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,
       state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
@@ -503,7 +503,9 @@ test("two ready Leaders block pending results for five minutes after pump restar
       const task = await reader.getTask(taskId);
       return task && { state: task.state, currentRevisionId: task.currentRevisionId, assigned: false };
     }),
-    ambiguity: { readyPeriods: (p, roleId, since) => leaderReadyPeriods(h.pool,p,roleId,since), now: () => now, legacyWaiting: (p, immediate) => hasAmbiguousLegacyNotice(h.pool,p,immediate),
+    ambiguity: {
+      current: async projectId => (await currentLeaderRecipientAlert(h.pool,projectId))?.alert ?? null,
+      readyPeriods: (p, roleId, since) => leaderReadyPeriods(h.pool,p,roleId,since), now: () => now, legacyWaiting: (p, immediate) => hasAmbiguousLegacyNotice(h.pool,p,immediate),
       sync: (p,alert) => syncLeaderRecipientAlert(h.pool,p,alert) },
   });
   const workflow = h.workflow;
@@ -536,19 +538,6 @@ test("two ready Leaders block pending results for five minutes after pump restar
   await results.tick();
   assert.deepEqual(await readAlert(),{since:new Date(before+1000).toISOString(),sessionIds:[first,second]});
 
-  results.stop();
-  results = pump();
-  await results.tick();
-  const restartedAt = now;
-  assert.equal(await readAlert(),null,"a new pump starts its own five-minute interval");
-  now += 299_999;
-  await results.tick();
-  assert.equal(await readAlert(), null);
-  assert.equal((await notices(task)).rows[0].blocked_reason, "LEADER_SESSION_AMBIGUOUS");
-  now++;
-  await results.tick();
-  const open = await readAlert();
-  assert.deepEqual(open, { since: new Date(restartedAt).toISOString(), sessionIds: [first, second] });
   h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 1500 };
   const outlet = h.pump();
   await outlet.tick();
@@ -560,19 +549,70 @@ test("two ready Leaders block pending results for five minutes after pump restar
   await notify();
   await notify();
   const req = await h.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2",[h.projectId,reqSession]);
-  assert.equal(req.rows.length,2);
-  assert.ok(req.rows.some(r => r.content === opened.text));
-  const close = randomUUID();
-  const result = await workflow.execute(h.reviewer, {type:"runtime.session.close",projectId:h.projectId,sessionId:second,
-    expectedVersion:2,operationId:close,reason:"Finish isolated dual-Leader sample"});
-  assert.equal(result.status,"applied",JSON.stringify(result));
-  const closing = await workflow.getRuntimeSession(h.reviewer,h.projectId,second);
-  await h.runtime.confirmSessionClosed(h.projectId,{projectId:h.projectId,sessionId:second,roleId:leadRole,
-    nativeThreadId:closing.nativeThreadId!,nativeSessionId:closing.nativeSessionId!,cwd:closing.cwd,
-    authorizationScope:closing.authorizationScope,owner:"evoloop-codex-app-server"},close);
+  assert.deepEqual(req.rows,[{content: opened.text}]);
+  const receipts = async () => (await h.pool.query(
+    "SELECT alert_key,message_id,operation_id,posted_at FROM leader_recipient_alert_delivery WHERE project_id=$1", [h.projectId])).rows;
+  const originalReceipts = await receipts();
+  const originalAlerts = await h.alerts();
+  const originalNotice = (await h.pool.query("SELECT message_id,operation_id FROM leader_result_notice WHERE task_id=$1",[task])).rows;
+  assert.equal(originalReceipts.length,1);
+  results.stop();
+  results = pump();
+  for (const elapsed of [0,299_999,300_000]) {
+    now = before + 301_000 + elapsed;
+    await results.tick();
+    await outlet.tick();
+    await notify();
+    assert.deepEqual(await readAlert(),{since:new Date(before+1000).toISOString(),sessionIds:[first,second]});
+    assert.deepEqual(await h.alerts(),originalAlerts);
+    assert.deepEqual(await receipts(),originalReceipts);
+    assert.deepEqual(h.received.map(item => item.event),["opened"]);
+  }
+  async function closeLeader(id: string, version: number) {
+    const close = randomUUID();
+    const result = await workflow.execute(h.reviewer, {type:"runtime.session.close",projectId:h.projectId,sessionId:id,
+      expectedVersion:version,operationId:close,reason:"Finish isolated dual-Leader sample"});
+    assert.equal(result.status,"applied",JSON.stringify(result));
+    const closing = await workflow.getRuntimeSession(h.reviewer,h.projectId,id);
+    await h.runtime.confirmSessionClosed(h.projectId,{projectId:h.projectId,sessionId:id,roleId:leadRole,
+      nativeThreadId:closing.nativeThreadId!,nativeSessionId:closing.nativeSessionId!,cwd:closing.cwd,
+      authorizationScope:closing.authorizationScope,owner:"evoloop-codex-app-server"},close);
+  }
+  await closeLeader(second,2);
   await results.tick();
   await outlet.tick();
   assert.equal(await readAlert(), null);
   assert.deepEqual(h.received.filter(item => item.key === opened.key).map(item => item.event), ["opened","resolved"]);
   assert.equal((await notices(task)).rows[0].linked_session_id, first);
+  assert.deepEqual((await h.pool.query("SELECT message_id,operation_id FROM leader_result_notice WHERE task_id=$1",[task])).rows,originalNotice);
+
+  // B leaves before C binds in the very same clock millisecond. The pump misses the single-seat read.
+  const b = randomUUID(), c = randomUUID();
+  await ready(b,leadRole);
+  await h.readyTask();
+  await results.tick();
+  now += 289_500;
+  await results.tick();
+  now += 500;
+  await closeLeader(b,1);
+  assert.deepEqual((await workflow.listRuntimeSessions(h.reviewer,h.projectId))
+    .filter(s => s.roleId === leadRole && s.state === "ready").map(s => s.id),[first]);
+  const joinedAt = now;
+  await ready(c,leadRole);
+  for (const elapsed of [10_000,299_999]) {
+    now = joinedAt + elapsed;
+    await results.tick();
+    await outlet.tick();
+    await notify();
+    assert.equal(await readAlert(),null);
+    assert.deepEqual(h.received.map(item => item.event),["opened","resolved"]);
+    assert.deepEqual(await receipts(),originalReceipts);
+  }
+  now++;
+  await results.tick();
+  assert.deepEqual(await readAlert(),{since:new Date(joinedAt).toISOString(),sessionIds:[first,c].sort()});
+  await outlet.tick();
+  await notify();
+  assert.deepEqual(h.received.map(item => item.event),["opened","resolved","opened"]);
+  assert.equal((await receipts()).length,2);
 });

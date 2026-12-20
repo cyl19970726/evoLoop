@@ -523,3 +523,25 @@ test("a change of ready Leaders preserves overlapping coverage and starts a new 
   assert.deepEqual(openings,[new Date(1000).toISOString(),new Date(303000).toISOString()]);
   assert.deepEqual(f.errors,[]);
 });
+
+test("a pump restarted before the first alert waits five minutes from restart", async () => {
+  let now = 0;
+  const openings: string[] = [];
+  const f = fixture(notice(), {
+    now: () => now, current: async () => null, legacyWaiting: async () => true,
+    readyPeriods: async () => [session.id,"second"].map(sessionId => ({sessionId,start:0,end:null})),
+    sync: async (_project, alert) => { if (alert) openings.push(alert.since); },
+  });
+  f.setSessions([session,{...session,id:"second"}]);
+  await f.pump.tick();
+  now = 240_000;
+  f.pump.stop();
+  await f.pump.tick();
+  now += 299_999;
+  await f.pump.tick();
+  assert.deepEqual(openings,[]);
+  now++;
+  await f.pump.tick();
+  assert.deepEqual(openings,[new Date(240_000).toISOString()]);
+  assert.deepEqual(f.errors,[]);
+});

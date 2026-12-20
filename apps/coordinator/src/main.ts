@@ -876,6 +876,7 @@ const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
 const leaderResultNoticePump = new LeaderResultNoticePump({
   packets: leaderPacketPorts,
   ambiguity: {
+    current: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
     readyPeriods: (projectId, roleId, since) => leaderReadyPeriods(pool, projectId, roleId, since),
     legacyWaiting: (projectId, immediateOnly) => hasAmbiguousLegacyNotice(pool, projectId, immediateOnly),
     sync: (projectId, alert) => syncLeaderRecipientAlert(pool, projectId, alert),
