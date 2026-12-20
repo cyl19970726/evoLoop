@@ -427,6 +427,27 @@ test("after a pause of many hours a Session that is working again is no alarm; t
   assert.equal((await f.received()).length, 1);
 });
 
+test("a message the provider had no room for is no alarm for the Leader while its tries go on; once they are over it is", async t => {
+  const f = await withoutRequirementsSession(t);
+  const limited = await f.work(f.source);
+  // As after a refused try (migration 190): the same message, back in the queue, with the time of the next one.
+  const requeue = async (retryAt: string) => {
+    await f.pool.query("ALTER TABLE session_message DISABLE TRIGGER USER; ALTER TABLE session_message_processing DISABLE TRIGGER USER");
+    await f.pool.query("DELETE FROM session_message_processing WHERE message_id=$1", [limited]);
+    await f.pool.query("UPDATE session_message SET state='queued',created_at='2026-12-13T03:00:00Z',updated_at='2026-12-13T03:00:00Z',blocked_reason='RATE_LIMITED: later',retry_at=$2 WHERE message_id=$1", [limited, retryAt]);
+    await f.pool.query("ALTER TABLE session_message ENABLE TRIGGER USER; ALTER TABLE session_message_processing ENABLE TRIGGER USER");
+  };
+  await requeue("2026-12-13T07:00:00Z");
+  await f.queue("2026-12-13T03:10:00Z"); // waits behind it
+  for (const time of ["2026-12-13T04:00:00Z", "2026-12-13T06:59:00Z", "2026-12-13T07:00:20Z"]) {
+    await f.round(time);
+    assert.equal((await f.received()).length, 0, time); assert.deepEqual([...new Set(await f.skipped())], ["RATE_LIMITED"]);
+  }
+  // Nothing sent it at its time: that is a stall.
+  await f.round("2026-12-13T07:06:00Z");
+  assert.equal((await f.received()).length, 1);
+});
+
 test("a message waiting behind work in progress is no alarm for the Leader until it has waited two hours", async t => {
   const f = await withoutRequirementsSession(t);
   await f.work(f.source);
