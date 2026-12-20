@@ -420,9 +420,10 @@ function consumerRejected(row: QueryResultRow): boolean {
 }
 /** Rework that comes from the declared consumer's answer says so: the delivery was judged, nobody is owed an acceptance, the author owes a new delivery. */
 function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
-  if (phase !== "rework" || !row.delivery_id) return base;
-  if (row.delivery_result === "failed" && row.consumer_conclusion_result === "used") return failedDeliveryNext;
-  if (!consumerRejected(row)) return base;
+  // Whatever the phase is called, `task.close` refuses a failed Delivery: say how to get one it accepts.
+  if (["rework", "awaiting_close", "awaiting_release", "awaiting_prerequisite"].includes(phase) && row.delivery_result === "failed" &&
+    row.consumer_conclusion_result === "used") return failedDeliveryNext;
+  if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {

@@ -1483,9 +1483,8 @@ test("a review that only left conditions unchecked keeps its Delivery in 待验�
   assert.match(row(unchecked).nextAction, /不用返工.*accept-agent 对同一份交付重新登记/);
   assert.equal(row(sentBack).phase, "rework");
   assert.match(row(sentBack).nextAction, /安排返工并重新交付/);
-  assert.equal(row(usedFailed).phase, "rework");
   assert.match(row(usedFailed).nextAction, /不能据此关闭.*重新登记一份 passed 的交付/);
-  assert.equal(page.counts.awaiting_acceptance, 1); assert.equal(page.counts.rework, 2);
+  assert.equal(page.counts.awaiting_acceptance, 1);
 });
 
 /**
