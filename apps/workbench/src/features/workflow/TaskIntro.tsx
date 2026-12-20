@@ -2,7 +2,7 @@
 // 为什么做, 怎么来的, 怎样算做成. Who is on each card comes from the records (the first revision, the assignment history, the delivery and its use, the
 // acceptor the task names); the card the task is at comes from its reconciled phase. Nothing is marked that no record says.
 import type { CSSProperties, ReactNode } from "react";
-import { acceptanceLayout, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
+import { acceptanceLayout, sendsNothingBack, type TaskDetail, type TaskReaderState } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { cn, toneColor } from "@evoloop/ui";
 import { waitingForReassignment } from "../../shared/taskGroups";
@@ -157,7 +157,7 @@ function Conditions({ projectId, detail, leader, actorId, resultsFirst = false }
     <p className="m-0 text-label text-foreground" data-condition-verdict={use?.result ?? (checkFailed ? "check-failed" : delivery ? "waiting" : "none")}>{verdict}
       {review && summary && <span className="text-text-secondary" data-condition-summary=""> · {summary}</span>}
       {!closed && (use?.result === "failed" || use?.result === "notUsed") && (!delivery || use.deliveryId === delivery.id) &&
-        <span className="text-text-secondary">。还不能关闭，等返工后重新交付。</span>}
+        <span className="text-text-secondary">。{sendsNothingBack(use, detail.proposal?.flowName) ? "还不能关闭，没核的几条等证据齐了由验收者重新登记。" : "还不能关闭，等返工后重新交付。"}</span>}
       {read && <> <a className={pageLink} href={read.href}>{read.words}</a></>}
       {delivery && use && !currentUse && <span className="block text-text-secondary" data-condition-unanswered={checkFailed ? "check-failed" : "waiting"}>
         {unanswered(count)}

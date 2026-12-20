@@ -1,4 +1,5 @@
 import { pendingPersonalReviewSql } from "./team.js";
+import { uncheckedOnlySql } from "./unchecked-review.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -89,14 +90,6 @@ function usedWait(row: QueryResultRow): LeaderWorkPhase {
   if (waiting?.kind === "task" && row.waiting_task_open !== false) return "awaiting_prerequisite";
   return "awaiting_close";
 }
-
-/**
- * The observation `alias` found nothing to change: not used yet, no condition failed, some only not checked (the TypeScript rule is `onlyUnchecked`).
- * Read through jsonb because this index also reads schemas older than the per-condition and verdict columns.
- */
-const uncheckedOnlySql = (alias: string) => `(${alias}.result='notUsed' AND to_jsonb(${alias})->>'review_verdict' IS NULL
-  AND jsonb_path_exists(to_jsonb(${alias}),'$.condition_review.results[*] ? (@.result=="notChecked")')
-  AND NOT jsonb_path_exists(to_jsonb(${alias}),'$.condition_review.results[*] ? (@.result=="failed")'))`;
 
 function hasOlderAssignment(row: QueryResultRow): boolean {
   return (row.assignment_state === "assigned" || row.assignment_state === "accepted") &&
@@ -761,8 +754,12 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
         { kind: "delivery", id: event.id });
       progress(event);
     } else if (event.kind === "observation") {
+      const wasUsed = observationUsed, before = getActive();
       observationUsed = event.state === "used";
-      begin((event.state === "failed" || event.state === "notUsed") && event.uncheckedOnly !== true ? "rework" : "awaiting_acceptance",
+      // "Could not check it yet" is no step forward: the wait keeps its start, so saying it again cannot put off the overdue notice.
+      const stillWaits = event.uncheckedOnly === true && !wasUsed &&
+        (before?.stage === "awaiting_acceptance" || before?.stage === "rework" && before.source?.kind === "delivery");
+      if (!stillWaits) begin((event.state === "failed" || event.state === "notUsed") && event.uncheckedOnly !== true ? "rework" : "awaiting_acceptance",
         event.at, { kind: "observation", id: event.id });
       const key = `${event.deliveryId}:${event.state}`;
       if (key !== priorObservation) progress(event);

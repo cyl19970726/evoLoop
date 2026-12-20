@@ -312,7 +312,7 @@ npm run --silent cli -- operation "$OPERATION_ID" --project "$PROJECT_ID"
 
 先用本 Run 配置的 CLI `session` 核身份，读取固定输入和产物原件。`request schema ordinary.submit` 给出精确正文：`projectId`、原 `operationId`、独立 `submissionId`、`runId`、`taskId`、`sessionId`、`taskRevisionId`、`runInputHash`、预留的 `deliveryOperationId`，以及 `deliveryIntent` 中产物引用、修订、内容 hash、`technicalResult`、检查证据和原因。在 Run 仍有效时用 `request ordinary.submit --project UUID --file PRIVATE_JSON` 署名提交；服务从该 Run 的固定接收者校验作者，不能用请求字段指定作者，队列预留者或 Session 创建者也不能代签。旧 direct Run 若没有固定 assignment／recipient 事实，本路径明确拒绝首次提交；须由有权者核旧产物并按旧合同登记，后续新 Run 再固定接收者，不能从可变的 Session actor 猜作者。`failed`／`interrupted` 的部分成果若提交，技术结果须为 `failed`。
 
-**被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
+**被退回的产物不能原样再交（`RESUBMIT_REJECTED_ARTIFACT`）。** `ordinary.submit` 和 `delivery.record` 都会先看同一 Task 上最近一份带 `failed` 或 `notUsed` 观察的交付：这次要交的产物指纹（`artifactRevision` 加 `contentHash`，PR 交付就是头提交）与它相同，并且从那条观察之后任务的业务输入（标题、正文、验收条件、负责人、依据等）没有变，就以这个错误码拒绝，不留交付记录，Run 状态不变。错误信息写明被退回的观察编号、所属交付、退回原因的第一句和怎么继续：按原因改了再交；认为不用改，请需求 Session 改任务的验收条件。那条观察只是没核到时同样拒绝，但写明产物还在等验收、没有被退回，由验收者对同一份交付重新登记。不拦：产物变了；观察之后任务的业务输入变了（系统开 Run 生成的同内容新修订不算）；那条观察之后又有 `used` 观察；其他 Task。只读判断，不改观察和关闭规则，也不回头处理已有交付。
 
 **签了 `used` 却关不掉时怎样走下去。** `task.close` 只认当前任务修订上最新的、技术结果为 `passed`、约定验收者最新结论为 `used` 的交付。两种拒绝各有走法，错误信息里也写着：
 

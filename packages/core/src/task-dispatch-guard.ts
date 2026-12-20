@@ -1,4 +1,4 @@
-import { onlyUnchecked, type ConsumerObservation, type Delivery, type Principal, type RuntimeRunRecord, type Task } from "@evoloop/contracts";
+import { sendsNothingBack, type ConsumerObservation, type Delivery, type Principal, type RuntimeRunRecord, type Task } from "@evoloop/contracts";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import { flowRecipients } from "./flow.js";
@@ -141,13 +141,13 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
   if (observation.result !== "failed" && observation.result !== "notUsed") return null;
   // 要使用者定: the author has nothing to change until someone decides; the Leader is told instead.
   if (observation.reviewVerdict === "owner") return null;
-  // No condition failed, some are only not checked yet: a rework Run has nothing to change. It would move the Task to a revision
-  // without a Delivery and leave the Delivery that later passes unable to close it (Task 456f01b0).
-  if (!observation.reviewVerdict && onlyUnchecked(observation.conditionReview?.results)) return null;
   if (delivery.taskRevisionId !== task.currentRevisionId) return null;
   const deliveries = await tx.listDeliveries(task.id);
   if (deliveries.at(-1)?.id !== delivery.id) return null;
   const proposal = await tx.getTaskProposal(task.id);
+  // Only not checked yet: a rework Run has nothing to change. It would move the Task to a revision without a Delivery and leave
+  // the Delivery that later passes unable to close it (Task 456f01b0). How long it may wait: `awaiting_acceptance` in task-attention.
+  if (sendsNothingBack(observation, proposal?.flowName)) return null;
   // The declared consumer, or for a pinned Task any member its Flow queued a check for on this Delivery.
   // A Flow verdict (要改 / 不通过) was checked against the step's members when it was recorded.
   if (!proposal?.consumer || proposal.consumer !== observation.observer && !observation.reviewVerdict &&
