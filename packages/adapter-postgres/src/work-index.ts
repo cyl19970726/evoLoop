@@ -169,10 +169,11 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       effective_run.updated_at AS run_updated_at,
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
-      effective_delivery.run_id AS delivery_run_id,consumer_review.unchecked_only AS consumer_unchecked_only,
+      effective_delivery.run_id AS delivery_run_id,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
+      consumer_review.unchecked_only AS consumer_unchecked_only,
       line_entry.session_id AS line_session_id,line_entry.state AS line_state,
       CASE WHEN line_entry.source='task_timing' AND line_entry.state='queued' THEN
         (SELECT count(*)::int FROM session_line_entry ahead WHERE ahead.project_id=t.project_id
