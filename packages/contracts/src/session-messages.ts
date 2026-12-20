@@ -36,6 +36,29 @@ export const sessionMessageCommands = [
     observedThreadStatus: z.enum(["idle", "notLoaded"]),
     observedItemCount: z.number().int().nonnegative(), observedItemIdsHash: hash, reason: note }),
 ] as const;
+/** The line that nominates a Task for architecture review, and how it is written (migrations 181 and 186). */
+export const reviewNominationFormat = "要求架构审核 <仓库>#<PR号>";
+// 186 reads the same line in SQL (session_message_review_nomination.review_ref); keep the two patterns the same.
+const nominationLine = /^[ \t]*要求架构审核[ \t]+([a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9][0-9]*)[ \t]*$/;
+// A line that opens like a nomination: the words (after a list mark, emphasis or 请) followed by something other than
+// running text. Quoted lines (>) and the words inside a sentence are ordinary text.
+const nominationOpening = /^[ \t]*(?:[-*+•][ \t]+|\d{1,3}[.)、][ \t]*)?[*_`"“「]*请?要求架构审核(?:[ \t]*$|[ \t]*[:：,，(（"“「`*_#A-Za-z0-9]|[ \t]+\S)/;
+
+/**
+ * The architecture-review nomination in a message. One line of its own names the PR (`ref`); the rest of the message is
+ * ordinary text. `problem` says why a line that opens like a nomination names nothing: the sender has to be told, since
+ * otherwise the review step would silently not exist. Null: the message has nothing to do with a nomination.
+ */
+export function reviewNomination(content: string): { ref: string } | { problem: string } | null {
+  const refs = new Set<string>();
+  for (const line of content.split(/\r?\n/)) {
+    const ref = nominationLine.exec(line)?.[1];
+    if (ref) refs.add(ref);
+    else if (nominationOpening.test(line)) return { problem: `这一行不合格式：「${line.trim().slice(0, 120)}」` };
+  }
+  if (refs.size > 1) return { problem: `一条消息只能点名一个 PR，这条写了 ${refs.size} 个：${[...refs].join("、")}；请分开发` };
+  return refs.size ? { ref: [...refs][0]! } : null;
+}
 export type SessionMessageCommand = z.infer<(typeof sessionMessageCommands)[number]>;
 export type SessionMessageState = "queued" | "processing" | "replied" | "completed_without_reply" | "failed" | "unknown" | "cancelled" | "manual_pending";
 /** `bounded_unread` is a system note that the native reply exceeded the bounded read, not reply text. */

@@ -7,7 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
-import { NEVER_STARTED_FAILURE_CATEGORY, sessionSendBlock } from '@evoloop/contracts/session-messages';
+import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -81,6 +81,26 @@ export function neverStartedProof(processing:NeverStartedProcessing,
     processingStartedAt:new Date(started).toISOString()};
 }
 
+type NominatorClass = "leader" | "requirements";
+/**
+ * Whether a posted message nominates its Task for architecture review. The Leader or requirements may nominate: what they
+ * wrote like a nomination but cannot take effect is refused before anything is sent, with the correct form. From anyone
+ * else the same line is ordinary text; the message is delivered and the result says that it nominated nothing.
+ */
+async function postedNomination(principal:Principal,command:Extract<SessionMessageCommand,{type:'session.message.post'}>,
+  classifyNominator?:(projectId:string,actorId:string)=>Promise<NominatorClass|null>):Promise<{reviewNominatorClass?:NominatorClass;notices?:string[]}>{
+  const found = reviewNomination(command.content);
+  if (!found) return {};
+  const nominator = principal.origin === "hub" ? null : await classifyNominator?.(command.projectId, principal.actorId) ?? null;
+  if (!nominator) return { notices: ["没有点名架构审核：只有本项目的统筹或需求身份能点名。消息已照常送达；需要审核请找统筹点名。"] };
+  const refuse = (why: string): never => { throw new DomainError("INVALID_REVIEW_NOMINATION",
+    `点名没有生效，消息没有发出。${why}。正确写法：单独一行 \`${reviewNominationFormat}\`（仓库写 owner/repo、全小写，这一行不带别的字），并带上 Task 和它的固定修订（work send 用 --context-task 和 --context-revision）；说明写在别的行。只是提到而不是点名，就把这几个字写进句子里。`); };
+  if ("problem" in found) refuse(found.problem);
+  if (command.target.kind !== "owned") refuse("点名要发给受管会话，外部会话收不到");
+  if (!command.context) refuse("没有带 Task");
+  return { reviewNominatorClass: nominator };
+}
+
 /** Called inside the shared command journal transaction; the principal supplies sender identity. */
 export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string,
   classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
@@ -106,15 +126,13 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
       if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
     }
-    const nomination = command.context && command.target.kind === "owned" && principal.origin !== "hub"
-      && /^要求架构审核 [a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9]\d*$/.test(command.content);
-    const reviewNominatorClass = nomination ? await classifyNominator?.(command.projectId, principal.actorId) : null;
+    const { reviewNominatorClass, notices } = await postedNomination(principal, command, classifyNominator);
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
       ...(reviewNominatorClass && {reviewNominatorClass}),target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
       replyToMessageId:command.replyToMessageId??null,state:command.target.kind==='owned'?'queued':'manual_pending',
       version:1,blockedReason:null,readReceipt:null,createdAt:now,updatedAt:now};
     await store.insertSessionMessage(item);
-    return{result:applied(command.operationId,item.id,1),effects:[{kind:'session.message',entityId:item.id,version:1}]};
+    return{result:{...applied(command.operationId,item.id,1),...(notices&&{notices})},effects:[{kind:'session.message',entityId:item.id,version:1}]};
   }
   const item=required(await store.getSessionMessage(command.messageId),'message');
   if(item.target.kind==='owned'&&!mayAccessSession(principal,command.projectId,item.target.sessionId))
