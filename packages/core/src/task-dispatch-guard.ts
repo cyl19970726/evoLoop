@@ -1,4 +1,4 @@
-import type { ConsumerObservation, Delivery, Principal, RuntimeRunRecord, Task } from "@evoloop/contracts";
+import { onlyUnchecked, type ConsumerObservation, type Delivery, type Principal, type RuntimeRunRecord, type Task } from "@evoloop/contracts";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import { flowRecipients } from "./flow.js";
@@ -141,6 +141,9 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
   if (observation.result !== "failed" && observation.result !== "notUsed") return null;
   // 要使用者定: the author has nothing to change until someone decides; the Leader is told instead.
   if (observation.reviewVerdict === "owner") return null;
+  // No condition failed, some are only not checked yet: a rework Run has nothing to change. It would move the Task to a revision
+  // without a Delivery and leave the Delivery that later passes unable to close it (Task 456f01b0).
+  if (!observation.reviewVerdict && onlyUnchecked(observation.conditionReview?.results)) return null;
   if (delivery.taskRevisionId !== task.currentRevisionId) return null;
   const deliveries = await tx.listDeliveries(task.id);
   if (deliveries.at(-1)?.id !== delivery.id) return null;

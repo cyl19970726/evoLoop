@@ -54,3 +54,11 @@ export function acceptanceLayout(text: string): AcceptanceLayout {
 export function acceptanceConditions(text: string): string[] {
   return acceptanceLayout(text).items;
 }
+
+/**
+ * A review that found nothing to change: no condition failed and at least one could not be checked yet (another session's
+ * verdict, a merge, a missing entrance). The author has nothing to rework; the same Delivery waits to be checked again.
+ */
+export function onlyUnchecked(results: readonly { result: "passed" | "failed" | "notChecked" }[] | undefined): boolean {
+  return !!results?.some(item => item.result === "notChecked") && !results.some(item => item.result === "failed");
+}
