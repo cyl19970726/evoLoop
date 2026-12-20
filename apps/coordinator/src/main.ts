@@ -1128,7 +1128,7 @@ const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentio
     });
   },
   standIn: async item => {
-    const explained = await explainSessionStall(pool, item.projectId, item.attentionId, new Date());
+    const explained = await explainSessionStall(pool, item.projectId, item.attentionId, new Date(), integrations.sessionStallMinutes);
     const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
     return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
   },

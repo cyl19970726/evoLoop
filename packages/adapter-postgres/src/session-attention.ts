@@ -61,22 +61,29 @@ export async function markSessionAttentionBlocked(db: Queryable, projectId: stri
     [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected, RESOLVED_ATTENTION_POST_REJECTED]);
 }
 
-export type StallExplanation = "PROVIDER_HELD" | "SESSION_WORKING";
+export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "SESSION_WORKING";
 
 /**
  * What already explains a stall, so that telling the Leader would cost a Turn and ask for nothing: its provider is paused (the pause has its
  * own alert), or the waiting message is behind work the Session is doing now. Past two hours such a wait is told anyway.
+ *
+ * Nothing could move during a pause, so both clocks start again at its release: `stallMinutes` for the Sessions to take up their queues, and
+ * the two hours behind running work.
  */
 export async function explainSessionStall(db: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
-  projectId: string, attentionId: string, now: Date): Promise<StallExplanation | null> {
+  projectId: string, attentionId: string, now: Date, stallMinutes: number): Promise<StallExplanation | null> {
   const { rows: [row] } = await db.query(`SELECT
       EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='held') AS held,
-      i.cause='queue_overdue' AND i.started_at > $3::timestamptz - interval '2 hours' AND (
+      released.at > $3::timestamptz - $4::int * interval '1 minute' AS just_released,
+      i.cause='queue_overdue' AND GREATEST(i.started_at,released.at) > $3::timestamptz - interval '2 hours' AND (
         EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
         OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working
-    FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id) WHERE i.project_id=$1 AND i.attention_id=$2`,
-    [projectId, attentionId, now]);
-  return row?.held ? "PROVIDER_HELD" : row?.working ? "SESSION_WORKING" : null;
+    FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id)
+    LEFT JOIN LATERAL (SELECT max(h.released_at) AS at FROM runtime_provider_hold h
+      WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='released' AND h.released_at<=$3) released ON true
+    WHERE i.project_id=$1 AND i.attention_id=$2`,
+    [projectId, attentionId, now, stallMinutes]);
+  return row?.held ? "PROVIDER_HELD" : row?.just_released ? "PROVIDER_JUST_RELEASED" : row?.working ? "SESSION_WORKING" : null;
 }
 
 export async function recordSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string, reason: string): Promise<void> {
