@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import { flowProblems, flowVerdictWords, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
+import { flowProblems, flowVerdictWords, reviewStepConditions, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -45,6 +45,29 @@ export async function flowPin(tx: Transaction, taskId: string, kind: string, nam
   const consumer = await tx.flows!.pick({ taskId, checkId: first.id, names: first.to, teamVersion: flow.teamVersion, preferred: named ?? null });
   if (named !== undefined && consumer !== named) return null;
   return consumer ? { flowName: flow.name, flowVersion: flow.version, consumer } : null;
+}
+
+/**
+ * The acceptance conditions of a pinned Task that ask for the reviewer's verdict, and what to tell whoever wrote them.
+ * Empty when the pinned Flow has no `accept: verdict` step: nobody in the Flow would guarantee them.
+ */
+export async function flowReviewConditions(tx: Transaction, pin: { flowName: string; flowVersion: number }, acceptance: string) {
+  const step = (await tx.flows?.get(pin.flowName, pin.flowVersion))?.spec?.checks.find(c => c.accept === "verdict" && c.required);
+  const numbers = step ? reviewStepConditions(acceptance) : [];
+  return { numbers, notices: numbers.length ? [`验收条件第 ${numbers.join("、")} 条要架构结论：由流转 ${pin.flowName} 的 ${step!.id} 步保证，交付后自动派给它的成员，不用再点名；验收者不判这一部分，没有“通过”任务关不了。不需要架构审核的话，改掉这条验收条件。`] : [] };
+}
+
+/**
+ * A check seat failing a Delivery because the review step has not given its verdict yet is refused: that verdict is the
+ * review step's, closing already waits for it, and recorded as a failure it only sends finished work back to the author.
+ * A failure of anything else in the same condition stands; its reason then does not talk about architecture.
+ */
+export function refuseWaitingForReviewAsFailure(proposal: { flowReviewConditions?: number[] } | null, acceptance: string,
+  results: ReadonlyArray<{ number: number; result: string; reason?: string }>) {
+  if (!proposal?.flowReviewConditions?.length) return;
+  const review = new Set(reviewStepConditions(acceptance));
+  const waiting = results.filter(r => r.result === "failed" && review.has(r.number) && /架构/.test(r.reason ?? "")).map(r => r.number);
+  if (waiting.length) fail("CONDITION_OF_REVIEW_STEP", `第 ${waiting.join("、")} 条里的架构结论由流转的审核步给，不由验收者判，没有“通过”任务本来就关不了。这条其余部分都成立就记 passed，没有其余部分就记 notChecked；别的条目都通过，这条观察就记 used。如果这条里有别的部分没过，reason 只写那一部分。`);
 }
 
 /** The members whose check items are queued for this Delivery of a pinned Task. */

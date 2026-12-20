@@ -29,7 +29,7 @@ export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
-import { applyFlow, flowPin } from "./flow.js";
+import { applyFlow, flowPin, flowReviewConditions } from "./flow.js";
 import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
@@ -653,12 +653,14 @@ export class WorkflowService {
           : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
         const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
           acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
+        const review = pin ? await flowReviewConditions(tx, pin, command.acceptance) : null;
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
           stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
           acceptanceTarget: pin ? "named_agent" : createdTarget,
           ...(pin && { flowName: pin.flowName, flowVersion: pin.flowVersion }),
           ...(adoptedFrom && { flowAdoptedFrom: adoptedFrom }),
+          ...(review?.numbers.length && { flowReviewConditions: review.numbers }),
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
@@ -674,7 +676,7 @@ export class WorkflowService {
           if (!tx.taskTiming) throw new DomainError("TIMING_UNAVAILABLE", "Task timing store unavailable");
           await tx.taskTiming.create(task.id, command.timing, actorId, now);
         }
-        return { result: { ...base, entityId: task.id, version: 1, revisionId }, effects: [
+        return { result: { ...base, entityId: task.id, version: 1, revisionId, ...(review?.notices.length && { notices: review.notices }) }, effects: [
           { kind: "task", entityId: task.id, version: 1 }, { kind: "document", entityId: documentId, version: 1 }] };
       }
       case "task.update": {
@@ -836,6 +838,7 @@ export class WorkflowService {
           owner: revision.owner }, task.version);
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
+        const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, command.acceptance) : null;
         if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
@@ -844,7 +847,8 @@ export class WorkflowService {
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
-                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }) }
+                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),
+                ...(review?.numbers.length && { flowReviewConditions: review.numbers }) }
               // Dropping the pin is visible on the revision that did it.
               : priorProposal?.flowName ? { flowReleasedFrom: { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion! } } : {}),
             evidence, stopCondition, createdAt: now });
@@ -868,7 +872,9 @@ export class WorkflowService {
             throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
           await tx.taskTiming.updateFuture(task.id, { title: command.title, content: command.content, acceptance: command.acceptance }, command.expectedTimingVersion, actorId, now);
         }
-        return { result: { ...base, entityId: task.id, version: revision.version, revisionId },
+        // Said once, when the conditions change: an update that leaves them alone repeats nothing.
+        const told = review?.numbers.join() !== (priorProposal?.flowReviewConditions ?? []).join() ? review?.notices ?? [] : [];
+        return { result: { ...base, entityId: task.id, version: revision.version, revisionId, ...(told.length && { notices: told }) },
           effects: [{ kind: "task", entityId: task.id, version: revision.version },
             ...(contentDocumentVersion === null ? [] : [{ kind: "document", entityId: task.contentDocumentId, version: contentDocumentVersion }])] };
       }
