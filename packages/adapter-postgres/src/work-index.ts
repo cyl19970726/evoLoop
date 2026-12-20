@@ -1,4 +1,5 @@
 import { pendingPersonalReviewSql } from "./team.js";
+import { uncheckedOnlySql } from "./unchecked-review.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
 import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
@@ -12,7 +13,6 @@ import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
 } from "@evoloop/contracts/work-index";
 import { DomainError } from "@evoloop/contracts/ports";
-import { uncheckedOnlySql } from "./unchecked-review.js";
 
 type Database = Pick<Pool | PoolClient, "query">;
 export type LeaderWorkView = "tasks" | "documents";
