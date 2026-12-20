@@ -507,7 +507,7 @@ export async function buildServer(options: {
     await options.service.checkRequiredLines?.(command); // optional: unit-test doubles of the service do not implement it
     const result = command.type === "session.message.manualStop"
       ? await options.manualStop!.execute(who(request.principal),command)
-      : await options.service.execute(who(request.principal), command, bypassedStaffingChecks);
+      : await options.service.execute(who(request.principal), command, bypassedStaffingChecks, undefined, undefined, true);
     if (result.status === "applied") try { options.onCommandApplied?.(command, who(request.principal)); } catch { /* a nudge never fails the command */ }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });

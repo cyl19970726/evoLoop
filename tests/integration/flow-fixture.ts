@@ -40,6 +40,8 @@ async function copyDirectory(from: string, patch: (text: string) => string): Pro
 export type ConditionResult = { number: number; result: "passed" } | { number: number; result: "failed"; reason: string };
 
 export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
+  /** Identities besides `owner` that count as the Leader's, as when the Session line is controlled by the Leader's own identity. */
+  leaderActors?: string[];
   /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
   teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown> } | { directory: URL; leader: string }) {
   const database = process.env.TEST_DATABASE_URL;
@@ -62,7 +64,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     // The identity file: every seat's identity is a registered project member once its Session exists.
     memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId),
     // The Leader's identity is the one that may nominate a Task for architecture review.
-    reviewNominatorClass: async (_: string, actorId: string) => actorId === "owner" ? "leader" as const : null };
+    reviewNominatorClass: async (_: string, actorId: string) => actorId === "owner" || "leaderActors" in options && options.leaderActors?.includes(actorId) ? "leader" as const : null };
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
   // A directory is copied with each Role's review date moved inside its trial from today, as a real file would be written.
   const review = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -76,7 +78,9 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   // The Session line's controller and the Flow check sender: engine identities, never the Leader's.
   const lineDispatcher = principal("line-dispatcher", ["task", "document", "session", "management"]);
   const checkSender = principal("flow-dispatcher", ["task", "session", "document"]);
-  const run = async (command: Record<string, unknown>, as: Principal) => workflow.execute(as, { projectId, operationId: randomUUID(), ...command } as never)
+  /** `written`: as the command entry runs it, so a message in it may nominate. */
+  const run = async (command: Record<string, unknown>, as: Principal, written = false) =>
+    workflow.execute(as, { projectId, operationId: randomUUID(), ...command } as never, [], undefined, undefined, written)
     .catch(error => ({ status: "rejected" as const, code: (error as { code?: string }).code ?? "ERROR", message: String(error) }));
   const apply = async (command: Record<string, unknown>, as: Principal = owner) => {
     const result = await run(command, as);

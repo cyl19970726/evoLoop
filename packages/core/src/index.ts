@@ -248,8 +248,13 @@ export class WorkflowService {
       methodDescription: method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的` };
   }
 
+  /**
+   * `written`: the command came in through the command entry, so a message in it is what its sender wrote and may nominate a
+   * Task for architecture review. Messages the coordinator composes (line confirmations, acceptance dispatches, notice packets)
+   * quote other people's words under the Leader's identity: a quoted line neither nominates nor gets the message refused.
+   */
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<CommandResult> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false): Promise<CommandResult> {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
@@ -296,7 +301,7 @@ export class WorkflowService {
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, written));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -343,7 +348,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -378,7 +383,7 @@ export class WorkflowService {
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message.")) {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass);
+      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
     }
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);

@@ -112,7 +112,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   }
 
   const applied = (command: Parameters<typeof workflow.execute>[1], principal = lead) =>
-    workflow.execute(principal, command).then(result => {
+    workflow.execute(principal, command, [], undefined, undefined, true).then(result => {
       assert.equal(result.status, "applied", JSON.stringify(result));
       return result;
     });
@@ -400,6 +400,11 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
     context:{taskId:prerequisiteTaskId, taskRevisionId:runBefore.taskRevisionId}} as const;
   const [nomination, concurrent] = await Promise.all([applied(post), applied(post)]);
   assert.deepEqual(concurrent, nomination);
+  // The command entry is where a person's or agent's own words come in: the same line nominates there too.
+  const entered = {...post, operationId:randomUUID(), messageId:randomUUID(), content:"要求架构审核 example/test#3\n说明写在这一行。"};
+  const enteredReply = await command(leadToken, entered);
+  assert.equal(enteredReply.statusCode, 200, enteredReply.body);
+  assert.equal((await workflow.getSessionMessageRecord(lead,projectId,entered.messageId))?.reviewNominatorClass,"leader");
   leadCanNominate = false;
   assert.deepEqual((await workflow.getOperation(lead,projectId,post.operationId))?.result, nomination);
   assert.deepEqual(await applied(post), nomination);
@@ -433,7 +438,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   leadCanNominate = true;
   await pool.query("ALTER TABLE session_message_review_nomination ADD CONSTRAINT refuse_new CHECK (false) NOT VALID");
   const refused = {...post,messageId:randomUUID(),operationId:randomUUID()};
-  const rejection = await workflow.execute(lead,refused);
+  const rejection = await workflow.execute(lead,refused,[],undefined,undefined,true);
   assert.equal(rejection.status,"rejected");
   await pool.query("ALTER TABLE session_message_review_nomination DROP CONSTRAINT refuse_new");
   assert.deepEqual(await workflow.execute(lead,refused),rejection);

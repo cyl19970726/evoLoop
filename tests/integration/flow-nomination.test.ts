@@ -17,14 +17,14 @@ import { flowProject } from "./flow-fixture.js";
 const seats = [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
   { name: "architecture", actorId: "architect" }];
 
-async function nominationProject(t: Parameters<typeof flowProject>[0]) {
-  const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+async function nominationProject(t: Parameters<typeof flowProject>[0], leaderActors: string[] = []) {
+  const p = await flowProject(t, { seats, leader: "leader", leaderActors, flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
     patchFlow: text => text.replace("to: [check, check-2]", "to: [check]")
       .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict") });
   const post = async (content: string, taskId: string | null, as: Principal = p.owner) => {
     const messageId = randomUUID();
     const result = await p.run({ type: "session.message.post", messageId, target: { kind: "owned", sessionId: p.sessions["architecture"] }, content,
-      ...(taskId ? { context: { taskId, taskRevisionId: (await p.task(taskId)).currentRevisionId } } : {}) }, as) as
+      ...(taskId ? { context: { taskId, taskRevisionId: (await p.task(taskId)).currentRevisionId } } : {}) }, as, true) as
       { status: string; code?: string; message?: string; notices?: string[] };
     const stored = (await p.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND message_id=$2", [p.projectId, messageId])).rows[0]?.content ?? null;
     return { ...result, stored, messageId };
@@ -40,6 +40,31 @@ const realMessage = (deliveryId: string) => `要求架构审核 local/duration#1
 说明产物：DURATION.md。
 
 按 Task 要求只核说明和代码是否一致，并通过本 Task 返回架构审核结论。`;
+
+test("a message the system composes nominates nothing and is never refused, though it quotes a nomination under the Leader's identity", async t => {
+  // In production the Session line is controlled by the Leader's own identity, so its messages are the Leader's.
+  const p = await nominationProject(t, ["line-dispatcher"]);
+  const nominations = async () => (await p.pool.query("SELECT count(*)::int n FROM session_message_review_nomination WHERE project_id=$1", [p.projectId])).rows[0].n;
+  for (const quoted of ["输出不对。\n要求架构审核 local/duration#1\n改完再点名。", "输出不对。\n- 要求架构审核：local/duration#1"]) {
+    const taskId = await p.createTask();
+    const first = await p.firstDelivery(taskId, "impl");
+    await p.apply({ type: "observation.record", taskId, deliveryId: first.deliveryId, observer: "dev-check", observerKind: "agent", result: "failed",
+      evidence: quoted, reason: quoted }, p.actors["check"]);
+    // The confirmation request quotes the return, the author confirms, the rework Run starts and delivers again.
+    const second = await p.reworkDelivery(taskId, "impl");
+    const request = (await p.pool.query("SELECT sender_actor_id,content FROM session_message WHERE project_id=$1 AND context_task_id=$2 AND content LIKE 'Session 队伍轮到任务%'",
+      [p.projectId, taskId])).rows;
+    assert.equal(request.length, 1);
+    assert.equal(request[0].sender_actor_id, "line-dispatcher");
+    assert.ok(request[0].content.includes(quoted), "the author reads what the checker wrote");
+    assert.equal(await nominations(), 0);
+    assert.deepEqual(await p.checks(second.deliveryId), ["check"], "no review step appears");
+  }
+  // The same identity writing the line itself does nominate.
+  const taskId = await p.createTask();
+  assert.equal((await p.post("要求架构审核 local/duration#1", taskId, p.lineDispatcher)).status, "applied");
+  assert.equal(await nominations(), 1);
+});
 
 test("a nomination line inside a longer message queues the review step, keeps the whole message, and the merge gate reads it", async t => {
   const p = await nominationProject(t);
