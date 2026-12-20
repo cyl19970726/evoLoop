@@ -12,7 +12,8 @@ import { join } from "node:path";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import { PostgresUnitOfWork, migrate } from "@evoloop/adapter-postgres";
-import { closeReadyCandidates, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
+import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
+import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { gitMergeFacts } from "../../apps/coordinator/src/completion/merge-facts.js";
 import { CloseReadyPump } from "../../apps/coordinator/src/completion/close-ready-pump.js";
@@ -31,20 +32,21 @@ const owner: Principal = { actorId: "owner", projectIds: [projectId], permission
 const consumer: Principal = { actorId: "consumer", projectIds: [projectId], permissions: ["task", "document", "session"] };
 // Two hours ago by default, so a `used` is past the quiet time.
 let at = new Date(Date.now() - 2 * 3600_000).toISOString();
-const service = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => at }, ids: { next: randomUUID }, hasher: { hash: sha },
-  mergeFacts: gitMergeFacts(() => [{ projectId, root: dir }]), requireCompletionBoundary: true });
-const run = (who: Principal, data: Record<string, unknown>): Promise<CommandResult> => service.execute(who, { ...data, projectId, operationId: randomUUID() } as Command);
+const deps = { uow: new PostgresUnitOfWork(pool), clock: { now: () => at }, ids: { next: randomUUID }, hasher: { hash: sha }, mergeFacts: gitMergeFacts(() => [{ projectId, root: dir }]) };
+const service = new WorkflowService({ ...deps, requireCompletionBoundary: true }), undeclared = new WorkflowService(deps);
+const run = (who: Principal, data: Record<string, unknown>, by = service): Promise<CommandResult> => by.execute(who, { ...data, projectId, operationId: randomUUID() } as Command);
 const yes = (r: CommandResult) => { assert.equal(r.status, "applied", JSON.stringify(r)); return r as Extract<CommandResult, { status: "applied" }>; };
 let writable = true;
 const errors: unknown[] = [];
-const pump = new CloseReadyPump({ projects: async () => [projectId], candidates: id => closeReadyCandidates(pool, id, 30),
+const pump = new CloseReadyPump({ projects: async () => [projectId], candidates: (id, after, batch) => closeReadyCandidates(pool, id, 30, after, batch),
+  onlyClosingLeft: (id, taskId) => onlyClosingLeft(pool, id, taskId),
   refusal: (id, taskId, deliveryId) => service.closeRefusal(id, taskId, deliveryId), record: (id, item) => recordCloseReady(pool, id, item),
   canWrite: () => writable, pollIntervalMs: 60_000, onError: error => errors.push(error) });
 const announced = async () => { await pump.tick(); assert.deepEqual(errors, []); return (await pool.query("SELECT task_id,source_event_id,level FROM leader_result_notice WHERE kind='close_ready'")).rows; };
 
-async function delivered(boundary: "merged" | "delivered", artifact: { artifactRef: string; artifactRevision: string }, technicalResult = "passed") {
+async function delivered(boundary: "merged" | "delivered" | null, artifact: { artifactRef: string; artifactRevision: string }, technicalResult = "passed") {
   const taskId = randomUUID();
-  yes(await run(owner, { type: "task.create", taskId, title: "Ship it", content: "Deliver", acceptance: "Used", owner: roleId, consumer: "consumer", completionBoundary: boundary }));
+  yes(await run(owner, { type: "task.create", taskId, title: "Ship it", content: "Deliver", acceptance: "Used", owner: roleId, consumer: "consumer", ...(boundary ? { completionBoundary: boundary } : {}) }, boundary ? service : undeclared));
   yes(await run(owner, { type: "task.start", taskId, expectedVersion: 1, reason: "Start" }));
   const delivery = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: 2, ...artifact, contentHash: sha(taskId), technicalResult, technicalEvidence: "Checked", reason: "Delivered" }));
   return { taskId, deliveryId: delivery.revisionId!, version: delivery.version! };
@@ -95,4 +97,55 @@ test("what the close rule refuses, and a fresh `used`, are not announced", async
   for (const item of [failed, sentBack, arranged]) assert.equal((await close(item)).status, "rejected");
   assert.equal(await service.closeRefusal(projectId, fresh.taskId, fresh.deliveryId), null);
   assert.deepEqual((await closeReadyCandidates(pool, projectId, 0)).map(item => item.taskId), [fresh.taskId]);
+});
+
+const followUp = async (item: { taskId: string }, waitingOn: { kind: string; id: string }) => {
+  const { task } = await service.getTask(owner, projectId, item.taskId);
+  yes(await run(owner, { type: "task.attention.followUp.set", taskId: item.taskId, expectedTaskVersion: task.version, expectedTaskRevisionId: task.currentRevisionId, expectedVersion: 0,
+    waitingOn, decision: "waiting", actionTaken: "Waits", evidenceRef: null, nextCheckAt: new Date(Date.now() + 3600_000).toISOString(), releaseHandoff: null, reason: "Explicit wait" }));
+};
+const phase = async (item: { taskId: string }) => (await readLeaderWorkTask(pool, projectId, item.taskId))?.phase;
+
+test("nothing is announced while the work index says the Task waits for a release or for another open Task", async () => {
+  at = new Date(Date.now() - 2 * 3600_000).toISOString();
+  const artifact = () => ({ artifactRef: `fixture:${randomUUID()}`, artifactRevision: "v1" });
+  const told = async (item: { taskId: string }) => (await announced()).some(row => row.task_id === item.taskId);
+  // Registered before boundaries had to be declared.
+  const legacy = await delivered(null, artifact()); await followUp(legacy, { kind: "publisher", id: "publisher" }); await observe(legacy, "used");
+  const first = await delivered("delivered", artifact());
+  const waits = await delivered("delivered", artifact()); await followUp(waits, { kind: "task", id: first.taskId }); await observe(waits, "used");
+  for (const [item, expected] of [[legacy, "awaiting_release"], [waits, "awaiting_prerequisite"]] as const) {
+    assert.equal(await phase(item), expected);
+    assert.equal(await service.closeRefusal(projectId, item.taskId, item.deliveryId), null, "the close rule itself does not look at the wait");
+    assert.equal(await told(item), false);
+  }
+  yes(await run(owner, { type: "task.cancel", taskId: first.taskId, expectedVersion: first.version, reason: "Not needed" }));
+  assert.equal(await phase(waits), "awaiting_close");
+  assert.equal(await told(waits), true);
+  assert.equal(await told(legacy), false);
+});
+
+test("Tasks the close rule keeps refusing do not keep the others from their turn", async () => {
+  const before = new Set((await closeReadyCandidates(pool, projectId, 30)).map(item => item.taskId));
+  for (let pull = 101; pull <= 104; pull++) await observe(await delivered("merged", { artifactRef: `https://github.com/owner/repo/pull/${pull}`, artifactRevision: String(pull).padStart(40, "a") }), "used");
+  const ready = await delivered("delivered", { artifactRef: "fixture:ready", artifactRevision: "v1" }); await observe(ready, "used");
+  const asked: string[] = [];
+  const small = new CloseReadyPump({ projects: async () => [projectId], candidates: (id, after, batch) => closeReadyCandidates(pool, id, 30, after, batch), batch: 2,
+    onlyClosingLeft: (id, taskId) => onlyClosingLeft(pool, id, taskId), record: (id, item) => recordCloseReady(pool, id, item), canWrite: () => true, pollIntervalMs: 60_000, onError: error => errors.push(error),
+    refusal: (id, taskId, deliveryId) => { asked.push(taskId); return service.closeRefusal(id, taskId, deliveryId); } });
+  const rounds = Math.floor((before.size + 5) / 2) + 1;
+  for (let tick = 1; tick <= rounds; tick++) { const seen = asked.length; await small.tick(); assert.ok(asked.length - seen <= 2, "one tick judges at most its batch"); }
+  assert.deepEqual(errors, []);
+  assert.equal(new Set(asked).size, asked.length, "nothing is judged twice in one round");
+  assert.equal((await pool.query("SELECT 1 FROM leader_result_notice WHERE kind='close_ready' AND task_id=$1", [ready.taskId])).rowCount, 1);
+});
+
+test("judging a close does not wait for, or hold, the project's write lock", async () => {
+  const item = await delivered("delivered", { artifactRef: "fixture:lock", artifactRevision: "v1" }); await observe(item, "used");
+  const writer = await pool.connect();
+  try {
+    await writer.query("BEGIN");
+    await writer.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [projectId]);
+    assert.equal(await Promise.race([service.closeRefusal(projectId, item.taskId, item.deliveryId), new Promise(resolve => setTimeout(resolve, 5000, "blocked"))]), null);
+  } finally { await writer.query("ROLLBACK"); writer.release(); }
 });

@@ -36,7 +36,7 @@ import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail
 import { HubConnector } from "./hub/connector.js";
 import { gitMergeFacts } from "./completion/merge-facts.js";
 import { CloseReadyPump } from "./completion/close-ready-pump.js";
-import { closeReadyCandidates, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
+import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
 import { HubIdentityVerifier } from "./hub/identity.js";
 import { logHubIdentityRejected } from "./hub/log.js";
@@ -902,7 +902,8 @@ const leaderResultNoticePump = new LeaderResultNoticePump({
 const closeReadyPump = new CloseReadyPump({
   projects: async () => { const notices = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices;
     return notices?.enabled ? notices.targets.map(target => target.projectId) : []; },
-  candidates: projectId => closeReadyCandidates(pool, projectId, 30), refusal: (projectId, taskId, deliveryId) => service.closeRefusal(projectId, taskId, deliveryId),
+  candidates: (projectId, after, batch) => closeReadyCandidates(pool, projectId, 30, after, batch),
+  onlyClosingLeft: (projectId, taskId) => onlyClosingLeft(pool, projectId, taskId), refusal: (projectId, taskId, deliveryId) => service.closeRefusal(projectId, taskId, deliveryId),
   record: (projectId, item) => recordCloseReady(pool, projectId, item),
   canWrite: lease.canWrite, pollIntervalMs: 60_000, onError: () => console.error("Close-ready evaluation needs source reconciliation.") });
 let postingRoleNotices = false;
