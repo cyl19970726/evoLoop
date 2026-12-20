@@ -1330,8 +1330,8 @@ export class WorkflowService {
     return { ...detail, completion };
   }
   /**
-   * Why `task.close` on this Delivery would be refused now, or null when only the closer's own judgement is left. It runs the close rule itself and writes nothing.
-   * The merge is read first, so the repository is not read while the project's transaction is open.
+   * Why `task.close` on this Delivery would be refused now, or null when only the closer's own judgement is left. It runs the close rule itself, in a read-only
+   * transaction: nothing can be written and the project's write lock is not taken. The merge is read first, so the repository is not read while it is open.
    */
   async closeRefusal(projectId: string, taskId: string, deliveryId: string): Promise<{ code: string; message: string } | null> {
     const { boundary, deliveries } = await this.deps.uow.read(projectId, async reader => ({
@@ -1339,9 +1339,10 @@ export class WorkflowService {
     const completion = boundary === "merged" ? await completionView(projectId, boundary, deliveries, this.deps.mergeFacts) : null;
     if (completion && !completion.met) return { code: "MERGE_NOT_VERIFIED", message: completion.reason };
     try {
-      await this.deps.uow.transaction(projectId, async tx => {
-        const task = required(await tx.getTask(taskId), "Task");
-        await applyWorkflow({ tx, checkOnly: true, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(),
+      await this.deps.uow.read(projectId, async reader => {
+        const task = required(await reader.getTask(taskId), "Task");
+        // With `checkOnly` the close rule only reads, so a reader is all it uses; a write would be refused by the database.
+        await applyWorkflow({ tx: reader as Transaction, checkOnly: true, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(),
           principal: { actorId: "close-check", projectIds: [projectId], permissions: [] },
           command: { type: "task.close", projectId, operationId: this.deps.ids.next(), taskId, deliveryId, expectedVersion: task.version,
             acceptanceResult: "met", acceptanceEvidence: "check only", reason: "check only" },
