@@ -209,7 +209,9 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
   // Live duties first, so a duty with nobody on it still has its row (and its unheld tasks).
   for (const role of [...roles].sort((a, b) => a.createdAtUtc.localeCompare(b.createdAtUtc)))
     if (role.state === "trial" || role.state === "active" || role.state === "retirement-pending") groupFor(role.id, role.proposal.title, role.proposal.roleClass === "system");
-  for (const session of input.sessions) {
+  // A closed Session is a retired member, not a stopped one: the duty it served keeps its row, but the closed Session is no person of the team
+  // (it was read as 停住了, and as the 统筹, after the Leader was swapped and the old Session closed). Only the Sessions that are current count.
+  for (const session of input.sessions.filter(session => session.runtimeState !== "closed")) {
     const role = session.roles[0];
     const group = groupFor(role?.id ?? null, role?.title ?? "职责未登记", input.isLeader(session));
     const kind = input.kindOf(session);
