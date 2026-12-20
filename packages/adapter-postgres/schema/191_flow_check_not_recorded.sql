@@ -19,7 +19,8 @@ ALTER TABLE leader_result_notice ADD COLUMN level text GENERATED ALWAYS AS (CASE
 CREATE INDEX leader_result_notice_level_idx ON leader_result_notice(project_id,level,occurred_at);
 
 -- due_at: five minutes after the turn ended. An item is held back while the checker has another message of the same Task in
--- hand (someone already asked them to go on).
+-- hand (someone already asked them to go on). A verdict step is also answered without an observation here, by the gate line a
+-- member writes in a Delivery of their own (flow_review_verdicts).
 CREATE VIEW flow_check_not_recorded AS
 SELECT q.project_id, q.delivery_id, q.check_id, q.task_id, d.task_revision_id, q.recipient, q.session_id, q.message_id,
   x.updated_at + interval '5 minutes' AS due_at
@@ -30,6 +31,8 @@ JOIN session_message_processing x ON x.project_id=q.project_id AND x.message_id=
 WHERE q.check_id<>'' AND q.state='sent' AND NOT s.obsolete
   AND NOT EXISTS (SELECT 1 FROM consumer_observation o WHERE o.project_id=q.project_id AND o.delivery_id=q.delivery_id
     AND o.observer=q.recipient)
+  AND NOT EXISTS (SELECT 1 FROM flow_of_delivery(q.project_id,q.delivery_id) f CROSS JOIN LATERAL jsonb_array_elements(f.spec->'checks') c(step)
+    WHERE c.step->>'id'=q.check_id AND c.step->>'accept'='verdict' AND flow_verdict_again(f,c.step,d) IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM session_message_processing busy JOIN session_message m
       ON m.project_id=busy.project_id AND m.message_id=busy.message_id
     WHERE busy.project_id=q.project_id AND busy.session_id=q.session_id AND busy.state IN ('dispatching','running','unknown')
