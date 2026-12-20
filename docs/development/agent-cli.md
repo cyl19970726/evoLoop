@@ -653,6 +653,8 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 `cancelledBeforeProcessing` 数窗内入队后先取消的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消且窗内没有入队记录的数量，常见于等待跨越窗首。
 
+`messageQueueWait.firstProcessedInWindow` 用保留的事件记录按消息找首次离队。首次从排队进入处理的时点落在本窗时，计入 `count`。其中 `queuedInWindow` 是本窗入队，`queuedBeforeWindow` 是窗前入队，`missingEnqueue` 是保留记录中未找到入队事件。只有可配对的样本参与 `longest`，可按上面的命令核两端事件。首次离队是取消的样本另列在这组的 `cancelledBeforeProcessing`。尚未离队的消息看 `waitingAtEnd`。这组从事件存储单独取数，计到 `observedThrough` 前。没有可计时的样本时 `longest` 为 `null`，窗口尚未开始时整组为 `null`。
+
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 
 `intervals` 给出原起点和恢复决定，以及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 可核对恢复决定；`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。只有恢复决定或当前闸门、缺可证起点的记录列在 `missingStarts`，时长未知。汇总基于仍保留的原事件、恢复决定和仍受阻的闸门。超过 10,000 段时，本组单独标明 `truncated`。

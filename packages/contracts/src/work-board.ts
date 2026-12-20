@@ -82,6 +82,22 @@ export interface WorkBoardSnapshot {
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
 
+export interface WorkBoardFirstProcessedMessageWait {
+  observedThrough: string;
+  /** First retained transitions from queued to processing in the window, including missing enqueue evidence. */
+  count: number;
+  queuedInWindow: number;
+  queuedBeforeWindow: number;
+  missingEnqueue: number;
+  /** First retained transitions out of the queue were cancellations in this window, including carry-in. */
+  cancelledBeforeProcessing: number;
+  longest: {
+    waitSeconds: number;
+    queued: Pick<SchedEvent, "seq" | "at">;
+    processing: Pick<SchedEvent, "seq" | "at">;
+  } | null;
+}
+
 /** Ordinary message waits identified from retained queue transitions. */
 export interface WorkBoardMessageQueueWait {
   /** Samples with both enqueue and first processing in the window. */
@@ -102,6 +118,8 @@ export interface WorkBoardMessageQueueWait {
   } | null;
   /** Leaving the queue with no enqueue visible in this window, including waits that began before it. */
   withoutEnqueueInWindow: { processing: number; cancelled: number };
+  /** Queue waits whose first processing fell in the window, including carry-in. Null for an unobserved window. */
+  firstProcessedInWindow: WorkBoardFirstProcessedMessageWait | null;
 }
 
 export interface WorkBoardRecoveryDecision {

@@ -18,6 +18,8 @@ function fixture(initial: { head: number; floor?: number; makeEvent?: (seq: numb
   const reads = {
     board: async () => { throw new Error("not used"); },
     waitingMessages: async (_p: string, _cutoff: string): Promise<Pick<WorkBoardMetrics["messageQueueWait"], "waitingAtEnd" | "longestWaitingAtEnd">> => ({ waitingAtEnd: 0, longestWaitingAtEnd: null }),
+    firstProcessedMessages: async (_p: string, _from: string, through: string): Promise<NonNullable<WorkBoardMetrics["messageQueueWait"]["firstProcessedInWindow"]>> =>
+      ({ observedThrough: through, count: 0, queuedInWindow: 0, queuedBeforeWindow: 0, missingEnqueue: 0, cancelledBeforeProcessing: 0, longest: null }),
     recovery: async () => ({ episodes: initial.recovery ?? [], truncated: false }),
     recoveryDecision: async (_p: string, id: string) => initial.recovery?.find(e => e.recovery?.id === id)?.recovery ?? null,
     events: async (_p: string, query: { after?: number; limit: number; from?: string; to?: string; category?: string }): Promise<SchedEventsPage> => {
@@ -141,13 +143,23 @@ test("work metrics exposes the longest unfinished wait and its original enqueue 
   const queued = { seq: 1, at: "2026-11-12T00:00:01.125Z" };
   const cutoffAt = "2026-11-12T00:00:40.000Z";
   let observedCutoff: string | undefined;
-  const reads = { ...f.reads, waitingMessages: async (_p: string, cutoff: string) => {
-    observedCutoff = cutoff;
-    return { waitingAtEnd: 1, longestWaitingAtEnd: { waitSeconds: 38.875, queued, cutoffAt: cutoff } };
-  } };
+  const from = "2026-11-12T00:00:10Z";
+  const firstProcessed = { observedThrough: cutoffAt, count: 1, queuedInWindow: 0, queuedBeforeWindow: 0, missingEnqueue: 1,
+    cancelledBeforeProcessing: 0, longest: null };
+  const reads = {
+    ...f.reads,
+    waitingMessages: async (_p: string, cutoff: string) => {
+      observedCutoff = cutoff;
+      return { waitingAtEnd: 1, longestWaitingAtEnd: { waitSeconds: 38.875, queued, cutoffAt: cutoff } };
+    },
+    firstProcessedMessages: async (p: string, start: string, through: string) => {
+      assert.deepEqual([p, start, through], [projectId, from, cutoffAt]);
+      return firstProcessed;
+    },
+  };
   const { app, base } = await build({ ...f, reads });
   t.after(() => app.close());
-  const response = await fetch(`${base}/metrics?from=2026-11-12T00:00:10Z&to=${cutoffAt}`);
+  const response = await fetch(`${base}/metrics?from=${from}&to=${cutoffAt}`);
   const raw = await response.text();
   assert.doesNotMatch(raw, /private-carry-in|internal/);
   const result = JSON.parse(raw) as WorkBoardMetrics;
@@ -155,6 +167,7 @@ test("work metrics exposes the longest unfinished wait and its original enqueue 
   assert.deepEqual(result.messageQueueWait.longestWaitingAtEnd, { waitSeconds: 38.875, queued, cutoffAt });
   assert.equal(result.messageQueueWait.waitingAtEnd, 1);
   assert.equal(result.messageQueueWait.count, 0);
+  assert.deepEqual(result.messageQueueWait.firstProcessedInWindow, firstProcessed);
   assert.equal(observedCutoff, cutoffAt);
   const original = await (await fetch(`${base}/events?after=${queued.seq - 1}&limit=1&category=message`)).json() as SchedEventsPage;
   assert.deepEqual({ seq: original.items[0]?.seq, at: original.items[0]?.at }, queued);

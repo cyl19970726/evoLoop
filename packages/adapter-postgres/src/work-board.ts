@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
 import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
-import type { WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
+import type { WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
 const iso = (v: Date | string | null): string | null => v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -103,6 +103,55 @@ export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cu
     queued: { seq: num(row.seq), at: row.at.toISOString() },
     cutoffAt,
   } };
+}
+
+/** Use retained queue history to resolve first exits and enqueue evidence before slicing the report window. */
+export async function readWorkBoardFirstProcessedMessages(db: Db, projectId: string, from: string, through: string): Promise<WorkBoardFirstProcessedMessageWait> {
+  const { rows: [row] } = await db.query<{
+    processed: string; in_window: string; carry_in: string; missing: string; cancelled: string;
+    queued_seq: string | null; queued_at: Date | null; processing_seq: string | null; processing_at: Date | null;
+    wait_seconds: string | null;
+  }>(`
+    WITH first_exits AS (
+      SELECT DISTINCT ON (subject_id) subject_id,seq,at,kind
+      FROM sched_event
+      WHERE project_id=$1 AND at<$3 AND subject_kind='message' AND prior_state='queued'
+        AND kind IN ('message.processing','message.cancelled')
+      ORDER BY subject_id,seq
+    ), samples AS (
+      SELECT DISTINCT ON (e.subject_id) e.kind,e.seq AS processing_seq,e.at AS processing_at,
+        q.seq AS queued_seq,q.at AS queued_at,
+        EXTRACT(EPOCH FROM date_trunc('milliseconds',e.at) - date_trunc('milliseconds',q.at)) AS wait_seconds
+      FROM first_exits e
+      LEFT JOIN sched_event q ON q.project_id=$1 AND q.subject_kind='message' AND q.subject_id=e.subject_id
+        AND q.seq<e.seq AND q.at<$3 AND q.kind='message.queued' AND q.new_state='queued'
+      WHERE e.at >= $2
+      ORDER BY e.subject_id,q.seq
+    ), counts AS (
+      SELECT count(*) FILTER (WHERE kind='message.processing') AS processed,
+        count(*) FILTER (WHERE kind='message.processing' AND queued_at >= $2) AS in_window,
+        count(*) FILTER (WHERE kind='message.processing' AND queued_at < $2) AS carry_in,
+        count(*) FILTER (WHERE kind='message.processing' AND queued_seq IS NULL) AS missing,
+        count(*) FILTER (WHERE kind='message.cancelled') AS cancelled
+      FROM samples
+    )
+    SELECT counts.*, longest.*
+    FROM counts LEFT JOIN (
+      SELECT queued_seq,queued_at,processing_seq,processing_at,GREATEST(wait_seconds,0) AS wait_seconds
+      FROM samples WHERE kind='message.processing' AND queued_seq IS NOT NULL
+      ORDER BY GREATEST(wait_seconds,0) DESC,queued_seq LIMIT 1
+    ) longest ON true
+  `, [projectId, from, through]);
+  return {
+    observedThrough: through,
+    count: num(row!.processed), queuedInWindow: num(row!.in_window), queuedBeforeWindow: num(row!.carry_in),
+    missingEnqueue: num(row!.missing), cancelledBeforeProcessing: num(row!.cancelled),
+    longest: row!.queued_at && row!.processing_at ? {
+      waitSeconds: num(row!.wait_seconds),
+      queued: { seq: num(row!.queued_seq), at: row!.queued_at.toISOString() },
+      processing: { seq: num(row!.processing_seq), at: row!.processing_at.toISOString() },
+    } : null,
+  };
 }
 
 interface RecoveryDecisionRow {

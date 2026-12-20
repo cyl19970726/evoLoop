@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SchedEvent, SchedEventsPage, WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import { z } from "zod";
 import { briefWorkBoard } from "./brief.js";
 import { USABILITY_UNKNOWN } from "../runtime/session-usability.js";
@@ -13,6 +13,7 @@ export interface WorkBoardReads {
   board(projectId: string): Promise<WorkBoardSnapshot>;
   events(projectId: string, query: { after?: number; limit: number; from?: string; to?: string; category?: string }): Promise<SchedEventsPage>;
   waitingMessages(projectId: string, cutoffAt: string): Promise<Pick<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">>;
+  firstProcessedMessages(projectId: string, from: string, through: string): Promise<WorkBoardFirstProcessedMessageWait>;
   recovery(projectId: string, from: string, through: string): Promise<{ episodes: WorkBoardRecoveryEpisode[]; truncated: boolean }>;
   recoveryDecision(projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null>;
 }
@@ -134,14 +135,16 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
     }
     const truncated = events.length >= MAX_METRIC_EVENTS;
     const observedThrough = new Date(Math.min(Date.parse(to), now)).toISOString();
-    const [recovery, waiting] = await Promise.all([
+    const hasObservedWindow = Date.parse(observedThrough) > Date.parse(from);
+    const [recovery, waiting, firstProcessedInWindow] = await Promise.all([
       deps.reads.recovery(p.projectId, from, observedThrough),
-      truncated || Date.parse(observedThrough) <= Date.parse(from)
+      truncated || !hasObservedWindow
         ? { waitingAtEnd: null, longestWaitingAtEnd: null }
         : deps.reads.waitingMessages(p.projectId, observedThrough),
+      hasObservedWindow ? deps.reads.firstProcessedMessages(p.projectId, from, observedThrough) : null,
     ]);
     const metrics = computeBoardMetrics(events, from, to);
-    return { ...metrics, messageQueueWait: { ...metrics.messageQueueWait, ...waiting }, truncated,
+    return { ...metrics, messageQueueWait: { ...metrics.messageQueueWait, ...waiting, firstProcessedInWindow }, truncated,
       recoveryBlocking: computeRecoveryBlocking(recovery.episodes, from, observedThrough, recovery.truncated) };
   });
 

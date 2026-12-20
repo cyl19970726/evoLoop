@@ -8,7 +8,7 @@ function percentile(values: number[], p: number): number | null {
 }
 const median = (values: number[]) => percentile(values, 0.5);
 
-type CompletedQueueWait = Omit<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">;
+type CompletedQueueWait = Omit<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd" | "firstProcessedInWindow">;
 
 function messageQueueWait(events: SchedEvent[]): CompletedQueueWait {
   const waiting = new Map<string, Pick<SchedEvent, "seq" | "at">>();
