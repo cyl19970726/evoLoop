@@ -164,3 +164,19 @@ test('a revision the system makes with the same content does not count as a chan
   await reviseAcceptance(f, 'Result');
   assert.equal((await record(f) as { code?: string }).code, CODE);
 });
+
+test('an artifact whose review only could not check something is still waiting, not sent back: the refusal says so', async () => {
+  const unchecked = (observationId: string) => pool.query(`ALTER TABLE consumer_observation DISABLE TRIGGER USER;
+    UPDATE consumer_observation SET condition_review='{"results":[{"number":1,"condition":"Result","result":"notChecked"}]}' WHERE observation_id='${observationId}';
+    ALTER TABLE consumer_observation ENABLE TRIGGER USER`);
+  const f = await fixture('completed'), a = await judged(f, 'notUsed'); await unchecked(a.observationId);
+  const refused = await record(f) as { code?: string; message?: string };
+  assert.equal(refused.code, CODE, 'the same artifact again still changes nothing');
+  assert.match(refused.message ?? '', /还在等验收，没有被退回.*对同一份交付重新登记观察/);
+  // A later "not checked yet" does not hide the review that did send this Delivery back.
+  const g = await fixture('completed'), b = await judged(g, 'failed', 'r1', -40), later = randomUUID();
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'checker','agent','notUsed','e','Waits for a merge','checker',$5)`, [project, later, g.taskId, b.deliveryId, minutes(-20)]);
+  await unchecked(later);
+  assert.match((await record(g) as { message?: string }).message ?? '', new RegExp(`已被退回：观察 ${b.observationId}`));
+});

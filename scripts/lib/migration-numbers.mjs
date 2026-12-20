@@ -39,7 +39,7 @@ export function describeConflicts({ conflicts, outOfOrder, baseMaximum, next }) 
   return [
     ...conflicts.map(({ number, files }) => `Migration number ${number} is used by different migrations:\n${files.map(file => `  - ${file}`).join("\n")}`),
     ...outOfOrder.map(path => `New migration ${path} must be numbered above the base maximum ${pad(baseMaximum)}.`),
-    `Rename the migration you added (the .mjs wrapper and its .sql file, and any reference to them) to the next free number: ${next}.`,
+    `Rename the migration you added (the .mjs wrapper and its .sql file, and any reference to them) to the next free number: ${next}. One step (it also moves past every number another open PR holds): node scripts/renumber-migration.mjs`,
   ].join("\n");
 }
 
@@ -81,6 +81,6 @@ export function openPrMigrationConflicts({ prs, mainFiles, only = null }) {
 export function describeOpenPrConflicts({ conflicts, next }) {
   return [
     ...conflicts.map(({ number, prs }) => `迁移号 ${number} 同时被多个开放 PR 使用:\n${prs.map(pr => `  - PR #${pr.number}${pr.isDraft ? "(草稿)" : ""} ${pr.title}（${pr.files.join("、")}）`).join("\n")}`),
-    `先合并的保留这个号;其余的把迁移文件(.mjs 包装和 .sql)改成下一个没人用的号:${next}。`,
+    `先合并的保留这个号;其余的把迁移文件(.mjs 包装和 .sql)改成下一个没人用的号:${next}。一步改号:在要改号的分支上运行 node scripts/renumber-migration.mjs(自动选号,同时改 .mjs、.sql 和里面的引用,新号永远在主干最大号和其他开放 PR 的号之后),再运行 npm run check:migrations,提交并推送。`,
   ].join("\n");
 }

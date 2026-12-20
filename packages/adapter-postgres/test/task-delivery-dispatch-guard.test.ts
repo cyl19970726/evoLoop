@@ -596,3 +596,107 @@ test("one failed observation creates one internal rework entry; the line starts 
 test("one notUsed observation creates the same one-time internal rework path", async t => {
   await exerciseInternalRework(t, "notUsed");
 });
+
+// ---- Task 456f01b0: a Delivery the consumer signed used must have a supported way to a closed Task ----
+
+const observe = (taskId: string, deliveryId: string, result: "used" | "failed" | "notUsed",
+  condition?: { result: "passed" | "failed" | "notChecked"; reason?: string }, outsideConditions?: true) => ({
+  type: "observation.record" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
+  observer: consumer.actorId, observerKind: "agent" as const, result, evidence: "Read the fixed result", reason: `Recorded ${result}`,
+  ...(condition ? { conditionResults: [{ number: 1, ...condition }] } : {}), ...(outsideConditions ? { outsideConditions } : {}),
+});
+const closeWith = async (taskId: string, deliveryId: string) => ({
+  type: "task.close" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
+  expectedVersion: (await currentTask(taskId)).version, acceptanceResult: "met" as const,
+  acceptanceEvidence: "The consumer used the current Delivery", reason: "Close the delivered Task",
+});
+const reworkEntries = async (taskId: string, targetSession: string) =>
+  (await workflow.listSessionLineEntries(lead, projectId, targetSession, true)).filter(entry => entry.taskId === taskId && entry.source === "rework");
+const redeliver = async (taskId: string, earlier: string, technicalResult: "passed" | "failed" = "passed") => {
+  const { artifactRef, artifactRevision, contentHash } = (await uow.read(projectId, reader => reader.listDeliveries(taskId))).find(item => item.id === earlier)!;
+  return { type: "delivery.record" as const, projectId, operationId: randomUUID(), taskId, expectedVersion: (await currentTask(taskId)).version,
+    artifactRef, artifactRevision, contentHash, technicalResult, technicalEvidence: "The missing evidence exists now", reason: "Record it on the current revision" };
+};
+
+test("a review with nothing failed and something not checked starts no rework, and the same Delivery closes once it is used", async () => {
+  const session = await newSession(), taskId = await createTask("Waits for another session's verdict");
+  await lineAppend(taskId, session);
+  await removeLiveLineEntry(taskId, session);
+  const deliveryId = await recordDelivery(taskId, await startAndRun(taskId, "completed", session));
+  const delivered = await currentTask(taskId);
+
+  const contradiction = await reject(observe(taskId, deliveryId, "failed", { result: "notChecked" }), consumer);
+  assert.equal(contradiction.code, "CONDITION_RESULT_CONTRADICTS");
+  assert.match(contradiction.message, /notUsed/);
+  assert.equal((await workflow.getTask(lead, projectId, taskId)).observations?.length, 0);
+
+  await apply(observe(taskId, deliveryId, "notUsed", { result: "notChecked" }), consumer);
+  assert.deepEqual(await reworkEntries(taskId, session), []);
+  assert.equal((await currentTask(taskId)).currentRevisionId, delivered.currentRevisionId);
+  assert.equal((await reject(await closeWith(taskId, deliveryId))).code, "USE_NOT_OBSERVED", "the newest observation still blocks");
+
+  await apply(observe(taskId, deliveryId, "used", { result: "passed" }), consumer);
+  await apply(await closeWith(taskId, deliveryId));
+  assert.equal((await currentTask(taskId)).state, "done");
+});
+
+test("after a not-checked review the consumer can still send the Delivery back to its author", async () => {
+  const session = await newSession(), taskId = await createTask("Turns out wrong");
+  await lineAppend(taskId, session);
+  await removeLiveLineEntry(taskId, session);
+  const deliveryId = await recordDelivery(taskId, await startAndRun(taskId, "completed", session));
+  await apply(observe(taskId, deliveryId, "notUsed", { result: "notChecked" }), consumer);
+  await apply(observe(taskId, deliveryId, "failed", { result: "failed", reason: "The result cannot be read." }), consumer);
+  assert.equal((await reworkEntries(taskId, session)).length, 1);
+});
+
+test("a problem outside the conditions goes back to the author although some conditions are only not checked", async () => {
+  for (const result of ["failed", "notUsed"] as const) {
+    const session = await newSession(), taskId = await createTask(`Broken outside the conditions: ${result}`);
+    await lineAppend(taskId, session);
+    await removeLiveLineEntry(taskId, session);
+    const deliveryId = await recordDelivery(taskId, await startAndRun(taskId, "completed", session));
+    const refused = await reject(observe(taskId, deliveryId, "failed", { result: "notChecked" }), consumer);
+    assert.match(refused.message, /outsideConditions: true/, "the refusal names the way on");
+    assert.equal((await reject(observe(taskId, deliveryId, "used", { result: "notChecked" }, true), consumer)).code, "CONDITION_RESULT_CONTRADICTS");
+    assert.equal((await reject(observe(taskId, deliveryId, result, undefined, true), consumer)).code, "CONDITION_RESULT_CONTRADICTS");
+
+    await apply(observe(taskId, deliveryId, result, { result: "notChecked" }, true), consumer);
+    assert.equal((await reworkEntries(taskId, session)).length, 1);
+    assert.equal((await workflow.getTask(lead, projectId, taskId)).observations?.at(-1)?.conditionReview?.outsideConditions, true);
+  }
+});
+
+test("a revision without a Delivery closes through the author's new record of the same artifact and the consumer's new use", async () => {
+  const taskId = await createTask("Rework left no Delivery");
+  const deliveryId = await recordDelivery(taskId, await startAndRun(taskId));
+  await apply(observe(taskId, deliveryId, "used"), consumer);
+  // What a rework Run that ends without a Delivery leaves: the same business input on a newer revision.
+  await apply({ type: "task.reopen", projectId, operationId: randomUUID(), taskId, expectedVersion: (await currentTask(taskId)).version, reason: "Same input" });
+  await apply({ type: "task.start", projectId, operationId: randomUUID(), taskId, expectedVersion: (await currentTask(taskId)).version, reason: "Same input" });
+  const stale = await reject(await closeWith(taskId, deliveryId));
+  assert.equal(stale.code, "STALE_DELIVERY");
+  assert.match(stale.message, /当前修订还没有交付.*delivery\.record/);
+
+  const again = (await apply(await redeliver(taskId, deliveryId), worker)).revisionId!;
+  assert.match((await reject(await closeWith(taskId, deliveryId))).message, new RegExp(`当前修订的交付是 ${again}`));
+  assert.equal((await reject(await closeWith(taskId, again))).code, "USE_NOT_OBSERVED", "the old use does not carry over");
+  await apply(observe(taskId, again, "used"), consumer);
+  await apply(await closeWith(taskId, again));
+  assert.equal((await currentTask(taskId)).state, "done");
+});
+
+test("a Delivery recorded as failed and then used says how to go on, and that way closes the Task", async () => {
+  const taskId = await createTask("Published after the Delivery");
+  const first = await recordDelivery(taskId, await startAndRun(taskId));
+  const failed = (await apply(await redeliver(taskId, first, "failed"), worker)).revisionId!;
+  await apply(observe(taskId, failed, "used"), consumer);
+  const refused = await reject(await closeWith(taskId, failed));
+  assert.equal(refused.code, "TECHNICAL_CHECK_FAILED");
+  assert.match(refused.message, /重新登记一份 passed 的交付/);
+
+  const passed = (await apply(await redeliver(taskId, failed), worker)).revisionId!;
+  await apply(observe(taskId, passed, "used"), consumer);
+  await apply(await closeWith(taskId, passed));
+  assert.equal((await currentTask(taskId)).state, "done");
+});

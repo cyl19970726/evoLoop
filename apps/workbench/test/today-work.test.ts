@@ -164,3 +164,18 @@ test("the opening sentence names the look-backs of other goals, so its count agr
   assert.equal(otherGoalReviews([own, { goal: null, current: false }]), "；另有 1 个属于别的目标", "a goal whose name was not read is not called the current one");
   assert.deepEqual(reviewGroups([own, old, old]).map(group => [group.goal, group.rows.length]), [[null, 1], ["第一批任务做完", 2]]);
 });
+
+test("a row under 验收过了，等发布或关闭 says a failed delivery the consumer signed used, and the follow-up's reason; other rows say nothing", async () => {
+  const { closingNote } = await import("../src/features/overview/todayWork.ts");
+  const task = (phase: LeaderWorkTask["phase"], technicalResult: "passed" | "failed", revision = "r1") =>
+    ({ taskId: "t", currentRevisionId: "r1", phase, delivery: { taskRevisionId: revision, technicalResult } } as unknown as LeaderWorkTask);
+  const followUp = (taskRevisionId: string, reason: string) => ({ taskId: "t", taskRevisionId, reason } as NonNullable<DailyWork["followUp"]>);
+  assert.deepEqual(closingNote(task("awaiting_close", "failed"), followUp("r1", "晨检晚开 32 小时。发布请求仍开放。")),
+    { failedThenUsed: true, reason: "晨检晚开 32 小时。" });
+  assert.deepEqual(closingNote(task("awaiting_release", "failed"), null), { failedThenUsed: true, reason: null });
+  assert.deepEqual(closingNote(task("awaiting_close", "passed"), followUp("r1", "等统筹关闭。")), { failedThenUsed: false, reason: "等统筹关闭。" });
+  assert.equal(closingNote(task("awaiting_close", "passed"), followUp("r0", "旧修订的跟进")), null, "a follow-up of an older revision is not this task's");
+  assert.equal(closingNote(task("awaiting_close", "failed", "r0"), null), null, "a failed delivery of an older revision is not the current one");
+  assert.equal(closingNote(task("rework", "failed"), followUp("r1", "x")), null, "rework says its own reason");
+  assert.equal(closingNote(task("awaiting_acceptance", "passed"), followUp("r1", "x")), null);
+});
