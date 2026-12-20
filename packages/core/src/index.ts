@@ -29,7 +29,7 @@ export { NativeInputService } from "./native-input/index.js";
 import type { SessionMessageCommand } from "@evoloop/contracts/session-messages";
 import { reviewPersonalHandoff } from "./handoff-review.js";
 import { applyTeam, guardTeamCommand } from "./team.js";
-import { applyFlow, flowPin } from "./flow.js";
+import { applyFlow, flowPin, flowReviewConditions } from "./flow.js";
 import { applyRoleSettings } from "./role-settings.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
@@ -71,6 +71,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   communicationCheck?: import("./communication.js").CommunicationCheck;
   reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   decisionRequestRecipients?: readonly Principal[];
+  /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
+  projectOwner?(projectId: string): Promise<string | null>;
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -258,14 +260,21 @@ export class WorkflowService {
       methodDescription: method === NEW_TASK_METHOD ? "这类事以前没做过，没有现成方法" : `按试行中的方法「${info?.title ?? method}」做的` };
   }
 
+  /**
+   * `written`: the command came in through the command entry, so a message in it is what its sender wrote and may nominate a
+   * Task for architecture review. Messages the coordinator composes (line confirmations, acceptance dispatches, notice packets)
+   * quote other people's words under the Leader's identity: a quoted line neither nominates nor gets the message refused.
+   */
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<CommandResult> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false): Promise<CommandResult> {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
-    const resolveRecipient = command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
+    const projectOwner = command.type === "observation.record" && command.verdict === "owner"
+      ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
+    const resolveRecipient = !!projectOwner || command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
       command.type === "task.close" && !!this.deps.taskMethods?.resultReviewer;
     const previous = resolveRecipient ? await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId)) : null;
     let methodResultReview: MethodResultReview | undefined;
@@ -273,6 +282,7 @@ export class WorkflowService {
     if (resolveRecipient && !previous) {
       let recipient: string | undefined;
       if (command.type === "decision.request.create") recipient = command.requestedFrom;
+      if (projectOwner) recipient = projectOwner;
       if (command.type === "decision.request.recipient.resolve") {
         recipient = await this.deps.uow.read(command.projectId, async reader => {
           const request = await reader.decisionRequests?.getDecisionRequest(command.requestId);
@@ -306,7 +316,7 @@ export class WorkflowService {
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -353,7 +363,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -388,7 +398,7 @@ export class WorkflowService {
       return applyMessageGroup(tx, principal, command as import("@evoloop/contracts/message-groups").MessageGroupCommand, now);
     if (command.type.startsWith("session.message.")) {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
-      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass);
+      return applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
     }
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
@@ -654,12 +664,14 @@ export class WorkflowService {
           : adoptable ? await flowPin(tx, task.id, command.kind, command.consumer!) : null;
         const adoptedFrom = pin && command.consumer ? { consumer: command.consumer,
           acceptanceTarget: (command.acceptanceTarget ?? null) as "named_agent" | "business_session" | null } : undefined;
+        const review = pin ? await flowReviewConditions(tx, pin, command.acceptance) : null;
         await tx.insertTaskProposal({ projectId: command.projectId, taskId: task.id, taskRevisionId: revisionId,
           stageId: command.stageId ?? null, consumer: pin?.consumer ?? command.consumer ?? "", useRequired: !decisionOnly,
           acceptanceMode: createdMode ?? null,
           acceptanceTarget: pin ? "named_agent" : createdTarget,
           ...(pin && { flowName: pin.flowName, flowVersion: pin.flowVersion }),
           ...(adoptedFrom && { flowAdoptedFrom: adoptedFrom }),
+          ...(review?.numbers.length && { flowReviewConditions: review.numbers }),
           acceptancePurpose: command.acceptancePurpose ?? null,
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
@@ -675,7 +687,7 @@ export class WorkflowService {
           if (!tx.taskTiming) throw new DomainError("TIMING_UNAVAILABLE", "Task timing store unavailable");
           await tx.taskTiming.create(task.id, command.timing, actorId, now);
         }
-        return { result: { ...base, entityId: task.id, version: 1, revisionId }, effects: [
+        return { result: { ...base, entityId: task.id, version: 1, revisionId, ...(review?.notices.length && { notices: review.notices }) }, effects: [
           { kind: "task", entityId: task.id, version: 1 }, { kind: "document", entityId: documentId, version: 1 }] };
       }
       case "task.update": {
@@ -837,6 +849,7 @@ export class WorkflowService {
           owner: revision.owner }, task.version);
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
+        const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, command.acceptance) : null;
         if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
@@ -845,7 +858,8 @@ export class WorkflowService {
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: priorProposal?.completionBoundary ?? null,
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
-                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }) }
+                ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),
+                ...(review?.numbers.length && { flowReviewConditions: review.numbers }) }
               // Dropping the pin is visible on the revision that did it.
               : priorProposal?.flowName ? { flowReleasedFrom: { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion! } } : {}),
             evidence, stopCondition, createdAt: now });
@@ -869,7 +883,9 @@ export class WorkflowService {
             throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
           await tx.taskTiming.updateFuture(task.id, { title: command.title, content: command.content, acceptance: command.acceptance }, command.expectedTimingVersion, actorId, now);
         }
-        return { result: { ...base, entityId: task.id, version: revision.version, revisionId },
+        // Said once, when the conditions change: an update that leaves them alone repeats nothing.
+        const told = review?.numbers.join() !== (priorProposal?.flowReviewConditions ?? []).join() ? review?.notices ?? [] : [];
+        return { result: { ...base, entityId: task.id, version: revision.version, revisionId, ...(told.length && { notices: told }) },
           effects: [{ kind: "task", entityId: task.id, version: revision.version },
             ...(contentDocumentVersion === null ? [] : [{ kind: "document", entityId: task.contentDocumentId, version: contentDocumentVersion }])] };
       }
@@ -1199,7 +1215,7 @@ export class WorkflowService {
           return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
-        return applyWorkflow({ tx, subjectsFor, methodResultReview, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
+        return applyWorkflow({ tx, subjectsFor, projectOwner, methodResultReview, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
     }
   }
 
@@ -1317,6 +1333,31 @@ export class WorkflowService {
       } };
     }
     return { ...detail, completion };
+  }
+  /**
+   * Why `task.close` on this Delivery would be refused now, or null when only the closer's own judgement is left. It runs the close rule itself, in a read-only
+   * transaction: nothing can be written and the project's write lock is not taken. The merge is read first, so the repository is not read while it is open.
+   */
+  async closeRefusal(projectId: string, taskId: string, deliveryId: string): Promise<{ code: string; message: string } | null> {
+    const { boundary, deliveries } = await this.deps.uow.read(projectId, async reader => ({
+      boundary: (await reader.getTaskProposal(taskId))?.completionBoundary, deliveries: await reader.listDeliveries(taskId) }));
+    const completion = boundary === "merged" ? await completionView(projectId, boundary, deliveries, this.deps.mergeFacts) : null;
+    if (completion && !completion.met) return { code: "MERGE_NOT_VERIFIED", message: completion.reason };
+    try {
+      await this.deps.uow.read(projectId, async reader => {
+        const task = required(await reader.getTask(taskId), "Task");
+        // With `checkOnly` the close rule only reads, so a reader is all it uses; a write would be refused by the database.
+        await applyWorkflow({ tx: reader as Transaction, checkOnly: true, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(),
+          principal: { actorId: "close-check", projectIds: [projectId], permissions: [] },
+          command: { type: "task.close", projectId, operationId: this.deps.ids.next(), taskId, deliveryId, expectedVersion: task.version,
+            acceptanceResult: "met", acceptanceEvidence: "check only", reason: "check only" },
+          ...(completion?.fact ? { mergeFacts: async () => completion.fact! } : {}) });
+      });
+      return null;
+    } catch (error) {
+      if (error instanceof DomainError) return { code: error.code, message: error.message };
+      throw error;
+    }
   }
   private readTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     return this.read(principal, projectId, async (reader) => {

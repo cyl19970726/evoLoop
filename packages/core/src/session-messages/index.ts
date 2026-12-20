@@ -1,13 +1,13 @@
-import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
+import { holdsProvider, providerHeldMessage, RATE_LIMIT_RETRY_DELAYS_MS, retriesAfterWait } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
-import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
-import { NEVER_STARTED_FAILURE_CATEGORY, sessionSendBlock } from '@evoloop/contracts/session-messages';
+import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const sameTarget = (a:SessionMessageRecord['target'],b:SessionMessageRecord['target']) =>
@@ -81,9 +81,29 @@ export function neverStartedProof(processing:NeverStartedProcessing,
     processingStartedAt:new Date(started).toISOString()};
 }
 
-/** Called inside the shared command journal transaction; the principal supplies sender identity. */
+type NominatorClass = "leader" | "requirements";
+/**
+ * Whether a message someone wrote nominates its Task for architecture review. The Leader or requirements may nominate: what they
+ * wrote like a nomination but cannot take effect is refused before anything is sent, with the correct form. From anyone
+ * else the same line is ordinary text; the message is delivered and the result says that it nominated nothing.
+ */
+async function postedNomination(principal:Principal,command:Extract<SessionMessageCommand,{type:'session.message.post'}>,
+  classifyNominator?:(projectId:string,actorId:string)=>Promise<NominatorClass|null>):Promise<{reviewNominatorClass?:NominatorClass;notices?:string[]}>{
+  const found = reviewNomination(command.content);
+  if (!found) return {};
+  const nominator = principal.origin === "hub" ? null : await classifyNominator?.(command.projectId, principal.actorId) ?? null;
+  if (!nominator) return { notices: ["没有点名架构审核：只有本项目的统筹或需求身份能点名。消息已照常送达；需要审核请找统筹点名。"] };
+  const refuse = (why: string): never => { throw new DomainError("INVALID_REVIEW_NOMINATION",
+    `点名没有生效，消息没有发出。${why}。正确写法：单独一行 \`${reviewNominationFormat}\`（仓库写 owner/repo、全小写，这一行不带别的字），并带上 Task 和它的固定修订（work send 用 --context-task 和 --context-revision）；说明写在别的行。只是提到而不是点名，就把这几个字写进句子里。`); };
+  if ("problem" in found) refuse(found.problem);
+  if (command.target.kind !== "owned") refuse("点名要发给受管会话，外部会话收不到");
+  if (!command.context) refuse("没有带 Task");
+  return { reviewNominatorClass: nominator };
+}
+
+/** Called inside the shared command journal transaction; the principal supplies sender identity. Only a `written` message can nominate. */
 export async function applySessionMessage(tx:Transaction,principal:Principal,command:SessionMessageCommand,now:string,
-  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
+  classifyNominator?: (projectId:string,actorId:string)=>Promise<"leader"|"requirements"|null>,written=false):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.sessionMessages;
   if(!store)throw new DomainError('SESSION_MESSAGES_UNAVAILABLE','message persistence is not configured');
   if(command.type==='session.message.post'){
@@ -106,15 +126,13 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
       if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
     }
-    const nomination = command.context && command.target.kind === "owned" && principal.origin !== "hub"
-      && /^要求架构审核 [a-z0-9_.-]+\/[a-z0-9_.-]+#[1-9]\d*$/.test(command.content);
-    const reviewNominatorClass = nomination ? await classifyNominator?.(command.projectId, principal.actorId) : null;
+    const { reviewNominatorClass, notices } = written ? await postedNomination(principal, command, classifyNominator) : {};
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
       ...(reviewNominatorClass && {reviewNominatorClass}),target:command.target,senderActorId:principal.actorId,...(principal.origin==='hub'?{senderOrigin:'hub' as const}:{}),content:command.content,context:command.context??null,
       replyToMessageId:command.replyToMessageId??null,state:command.target.kind==='owned'?'queued':'manual_pending',
       version:1,blockedReason:null,readReceipt:null,createdAt:now,updatedAt:now};
     await store.insertSessionMessage(item);
-    return{result:applied(command.operationId,item.id,1),effects:[{kind:'session.message',entityId:item.id,version:1}]};
+    return{result:{...applied(command.operationId,item.id,1),...(notices&&{notices})},effects:[{kind:'session.message',entityId:item.id,version:1}]};
   }
   const item=required(await store.getSessionMessage(command.messageId),'message');
   if(item.target.kind==='owned'&&!mayAccessSession(principal,command.projectId,item.target.sessionId))
@@ -244,7 +262,7 @@ export class SessionMessageService {
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
     // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
     const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
-    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
+    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
     const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||
@@ -537,6 +555,23 @@ export class SessionMessageService {
       await store.markSessionMessageSettled(p.sessionId,messageId,now);
     });
   }
+  /**
+   * The provider had no room for this Turn (rate limit, overload): nothing is wrong with the message or the account, so the message
+   * waits and is sent again instead of failing and closing the Session's gate. False: past the last try, or not a case for it.
+   */
+  private async retryAfterWait(store:SessionMessageTransaction,m:SessionMessageRecord,p:SessionMessageProcessing,
+    turn:RuntimeTurn,failure:string,now:string):Promise<boolean>{
+    const category=turn.error?.category;
+    // Only a processing that was never in doubt: one already marked unknown has closed the gate and is settled on the record.
+    if(turn.status!=='failed'||!category||!retriesAfterWait(category)||p.state!=='running'||p.interruptOperationId||
+      !store.requeueRateLimitedMessage||!store.countRateLimitedAttempts)return false;
+    const attempt=await store.countRateLimitedAttempts(m.id)+1;
+    const wait=RATE_LIMIT_RETRY_DELAYS_MS[attempt-1];
+    if(wait===undefined)return false;
+    const retryAt=new Date(Date.parse(now)+wait).toISOString();
+    return store.requeueRateLimitedMessage(m,p,{category,failure:failure.slice(0,4000),failedAt:now,retryAt,
+      blockedReason:`RATE_LIMITED: 模型服务暂时没有容量（第 ${attempt} 次，最多再试 ${RATE_LIMIT_RETRY_DELAYS_MS.length} 次），${wait<60_000?`${wait/1000} 秒`:`${wait/60_000} 分钟`}后自动重发，不用处理。`});
+  }
   async settle(projectId:string,messageId:string,turn:RuntimeTurn,response:string|null,
     responseKind:SessionMessageResponseKind='native',quietFailure?:QuietFailureEvidence):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
@@ -558,12 +593,14 @@ export class SessionMessageService {
         throw new DomainError('TURN_NOT_SETTLED','exact native Turn completion is required');
       if(['completed','failed'].includes(p.state))return;
       const ok=turn.status==='completed';const visible=!!response?.trim();
-      await store.updateSessionMessageProcessing({...p,state:ok?'completed':'failed',response:ok&&visible?response!.slice(0,65536):null,
-        responseKind:ok&&visible?responseKind:'native',
-        failure:ok?null:failure.slice(0,4000),
-        failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
-      await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
-      await store.markSessionMessageSettled(p.sessionId,messageId,now);
+      if(ok||!await this.retryAfterWait(store,m,p,turn,failure,now)){
+        await store.updateSessionMessageProcessing({...p,state:ok?'completed':'failed',response:ok&&visible?response!.slice(0,65536):null,
+          responseKind:ok&&visible?responseKind:'native',
+          failure:ok?null:failure.slice(0,4000),
+          failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
+        await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
+        await store.markSessionMessageSettled(p.sessionId,messageId,now);
+      }
       // Codex's cumulative native observation already counts this Turn; only a runtime without that
       // source writes the bound Turn's provider accounting here.
       // Claude learns the exact model only from the settled Turn's own messages.

@@ -170,7 +170,7 @@ checks:
   - { id: review, to: [architecture], required: true, when: nominated, accept: verdict }
 ```
 
-统筹或需求发 `要求架构审核 <仓库>#<PR>`（带上 Task）就是点名，点名前后交付都行。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
+统筹或需求发一条带 Task 的消息，里面单独一行写 `要求架构审核 <仓库>#<PR>`，就是点名，点名前后交付都行；说明写在别的行。这一行写错或没带 Task 会被拒收 `INVALID_REVIEW_NOMINATION`，照错误里的写法重发。架构在被审交付上记观察时加 `verdict`：`pass`（`result: used`）、`changes` 或 `reject`（`result: failed`，返工回作者）、`owner`（`result: notUsed`，不返工，统筹收一条立即通知）。命令是 `command run FILE`，文件写 `type: observation.record`、`projectId`、新 `operationId`、`taskId`、`deliveryId`、`observer`（架构席自己的身份）、`observerKind: agent`、`result`、`verdict`、`evidence`、`reason`；`work acceptance` 只给声明的验收人出模板，架构席照这个格式自己写，完整示例见[合并前架构审核](merge-architecture-review.md#在被审交付上记结论迁移-184-起推荐)。结论跟交付的提交走：返工以后的新提交要重新给结论，已经有结论的提交不再排。以前在自己交付里写结论行（`架构审核 <仓库>#<PR> <Task> <提交> <结论>`）的做法照样算数。规则见[流转合同](../architecture/contracts.md#流转-flow)。
 
 ### 用一个目录组成团队
 
@@ -398,7 +398,7 @@ Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私�
 
 **智能体直接登记实际使用。** 以 Task 声明的消费者身份运行 `work acceptance mine --project PROJECT`，或运行不带 `--brief` 的 `work acceptance TASK --project PROJECT` 核对单项。对当前可验收、尚待本人登记且能核对独立性的交付，前者在 `direct` 条目内、后者在 `direct` 对象内返回 `observation`。按其中的 `type`、`observer` 和 `observerKind`，连同条目的 `projectId`、`taskId`、`deliveryId`，写入实际 `result`、`evidence`、`reason` 和本次 `operationId`。要逐条登记时，`conditionResults.count` 是交付固定修订的条件条数，按原顺序从 1 编号。该数组可省略，条数为 0 时省略。直接验收省略 `observation.omit` 列出的字段。两个 baseline 的适用范围可用 `command schema observation.record` 查阅。核对实际使用后以 `command run FILE` 提交。
 
-模型服务额度或鉴权失败会暂停同一提供方的新 Turn（排队消息保留，不失败）：用 `get /api/projects/PROJECT/runtime/provider-holds` 读取暂停中的提供方、受影响 Session 与排队消息数，工作台在所有页面顶部显示“运行受阻”。账户使用者处理后，复核者用 `command schema runtime.providerHold.release` 取结构，以读到的暂停编号 `id`（`holdId`）和 `version` 提交 `command run FILE`——暂停被放行后又新开的暂停编号不同，会被拒绝（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停——一次放行该提供方并恢复被它关闭的各 Session 恢复门。
+模型服务额度或鉴权失败会暂停同一提供方的新 Turn（排队消息保留，不失败）：用 `get /api/projects/PROJECT/runtime/provider-holds` 读取暂停中的提供方、受影响 Session 与排队消息数，工作台在所有页面顶部显示“运行受阻”。账户使用者处理后，复核者用 `command schema runtime.providerHold.release` 取结构，以读到的暂停编号 `id`（`holdId`）和 `version` 提交 `command run FILE`——暂停被放行后又新开的暂停编号不同，会被拒绝（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停——一次放行该提供方并恢复被它关闭的各 Session 恢复门。额度类暂停到恢复时间后，服务会自己试调一次，通了就自动放行（列表里的 `nextProbeAt`、`probeAttempts`、`lastProbe` 说明试到哪一步）；不想等可以照上面的办法随时放行。见[提供方暂停](../architecture/session-runtime.md#提供方暂停)。
 
 `work retirement SESSION --project PROJECT` 给临时实例的关闭阻塞项及原生归档读回。`request schema session.retirement.approve` 给出审阅决定所需字段；`request session.retirement.approve --project PROJECT --id SESSION --file BODY.json` 保存决定，`decisionId` 与 `operationId` 相同，`closeOperationId` 固定给后续 `runtime.session.close`。必须先核业务交接及所有阻塞，关闭后读回 `closed`、`closeVerifiedAt` 和精确 native archive；`closing` 或未知回执不能当完成。
 

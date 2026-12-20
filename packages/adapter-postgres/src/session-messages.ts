@@ -1,7 +1,7 @@
 import { sessionDispatchHead } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
-import type { ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
+import type { RateLimitedAttempt, ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import { sessionSendBlock } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema } from "@evoloop/contracts/runtime";
@@ -22,6 +22,7 @@ const message = (r: QueryResultRow): SessionMessageRecord => ({
   context:r.context_task_id?{taskId:r.context_task_id,taskRevisionId:r.context_task_revision_id}:null,
   replyToMessageId:r.reply_to_message_id,state:r.state,version:r.version,
   blockedReason:r.blocked_reason??null,
+  ...(r.retry_at?{retryAt:iso(r.retry_at)}:{}),
   ...(r.superseded_at?{supersededAt:iso(r.superseded_at),supersededConfirmedAt:r.superseded_confirmed_at?iso(r.superseded_confirmed_at):null}:{}),
   readReceipt:r.receipt_actor_id?{actorId:r.receipt_actor_id,evidence:r.receipt_evidence,at:iso(r.receipt_recorded_at)}:null,
   createdAt:iso(r.created_at),updatedAt:iso(r.updated_at),
@@ -153,7 +154,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
   private async readMessages(rows: QueryResultRow[]): Promise<SessionMessageRecord[]> {
     const records = rows.map(message);
     const candidates = records.filter(m => m.context && m.target.kind === 'owned' &&
-      !m.senderOrigin && m.content.startsWith('要求架构审核 '));
+      !m.senderOrigin && m.content.includes('要求架构审核'));
     if (!candidates.length) return records;
 
     // Historical upgrade fixtures can read messages before migration 181.
@@ -300,6 +301,31 @@ export class PgSessionMessages implements SessionMessageTransaction {
     this.scope(v.projectId);const r=await this.client.query(`UPDATE session_message SET state=$3,version=$4,updated_at=GREATEST(updated_at,$5),blocked_reason=$7
       WHERE project_id=$1 AND message_id=$2 AND version=$6`,[v.projectId,v.id,v.state,v.version,v.updatedAt,expectedVersion,v.blockedReason]);
     if(!r.rowCount)throw new DomainError('VERSION_CONFLICT','message changed',(await this.getSessionMessage(v.id))?.version);
+  }
+  async countRateLimitedAttempts(messageId:string):Promise<number>{
+    const r=await this.client.query('SELECT count(*)::int AS n FROM session_message_rate_limited_attempt WHERE project_id=$1 AND message_id=$2',[this.projectId,messageId]);
+    return r.rows[0].n;
+  }
+  async requeueRateLimitedMessage(m:SessionMessageRecord,p:SessionMessageProcessing,attempt:RateLimitedAttempt):Promise<boolean>{
+    this.scope(m.projectId);
+    const archived=await this.client.query(`INSERT INTO session_message_rate_limited_attempt(project_id,message_id,attempt,message_version,
+        processing_id,operation_id,session_id,native_turn_id,failure_category,failure,started_at,failed_at,retry_at,processing)
+      SELECT p.project_id,p.message_id,(SELECT count(*)+1 FROM session_message_rate_limited_attempt a WHERE a.project_id=$1 AND a.message_id=$2),
+        $4,p.processing_id,p.operation_id,p.session_id,p.native_turn_id,$6,$7,p.started_at,$8,$9,to_jsonb(p)
+      FROM session_message_processing p WHERE p.project_id=$1 AND p.message_id=$2 AND p.processing_id=$3 AND p.version=$5
+        AND p.state='running' AND p.native_turn_id IS NOT NULL
+        -- These keep pointing at the processing as evidence, so it stays and the message fails as before.
+        AND NOT EXISTS(SELECT 1 FROM session_direct_input d WHERE d.project_id=$1 AND d.mode='start' AND d.source_id=$2)
+        AND NOT EXISTS(SELECT 1 FROM session_message_resume_attempt r WHERE r.project_id=$1 AND r.processing_id=$3)
+        AND NOT EXISTS(SELECT 1 FROM session_message_manual_stop_preflight s WHERE s.project_id=$1 AND s.processing_id=$3)`,
+      [this.projectId,m.id,p.id,m.version,p.version,attempt.category,attempt.failure,attempt.failedAt,attempt.retryAt]);
+    if(!archived.rowCount)return false;
+    await this.client.query('DELETE FROM session_message_processing WHERE project_id=$1 AND processing_id=$2',[this.projectId,p.id]);
+    const queued=await this.client.query(`UPDATE session_message SET state='queued',blocked_reason=$4,retry_at=$5,version=version+1,
+      updated_at=GREATEST(updated_at,$6) WHERE project_id=$1 AND message_id=$2 AND version=$3`,
+      [this.projectId,m.id,m.version,attempt.blockedReason,attempt.retryAt,attempt.failedAt]);
+    if(!queued.rowCount)throw new DomainError('VERSION_CONFLICT','message changed');
+    return true;
   }
   async recordResumeRefusal(processing:SessionMessageProcessing,receipt:ResumeRefusalReceipt):Promise<boolean>{
     this.scope(processing.projectId);

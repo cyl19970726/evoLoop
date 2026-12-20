@@ -790,3 +790,21 @@ test("a running Turn reports its steps live: text, tool calls completed or faile
     for (const entry of entries) assert.ok(historyIds.has(entry.id), `${entry.id} is in the history read`);
   } finally { await h.cleanup(); }
 });
+
+test("a model probe is one process of its own: answered, refused with its category, or given up, and never a Session", async () => {
+  for (const [mode, expected] of [["ok", "passed"], ["auth", "refused"], ["hang", "error"], ["crash", "error"]] as const) {
+    const h = await setup(mode);
+    try {
+      const result = await h.adapter.probeModel({ model: "claude-fake-1", cwd: h.cwd }, mode === "hang" ? 1_500 : 15_000);
+      assert.equal(result.outcome, expected, `${mode}: ${JSON.stringify(result)}`);
+      if (result.outcome === "refused") assert.equal(result.failure.category, "authentication_failed");
+      const [launch, ...more] = await h.launches();
+      assert.equal(more.length, 0, "one process per probe");
+      assert.ok(launch!.argv.includes("--no-session-persistence"), "nothing of the probe is kept");
+      assert.ok(!launch!.envKeys.includes("SECRET_TOKEN"));
+      const deadline = Date.now() + 5_000;
+      while (running(launch!.pid) && Date.now() < deadline) await new Promise(resolveWait => setTimeout(resolveWait, 25));
+      assert.equal(running(launch!.pid), false, "its process does not outlive it");
+    } finally { await h.cleanup(); }
+  }
+});

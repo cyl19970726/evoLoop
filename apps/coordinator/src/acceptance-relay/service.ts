@@ -3,6 +3,7 @@ import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { acceptorMethodGuidance, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
+import { flowVerdictResult } from "@evoloop/contracts/flow";
 import { readLeaderWorkTask, readLeaderWorkTasks } from "@evoloop/adapter-postgres/work-index";
 import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcceptanceMessage, cancelReassignedAcceptanceMessage,
   cancelReleasedAcceptanceMessage, cancelSupersededAcceptanceMessage, insertAcceptanceHumanRead, insertAcceptanceObservationLink,
@@ -311,12 +312,13 @@ export class AcceptanceRelayService {
     }
     const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
+    const step = task.flowSteps?.find(item => item.actorId === principal.actorId && item.state !== "passed");
     const observation = directTarget && principal.identityKind !== "human" && task.taskState === "in_progress" && readiness === "ready"
-      ? await this.directObservation(principal, projectId, task.taskId, delivery) : null;
+      ? await this.directObservation(principal, projectId, task.taskId, delivery, step?.verdict === true) : null;
     return { projectId, taskId: task.taskId, title: task.title, taskKind: task.taskKind, taskState: task.taskState,
       deliveryId: delivery.deliveryId, taskRevisionId: delivery.taskRevisionId, useRequired: delivery.useRequired,
       acceptanceTarget: convention?.acceptanceTarget ?? null, acceptancePrecondition: convention?.acceptancePrecondition ?? null,
-      readiness, last, othersObserved, ...(resignRequired ? {
+      readiness, last, othersObserved, ...(step ? { flowStep: { checkId: step.checkId, verdict: step.verdict } } : {}), ...(resignRequired ? {
         resignRequired: true,
         nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
       } : {}), ...(observation ? { observation } : {}),
@@ -324,7 +326,7 @@ export class AcceptanceRelayService {
   }
 
   private async directObservation(principal: Principal, projectId: string, taskId: string,
-    delivery: NonNullable<LeaderWorkTask["delivery"]>) {
+    delivery: NonNullable<LeaderWorkTask["delivery"]>, verdict: boolean) {
     const { rowCount } = await this.deps.pool.query(`SELECT 1 FROM task t
       JOIN delivery d ON d.project_id=t.project_id AND d.task_id=t.task_id AND d.task_revision_id=t.current_revision_id
       WHERE t.project_id=$1 AND t.task_id=$2 AND d.delivery_id=$3 AND d.submitted_by_actor_id<>$4
@@ -333,6 +335,8 @@ export class AcceptanceRelayService {
     const fixed = await this.deps.workflow.getTaskRevision(principal, projectId, taskId, delivery.taskRevisionId);
     if (fixed.acceptancePurpose !== undefined) return null; // Includes legacy human policies without an explicit target.
     return { type: "observation.record", observer: principal.actorId, observerKind: "agent",
+      // A Flow's review step is settled by a verdict, and each one goes with one result.
+      ...(verdict ? { verdict: { required: true, result: flowVerdictResult } } : {}),
       conditionResults: { required: false, count: acceptanceConditions(fixed.revision.acceptance).length },
       omit: ["acceptanceBaseline", "opinionBaseline"] };
   }

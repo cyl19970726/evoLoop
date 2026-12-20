@@ -236,6 +236,8 @@ export interface BasisDecision {
 export interface AppliedResult {
   status: "applied"; operationId: string; entityId: string; version?: number;
   revisionId?: string; decisionId?: string; impactIds?: string[];
+  /** What the sender should know about a command that was applied: something they may have meant did not happen. */
+  notices?: string[];
   queue?: { claimId: string | null; runId: string | null; held: import("./queues.js").QueueHoldCode | null };
 }
 export interface RejectedResult {

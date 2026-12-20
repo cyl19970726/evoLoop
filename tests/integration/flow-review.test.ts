@@ -162,9 +162,12 @@ test("the review step's message says how to give the verdict, and plain use with
   await p.settleMessages(p.sessions["architecture"]!);
   await p.tickChecks();
   const sent = (await p.pool.query(`SELECT session_id,content FROM session_message WHERE project_id=$1 AND context_task_id=$2
-    AND content LIKE '请独立验收%'`, [p.projectId, taskId])).rows as { session_id: string; content: string }[];
+    AND (content LIKE '请独立验收%' OR content LIKE '请审核%')`, [p.projectId, taskId])).rows as { session_id: string; content: string }[];
   const toArchitecture = sent.find(m => m.session_id === p.sessions["architecture"])!, toCheck = sent.find(m => m.session_id === p.sessions["check"])!;
   assert.match(toArchitecture.content, /带 verdict/);
+  // It asks for a verdict, not for an acceptance: a reviewer told to accept refused to sign in another seat's place.
+  assert.match(toArchitecture.content, /^请审核任务.*不是替验收者签收/);
+  assert.match(toCheck.content, /^请独立验收任务/);
   assert.doesNotMatch(toCheck.content, /verdict/);
   // The receipt check builds the very same text (a different one would be held as a receipt conflict).
   const expected = (await p.pool.query(`SELECT acceptance_dispatch_content($1,$2,'architect',flow_check_accepts_verdict($3,$2,'review')) AS a,
@@ -271,4 +274,66 @@ test("the checkers of a Delivery and its author talk about it inside the Task ev
   await assert.rejects(say("dev-other", "dev-impl", p.sessions["impl"]!), /COMMUNICATION_TASK_REQUIRED|规则三/);
   await assert.rejects(say("architect", "dev-check", p.sessions["check"]!), /COMMUNICATION_TASK_REQUIRED|规则三/);
   void first;
+});
+
+const withReviewCondition = "1. The change works.\n2. 验收席对新头复验通过，架构席对新头具名复审通过。\n3. 由同头具名架构复审确认";
+
+test("acceptance conditions that ask for the architecture verdict: the review step guarantees them, nothing is sent back for them, and nothing closes without it", async t => {
+  const p = await reviewProject(t);
+  const taskId = randomUUID();
+  const created = await p.apply({ type: "task.create", taskId, title: "Change", content: "Make the fixed change.", acceptance: withReviewCondition,
+    owner: p.roleId, kind: "implementation" }) as { notices?: string[] };
+  assert.match(created.notices!.join(), /第 2、3 条要架构结论：由流转 \S+ 的 review 步保证/);
+  // Nobody nominated it: the Task's own acceptance asks for the verdict, so the step is there from the first Delivery.
+  const first = await p.firstDelivery(taskId, "impl");
+  assert.deepEqual(await p.checks(first.deliveryId), ["check", "review"]);
+  await p.settleMessages(p.sessions["architecture"]!);
+  await p.tickChecks();
+  const sent = (await p.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND context_task_id=$2 AND content LIKE '请独立验收%'",
+    [p.projectId, taskId])).rows as { content: string }[];
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.content, /第 2、3 条要的架构结论由流转的审核步给，不由你判/);
+  assert.match(sent[0]!.content, /不要因此整体记 notUsed，别的条目都通过就整体记 used/);
+  assert.deepEqual((await p.pool.query("SELECT outcome FROM automatic_acceptance_reservation_outcome WHERE project_id=$1 AND outcome='conflict'", [p.projectId])).rows, []);
+
+  // The check seat fails them only because the verdict is not there yet: refused with the way to fill it in, nothing goes back.
+  const plain = { type: "observation.record", taskId, deliveryId: first.deliveryId, observer: "dev-check", observerKind: "agent", evidence: "Ran it", reason: "checked" };
+  const refused = await p.refuse({ ...plain, result: "failed", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "passed" },
+    { number: 3, result: "failed", reason: "还没有架构复审" }] }, p.actors["check"]);
+  assert.equal(refused.code, "CONDITION_OF_REVIEW_STEP");
+  assert.match(refused.message, /第 3 条.*notChecked/);
+  const reworks = async () => (await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'",
+    [p.projectId, taskId])).rows[0].n;
+  assert.equal(await reworks(), 0);
+  await p.apply({ ...plain, result: "used", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "passed" }, { number: 3, result: "notChecked" }] }, p.actors["check"]);
+  // The condition still holds: no close until the reviewer passes this commit.
+  assert.match(((await p.close(taskId, first.deliveryId)) as { message: string }).message, /review \(还没有结论/);
+  await p.verdict(taskId, first.deliveryId, "pass");
+  await p.apply(await p.closeCommand(taskId, first.deliveryId));
+  assert.equal((await p.task(taskId)).state, "done");
+});
+
+test("a real failure inside such a condition still goes back, and a revision that drops or adds the condition drops or adds the review", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask({ acceptance: withReviewCondition });
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.observe("check", taskId, first.deliveryId, "failed", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "新头上复验失败：第二项输出不对" },
+    { number: 3, result: "failed", reason: "没按架构复审意见改，架构文档也没写新表用途" }]);
+  const lines = await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'", [p.projectId, taskId]);
+  assert.equal(lines.rows[0].n, 1);
+
+  const changing = await p.createTask();
+  const update = async (acceptance: string, content = "Make the fixed change.") => await p.apply({ type: "task.update", taskId: changing,
+    expectedVersion: (await p.task(changing)).version, title: "Change", content, acceptance, owner: p.roleId, reason: "Say what is asked" }) as { notices?: string[] };
+  const conditions = async () => (await p.uow.read(p.projectId, r => r.getTaskProposal(changing)))?.flowReviewConditions;
+  assert.equal(await conditions(), undefined);
+  assert.equal((await update("1. The change works.\n2. 经架构审核通过")).notices?.length, 1);
+  assert.deepEqual(await conditions(), [2]);
+  // Said once: a later revision with the same conditions stays quiet.
+  assert.equal((await update("1. The change works.\n2. 经架构审核通过", "Make it, with tests.")).notices, undefined);
+  assert.deepEqual(await conditions(), [2]);
+  assert.equal((await update("1. The change works.")).notices, undefined);
+  assert.equal(await conditions(), undefined);
+  const delivered = await p.firstDelivery(changing, "impl");
+  assert.deepEqual(await p.checks(delivered.deliveryId), ["check"]);
 });

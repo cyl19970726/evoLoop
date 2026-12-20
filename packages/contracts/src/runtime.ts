@@ -299,6 +299,9 @@ export interface RuntimeTurnFailure {
   summary: string;
 }
 
+/** Outcome of one smallest request to a provider outside every Session: it answered, it refused (why), or the try itself did not finish. */
+export type ProviderProbeResult = { outcome: "passed" } | { outcome: "refused"; failure: RuntimeTurnFailure } | { outcome: "error"; detail: string };
+
 /** Bounded native evidence for one maintenance compaction on an owned Thread. */
 export interface RuntimeCompactionObservation {
   threadId: string;

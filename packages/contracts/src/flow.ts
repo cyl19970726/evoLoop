@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceConditions } from "./acceptance-conditions.js";
 import { taskKindSchema, type TaskKind } from "./index.js";
 
 const id = z.uuid();
@@ -106,6 +107,43 @@ export function flowProblems(flowName: string, spec: FlowSpec,
   return problems;
 }
 
+const asksForReview = /架构(?:席|方)?(?:的)?(?:审核|复审|评审|审查|结论|通过|认可)/;
+const reviewOutcome = /架构(?:席|方|审核|复审|评审|审查)?[^；;。\n]{0,40}(?:通过|认可|结论|确认|签|对应)|签[^；;。\n]{0,60}架构(?:审核|复审|评审|审查)|(?:经|由|需|须|要|待|等)[^，,；;。\n]{0,24}架构(?:席|方)?(?:审核|复审|评审|审查|确认|认可)/;
+// A condition about the product itself ("a PR with no architecture review is refused") asks nobody for a verdict.
+const withoutReview = /(?:没有|没经|缺|未经|未获|无需|不需要?|不用|免)[^，,；;。\n]{0,10}架构/;
+/**
+ * The numbers of the acceptance conditions that ask for the architecture reviewer's verdict. In a Flow with an
+ * `accept: verdict` step that step guarantees them: the check seat cannot judge another seat's verdict, and a verdict
+ * that is merely still on its way is no reason to send the Delivery back. Read from the wording, sentence by sentence, so it can
+ * be wrong; a wrong match only adds a review, and the creator is told which numbers were taken this way.
+ */
+export function reviewStepConditions(acceptance: string): number[] {
+  return acceptanceConditions(acceptance).flatMap((condition, i) =>
+    condition.split(/[；;。\n]/).some(s => (asksForReview.test(s) || /架构席/.test(s)) && reviewOutcome.test(s) && !withoutReview.test(s)) ? [i + 1] : []);
+}
+
+const notYet = "(?:还没|还未|没有|没|尚未|尚无|未|无|缺|等|待|查不到|找不到|读不到|看不到)";
+const awaitsReview = [
+  // 架构席还没给结论、架构复审未完成、架构还没审: the reviewer, at most a few adverbs, then what has not come.
+  new RegExp("架构(?:席|方|师|审核|复审|评审|审查|复核|任务|结论)?(?:目前|现在|到现在|至今|也|都|对[^要求的]{1,12})?" + notYet +
+    "(?:有|给|出|下|做|完成|审|复审|复核|开始|交付|登记|记录|通过|到|见|结论|结果)"),
+  // 还没有架构复审、等架构席给结论、无绑定 X 的同头具名架构通过报告: what has not come, ending the clause.
+  new RegExp(notYet + "[^按照依]{0,40}架构(?:席|方|师)?(?:的|对[^要求的]{1,12}|给出?|出具?|下|登记)?(?:具名)?(?:审核|复审|评审|审查|复核|结论|通过|认可|意见|报告|结果|记录|签字|[ 的])+了?$"),
+  // 架构任务 X 仍 in_progress 且零交付
+  /架构(?:席|任务|审核|复审)[^要求的提]{0,16}(?:仍|还)(?:在|是|为|未|没|[ ]*(?:in_progress|todo|进行))/,
+];
+/** Words around it that claim no other failure: the rest passed, or what follows from the missing verdict. */
+const claimsNothingElse = /^(?:且|并|也)?(?:零|没有|无)(?:交付|观察|结论)$|^(?:所以|因此|故|因而|于是)?(?:先|暂|暂时)?(?:(?:这|该|本|此|第)[^，]{0,6}(?:条|项))?(?:先|暂|暂时)?(?:不成立|未满足|不满足|没满足|未通过|不通过|没过|不能算过?|无法判定?|判不了|[记判] ?(?:failed|失败|不通过))$|^(?!.*(?:未|没|不|无法|失败)).*(?:通过|成立|符合|满足|一致|无误)了?$/;
+/**
+ * Whether a failure reason says only that the architecture verdict has not arrived. Any clause that may claim something
+ * else (架构文档没写新表用途, 没按架构意见改, 第二项输出不对) makes it an ordinary failure: when in doubt it is one.
+ */
+export function onlyAwaitsReview(reason: string): boolean {
+  const clauses = reason.split(/[，,。；;！!\n]/).map(s => s.trim().replace(/^(?:但是?|不过|只是|而且?|因为|由于|目前|当前)/, "").trim()).filter(Boolean);
+  const awaits = clauses.map(s => awaitsReview.some(r => r.test(s)));
+  return awaits.includes(true) && clauses.every((s, i) => awaits[i] || claimsNothingElse.test(s));
+}
+
 /** A verdict on one commit of one Task, by the members of a step. */
 export type FlowVerdict = "pass" | "changes" | "reject" | "owner";
 export const flowVerdictWords: Record<FlowVerdict, string> = { pass: "通过", changes: "要改", reject: "不通过", owner: "要使用者定" };
@@ -131,7 +169,40 @@ export interface FlowCheckItem {
   verdictGiven?: boolean;
 }
 
+/**
+ * One step of the pinned Flow on one Delivery (migration 188): the single answer closing, the work index and the
+ * Leader's notices all read. `waiting`: nobody answered yet; `owner`: the verdict is 要使用者定.
+ */
+export interface FlowStepState {
+  checkId: string; required: boolean;
+  /** Settled by a named verdict on the commit (`accept: verdict`), not by plain use. */
+  verdict: boolean;
+  state: "passed" | "waiting" | "failed" | "changes" | "reject" | "owner";
+  /** Who it waits for, or who answered; null when nobody could be picked. */
+  actorId: string | null; sessionId: string | null;
+  /** The observation that decided the state (null: none, or a gate line). */
+  observationId: string | null;
+  /** Waiting though the member answered: some conditions could not be checked yet, none failed, nothing was sent back. */
+  unchecked?: boolean;
+}
+/** Whether every required step has passed. An empty list says nothing: the Task follows no Flow. */
+export const flowStepsPassed = (steps: ReadonlyArray<Pick<FlowStepState, "required" | "state">>) => steps.every(s => !s.required || s.state === "passed");
+/** One step in words, as the Leader and the work index say it. */
+export function flowStepText(step: Pick<FlowStepState, "checkId" | "verdict" | "state" | "actorId" | "unchecked">): string {
+  const who = step.actorId ?? "还没有人接的席位";
+  switch (step.state) {
+    case "passed": return `${step.checkId} 步已通过（${who}）`;
+    case "waiting": return step.unchecked
+      ? `${step.checkId} 步还有条目没核到，没有判作者要改，不用返工；缺的证据到了，由 ${who} 对同一份交付重新登记` : step.verdict ? `${step.checkId} 步等 ${who} 给架构结论` : `${step.checkId} 步等 ${who} 验收`;
+    case "failed": return `${step.checkId} 步没过（${who}）`;
+    case "owner": return `${step.checkId} 步的结论是要使用者定（${who}）`;
+    default: return `${step.checkId} 步判${flowVerdictWords[step.state]}（${who}）`;
+  }
+}
+
 export interface FlowReader {
+  /** Every step that applies to this Delivery and where it stands; empty for a Task without a Flow. */
+  deliverySteps(deliveryId: string): Promise<FlowStepState[]>;
   /** The latest revision of every name, retired ones included (spec null). */
   current(): Promise<FlowRevision[]>;
   get(name: string, version?: number): Promise<FlowRevision | null>;

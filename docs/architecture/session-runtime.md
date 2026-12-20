@@ -137,7 +137,7 @@
 
 ### 失败、恢复门与恢复
 
-任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息。门不会因为后来能读到历史就自动打开：
+任何 Run 或消息的 Turn 失败、中断或结果未知，都在同一事务里把恢复门改成 `blocked`，并保存原因、原来的 Task 占用和最早一条排队消息（唯一的例外是[模型服务暂时没有容量](#模型服务暂时没有容量)的消息，它回到队列，不关门）。门不会因为后来能读到历史就自动打开：
 
 - 结果未知时，只按原 Run 或原消息的 ID 回读原生历史。查不到不等于没发生，保持 `unknown`，不换 ID 重发。通用的派发对账顺序见[领域合同 · Coordinator](contracts.md#coordinator派发对账与恢复)和[架构总览的恢复图](overview.md#派发结果未知先对账再决定)。
 - 已确认失败的 Run，只能由登记的队列控制者用 `queue.retryFailed` 重试一次，并消耗同一队列预算。重试完成后先放行故障时排在最前的那条消息（`message_pending`）；之后 Session 仍要等原 Task 验收通过、原占用被释放（`awaiting_acceptance`），才启动下一个 Turn，普通消息和队列下一项都在等，避免在没验收的结果上继续堆新工作。
@@ -156,7 +156,15 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 | Codex | `codexErrorInfo` 的变体（`usageLimitExceeded`、`unauthorized`、各变体带的 `httpStatusCode`）；JSON 包里的 `status` 与错误 `type`、`code`（如 `insufficient_quota`）；**单独成行**的 “402 Payment Required”“401 Unauthorized” 这类状态行 |
 | Claude | SDK 的错误类和 `api_error_status`（数字） |
 
-文字里任何位置出现的 “401”“402” 不算状态（例如限流提示里的 “Requested 401.”、请求编号里的 402）。429 先于额度关键词判断，只有提供方用 `insufficient_quota` 之类的代码明说余额用尽才算额度；403 是“请求被拒绝”，不触发暂停。
+文字里任何位置出现的 “401”“402” 不算状态（例如限流提示里的 “Requested 401.”、请求编号里的 402）。429 先于额度关键词判断，只有提供方用 `insufficient_quota` 之类的代码明说余额用尽才算额度。Codex 客户端会把网关的任何 429 都标成 `usageLimitExceeded`，所以这个标记有一个例外：没有额度代码、而提供方自己的话说的是“is at capacity”或“is overloaded”时，归为 `rate_limited`，句子里的“try again at …”是网关的退避时间，不当作额度恢复时间；403 是“请求被拒绝”，不触发暂停。
+
+#### 模型服务暂时没有容量
+
+`rate_limited` 和 `provider_unavailable` 说的是“现在不行”，跟账户无关，不开暂停。
+
+- **消息。** Turn 以这两类失败时，消息用原来的编号回到 `queued`，`retry_at` 写下次发送时间，`blocked_reason` 以 `RATE_LIMITED:` 开头写明第几次；不关恢复门。等待依次是 30 秒、1、2、5、10、15、30、30、60、60、60、60 分钟，共 12 次、约六小时，之后照常失败并关门。被拒的那次处理整行存进 `session_message_rate_limited_attempt`。再次发送时正文前多一句说明：上一轮因为没有容量中断，已经做过的部分不要重做。等待期间这条消息仍占着队首，后面的消息、新的 Run 和验收派发一起等。这段等待不算会话卡住；它若是会话队伍的执行确认请求，条目也照常等着，不挂起。
+- **不重发的情况。** 处理已标为结果未知、有人叫停、由即时输入直接启动、或留有恢复被拒记录的，照常失败。Task Run 不自动重跑，它的 Leader 照常收到失败通知。
+- **门自动打开。** 因这两类失败而关上的门（Run，或重试用完的消息），2 分钟后由 `system:provider-recovery` 提交普通的 `runtime.session.recovery.resume` 打开，留一条恢复决定。只管这个功能装上以后关的门（起点记在 `provider_recovery_start`），更早关的留给人。队列认领里的门不动，仍走 `queue.retryFailed`。
 
 #### 提供方暂停
 
@@ -164,7 +172,8 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 - **暂停期间。** 该提供方的新 Run 预留与新消息启动一律在启动检查处被拒（`PROVIDER_HELD`）：消息保持排队并写明阻塞原因，Run 保持 `requested`（`beginDispatch` 被拒后什么也不保存），都不失败、不逐个关恢复门。被暂停拒绝的命令不写入操作日志（`WorkflowService.execute` 直接抛出，不保存为“已拒绝”的结果），所以带固定操作编号的常驻队列认领、编排派发和 Session 队伍的步骤在放行后用同一个编号重新判定，而不是永远重放那次拒绝；这些泵在暂停期间只是等待，不记日志、不挂起条目。其他提供方与其他失败类别不受影响。
 - **即时输入。** 暂停期间 Session 空闲时不能直启（能力查询答 `PROVIDER_HELD`，提交被拒），文字改存为普通排队消息，放行后按顺序处理；补入正在运行的 Turn 不受影响。
-- **放行。** 额度恢复后，复核者提交一次 `runtime.providerHold.release`，必须带暂停编号 `holdId`；暂停被放行后又新开的暂停编号不同，旧命令被拒（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停。放行解除暂停，并把被该类失败（消息或 Run）关闭的各 Session 的恢复门逐个经审计过的恢复路径放行，每个 Session 各留一条恢复决定。每个 Session 的恢复在各自的保存点里执行，任何错误（含数据库错误）只记入该 Session 的 `release_summary.skipped` 并保持关闭，不让整次放行回滚；带未释放队列认领、必须显式重试的 Run 也记入 `skipped`，由各自的决定处理。列表读取之后才被该类失败关闭的门，放行前再读一次（最多三轮）补上。
+- **自动试调。** 额度类暂停记下提供方给的恢复时间（`quota_reset_at`），到时间后再过 1 分钟，协调服务（`provider-recovery/pump.ts`）自己发一次最小请求：用触发暂停的那个 Session 的模型，在空目录里开一个临时只读会话，不属于任何 Session，也不留历史。通了就以 `system:provider-recovery` 提交下面那条普通放行；没通或问不到，暂停保留，按 5、10、20、30、60、60、120、120、240、240、240 分钟顺延，提供方给了更晚的恢复时间就等到那时。没给恢复时间的，30 分钟后试第一次；自动放行后一小时内又用完的，至少等 30 分钟；连续两次都这样，说明最小请求能通而真实工作不行，第三条暂停起不再自动试调，只等人放行，人放行后重新计数。一条暂停最多试 12 次，次数在发请求前就记上，用完后只等人。每次的时间、模型和结果在 `runtime_provider_hold_probe`，暂停列表带 `nextProbeAt`、`probeAttempts` 和 `lastProbe`。鉴权失败不试调；排空期间、没有写入租约或运行时未就绪时也不试。
+- **放行。** 人随时可以放行，不必等试调。额度恢复后，复核者提交一次 `runtime.providerHold.release`，必须带暂停编号 `holdId`；暂停被放行后又新开的暂停编号不同，旧命令被拒（`PROVIDER_HOLD_CHANGED`），不会放掉没人看过的新暂停。放行解除暂停，并把被该类失败（消息或 Run）关闭的各 Session 的恢复门逐个经审计过的恢复路径放行，每个 Session 各留一条恢复决定。每个 Session 的恢复在各自的保存点里执行，任何错误（含数据库错误）只记入该 Session 的 `release_summary.skipped` 并保持关闭，不让整次放行回滚；带未释放队列认领、必须显式重试的 Run 也记入 `skipped`，由各自的决定处理。列表读取之后才被该类失败关闭的门，放行前再读一次（最多三轮）补上。
 - **读取。** `GET /api/projects/:id/runtime/provider-holds`。工作台的“运行受阻”横幅列出受影响的会话，恢复面板对消息和 Run 失败都显示四类说明；读不到暂停列表时写“暂时读不到，这不表示没有暂停”，并把服务端 5xx 与连接中断分开说明。
 
 ### 宿主失联

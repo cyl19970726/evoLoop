@@ -24,7 +24,8 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
-import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, requireFlowChecksUsed } from "./flow.js";
+import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
+import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
@@ -64,9 +65,13 @@ export interface WorkflowContext {
   nextId(): string;
   subjectsFor?: (actorId: string) => string[];
   methodResultReview?: MethodResultReview | undefined;
+  /** Who a 要使用者定 verdict asks; null or absent: nobody. */
+  projectOwner?: string | null;
   personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
+  /** Judge a `task.close` by every check it makes, then stop before anything is written. */
+  checkOnly?: boolean;
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -252,8 +257,10 @@ export async function applyWorkflow({
   nextId,
   personalSubmitter,
   mergeFacts,
+  checkOnly,
   subjectsFor,
   methodResultReview,
+  projectOwner,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -641,6 +648,7 @@ export async function applyWorkflow({
         const conditions = acceptanceConditions(reviewed.acceptance);
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
+        if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           ...(c.outsideConditions ? { outsideConditions: true as const } : {}),
           results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
@@ -652,10 +660,18 @@ export async function applyWorkflow({
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
         evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now,
         ...(conditionReview ? { conditionReview } : {}), ...(c.verdict ? { reviewVerdict: c.verdict } : {}) };
+      const earlier = c.verdict ? await tx.listObservations(task.id) : [];
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);
       if (rework) outcome.effects.push({ kind: "line.append", entityId: rework.id, version: rework.version });
+      if (c.verdict) outcome.effects.push(...await withdrawSettledOwnerQuestions(tx, earlier, now));
+      if (c.verdict === "owner") {
+        const step = (await tx.flows!.deliverySteps(delivery.id)).find(item => item.verdict && item.actorId === actorId);
+        const asked = await askOwnerForVerdict(tx, principal, task, observation, projectOwner ?? null,
+          projectOwner ? subjectsFor?.(projectOwner) ?? [] : [], step?.sessionId ?? null);
+        if (asked) outcome.effects.push(asked);
+      }
       return outcome;
     }
     case "task.close": {
@@ -749,6 +765,7 @@ export async function applyWorkflow({
         closureEvidence = {deliveryId:null,decisionId:fact.decisionId,sourceInboxId:fact.sourceInboxId,
           sourceEventId:fact.sourceEventId,sourceTaskId:fact.sourceTaskId,waitingInboxId,handoffDispatchId,handoffTaskId};
       }
+      if (checkOnly) return result(c.operationId, task.id, undefined, task.version);
       const revision = await newTaskRevision(tx, task, actorId, now, nextId, "done", c.reason);
       const closure: TaskClosure = { projectId: c.projectId, id: nextId(), taskId: task.id,
         taskRevisionId: revision.id, ...closureEvidence, acceptanceResult: "met",

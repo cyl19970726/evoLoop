@@ -141,12 +141,13 @@ const rowMilestone = (r: Row): StageMilestone => ({ projectId:r.project_id,stage
 const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId:r.task_id,version:r.version,stageId:r.stage_id,noStageReason:r.no_stage_reason,actorId:r.actor_id,reason:r.reason,updatedAt:iso(r.updated_at) });
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}),...(r.flow_adopted_from ? {flowAdoptedFrom:{consumer:r.flow_adopted_from.consumer,acceptanceTarget:r.flow_adopted_from.acceptanceTarget??null}} : {}),
+  ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
   ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
   observer:r.observer,observerKind:r.observer_kind,result:r.result,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at),
-  ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict } : {}) });
+  ...(r.condition_review ? { conditionReview: r.condition_review } : {}), ...(r.review_verdict ? { reviewVerdict: r.review_verdict, verdict: r.review_verdict } : {}) });
 const rowClosure = (r: Row): TaskClosure => ({ projectId:r.project_id,id:r.closure_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,deliveryId:r.delivery_id??null,decisionId:r.decision_id??null,sourceInboxId:r.source_inbox_id??null,sourceEventId:r.source_event_id??null,sourceTaskId:r.source_task_id??null,waitingInboxId:r.waiting_inbox_id??null,handoffDispatchId:r.handoff_dispatch_id??null,handoffTaskId:r.handoff_task_id??null,acceptanceResult:r.acceptance_result,acceptanceEvidence:r.acceptance_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const taskReadProjection = `FROM task t
   JOIN task_revision tr ON tr.project_id=t.project_id AND tr.task_id=t.task_id AND tr.revision_id=t.current_revision_id
@@ -902,6 +903,10 @@ class PgTransaction extends PgReader implements Transaction {
       if (p.flowAdoptedFrom) {
         columns.push("flow_adopted_from");
         values.push(JSON.stringify(p.flowAdoptedFrom));
+      }
+      if (p.flowReviewConditions?.length) {
+        columns.push("flow_review_conditions");
+        values.push(p.flowReviewConditions);
       }
     }
     if (p.flowReleasedFrom) {
