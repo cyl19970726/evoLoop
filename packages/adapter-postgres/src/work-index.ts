@@ -1154,7 +1154,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         reader_evidence.task_id AS reader_evidence_task,reader_evidence.revision_id AS reader_evidence_revision,
         reader_evidence.state AS reader_evidence_state
       FROM facts
-      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,p.flow_name FROM task_proposal p
+      LEFT JOIN LATERAL (SELECT p.consumer,p.use_required,p.stage_id,p.acceptance_target,p.acceptance_precondition,p.acceptance_mode,p.acceptance_purpose,
+          -- The work index also reads historical schemas from before Flow pins were introduced.
+          NULLIF(to_jsonb(p)->>'flow_name','') AS flow_name FROM task_proposal p
         JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id
         WHERE p.project_id=facts.project_id AND p.task_id=facts.task_id
