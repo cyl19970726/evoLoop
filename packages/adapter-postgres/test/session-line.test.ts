@@ -865,6 +865,24 @@ test("follow-up 2: SESSION_INPUT_BUSY on the confirmation request keeps the entr
   assert.equal(other.state, "suspended"); assert.match(other.suspendReason!, /^MESSAGE_UNDELIVERED: .*GRANT_MISSING/);
 });
 
+test("a confirmation request the provider had no room for keeps the entry waiting for its next try, up to the delivery limit", async () => {
+  await cleanLine();
+  const t = await newTask("Rate limited request"); await append(t);
+  await ticks(makePump(), 2);
+  const hour = 60 * 60 * 1000;
+  const view = (over: Record<string, unknown>) => new Proxy(workflow, { get: (target, key) => key === "getSessionMessageRecord"
+    ? async (...args: unknown[]) => { const record = await (target.getSessionMessageRecord as (...a: unknown[]) => Promise<Record<string, unknown> | null>)(...args);
+      return record ? { ...record, ...over } : record; }
+    : (target as never)[key] }) as WorkflowService;
+  const waiting = { state: "queued", blockedReason: "RATE_LIMITED: 模型服务暂时没有容量（第 3 次，最多再试 12 次）" };
+  await ticks(makePump({ workflow: view(waiting), now: () => Date.now() + 5 * hour }), 3);
+  assert.equal((await entryOf(t)).state, "starting", "waiting, not suspended");
+  await ticks(makePump({ workflow: view({ state: "failed", blockedReason: waiting.blockedReason }) }), 1);
+  const e = await entryOf(t);
+  assert.equal(e.state, "suspended"); assert.match(e.suspendReason!, /^MESSAGE_UNDELIVERED/, "out of tries: the Leader hears");
+  await cleanLine();
+});
+
 test("follow-up 3: an in_progress Task revised after the Session confirmed it is CONFIRMATION_STALE and no Run is opened", async () => {
   await cleanLine();
   const wait = makePump();

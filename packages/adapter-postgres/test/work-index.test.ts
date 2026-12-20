@@ -1648,3 +1648,28 @@ test("a current Delivery the declared consumer judged notUsed or failed is rewor
     assert.equal(single.items[0]!.phase, row(item).phase);
   }
 });
+
+test("a Task with a declared completion boundary does not wait for a release once it was used: the Leader closes it", async () => {
+  const project: Project = { id: randomUUID(), title: "Declared boundary", createdAt: now };
+  await uow.transaction(project.id, async tx => { await tx.insertProject(project); });
+  const handoff = { recipient: "requirements", artifactRef: "fixture://release", note: "ready", readyForPublicationAt: now };
+  const declare = (item: { head: Task }, boundary: string) => pool.query(`ALTER TABLE task_proposal DISABLE TRIGGER USER;
+    UPDATE task_proposal SET completion_boundary='${boundary}' WHERE task_id='${item.head.id}'; ALTER TABLE task_proposal ENABLE TRIGGER USER`);
+  const merged = await waitFixture(project.id, "Merged, publisher wait", { observation: "used", waitingOn: { kind: "publisher", id: "requirements" } });
+  const delivered = await waitFixture(project.id, "Delivered, release handoff", { observation: "used", handoff });
+  const undeclared = await waitFixture(project.id, "No boundary, release handoff", { observation: "used", handoff });
+  const open = await waitFixture(project.id, "Open prerequisite", { observation: null });
+  const prerequisite = await waitFixture(project.id, "Merged, the Leader waits for a Task", { observation: "used", waitingOn: { kind: "task", id: open.head.id } });
+  await declare(merged, "merged"); await declare(delivered, "delivered"); await declare(prerequisite, "merged");
+
+  const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
+  const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
+  for (const [item, says] of [[merged, /PR 合并进主干后由负责关闭的责任者关闭，不等发布/], [delivered, /按验收结论关闭，不等发布/]] as const) {
+    assert.equal(row(item).phase, "awaiting_close");
+    assert.equal(row(item).responsible.kind, "leader");
+    assert.match(row(item).nextAction, says);
+  }
+  assert.equal(row(undeclared).phase, "awaiting_release", "a Task that declared no boundary keeps its release wait");
+  assert.equal(row(prerequisite).phase, "awaiting_prerequisite", "a Task the Leader chose to wait for still counts");
+  assert.deepEqual([page.counts.awaiting_close, page.counts.awaiting_release, page.counts.awaiting_prerequisite], [2, 1, 1]);
+});

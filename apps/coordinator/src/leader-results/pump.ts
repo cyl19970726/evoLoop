@@ -22,7 +22,7 @@ export interface LeaderResultRecipient {
 export interface LeaderResultNotice {
   projectId: string;
   id: string;
-  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"task_question"|"task_blocker"|
+  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"close_ready"|"check_not_recorded"|"task_question"|"task_blocker"|
     "run_without_submission"|"run_submission_blocked"|"task_attention"|"acceptance_blocked";
   sourceEventId: string;
   sourceSessionId: string | null;
@@ -84,7 +84,8 @@ export interface LeaderResultNoticePumpDeps {
   packetDebounceSeconds?: number;
 }
 
-const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
+const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",check_not_recorded:"检查席看过这份交付但没登记结论，现在没人在做：问清停在哪，让它登记或另派",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
+  close_ready:"关闭条件已全部满足、Task 还开着：核对验收后关闭（发布不在它的边界里，发布后的核验另建 Task）",
   task_question:"Task 接收者提了问题",task_blocker:"Task 接收者报告阻塞",run_without_submission:"终态 Run 没有已签提交",
   run_submission_blocked:"已签提交无法封存",task_attention:"Task 关注项需要 Leader 跟进",acceptance_blocked:"验收交接受阻"};
 /** One packet message carries at most this many bytes (design: 8 KB) and this many items. */
@@ -95,7 +96,7 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   const mark=(item:{readBefore:boolean})=>item.readBefore?"（上一轮已读到过）":"";
   // Three renderings of one item, richest first: full, a summary line, and the id alone. Every item has at least its id; the "read before" mark is never dropped.
   const forms=items.map((item,index)=>[
-    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}`,
+    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}`,
     `${index+1}. ${item.kind} 通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
     `${index+1}. 通知 ${item.noticeId}${mark(item)}（仅编号，详情读通知）`]);
   const size=(text:string)=>Buffer.byteLength(text,"utf8")+1;
@@ -284,6 +285,7 @@ export class LeaderResultNoticePump {
     }
     const task=await this.deps.readTaskFacts(projectId,item.taskId);
     if(!task)return "unknown";
+    if(item.kind==="close_ready"&&(task.currentRevisionId!==item.taskRevisionId||task.state!=="in_progress"))return "CLOSE_READY_SUPERSEDED";
     if(item.kind==="task_todo"&&(task.currentRevisionId!==item.taskRevisionId||task.state!=="todo"||task.assigned))return "TODO_SOURCE_SUPERSEDED";
     return null;
   }

@@ -11,6 +11,8 @@ export interface DecisionDeliveryJob {
   messageId: string; operationId: string; attempts: number; targetSessionId: string | null; reachedOrigin: boolean | null;
   originSessionId: string; subject: string; question: string; options: string[]; answer: string | null; answerReason: string | null;
   answeredBy: string | null; answeredAt: string | null; expiresAt: string | null; defaultAnswer: string | null; expiredAt: string | null; requestedBy: string;
+  /** The Delivery whose 要使用者定 verdict raised this request: the answer asks for that verdict again. Null for any other request. */
+  verdictOn?: { taskId: string; deliveryId: string } | null;
 }
 
 /**
@@ -37,7 +39,9 @@ export async function ensureDecisionDeliveries(pool: DeliveryPool): Promise<void
 const PENDING_RETRY_SECONDS = 5, BLOCKED_RETRY_SECONDS = 60;
 export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): Promise<DecisionDeliveryJob[]> {
   const r = await pool.query(`SELECT d.project_id,d.request_id,d.kind,d.state,d.message_id,d.operation_id,d.attempts,d.target_session_id,d.origin_reached,
-      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.requested_by
+      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.requested_by,
+      (SELECT jsonb_build_object('taskId',o.task_id,'deliveryId',o.delivery_id) FROM consumer_observation o
+        WHERE o.project_id=d.project_id AND o.observation_id=d.request_id AND o.review_verdict='owner') AS verdict_on
     FROM decision_request_delivery d JOIN decision_request q ON q.project_id=d.project_id AND q.request_id=d.request_id
     WHERE d.state IN ('pending','blocked') AND q.session_id IS NOT NULL
       AND (d.attempted_at IS NULL OR d.attempted_at < now() - (CASE d.state WHEN 'pending' THEN $2::int ELSE $3::int END) * interval '1 second')
@@ -46,7 +50,7 @@ export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): 
     operationId: row.operation_id, attempts: row.attempts, targetSessionId: row.target_session_id, reachedOrigin: row.origin_reached,
     originSessionId: row.session_id, subject: row.subject, question: row.question, options: row.options, answer: row.answer, answerReason: row.answer_reason,
     answeredBy: row.answered_by, answeredAt: iso(row.answered_at), expiresAt: iso(row.expires_at), defaultAnswer: row.default_answer, expiredAt: iso(row.expired_at),
-    requestedBy: row.requested_by }));
+    requestedBy: row.requested_by, verdictOn: row.verdict_on ?? null }));
 }
 
 export type DeliveryTarget = { sessionId: string; reachedOrigin: boolean } | { sessionId: null; wait: string };

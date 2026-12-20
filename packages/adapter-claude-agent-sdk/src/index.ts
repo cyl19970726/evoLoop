@@ -4,7 +4,7 @@ import { access, mkdir, readdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { query, type Options, type Query, type SDKAssistantMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate, WorkspaceState } from "@evoloop/contracts/session-timeline";
-import type { RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
+import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
   RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeSkillPlan, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
@@ -903,6 +903,39 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     } finally {
       release();
       listing.close();
+      controller.abort();
+      if (spawned.child) signalGroup(spawned.child, "SIGTERM");
+    }
+  }
+
+  /** One smallest request to the provider, to learn whether it answers. Its own process, not persisted, no tools, no Session. */
+  async probeModel(spec: { model: string | null; cwd: string }, timeoutMs = 120_000): Promise<ProviderProbeResult> {
+    if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready" };
+    const controller = new AbortController();
+    const spawned: { child: ChildProcess | null } = { child: null };
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    let assistantError: string | null = null;
+    try {
+      const probe = query({ prompt: "Reply with OK and nothing else.", options: {
+        abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [], settings: { ...CHILD_SETTINGS },
+        tools: [], maxTurns: 1, ...(spec.model ? { model: spec.model } : {}),
+        ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
+        spawnClaudeCodeProcess: spawnOptions => (spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true })),
+      } });
+      for await (const message of probe) {
+        if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
+        if (message.type !== "result") continue;
+        const classified = classifyResult(message as ObservedResult, { assistantError, interruptRequested: false });
+        return classified.status === "completed" ? { outcome: "passed" }
+          : classified.status === "failed" ? { outcome: "refused", failure: classified.error } : { outcome: "error", detail: "the probe was interrupted" };
+      }
+      return { outcome: "error", detail: "the probe ended without a result" };
+    } catch {
+      // The SDK's own text can carry private paths; what matters here is only that no answer came.
+      return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : "Claude process failed during the probe" };
+    } finally {
+      clearTimeout(timer);
       controller.abort();
       if (spawned.child) signalGroup(spawned.child, "SIGTERM");
     }

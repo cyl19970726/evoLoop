@@ -1,5 +1,6 @@
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
+import type { ConsumerObservation, Task } from "@evoloop/contracts";
 import type { DecisionReaderBrief, DecisionRecipientProof, DecisionRequestCommand } from "@evoloop/contracts/decision-requests";
 
 const technicalReference = /https?:\/\/|(?:^|[\s（(：:])(?:\.{0,2}\/|~\/|[A-Za-z]:\\)[^\s）)。]+|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\bHTTP[ \t]*[1-5][0-9]{2}\b/iu;
@@ -88,4 +89,46 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
   }
   await store.updateDecisionRequest({ ...request, state: "withdrawn", withdrawnReason: command.reason, version: request.version + 1, updatedAt: now }, request.version);
   return ok(request.id, request.version + 1);
+}
+
+const OWNER_SUBJECT_MAX = 240, BRIEF_QUESTION_MAX = 96, BRIEF_FACT_MAX = 100, QUESTION_MAX = 4000;
+const cut = (value: string, max: number) => value.length <= max ? value : value.slice(0, max - 1) + "…";
+/** What the owner reads first: the Task's name and the reviewer's own reason, without lines that only make sense to an Agent. */
+function ownerBrief(title: string, reason: string): DecisionReaderBrief {
+  const clean = (value: string) => value.replace(/\s+/gu, " ").trim();
+  const name = technicalReference.test(title) ? "" : clean(title);
+  return { question: cut(name ? `架构审核要你定：${name}` : "架构审核有一件事要你定", BRIEF_QUESTION_MAX),
+    facts: reason.split(/[\r\n。；]+/u).map(clean).filter(line => line && !technicalReference.test(line)).slice(0, 3).map(line => cut(line, BRIEF_FACT_MAX)) };
+}
+
+/**
+ * A 要使用者定 verdict asks the project owner, in the same transaction: one open request, in the owner's 待我决定 like
+ * any other. Its id is the observation's, so the verdict and the question cannot drift apart, and the answer goes back
+ * to the reviewer's Session, which then gives the verdict again. No owner configured, or one who cannot decide: nothing
+ * is asked and the Leader's notice stays the only way on, as before.
+ */
+export async function askOwnerForVerdict(tx: Transaction, principal: Principal, task: Task, observation: ConsumerObservation,
+  owner: string | null, subjects: string[], reviewSession: string | null) {
+  const store = tx.decisionRequests;
+  if (!store || !owner || owner === principal.actorId || !subjects.length) return null;
+  const origin = await store.resolveRequestOrigin?.(principal.actorId, reviewSession, null, principal.sessionIds) ?? null;
+  await store.insertDecisionRequest({ projectId: observation.projectId, id: observation.id, recipientSubjects: subjects,
+    requesterSubject: principal.decisionSubject ?? null, requestedBy: principal.actorId, requestedFrom: owner, taskId: task.id,
+    subject: cut(`架构审核要你定：${task.title}`, OWNER_SUBJECT_MAX), question: cut(observation.reason, QUESTION_MAX), options: [],
+    readerBrief: ownerBrief(task.title, observation.reason), state: "open", answer: null, answerReason: null, answeredBy: null, answeredAt: null,
+    withdrawnReason: null, version: 1, createdAt: observation.createdAt, updatedAt: observation.createdAt,
+    sessionId: origin?.sessionId ?? null, turnId: origin?.turnId ?? null, expiresAt: null, defaultAnswer: null, category: null, expiredAt: null, expiryNote: null });
+  return { kind: "decision.request.create", entityId: observation.id, version: 1 };
+}
+
+/** A later verdict on the same Task settles what an earlier 要使用者定 asked: its request, if still open, no longer waits for anyone. */
+export async function withdrawSettledOwnerQuestions(tx: Transaction, observations: readonly ConsumerObservation[], now: string) {
+  const effects: Array<{ kind: string; entityId: string; version: number }> = [];
+  for (const earlier of observations.filter(item => item.reviewVerdict === "owner")) {
+    const request = await tx.decisionRequests?.getDecisionRequest(earlier.id);
+    if (request?.state !== "open") continue;
+    await tx.decisionRequests!.updateDecisionRequest({ ...request, state: "withdrawn", withdrawnReason: "架构审核已经给出新的结论，不用再决定", version: request.version + 1, updatedAt: now }, request.version);
+    effects.push({ kind: "decision.request.withdraw", entityId: request.id, version: request.version + 1 });
+  }
+  return effects;
 }

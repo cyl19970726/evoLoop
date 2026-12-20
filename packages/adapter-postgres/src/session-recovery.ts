@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
-import { providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
+import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
 
@@ -22,9 +22,13 @@ const decisionOf=(r:QueryResultRow):SessionRecoveryDecision=>({projectId:r.proje
   sourceRunId:r.source_run_id,sourceInputHash:r.source_input_hash,retryRunId:r.retry_run_id,
   resumeMessageId:r.resume_message_id,actorId:r.actor_id,reason:r.reason,evidenceRef:r.evidence_ref,
   createdAt:iso(r.created_at)});
+const SELECT_HOLD=`SELECT h.*,(SELECT jsonb_build_object('at',b.started_at,'outcome',b.outcome,'detail',b.detail) FROM runtime_provider_hold_probe b
+  WHERE b.project_id=h.project_id AND b.hold_id=h.hold_id ORDER BY b.attempt DESC LIMIT 1) AS last_probe FROM runtime_provider_hold h`;
 const holdOf=(r:QueryResultRow):ProviderHold=>({projectId:r.project_id,id:r.hold_id,provider:r.provider,state:r.state,
   category:r.category,causeSessionId:r.cause_session_id,causeMessageId:r.cause_message_id,reason:r.reason,version:r.version,
-  quotaResetText:r.quota_reset_text??null,quotaResetAt:r.quota_reset_at?iso(r.quota_reset_at):null,openedAt:iso(r.opened_at),releasedAt:r.released_at?iso(r.released_at):null,releasedBy:r.released_by,releaseReason:r.release_reason,
+  quotaResetText:r.quota_reset_text??null,quotaResetAt:r.quota_reset_at?iso(r.quota_reset_at):null,openedAt:iso(r.opened_at),
+  nextProbeAt:r.next_probe_at?iso(r.next_probe_at):null,probeAttempts:r.probe_attempts??0,
+  lastProbe:r.last_probe?{at:iso(r.last_probe.at),outcome:r.last_probe.outcome,detail:r.last_probe.detail}:null,releasedAt:r.released_at?iso(r.released_at):null,releasedBy:r.released_by,releaseReason:r.release_reason,
   releaseSummary:r.release_summary??null});
 const conflict=(message:string,current?:number)=>new DomainError('VERSION_CONFLICT',message,current);
 const dynamicSessionId=(dispatchId:string):string=>{
@@ -326,8 +330,8 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     return r.rows[0]?holdOf(r.rows[0]):null;
   }
   async listProviderHolds(limit:number):Promise<ProviderHold[]>{
-    const r=await this.client.query(`SELECT * FROM runtime_provider_hold WHERE project_id=$1
-      ORDER BY (state='held') DESC,opened_at DESC LIMIT $2`,[this.projectId,Math.max(1,Math.min(limit,50))]);
+    const r=await this.client.query(`${SELECT_HOLD} WHERE h.project_id=$1
+      ORDER BY (h.state='held') DESC,h.opened_at DESC LIMIT $2`,[this.projectId,Math.max(1,Math.min(limit,50))]);
     return r.rows.map(holdOf);
   }
   /** Sessions of the provider with their gate and queued messages: what a release would free, and what is waiting. */
@@ -348,16 +352,20 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       queuedMessages:row.queued}));
   }
   async openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>{
+    const earlier=await this.client.query(`SELECT opened_at,released_at,released_by FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2
+      AND state='released' ORDER BY released_at DESC LIMIT $3`,[this.projectId,hold.provider,PROBE_MAX_QUICK_REOPENS]);
+    const reopens=quickReopens(earlier.rows.map(row=>({openedAt:row.opened_at.toISOString(),releasedAt:row.released_at.toISOString(),releasedBy:row.released_by})),nowUtc);
+    const probeAt=firstProbeAt({category:hold.category,quotaResetAt:hold.quotaResetAt,openedAt:nowUtc,quickReopens:reopens});
     const r=await this.client.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,
-      cause_message_id,reason,version,opened_at,quota_reset_at,quota_reset_text) VALUES($1,$2,$3,'held',$4,$5,$6,$7,1,$8,$9,$10)
+      cause_message_id,reason,version,opened_at,quota_reset_at,quota_reset_text,next_probe_at) VALUES($1,$2,$3,'held',$4,$5,$6,$7,1,$8,$9,$10,$11)
       ON CONFLICT (project_id,provider) WHERE state='held' DO NOTHING`,
-      [this.projectId,hold.id,hold.provider,hold.category,hold.causeSessionId,hold.causeMessageId,hold.reason,nowUtc,hold.quotaResetAt,hold.quotaResetText]);
+      [this.projectId,hold.id,hold.provider,hold.category,hold.causeSessionId,hold.causeMessageId,hold.reason,nowUtc,hold.quotaResetAt,hold.quotaResetText,probeAt]);
     return (r.rowCount??0)>0;
   }
   async releaseProviderHold(holdId:string,expectedVersion:number,actorId:string,reason:string,
     summary:NonNullable<ProviderHold['releaseSummary']>,nowUtc:string):Promise<void>{
     const r=await this.client.query(`UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=$4,released_by=$5,
-      release_reason=$6,release_summary=$7::jsonb WHERE project_id=$1 AND hold_id=$2 AND version=$3 AND state='held'`,
+      release_reason=$6,release_summary=$7::jsonb,next_probe_at=NULL WHERE project_id=$1 AND hold_id=$2 AND version=$3 AND state='held'`,
       [this.projectId,holdId,expectedVersion,nowUtc,actorId,reason,JSON.stringify(summary)]);
     if(!r.rowCount)throw conflict('Provider hold changed or already released');
   }
@@ -366,7 +374,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       [this.projectId,sessionId])).rows[0]?.runtime_provider as 'codex'|'claude'|undefined;
     // A held provider starts nothing new, for any Session of it; the message stays queued rather than failing.
     const hold=provider?await this.getActiveProviderHold(provider):null;
-    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category));
+    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
     const gate=await this.lockRecoveryGate(sessionId);
     const profile=await this.getCurrentExecutionProfile(sessionId);
     const permitted=gate.phase==='open'||(kind==='run'&&['retrying','reworking'].includes(gate.phase)&&gate.retryRunId===id)||

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type BasisSet, type Command, type EvaluationFixedRef, type Principal, type RuntimeRunRecord,
   type RuntimeSessionRecord, type TaskRevision } from "@evoloop/contracts";
-import type { RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
+import type { ProviderProbeResult, RuntimeBinding, RuntimeEvent, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeObservedCapabilities, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, EvaluationPacketBinding, RuntimeWorkTrace, RuntimeReconcilePartial } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { BlobStore } from "@evoloop/contracts/sources";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -83,6 +83,8 @@ export type ManagedRuntime = RuntimePort & { open(): Promise<void>; registerBind
   appliesEffortWithNextTurn?(binding:RuntimeBinding):boolean;
   /** The effort levels this runtime accepts at all (a model's own list is narrower and checked separately). */
   allowedReasoningEfforts?(binding:RuntimeBinding):readonly string[]|null;
+  /** One smallest request to the provider, outside every Session (automatic recovery of a spent quota). */
+  probeModel?(spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult>;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string):Promise<RuntimeTurn>;
   qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   activateExecutionProfile?(current:RuntimeBinding,target:RuntimeSessionSpec,revisionId:string,operationId:string):Promise<RuntimeBinding>;
@@ -233,6 +235,11 @@ export class RuntimeRunner {
   async listModelsFor(provider:RuntimeProvider){
     const native=runtimeForProvider(this.runtime,provider);
     return native?.listModels ? native.listModels() : null;
+  }
+  /** One smallest request to one driven runtime; null when this coordinator does not drive it or it cannot be probed. */
+  async probeModelFor(provider:RuntimeProvider,spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult|null>{
+    const native=runtimeForProvider(this.runtime,provider);
+    return native?.probeModel ? native.probeModel(spec) : null;
   }
   /** One driven runtime's own skill, plugin and MCP lists for a directory; null when it cannot list them. */
   async listCapabilitiesFor(provider:RuntimeProvider, cwd:string):Promise<RuntimeCapabilityListing|null>{
