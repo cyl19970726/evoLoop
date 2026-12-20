@@ -20,12 +20,28 @@ test("团队: the sentence, four figures, 出了状况的, people by duty and th
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
-  const { token, projectId, agentKey, roles } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
+  const { token, projectId, agentKey, agents, roles } = await import(pathToFileURL(`${frontend}/fixture/common.mjs`).href) as Record<string, any>;
   const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
   const root = `/p/${projectId}`;
   const open = async (width: number, height: number, path: string) => {
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
+    // The same ready session has a directory title but no registered display name or standing name.
+    await context.route((url: URL) => url.pathname.endsWith("/session-work"), async (route: any) => {
+      const response = await route.fetch();
+      const directory = await response.json();
+      const lead = directory.items.find((item: { key: string }) => item.key === agentKey("lead"));
+      if (lead) { lead.title = "Leader"; lead.profile = null; }
+      await route.fulfill({ response, json: directory });
+    });
+    await context.route((url: URL) => url.pathname.endsWith(`/roles/${roles.lead.id}/standing`), async (route: any) => {
+      const response = await route.fetch();
+      const standing = await response.json();
+      const lead = standing.sessions.find((item: { sessionId: string }) => item.sessionId === agents.lead.sessionId);
+      assert.ok(lead);
+      lead.name = null;
+      await route.fulfill({ response, json: standing });
+    });
     const page = await context.newPage();
     await page.clock.setFixedTime(new Date(fixedNow));
     const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
@@ -107,6 +123,18 @@ test("团队: the sentence, four figures, 出了状况的, people by duty and th
     assert.equal(await side.locator("[data-team-rail-person]").count(), agentCount, `${width}: the rail lists the same people`);
     assert.deepEqual(await side.locator("a[data-entry][aria-current=page]").evaluateAll((links: Element[]) => links.map(link => link.getAttribute("data-entry"))), ["team"]);
     await closeDrawer(page, width);
+
+    // The team's named agent and the duty's standing row refer to the same ready session.
+    const leader = main.locator('[data-team-person="统筹"]');
+    assert.equal(await leader.count(), 1, `${width}: the team can name the ready session`);
+    const leaderLink = new URL(await leader.getByRole("link").first().getAttribute("href"), fixture.base);
+    assert.equal(leaderLink.searchParams.get("session"), agentKey("lead"));
+    await main.locator(`a[data-duty-link][href="${root}/roles?role=${roles.lead.id}"]`).click();
+    const standingRow = page.locator("[data-session-line]").filter({ has: page.getByText("统筹", { exact: true }) });
+    await standingRow.waitFor();
+    assert.equal(await standingRow.getAttribute("data-session-line"), "current");
+    assert.equal(await standingRow.getByRole("cell").nth(1).innerText(), "第 3 版");
+    assert.match(await page.locator('[data-tile="一直生效吗"]').innerText(), /第 3 版干活 · 统筹/);
 
     assert.deepEqual(errors, [], `${width}: no page error`);
     await context.close();
