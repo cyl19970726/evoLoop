@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { acceptanceLayout } from "@evoloop/contracts";
 import { computeDue } from "@evoloop/core/scheduling";
 import type { ScheduleRevision } from "@evoloop/contracts/scheduling";
 import { canonicalUtcExample } from "@evoloop/contracts/task-timing";
@@ -53,6 +54,22 @@ export function lateStartRule(plannedAtUtc: string, timezone: string): { content
     content: `\n\n迟启规则（系统附加）：这一份的计划时点是 ${planned}（${timezone}）。如果因为暂停或排队，实际开工时已晚于计划时点，照常做完并如实交付：报告里写明实际开工时间和晚了多久。晚点本身不算技术未通过，不要因为晚点把交付记成 failed；技术结果只看这项工作自己的检查是否通过。上文写“当天”“准点”的条件，按“已如实写明迟启”来判断。`,
     acceptance: `（迟启规则：这一份晚于计划时点开工时，“当天/准点”一项以报告如实写明实际开工时间和迟启时长为准，不因晚点判不通过。）`,
   };
+}
+
+const CONTENT_RULE_START = "\n\n迟启规则（系统附加）：";
+const ACCEPTANCE_RULE = /\n（迟启规则：[^）]*）$/;
+/** A copy's text goes back to being a template (this_and_future): the system's late-start rule is not the author's words and is not carried over. */
+export function withoutLateStartRule(text: { content: string; acceptance: string }): { content: string; acceptance: string } {
+  const at = text.content.lastIndexOf(CONTENT_RULE_START);
+  return { content: at >= 0 ? text.content.slice(0, at) : text.content, acceptance: text.acceptance.replace(ACCEPTANCE_RULE, "") };
+}
+/**
+ * The acceptance line is added only where it keeps the author's conditions as they were: a plain paragraph or a numbered list stays what it
+ * was, but a bare bullet list would turn into one condition once a line of prose follows it, so a bullet list is left alone (the copy's body still carries the rule).
+ */
+function acceptanceWithRule(acceptance: string, rule: string): string {
+  const next = `${acceptance}\n${rule}`;
+  return acceptanceLayout(next).items.length === acceptanceLayout(acceptance).items.length ? next : acceptance;
 }
 
 /** A malformed timing is a bad request, not a conflict with existing state; every message carries the accepted form. */
@@ -137,7 +154,8 @@ async function templateFromTask(client: PoolClient, projectId: string, taskId: s
   const links = await client.query(`SELECT document_id FROM task_document_link WHERE project_id=$1 AND task_id=$2 ORDER BY document_id`, [projectId, taskId]);
   const deps = await client.query(`SELECT depends_on_task_id FROM task_dependency WHERE project_id=$1 AND task_id=$2 ORDER BY depends_on_task_id`, [projectId, taskId]);
   const plan = await client.query(`SELECT priority FROM task_work_plan WHERE project_id=$1 AND task_id=$2`,[projectId,taskId]);
-  return { title: t.title, content: t.body, acceptance: t.acceptance, owner: t.owner,
+  const authored = withoutLateStartRule({ content: t.body, acceptance: t.acceptance });
+  return { title: t.title, content: authored.content, acceptance: authored.acceptance, owner: t.owner,
     visualEvidence: t.visual_evidence ?? undefined, kind: t.kind, domainId: t.domain_id, method: t.method ?? null, sourceTaskId: taskId, sourceTaskRevisionId: t.current_revision_id,
     stageId: p.stage_id, consumer: p.consumer, useRequired: p.use_required,
     acceptanceMode: p.acceptance_mode, evidence: p.evidence, stopCondition: p.stop_condition,
@@ -444,8 +462,8 @@ export class PgTaskTimingQueries implements TaskTimingQueries {
     let template = row.template;
     if (command.scope !== "this") {
       template = command.scope === "this_and_future" ? await templateFromTask(this.client,this.projectId,taskId)
-        : {...template,title:command.title ?? template.title,content:command.content ?? template.content,
-          acceptance:command.acceptance ?? template.acceptance};
+        : {...template,title:command.title ?? template.title,
+          ...withoutLateStartRule({content:command.content ?? template.content,acceptance:command.acceptance ?? template.acceptance})};
       if (command.scope === "future") {
         const source = await this.client.query(`SELECT current_revision_id,owner FROM task
           WHERE project_id=$1 AND task_id=$2 FOR SHARE`,[this.projectId,taskId]);
@@ -522,8 +540,15 @@ async function emitDue(client: PoolClient, projectId: string, row: SeriesRow,
 }
 
 /** Coordinator must pass its currently granted actor and Role; each series is filtered again in SQL. */
+export interface TaskTimingStoreOptions {
+  /**
+   * Whether the copies generated for this project carry the late-start rule (lateStartRule). It changes how "the same day" conditions are judged,
+   * so it is off unless the project's owner turns it on.
+   */
+  lateStartRuleFor?(projectId: string): boolean;
+}
 export class PgTaskTimingStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly options: TaskTimingStoreOptions = {}) {}
   async pendingDispatches(projectId: string, actorId: string, roleId: string, scopeId: string, now: string) {
     return (await this.pool.query<{ taskId: string; version: number; sessionId: string }>(`SELECT task_id AS "taskId",
       task_version AS version, session_id AS "sessionId" FROM task_timing_dispatch_target
@@ -536,7 +561,7 @@ export class PgTaskTimingStore {
    * older copy of the same series that has no Run yet is returned here so the caller can close it (never one that started).
    * Leader-Role series wait for their previous Task by rule and are not touched.
    */
-  async staleUnstartedCopies(projectId: string, actorId: string, roleId: string, scopeId: string, now: string) {
+  async staleUnstartedCopies(projectId: string, actorId: string, roleId: string, scopeId: string, now: string, limit = 50) {
     return (await this.pool.query<{ taskId: string; version: number; seriesId: string; plannedAtUtc: Date; newestAtUtc: Date; timezone: string }>(
       `SELECT b.task_id AS "taskId", t.version, s.series_id AS "seriesId", b.planned_at_utc AS "plannedAtUtc",
          newest.planned_at_utc AS "newestAtUtc", r.timezone
@@ -552,8 +577,9 @@ export class PgTaskTimingStore {
        WHERE s.project_id=$1 AND s.state='active' AND r.repeat='daily' AND s.authorized_actor_id=$2 AND s.authorized_role_id=$3
          AND ($4='task-timing:*' OR $4='task-timing:'||s.root_task_id::text)
          AND role.state IN ('trial','active') AND rev.proposal->>'templateKey' IS DISTINCT FROM 'lead'
+         AND b.task_id<>s.root_task_id
          AND t.state='todo' AND NOT EXISTS (SELECT 1 FROM runtime_run rr WHERE rr.project_id=t.project_id AND rr.task_id=t.task_id)
-       ORDER BY b.planned_at_utc, b.task_id LIMIT 50`, [projectId, actorId, roleId, scopeId, now])).rows;
+       ORDER BY b.planned_at_utc, b.task_id LIMIT $6`, [projectId, actorId, roleId, scopeId, now, limit])).rows;
   }
 
   /** The closed copies count as skipped slots, like the ones a stopped coordinator skips. */
@@ -609,9 +635,9 @@ export class PgTaskTimingStore {
           const key = `${projectId}:${row.series_id}:${plannedAtUtc}`;
           const taskId = stableId(`task-timing-task:${key}`), taskRevisionId = stableId(`task-timing-revision:${key}`);
           const documentId = stableId(`task-timing-document:${key}`), contentRevisionId = stableId(`task-timing-content:${key}`);
-          const late = lateStartRule(plannedAtUtc, row.timezone);
-          const t = { ...row.template, content: row.template.content + late.content,
-            acceptance: `${row.template.acceptance}\n${late.acceptance}` };
+          const late = this.options.lateStartRuleFor?.(projectId) ? lateStartRule(plannedAtUtc, row.timezone) : null;
+          const t = late ? { ...row.template, content: row.template.content + late.content,
+            acceptance: acceptanceWithRule(row.template.acceptance, late.acceptance) } : row.template;
           const reason = `Task timing series ${row.series_id} at ${plannedAtUtc}`;
           await client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,kind,status)
             VALUES($1,$2,$3,1,$4,'task','draft')`,[projectId,documentId,t.title,contentRevisionId]);

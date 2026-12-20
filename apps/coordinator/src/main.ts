@@ -707,10 +707,18 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   ownedCwd: async (_projectId,cwd) => { try { return await realpath(cwd) === cwd; } catch { return false; } },
   }) : null;
 lateRunner.current = runner;
-const taskTiming = new PgTaskTimingStore(pool);
+const taskTiming = new PgTaskTimingStore(pool, { lateStartRuleFor: projectId => integrations.scheduling?.lateStartRuleProjects?.includes(projectId) ?? false });
 const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), taskTiming, canWrite: lease.canWrite,
   dispatchDailyTasks: (projectId, principal, roleId, scopeId, now) =>
-    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now),
+    dispatchDueDailyTasks(taskTiming, service, projectId, principal, roleId, scopeId, now, async (project, content, key) => {
+      // Too many stale copies to close on our own: tell the Leader's Session (one fixed message per scope and day).
+      const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === project);
+      if (!target) return;
+      const sender = (await currentIdentity()).find(p => p.actorId === target.senderActorId && mayAccessSession(p, project, target.sessionId));
+      const id = (purpose: string) => { const h = createHash("sha256").update(`daily-merge-notice:${purpose}:${project}:${key}`).digest("hex");
+        return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; };
+      await postAttentionMessage(service, sender ?? null, project, target.sessionId, content, id("message"), id("operation"));
+    }),
   directDispatch: new ScheduleDirectDispatcher({ pool, workflow: { execute: (principal, command) => service.execute(principal, command as never) as never }, sessionDenial: sessionDenial(pool, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE) as never),
     sessionLineBusinessActor,
     onError: error => console.error(error.message),
