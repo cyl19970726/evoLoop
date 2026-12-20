@@ -102,6 +102,8 @@ export interface LeaderWorkDeliveryFact {
   observationResult: "used" | "failed" | "notUsed" | null;
   observationActorId: string | null;
   observationKind: "human" | "agent" | null;
+  /** A legacy or queue consumer whose earlier use was superseded by a later observer on this delivery. */
+  resignConsumer?: string;
 }
 
 export type LeaderWorkTimingStage = "unassigned" | "awaiting_ack" | "awaiting_run" |

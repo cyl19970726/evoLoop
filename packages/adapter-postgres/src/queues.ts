@@ -12,6 +12,20 @@ const entryOf=(r:any):ResidentQueueEntry=>({projectId:r.project_id,queueId:r.que
 const claimOf=(r:any):QueueClaim=>({projectId:r.project_id,queueId:r.queue_id,entryId:r.entry_id,claimId:r.claim_id,taskId:r.task_id,sessionId:r.session_id,roleId:r.role_id,releasedAt:iso(r.released_at),releaseKind:r.release_kind});
 const attemptOf=(r:any):QueueAttempt=>({projectId:r.project_id,claimId:r.claim_id,sequence:r.sequence,runId:r.run_id,operationId:r.operation_id,taskRevisionId:r.task_revision_id,actualRunTaskRevisionId:r.actual_run_task_revision_id??null,reservedAt:iso(r.reserved_at)!});
 const projectQueueLimit=200;
+
+/** The active claim's latest attempt must still bind the same queue entry, Task and Run. */
+export function claimedQueueAcceptanceSql(project: string, task: string): string {
+  return `SELECT e.consumer_id,a.run_id FROM resident_queue_claim c
+    JOIN resident_queue_entry e ON e.project_id=c.project_id AND e.queue_id=c.queue_id AND e.entry_id=c.entry_id
+    JOIN LATERAL (SELECT a.* FROM resident_queue_attempt a WHERE a.project_id=c.project_id AND a.claim_id=c.claim_id
+      ORDER BY a.sequence DESC LIMIT 1) a ON true
+    JOIN runtime_run r ON r.project_id=a.project_id AND r.run_id=a.run_id
+    WHERE c.project_id=${project} AND c.task_id=${task} AND c.released_at IS NULL AND c.release_kind IS NULL
+      AND e.state='claimed' AND e.claim_id=c.claim_id
+      AND e.task_id=c.task_id AND e.session_id=c.session_id AND e.role_id=c.role_id
+      AND r.task_id=c.task_id AND r.session_id=c.session_id AND r.operation_id=a.operation_id`;
+}
+
 export class PgResidentQueue {
   constructor(private readonly client:PoolClient,private readonly projectId:string,private readonly grant:QueueGrantCheck,private readonly input:QueueInputRead,private readonly lead:QueueLeadCheck,private readonly binding:QueueBindingCheck){}
   queueControllerCurrent(actorId:string){return this.lead(this.client,this.projectId,actorId);}

@@ -6,6 +6,8 @@ import os from "node:os";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 import type { BasisSet, Document, DocumentRevision, Project, Task, TaskRevision } from "@evoloop/contracts";
 import { PostgresUnitOfWork, migrate } from "../src/index.ts";
 import { readWorkBoard } from "../src/work-board.ts";
@@ -1400,6 +1402,44 @@ async function waitFixture(projectId: string, title: string, options: { observat
       options.handoff ? JSON.stringify(options.handoff) : null, actor, now]);
   return item;
 }
+
+test("a legacy consumer can find the exact delivery that needs use recorded again", async () => {
+  const project: Project = { id: randomUUID(), title: "Legacy acceptance", createdAt: now };
+  await uow.transaction(project.id, tx => tx.insertProject(project));
+  const fixture = await waitFixture(project.id, "Legacy delivery", { observation: "used" });
+  const taskId = fixture.head.id;
+  const view = await readLeaderWorkTask(pool, project.id, taskId);
+  const deliveryId = view!.delivery!.deliveryId;
+  const clock = { now: () => "2026-10-27T23:59:00.000Z" }, ids = { next: randomUUID };
+  const workflow = new WorkflowService({ uow, clock, ids, hasher: { hash } });
+  const relay = new AcceptanceRelayService({ pool, workflow,
+    messages: new SessionMessageService({ uow, clock, ids, grantFor: async () => null }), principals: async () => [],
+    canWrite: () => false, leaderSession: async () => null, qualify: async () => null, capabilities: async () => [] });
+  const closer = { ...principal, projectIds: [project.id] };
+  const consumer = { ...closer, actorId: "accept-agent", identityKind: "agent" as const };
+  const other = { ...consumer, actorId: "other-reviewer" };
+  const record = (observer: typeof consumer, result: "used" | "failed") => workflow.execute(observer, {
+    type: "observation.record", projectId: project.id, operationId: randomUUID(), taskId, deliveryId,
+    observer: observer.actorId, observerKind: "agent", result, evidence: "Checked the fixed artifact", reason: "Looked again",
+  });
+  const close = () => workflow.execute(closer, { type: "task.close", projectId: project.id, operationId: randomUUID(),
+    taskId, deliveryId, expectedVersion: 1, acceptanceResult: "met", acceptanceEvidence: "Observed use", reason: "Close" });
+
+  assert.equal(await relay.directForTask(consumer, project.id, taskId), null);
+  assert.equal((await record(other, "failed")).status, "applied");
+  const blocked = await close();
+  assert.equal(blocked.status === "rejected" && blocked.code, "USE_NOT_OBSERVED");
+  const outstanding = await relay.directForTask(consumer, project.id, taskId);
+  assert.equal(outstanding?.deliveryId, deliveryId);
+  assert.equal(outstanding?.last, "used");
+  assert.equal(outstanding?.resignRequired, true);
+  assert.match(outstanding?.nextAction ?? "", /重新核对/);
+  assert.deepEqual((await relay.mineDirect(consumer, project.id)).items, [outstanding]);
+  assert.equal(await relay.directForTask(other, project.id, taskId), null);
+  assert.equal((await record(consumer, "used")).status, "applied");
+  assert.equal(await relay.directForTask(consumer, project.id, taskId), null);
+  assert.equal((await close()).status, "applied");
+});
 
 test("a Task whose declared consumer signed used leaves 待验收 for exactly one of 等关闭／等发布／等前置, counts and rows from the same classification", async () => {
   const project: Project = { id: randomUUID(), title: "Used waits", createdAt: now };
