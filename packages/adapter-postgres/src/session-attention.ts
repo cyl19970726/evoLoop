@@ -61,6 +61,24 @@ export async function markSessionAttentionBlocked(db: Queryable, projectId: stri
     [projectId, attentionId, recipientSessionId, operationId, reason, definitelyRejected, RESOLVED_ATTENTION_POST_REJECTED]);
 }
 
+export type StallExplanation = "PROVIDER_HELD" | "SESSION_WORKING";
+
+/**
+ * What already explains a stall, so that telling the Leader would cost a Turn and ask for nothing: its provider is paused (the pause has its
+ * own alert), or the waiting message is behind work the Session is doing now. Past two hours such a wait is told anyway.
+ */
+export async function explainSessionStall(db: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, attentionId: string, now: Date): Promise<StallExplanation | null> {
+  const { rows: [row] } = await db.query(`SELECT
+      EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='held') AS held,
+      i.cause='queue_overdue' AND i.started_at > $3::timestamptz - interval '2 hours' AND (
+        EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
+        OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working
+    FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id) WHERE i.project_id=$1 AND i.attention_id=$2`,
+    [projectId, attentionId, now]);
+  return row?.held ? "PROVIDER_HELD" : row?.working ? "SESSION_WORKING" : null;
+}
+
 export async function recordSessionAttentionSkip(db: Queryable, projectId: string, attentionId: string, reason: string): Promise<void> {
   await db.query(`INSERT INTO session_attention_skip(project_id,attention_id,reason) VALUES($1,$2,$3) ON CONFLICT (project_id,attention_id) DO UPDATE SET reason=EXCLUDED.reason`, [projectId, attentionId, reason]);
 }

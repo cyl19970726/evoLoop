@@ -1,4 +1,4 @@
-// Repeated failures, execution loss and sustained stalls share the requirements notification outlet.
+// Repeated failures, execution loss and sustained stalls share the requirements notification outlet; without a managed requirements Session the Leader stands in.
 // Each delivery owns one original message and operation until its receipt is known.
 import { claimSessionAttentionPost, clearSessionAttentionSkip, ensureSessionAttentionDelivery,
   markSessionAttentionBlocked, markSessionAttentionPosted, readSessionAttentionPost, recordSessionAttentionSkip,
@@ -36,6 +36,8 @@ export interface SessionAttentionDeps {
   refreshStalls?(): Promise<void>;
   canWrite(): boolean;
   requirementsSessions(projectId: string): Promise<AttentionRecipient[]>;
+  /** Who is told when no requirements Session exists, or the reason that nobody is told now. */
+  standIn?(item: AttentionItem): Promise<AttentionRecipient | string>;
   post(projectId: string, recipient: AttentionRecipient, content: string, messageId: string, operationId: string): Promise<AttentionPostResult>;
   onError?(error: unknown): void;
   onSkipped?(item: AttentionItem, reason: string): void;
@@ -81,9 +83,12 @@ export class SessionAttentionPump {
       // Resolved incidents can reconcile receipts, but can never discover or post to a recipient.
       const recipients = item.active ? await this.deps.requirementsSessions(item.projectId) : [];
       if (item.active && !recipients.length) {
-        const reason = "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
-        await store.skipped(item.projectId, item.attentionId, reason);
-        if (!this.told.has(item.attentionId)) { this.told.add(item.attentionId); this.deps.onSkipped?.(item, reason); }
+        const found = await this.deps.standIn?.(item) ?? "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
+        if (typeof found !== "string") recipients.push(found);
+        else {
+          await store.skipped(item.projectId, item.attentionId, found);
+          if (!this.told.has(item.attentionId)) { this.told.add(item.attentionId); this.deps.onSkipped?.(item, found); }
+        }
       }
       if (recipients.length) {
         await store.clearSkip(item.projectId, item.attentionId);

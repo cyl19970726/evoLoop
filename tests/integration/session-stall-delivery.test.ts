@@ -7,11 +7,11 @@ import test, { type TestContext } from "node:test";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
 import { WorkflowService } from "@evoloop/core";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import { buildServer } from "../../apps/coordinator/src/server.js";
-import { requireRequirementsAttentionRecipient, requirementsAttentionRecipient } from "../../apps/coordinator/src/session-attention/recipient.js";
+import { requireAttentionRecipient, requireRequirementsAttentionRecipient, requirementsAttentionRecipient, standInAttentionRecipient } from "../../apps/coordinator/src/session-attention/recipient.js";
 import { SessionAttentionPump, attentionText, listSessionAttention, openOwnerSessionAttention, pgSessionAttentionStore, postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -341,4 +341,89 @@ test("a post claimed before recovery cannot write after resolution", async t => 
   assert.equal(claimed, true);
   await f.pump(async () => { assert.fail("a resolved incident cannot retry its post"); }).tick();
   assert.equal((await f.received()).length, 0);
+});
+
+/** The production wiring: recipients found from configuration and identities, checked again at the write. `recipient` is the Leader's Session. */
+async function withoutRequirementsSession(t: TestContext) {
+  const f = await fixture(t);
+  type Config = Parameters<typeof requirementsAttentionRecipient>[1];
+  const config = { runtime: { enabled: true, materialCli: [] }, leaderResultNotices: { enabled: true, targets: [
+    { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] } } as unknown as Config;
+  const identities: AuthConfig = [
+    { token: randomUUID(), actorId: "leader", projectIds: [f.projectId], permissions: ["session", "management"], decisions: true, senderClass: "leader" },
+    // The requirements identity works from outside the instance: it has no Session that a message could reach.
+    { token: randomUUID(), actorId: "requirements", projectIds: [f.projectId], permissions: ["session"], senderClass: "requirements" },
+  ];
+  let at = "";
+  const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(f.pool), canWrite: () => true,
+    requirementsSessions: projectId => f.uow.read(projectId, async reader => {
+      const found = [];
+      for (const id of [f.source, f.recipient]) { const one = await requirementsAttentionRecipient(reader, config, identities, projectId, id); if (one) found.push(one); }
+      return found;
+    }),
+    standIn: async item => {
+      const explained = await explainSessionStall(f.pool, item.projectId, item.attentionId, new Date(at));
+      return f.uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
+    },
+    post: (projectId, to, content, messageId, operationId) => postAttentionMessage(f.workflow, f.sender, projectId, to.sessionId, content, messageId, operationId,
+      reader => requireAttentionRecipient(reader, config, identities, projectId, to)),
+    onError: error => { throw error; } });
+  const round = async (time: string) => { at = time; await f.scan(time); await pump.tick(); };
+  const skipped = async () => (await f.pool.query("SELECT reason FROM session_attention_skip WHERE project_id=$1", [f.projectId])).rows.map(row => String(row.reason).split(":")[0]);
+  const work = async (sessionId: string) => {
+    const message = randomUUID();
+    await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,'fixture','long work','queued',1,now(),now())`, [f.projectId, message, randomUUID(), sessionId]);
+    await f.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,receiver_actor_id,operation_id,read_only_policy_fingerprint,state,version,started_at,updated_at)
+      VALUES($1,$2,$3,$4,'fixture',$5,repeat('a',64),'dispatching',1,now(),now())`, [f.projectId, randomUUID(), message, sessionId, randomUUID()]);
+    await f.pool.query("UPDATE session_message SET state='processing',version=version+1 WHERE project_id=$1 AND message_id=$2", [f.projectId, message]);
+    return message;
+  };
+  return { ...f, round, skipped, work };
+}
+
+test("without a managed requirements Session, a stall reaches the Leader's Session, once", async t => {
+  const f = await withoutRequirementsSession(t);
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.round("2026-12-13T04:02:01Z");
+  const [notice, ...more] = await f.received();
+  assert.equal(more.length, 0);
+  assert.ok(notice, "the Leader's Session has the message");
+  assert.match(notice.content, /【会话卡住】/); assert.ok(notice.content.includes(f.source)); assert.ok(notice.content.includes(message));
+  assert.deepEqual(await f.deliveries(), [{ state: "posted", message_id: notice.message_id, operation_id: notice.operation_id }]);
+  assert.deepEqual(await f.skipped(), []);
+  await f.round("2026-12-13T04:12:01Z"); await f.round("2026-12-13T05:12:01Z");
+  assert.equal((await f.received()).length, 1, "the same stall is told once");
+});
+
+test("the Leader is not told of a stall that the provider's pause explains, and is told when it outlasts the pause", async t => {
+  const f = await withoutRequirementsSession(t);
+  await f.queue("2026-12-13T03:52:00Z");
+  await f.pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted','spent',1,'2026-12-13T03:50:00Z')`, [f.projectId, randomUUID()]);
+  await f.round("2026-12-13T04:02:01Z");
+  assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["PROVIDER_HELD"]);
+  await f.pool.query("UPDATE runtime_provider_hold SET state='released',released_at=now(),released_by='lead',release_reason='paid',version=2 WHERE project_id=$1", [f.projectId]);
+  await f.round("2026-12-13T04:03:01Z");
+  assert.equal((await f.received()).length, 1); assert.deepEqual(await f.skipped(), []);
+});
+
+test("a message waiting behind work in progress is no alarm for the Leader until it has waited two hours", async t => {
+  const f = await withoutRequirementsSession(t);
+  await f.work(f.source);
+  await f.queue("2026-12-13T03:52:00Z");
+  await f.round("2026-12-13T04:02:01Z");
+  assert.equal((await f.received()).length, 0); assert.deepEqual(await f.skipped(), ["SESSION_WORKING"]);
+  await f.round("2026-12-13T05:52:01Z");
+  assert.equal((await f.received()).length, 1);
+});
+
+test("a stuck Leader is not written to; its stall stays on the owner's page with the reason on record", async t => {
+  const f = await withoutRequirementsSession(t);
+  await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'fixture','for the Leader','queued',1,$5,$5)`, [f.projectId, randomUUID(), randomUUID(), f.recipient, "2026-12-13T03:52:00Z"]);
+  await f.round("2026-12-13T04:02:01Z");
+  assert.equal((await f.received()).length, 1, "only the message that was already waiting");
+  assert.deepEqual(await f.skipped(), ["LEADER_ITSELF_STUCK"]);
+  assert.deepEqual((await openOwnerSessionAttention(f.pool, f.projectId)).map(row => row.sessionId), [f.recipient]);
 });
