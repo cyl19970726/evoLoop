@@ -17,6 +17,7 @@ import type {
   TaskRevision,
 } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
+import { failedDeliveryNext } from "@evoloop/contracts/acceptance-convention";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import type { Transaction } from "@evoloop/contracts/ports";
 import { currentRetentions } from "./runtime/basis.js";
@@ -92,6 +93,14 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
       run.state !== "completed" || !delivery.sourceRunVersion || run.version !== delivery.sourceRunVersion)
     throw new DomainError("DELIVERY_RUN_CHANGED", "current source Run no longer supports this passed Delivery");
 }
+/** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
+function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
+  const current = deliveries.filter(item => item.taskRevisionId === task.currentRevisionId).at(-1);
+  if (current) return `当前修订的交付是 ${current.id}，请改用它。`;
+  return "当前修订还没有交付：由作者用 delivery.record 在当前修订重新登记（可以不开新 Run），约定验收者在新交付上登记 used，再关闭。"
+    + "若同一产物因曾被退回而交不上（RESUBMIT_REJECTED_ARTIFACT），由作者改产物，或由需求把验收条件写清形成新修订后再交。";
+}
+
 const result = (
   operationId: string,
   entityId: string,
@@ -545,7 +554,7 @@ export async function applyWorkflow({
       const proposal = await tx.getTaskProposal(task.id);
       if (proposal?.completionBoundary === "merged" && c.result === "used" &&
           (delivery.taskRevisionId !== task.currentRevisionId || (await tx.listDeliveries(task.id)).at(-1)?.id !== delivery.id))
-        throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。");
+        throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。" + staleDeliveryNext(await tx.listDeliveries(task.id), task));
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
         await requireCurrentPassedRun(tx, delivery);
       // A verdict comes from a member of the pinned Flow's `accept: verdict` step, on this Delivery's commit.
@@ -631,6 +640,9 @@ export async function applyWorkflow({
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
+        if (!c.verdict && c.result === "failed" && !c.conditionResults.some(item => item.result === "failed"))
+          throw new DomainError("CONDITION_RESULT_CONTRADICTS",
+            "整体记了 failed，逐条里却没有一条是 failed。要作者改：把没做到的那一条记 failed 并写原因，系统会自动交回作者返工。只是还没核到（等架构审核、合并或别的证据）：整体记 notUsed，不返工，证据到了再对同一份交付登记。");
       }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
@@ -657,8 +669,9 @@ export async function applyWorkflow({
         const deliveries = await tx.listDeliveries(task.id);
         const latest = deliveries.at(-1);
         if (!latest || latest.id !== c.deliveryId || latest.taskRevisionId !== task.currentRevisionId)
-          throw new DomainError("STALE_DELIVERY", "close requires latest delivery for the current Task revision");
-        if (latest.technicalResult !== "passed") throw new DomainError("TECHNICAL_CHECK_FAILED", "latest delivery has not passed technical checks");
+          throw new DomainError("STALE_DELIVERY", "close requires latest delivery for the current Task revision. " + staleDeliveryNext(deliveries, task));
+        if (latest.technicalResult !== "passed")
+          throw new DomainError("TECHNICAL_CHECK_FAILED", "latest delivery has not passed technical checks. " + failedDeliveryNext);
         if (proposal?.acceptanceMode) await requireCurrentPassedRun(tx, latest);
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)

@@ -7,7 +7,7 @@ import type {
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
   LeaderWorkTaskTiming, LeaderWorkTimingInterval, LeaderWorkTimingStage, LeaderWorkWaitingFor,
 } from "@evoloop/contracts/work-index";
-import { acceptanceReadiness, preconditionText } from "@evoloop/contracts/acceptance-convention";
+import { acceptanceReadiness, failedDeliveryNext, preconditionText } from "@evoloop/contracts/acceptance-convention";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
 } from "@evoloop/contracts/work-index";
@@ -87,6 +87,14 @@ function usedWait(row: QueryResultRow): LeaderWorkPhase {
   return "awaiting_close";
 }
 
+/**
+ * The observation `alias` found nothing to change: not used yet, no condition failed, some only not checked (the TypeScript rule is `onlyUnchecked`).
+ * Read through jsonb because this index also reads schemas older than the per-condition and verdict columns.
+ */
+const uncheckedOnlySql = (alias: string) => `(${alias}.result='notUsed' AND to_jsonb(${alias})->>'review_verdict' IS NULL
+  AND jsonb_path_exists(to_jsonb(${alias}),'$.condition_review.results[*] ? (@.result=="notChecked")')
+  AND NOT jsonb_path_exists(to_jsonb(${alias}),'$.condition_review.results[*] ? (@.result=="failed")'))`;
+
 function hasOlderAssignment(row: QueryResultRow): boolean {
   return (row.assignment_state === "assigned" || row.assignment_state === "accepted") &&
     row.assignment_task_revision_id != null && row.assignment_task_revision_id !== row.current_revision_id;
@@ -127,6 +135,7 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
       Date.parse(String(row.delivery_created_at)) >= Date.parse(String(row.run_updated_at)))) return "rework";
   // The declared consumer's latest answer for this Delivery is notUsed or failed (defect a29100df): the acceptance question is answered, the next step is rework, not another acceptance.
   // A newer Delivery has no answer yet, so it is back in 待验收 by itself; this reads the latest answer on the current Delivery only.
+  if (row.state === "in_progress" && row.delivery_id && row.consumer_unchecked_only === true) return "awaiting_acceptance";
   if (row.state === "in_progress" && row.delivery_id && (row.consumer_conclusion_result === "notUsed" || row.consumer_conclusion_result === "failed")) return "rework";
   if (row.state === "in_progress" && row.delivery_id && row.consumer_conclusion_result === "used") return usedWait(row);
   if (row.state === "in_progress" && row.delivery_id) return "awaiting_acceptance";
@@ -181,7 +190,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       review_latest.created_at AS review_created_at,
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
-      consumer_conclusion.result AS consumer_conclusion_result,
+      consumer_conclusion.result AS consumer_conclusion_result,consumer_conclusion.unchecked_only AS consumer_unchecked_only,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       CASE
@@ -208,6 +217,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         -- The declared consumer has answered used for this Delivery: the acceptance question is settled, only a different wait remains (defect b1f5d4c7).
         -- A release handoff (or a publisher wait) comes first, then another Task that is still open; a prerequisite that is already closed is not a wait.
         -- The declared consumer's latest answer for the current Delivery is notUsed or failed: rework, not 待验收 (defect a29100df). A newer Delivery has no answer, so it is awaiting acceptance again.
+        -- notUsed only because some conditions could not be checked yet: nothing was sent back, the same Delivery still waits for its consumer (Task 456f01b0).
+        WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.unchecked_only THEN 'awaiting_acceptance'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result IN ('notUsed','failed') THEN 'rework'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result='used' THEN
           CASE WHEN follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher' THEN 'awaiting_release'
@@ -259,7 +270,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
     LEFT JOIN LATERAL (SELECT o.result,o.observer,o.observer_kind,o.created_at FROM consumer_observation o
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
       ORDER BY o.sequence DESC LIMIT 1) observation ON true
-    LEFT JOIN LATERAL (SELECT o.result FROM consumer_observation o
+    LEFT JOIN LATERAL (SELECT o.result,${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
@@ -389,6 +400,7 @@ function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["
 /** A delivery that is waiting for its precondition is not "ready to accept"; a named-agent Task needs no arrangement. */
 function conventionAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (phase !== "awaiting_acceptance" || consumerAnswered(row)) return base;
+  if (row.consumer_unchecked_only === true) return `验收者 ${row.consumer} 还有条目没核到，没有判作者要改，不用返工；安排缺的那份证据，齐了由 ${row.consumer} 对同一份交付重新登记`;
   const waiting = row.acceptance_precondition && row.acceptance_precondition !== "none" && row.precondition_marked !== true;
   const who = row.acceptance_target === "named_agent" ? `由声明的业务身份 ${row.consumer || "（未写明）"} 直接验收，不经验收接力，不要安排接力` : base;
   return waiting ? `等待${preconditionText[row.acceptance_precondition as keyof typeof preconditionText]}后才可验收（尚未标记已满足）；${who}` : who;
@@ -408,7 +420,9 @@ function consumerRejected(row: QueryResultRow): boolean {
 }
 /** Rework that comes from the declared consumer's answer says so: the delivery was judged, nobody is owed an acceptance, the author owes a new delivery. */
 function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
-  if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
+  if (phase !== "rework" || !row.delivery_id) return base;
+  if (row.delivery_result === "failed" && row.consumer_conclusion_result === "used") return failedDeliveryNext;
+  if (!consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
@@ -496,6 +510,8 @@ interface TimingEvent {
   targetId?: string | null; runId?: string | null; deliveryId?: string | null;
   reservationRunId?: string | null;
   taskRevisionId?: string | null; sequence?: number | null; taskVersion?: number | null;
+  /** An observation that sent nothing back: see `uncheckedOnlySql`. */
+  uncheckedOnly?: boolean | null;
 }
 const eventOrder: Record<string, number> = {
   task: 0, personal_handoff: 1, assignment: 1, ack: 2, run_reserved: 3, run_bound: 4,
@@ -674,7 +690,7 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
       progress(event);
     } else if (event.kind === "observation") {
       observationUsed = event.state === "used";
-      begin(event.state === "failed" || event.state === "notUsed" ? "rework" : "awaiting_acceptance",
+      begin((event.state === "failed" || event.state === "notUsed") && event.uncheckedOnly !== true ? "rework" : "awaiting_acceptance",
         event.at, { kind: "observation", id: event.id });
       const key = `${event.deliveryId}:${event.state}`;
       if (key !== priorObservation) progress(event);
@@ -985,7 +1001,7 @@ export async function readTimingEvents(db: Database, projectId: string, taskIds:
         WHERE d.project_id=$1 AND d.task_id=ANY($2::uuid[])
       UNION ALL
       SELECT o.task_id,jsonb_build_object('kind','observation','id',o.observation_id,'at',o.created_at,
-        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id)
+        'state',o.result,'deliveryId',o.delivery_id,'taskRevisionId',d.task_revision_id,'uncheckedOnly',${uncheckedOnlySql("o")})
         FROM consumer_observation o JOIN delivery d ON d.project_id=o.project_id AND d.delivery_id=o.delivery_id
         WHERE o.project_id=$1 AND o.task_id=ANY($2::uuid[])
       UNION ALL

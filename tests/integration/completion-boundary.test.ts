@@ -126,6 +126,26 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   assert.match(displayed.value, /等待新交付/);
   assert.match(displayed.note, /上次交付.*PR #12 已合并/);
 
+  // Task 456f01b0: the consumer sent a candidate back, the rework left no Delivery and the artifact turned out right. The old Delivery takes no more use and the same
+  // artifact cannot simply be recorded again; a revision that states the condition is the supported way, and both refusals say so.
+  const sentBack = randomUUID();
+  yes(await run(owner, { ...base, taskId: sentBack, completionBoundary: "merged" }));
+  yes(await run(owner, { type: "task.start", taskId: sentBack, expectedVersion: 1, reason: "Start" }));
+  const artifact = { type: "delivery.record", taskId: sentBack, artifactRef: prUrl, artifactRevision: headSha, contentHash: "c".repeat(64), technicalResult: "passed", technicalEvidence: "CI green", reason: "Delivered" };
+  const observe = (id: string, result: string) => run(consumer, { type: "observation.record", taskId: sentBack, deliveryId: id, observer: "consumer", observerKind: "agent", result, evidence: "Read it", reason: "Checked" });
+  const original = yes(await run(owner, { ...artifact, expectedVersion: 2 }));
+  yes(await observe(original.revisionId!, "failed"));
+  const again = yes(await run(owner, { type: "task.reopen", taskId: sentBack, expectedVersion: original.version, reason: "Rework" }));
+  const working = yes(await run(owner, { type: "task.start", taskId: sentBack, expectedVersion: again.version, reason: "Rework" }));
+  assert.match(refused(await observe(original.revisionId!, "used"), "STALE_DELIVERY"), /当前修订还没有交付.*RESUBMIT_REJECTED_ARTIFACT.*需求把验收条件写清/);
+  refused(await run(owner, { ...artifact, expectedVersion: working.version }), "RESUBMIT_REJECTED_ARTIFACT");
+  const reopenedAgain = yes(await run(owner, { type: "task.reopen", taskId: sentBack, expectedVersion: working.version, reason: "State the condition" }));
+  const stated = yes(await run(owner, { title: base.title, content: base.content, owner: roleId, type: "task.update", taskId: sentBack, expectedVersion: reopenedAgain.version, acceptance: "Used and merged; the review report counts", reason: "State the condition" }));
+  const restartedAgain = yes(await run(owner, { type: "task.start", taskId: sentBack, expectedVersion: stated.version, reason: "Go on" }));
+  const redelivered = yes(await run(owner, { ...artifact, expectedVersion: restartedAgain.version }));
+  yes(await observe(redelivered.revisionId!, "used"));
+  yes(await run(owner, { type: "task.close", taskId: sentBack, expectedVersion: redelivered.version, deliveryId: redelivered.revisionId, acceptanceResult: "met", acceptanceEvidence: "Used on the current revision", reason: "Close" }));
+
   // A squash-merged PR (head not in main, the PR number in the subject) counts as merged only when the squash commit carries exactly the head's change.
   const facts = gitMergeFacts(() => [{ projectId, root: dir }]);
   git("checkout", "-q", "-b", "squash-src", "main"); const squashHead = commit("squash-src"); git("checkout", "-q", "main");
