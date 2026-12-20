@@ -59,9 +59,9 @@ export function saveWidth(width: number | null): void {
 }
 
 // ── what the agent gave ──
-export type GivenKind = "document" | "html" | "output" | "diff";
+export type GivenKind = "document" | "html" | "output" | "diff" | "image" | "page";
 export interface GivenItem { item: ReaderItem; at: string; kind: GivenKind }
-export const givenLabel: Record<GivenKind, string> = { document: "文档", html: "报告", output: "输出", diff: "改动" };
+export const givenLabel: Record<GivenKind, string> = { document: "文档", html: "报告", output: "输出", diff: "改动", image: "图片", page: "它画的图" };
 
 const markdownLink = /\[([^\]\n]{1,200})\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 const bareAddress = /(?:https?:\/\/[^\s)<>"']+)?\/p\/[^\s/)<>"']+\/documents\/[0-9a-f-]{36}(?:\?revision=[0-9a-f-]{36})?/gi;

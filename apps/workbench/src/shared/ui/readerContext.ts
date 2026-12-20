@@ -7,13 +7,20 @@ export type ReaderItem =
   | { kind: "document"; key: string; title: string; documentId: string; revisionId: string | null }
   | { kind: "html"; key: string; title: string; source: string }
   | { kind: "output"; key: string; title: string; text: string }
-  | { kind: "diff"; key: string; title: string; files: ReadonlyArray<{ path: string; diff: string }> };
+  | { kind: "diff"; key: string; title: string; files: ReadonlyArray<{ path: string; diff: string }> }
+  /** Images of one group (what it saw, what it made, what was attached), opened at `index`; ←/→ move through the group. */
+  | { kind: "image"; key: string; title: string; projectId: string; sessionId: string; index: number;
+    images: ReadonlyArray<{ mediaId: string; name: string; width: number | null; height: number | null; byteSize: number | null }> }
+  /** A page the agent published (ChatFigure), shown from its own origin through a short-lived link. */
+  | { kind: "page"; key: string; title: string; projectId: string; sessionId: string; pageId: string; height: number };
 
 export interface ReaderDoor {
   /** Open the item as a tab, beside the conversation (or over it on a narrow window), and show it. */
   open(item: ReaderItem): void;
   /** The item is the tab on show in an open reading column (the card then says 在右边开着). */
   showing(key: string): boolean;
+  /** Puts words above the composer with where they came from (引用着问它; a few lines of a diff with 就这几行说一句). */
+  quote?(quote: { source: string; text: string }): void;
 }
 
 export const ReaderContext = createContext<ReaderDoor | null>(null);

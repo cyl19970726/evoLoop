@@ -2,20 +2,24 @@
 // gave in this conversation (a document of the instance, a ```html page of a reply, a step's whole output or its changes) as tabs, and nothing
 // opens by itself. The line between it and the conversation is dragged (snaps at either end), moved by the keyboard and reset by a double click;
 // 对话 / 并排 / 阅读 say the same thing from the header. Selecting words in it gives 引用着问它, which puts them above the composer.
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, MessageSquareQuote, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, BookOpen, Check, ChevronLeft, ChevronRight, Code2, Copy, FileDiff, FileText, Image as ImageIcon, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { Button, IconButton, Segmented, SegmentedItem, cn } from "@evoloop/ui";
 import { pageDocument } from "../../shared/ui/HtmlPage";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import type { ReaderItem } from "../../shared/ui/readerContext";
 import { SubHead, readingWidth } from "./readerParts";
+import { ImageTab } from "./ChatMedia";
+import { SelectionBar, headingBefore } from "./SelectionBar";
+import { PageTab } from "./ChatDev";
 import { dragOutcome, givenLabel, readerLimits, readerWidth, sizeText, type GivenItem, type ReaderMode, type ReaderQuote, type ReaderState } from "./readerModel";
 
 // The document view brings in the document page's HTML reader; it loads the first time a document is opened here.
 const DocumentTab = lazy(() => import("./ReaderDocument").then(module => ({ default: module.DocumentTab })));
 
 const kindIcon = (kind: ReaderItem["kind"], size = 15) => kind === "document" ? <FileText size={size} aria-hidden="true" />
-  : kind === "html" ? <Code2 size={size} aria-hidden="true" /> : kind === "diff" ? <FileDiff size={size} aria-hidden="true" /> : <SquareTerminal size={size} aria-hidden="true" />;
+  : kind === "html" ? <Code2 size={size} aria-hidden="true" /> : kind === "diff" ? <FileDiff size={size} aria-hidden="true" />
+    : kind === "image" ? <ImageIcon size={size} aria-hidden="true" /> : kind === "page" ? <ShieldCheck size={size} aria-hidden="true" /> : <SquareTerminal size={size} aria-hidden="true" />;
 
 /** 对话 / 并排 / 阅读 (ReaderStates 7): beside the conversation's title, and in the reading column's own head while it reads alone. */
 export function ReaderSwitch({ mode, onMode, narrow }: { mode: ReaderMode; onMode(mode: ReaderMode): void; narrow?: boolean }) {
@@ -150,11 +154,12 @@ export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, o
   const active = state.tabs.find(tab => tab.key === state.active) ?? null;
   const body = useRef<HTMLDivElement | null>(null);
   const tabRow = useRef<HTMLDivElement | null>(null);
+  // Kept the same between renders: a new function each time would take the selection bar's listeners off and on again.
+  const activeTitle = active?.title ?? "";
+  const sourceOf = useCallback((range: Range) => [activeTitle, headingBefore(body.current, range)].filter(Boolean).join(" · "), [activeTitle]);
   // A tab opened from the conversation is scrolled into the row, so the one on show is always seen.
   useEffect(() => { tabRow.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [state.active]);
   // The mark on the quoted words goes when the quote does: sent, taken off, or this pane closed.
-  useEffect(() => { if (!quoting) CSS.highlights?.delete(quoteMark); }, [quoting]);
-  useEffect(() => () => { CSS.highlights?.delete(quoteMark); }, []);
   const docHref = active?.kind === "document" ? `/p/${encodeURIComponent(projectId)}/documents/${active.documentId}${active.revisionId ? `?revision=${active.revisionId}` : ""}` : null;
   return <section aria-label="阅读" data-reader="" className="relative flex min-h-0 flex-1 flex-col">
     <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2" data-reader-head="">
@@ -179,9 +184,11 @@ export function ReaderPane({ projectId, state, given, narrow, quoting, onMode, o
         {active.kind === "document" ? <Suspense fallback={<div className="flex-1" role="status" aria-label="正在读取文档" />}><DocumentTab projectId={projectId} item={active} wide={state.mode === "read"} /></Suspense>
           : active.kind === "html" ? <HtmlTab item={active} />
             : active.kind === "output" ? <OutputTab item={active} wide={state.mode === "read"} />
-              : <DiffTab item={active} wide={state.mode === "read"} />}
+              : active.kind === "image" ? <ImageTab item={active} />
+                : active.kind === "page" ? <PageTab item={active} />
+                  : <DiffTab item={active} wide={state.mode === "read"} />}
       </div> : <GivenList given={given} onOpen={onOpen} />}
-      <SelectionBar root={body} source={active?.title ?? ""} onQuote={onQuote} />
+      <SelectionBar root={body} mark="reader-quote" quoting={quoting} sourceOf={sourceOf} onQuote={onQuote} />
     </div>
   </section>;
 }
@@ -292,48 +299,3 @@ function GivenList({ given, onOpen }: { given: GivenItem[]; onOpen(item: ReaderI
   </div>;
 }
 
-/**
- * Selected words in the column bring a bar above them (ChatReader): 引用着问它 puts them above the composer with where they came from
- * (the tab and the heading they sit under); 复制 copies them. The bar leaves when the selection does.
- */
-const quoteMark = "reader-quote";
-
-function SelectionBar({ root, source, onQuote }: { root: React.RefObject<HTMLDivElement | null>; source: string; onQuote(quote: ReaderQuote): void }) {
-  const [shown, setShown] = useState<{ text: string; top: number; left: number; under: string; range: Range } | null>(null);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    const read = () => {
-      const box = root.current;
-      const selection = window.getSelection();
-      if (!box || !selection || selection.isCollapsed || selection.rangeCount === 0) { setShown(null); return; }
-      const range = selection.getRangeAt(0);
-      if (!box.contains(range.commonAncestorContainer)) { setShown(null); return; }
-      const text = selection.toString().trim();
-      if (!text) { setShown(null); return; }
-      const rect = range.getBoundingClientRect();
-      const frame = box.getBoundingClientRect();
-      // The heading the selection sits under, for 引用自 下单规则 · 撤单和退款.
-      const headings = [...box.querySelectorAll<HTMLElement>(".markdown-body [data-source-level]")];
-      const under = headings.filter(heading => heading.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)?.textContent?.trim() ?? "";
-      setShown({ range: range.cloneRange(), text: text.slice(0, 2000), top: Math.max(4, rect.top - frame.top - 44), left: Math.min(Math.max(8, rect.right - frame.left - 200), frame.width - 220), under });
-      setCopied(false);
-    };
-    const settle = () => window.setTimeout(read, 0);
-    document.addEventListener("selectionchange", settle);
-    return () => document.removeEventListener("selectionchange", settle);
-  }, [root]);
-  if (!shown) return null;
-  const quote = () => {
-    onQuote({ source: [source, shown.under].filter(Boolean).join(" · "), text: shown.text });
-    // The quoted words stay marked in the text until the quote is sent or taken off (the pane clears the mark then).
-    if (typeof Highlight !== "undefined" && CSS.highlights) CSS.highlights.set(quoteMark, new Highlight(shown.range));
-    window.getSelection()?.removeAllRanges(); setShown(null);
-  };
-  const copy = async () => { try { await navigator.clipboard.writeText(shown.text); setCopied(true); } catch { /* still selected */ } };
-  return <div role="toolbar" aria-label="选中的文字" data-reader-selection="" style={{ top: shown.top, left: shown.left }}
-    className="absolute z-30 flex items-center gap-1 rounded-lg border border-line-strong bg-raised p-1 shadow-(--shadow-popover) animate-in fade-in-0 zoom-in-95 duration-(--duration-fast) motion-reduce:animate-none"
-    onPointerDown={event => event.preventDefault()}>
-    <Button variant="primary" size="compact" onClick={quote} data-reader-quote=""><MessageSquareQuote aria-hidden="true" />引用着问它</Button>
-    <Button variant="ghost" size="compact" onClick={() => void copy()}>{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{copied ? "已复制" : "复制"}</Button>
-  </div>;
-}

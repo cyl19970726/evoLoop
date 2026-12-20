@@ -249,7 +249,28 @@ export const plainCauses: Readonly<Record<string, string>> = {
   SESSION_EXECUTION_GRANT_MISSING: "它自己的运行授权现在用不了",
   SESSION_CWD_UNAVAILABLE: "它的工作目录还没核对过",
   EXECUTION_STATUS_UNAVAILABLE: "这次没读到它能不能处理",
+  // Why a Session cannot take a message now (contracts sessionSendBlock, and LINK_ENDED for an external link).
+  SESSION_NEEDS_WAKE: "它还没开着，要先叫醒",
+  SESSION_NO_THREAD: "它还没接上自己的对话，要先叫醒",
+  SESSION_STARTING: "它正在启动，好了就能收",
+  SESSION_CLOSING: "它正在关闭，不再收消息",
+  SESSION_CLOSED: "它已经关闭，不再收消息",
+  SESSION_STATE_UNKNOWN: "这里确定不了它现在开没开着",
+  SESSION_NOT_READY: "它现在还没准备好接消息",
+  LINK_ENDED: "和它的外部接入已经断开或被收回",
+  RUNTIME_NOT_READY: "它的运行环境还没准备好",
+  DRAINING: "实例正在停机收尾，恢复后才处理",
 };
+/** What happens to the saved queue while the agent cannot take it, by why: it waits for a start or a wake by itself; only the rest need a person. */
+export function queueAfter(code: string | null | undefined): string {
+  switch (code) {
+    case "SESSION_STARTING": return "排着的消息都存着，启动好就按顺序处理。";
+    case "SESSION_NEEDS_WAKE": case "SESSION_NO_THREAD": return "排着的消息都存着，它被叫醒后按顺序处理；叫醒由统筹安排。";
+    case "SESSION_CLOSING": case "SESSION_CLOSED": return "排着的消息不会再交给它；要接着做，请撤回后发给接替它的智能体。";
+    case "LINK_ENDED": return "排着的消息不会再转给它；要接着做，请撤回后发给别的智能体。";
+    default: return "排着的消息都存着，不会丢；请把消息详情交给运营值守，由值守恢复。";
+  }
+}
 /**
  * The service's word, as the page reads it. Busy is not blocked: the service says blocked/SESSION_BUSY while the agent works on something else, and
  * that only means the message waits its turn (the same as a queue behind a running round).
@@ -309,12 +330,15 @@ export const receiptText: Record<Exclude<ReceiptPhase, "sent">, string> = {
  * 它没开着 · 要先叫醒, 收不到 (the reason is the notice above the box). `tone` picks the mark's colour.
  */
 export interface ReachState { key: "ready" | "busy" | "asleep" | "unreachable" | "held"; tone: "ok" | "wait" | "off"; label: string; title: string }
-export function reachState(f: { kind: "owned" | "external"; disabledReason: string | null; held: string | null; running: boolean; runtimeState: string | null | undefined; enter: ComposerAction | null }): ReachState | null {
+export function reachState(f: { kind: "owned" | "external"; disabledReason: string | null; held: string | null; running: boolean; runtimeState: string | null | undefined; enter: ComposerAction | null; reasonCode?: string | null }): ReachState | null {
+  if (f.reasonCode === "LINK_ENDED") return { key: "unreachable", tone: "off", label: "接入已断开，收不到", title: "和它的外部接入已经断开或被收回，消息不会转给它" };
   if (f.kind === "external") return { key: "asleep", tone: "wait", label: "外部智能体 · 要人工转交", title: "消息只保存，需要有人转交给它，不会自动处理" };
   if (f.disabledReason) return { key: "unreachable", tone: "off", label: "现在收不到", title: f.disabledReason };
   if (f.runtimeState === "closed" || f.runtimeState === "closing") return { key: "unreachable", tone: "off", label: "它已关闭，收不到", title: "它已经关闭，不再收消息" };
   if (f.held !== null) return { key: "held", tone: "wait", label: "已暂停 · 恢复后才处理", title: f.held ? `模型服务已暂停（${f.held}）：消息会存下，恢复前不会处理` : "模型服务已暂停：消息会存下，恢复前不会处理" };
-  if (f.runtimeState && f.runtimeState !== "ready") return { key: "asleep", tone: "wait", label: "它没开着 · 要先叫醒", title: "它现在没有在运行：消息先存下，要等它被叫醒后才处理" };
+  if (f.runtimeState === "creating" || f.reasonCode === "SESSION_STARTING") return { key: "asleep", tone: "wait", label: "它在启动 · 好了就处理", title: "它正在启动：消息先存下，启动好就按顺序处理" };
+  if (f.runtimeState === "unknown" || f.reasonCode === "SESSION_STATE_UNKNOWN") return { key: "asleep", tone: "wait", label: "确定不了它开没开着", title: "这里确定不了它现在的运行状态：消息会存下，要先核对" };
+  if (f.runtimeState && f.runtimeState !== "ready" || f.reasonCode === "SESSION_NEEDS_WAKE" || f.reasonCode === "SESSION_NO_THREAD") return { key: "asleep", tone: "wait", label: "它没开着 · 要先叫醒", title: "它现在没有在运行：消息先存下，要等它被叫醒后才处理" };
   if (f.running) return { key: "busy", tone: "wait", label: "它在忙 · 排在这一轮之后", title: "它正在做事，消息排在这一轮结束之后" };
   return { key: "ready", tone: "ok", label: f.enter === "start" ? "它闲着 · 马上就到" : "它闲着 · 按顺序处理", title: f.enter === "start" ? "它现在空闲，这条消息会马上开始新的一轮" : "它现在空闲，消息按顺序交给它" };
 }

@@ -80,7 +80,7 @@ export interface DirectInput {
    * Sends `content` as 即时输入: accepted now, refused (rejected or not sent at all) or unknown until it is checked. `detached`: the box has been
    * emptied already (the bubble is on screen), so the text is not compared with the draft; a busy retry of the same text then starts a new input.
    */
-  send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult>;
+  send(content: string, options?: { detached?: boolean; attachmentIds?: readonly string[] }): Promise<DirectSendResult>;
   /** Why the last input was refused, in the runtime's words (for the failed bubble), until the next send. */
   refusal: string | null;
   /** The page has looked for the result of an unknown input this many times without settling it; the receipt then asks the person. */
@@ -170,7 +170,7 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
     return () => { live = false; clearInterval(timer); };
   }, [projectId, sessionId, active, receipt?.inputId, receipt?.state, receipt?.nativeItemId]);
   const current = capability.isError ? null : capability.data;
-  async function send(content: string, options?: { detached?: boolean }): Promise<DirectSendResult> {
+  async function send(content: string, options?: { detached?: boolean; attachmentIds?: readonly string[] }): Promise<DirectSendResult> {
     if (busy || checkingDraft || pendingId || !content.trim() || !options?.detached && content.trim() !== draft.trim()) return "skipped";
     setRefusal(null); setChecks(0);
     if (!original && (!current?.available || !current.mode)) return "skipped";
@@ -184,6 +184,7 @@ export function useDirectInput({ projectId, sessionId, actorId, active, taskCont
     const command: DirectInputCommand = {
       inputId: original?.inputId ?? crypto.randomUUID(), operationId: original?.operationId ?? crypto.randomUUID(), content: text,
       expectedTurnId: original ? original.expectedTurnId : current!.expectedTurnId, ...(context && { context }),
+      ...(options?.attachmentIds?.length ? { attachmentIds: [...options.attachmentIds] } : {}),
     };
     const { inputId, operationId } = command;
     setRetry(null);

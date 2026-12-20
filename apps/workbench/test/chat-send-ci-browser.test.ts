@@ -57,6 +57,11 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
           else value = { status: "applied", operationId: command.operationId, entityId: String(command.messageId), version: 1 };
         }
       } else if (url.pathname.includes("/operations/")) { status = 404; value = { message: "Not found" }; }
+      else if (url.pathname === `${root}/sessions/${sessionId}/attachments` && req.method === "POST") {
+        const upload = await body(); status = 201;
+        value = { projectId, id: "97000000-0000-4000-8000-000000000041", sessionId, origin: "upload", kind: "image", state: "stored", name: upload.name, mediaType: "image/png", byteSize: 2000,
+          width: 40, height: 40, hasThumbnail: true, reason: null, turnId: null, itemId: null, actorId: "reader", createdAt: stamp };
+      }
       else if (url.pathname.endsWith("/direct-input-capability")) value = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_STEER_DISABLED", observedAt: stamp };
       else if (/\/session-messages\/[^/]+$/.test(url.pathname)) value = { message: { id: queuedId, projectId, version: 1, state: "queued", content: queuedText ?? "", target: { kind: "owned", sessionId }, senderActorId: "reader", senderClass: null, createdAt: stamp, readReceipt: null, blockedReason: null, context: null }, processing: null, metadata };
       else if (url.pathname === `${root}/session-work`) value = { items: [agent(running)], nextCursor: null, observationCursor: "1", metadata,
@@ -210,8 +215,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     assert.match(await page.getByRole("combobox", { name: "消息" }).inputValue(), /为什么没做成/, "the question is put into the box, not sent");
     assert.equal(commands.filter(command => command.type === "session.message.post").length, posted, "nothing was sent by a button that only fills the box");
     await exits.getByRole("button", { name: "看失败的那一步" }).click();
-    await page.waitForFunction(() => document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"));
-    await page.waitForFunction(() => !document.querySelector("[data-workspace-entry=tool-bad]")?.classList.contains("ring-2"), undefined, { timeout: 4000 });
+    await page.waitForFunction(() => document.querySelector("[data-workspace-entry=tool-bad]")?.hasAttribute("data-jumped-to"));
+    await page.waitForFunction(() => !document.querySelector("[data-workspace-entry=tool-bad]")?.hasAttribute("data-jumped-to"), undefined, { timeout: 4000 });
     // The 现在在做 card folds to one line once the reader leaves the live end, and opens again at the live end.
     const log = page.getByRole("log");
     await log.hover();
@@ -231,6 +236,31 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await page.locator("[data-now-fold=open]").first().waitFor();
     await page.getByRole("combobox", { name: "消息" }).fill("");
     await page.waitForTimeout(700);
+
+    // 6b. A picture where the agent cannot take it now: a hint at reading size says what 发送 can do; without the picture it is gone.
+    {
+      const box = page.getByRole("combobox", { name: "消息" });
+      await box.fill("顺便看这张");
+      assert.equal(await page.locator("[data-upload-way]").count(), 0, "no picture: no hint");
+      await page.evaluate(async () => {
+        const canvas = document.createElement("canvas"); canvas.width = 40; canvas.height = 40;
+        canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
+        const blob: Blob = await new Promise(done => canvas.toBlob(value => done(value!), "image/png"));
+        const data = new DataTransfer(); data.items.add(new File([blob], "image.png", { type: "image/png" }));
+        document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      const hint = page.locator("[data-upload-way]");
+      await hint.waitFor();
+      // Here the round has ended (it failed) and the agent cannot take input directly: the words say only that, nothing about waiting for it
+      // to be free or about a round.
+      assert.equal((await hint.innerText()).trim(), "带图的话要它马上收到，它现在收不了；先只发文字。");
+      const size = (selector: string) => page.locator(selector).first().evaluate(node => getComputedStyle(node).fontSize);
+      assert.equal(await size("[data-upload-way]"), await size("textarea"), "the hint is at the size of what you type, not a small aside");
+      await page.waitForTimeout(250); await shot("picture-while-running");
+      await page.locator("[data-upload-chips] li").getByRole("button").first().click();
+      await hint.waitFor({ state: "detached" });
+      await box.fill("");
+    }
 
     // 7. A result that never comes back: the bubble says it is being checked and the box stays usable; the next message waits behind it, and says so.
     next = { kind: "drop" };

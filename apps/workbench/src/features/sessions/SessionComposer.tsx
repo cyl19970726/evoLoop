@@ -29,7 +29,7 @@ import type { SubmissionOutcome } from "../../shared/submissionOutcome";
 import { href } from "../../shared/ui/shared";
 import type { NativeProgressView } from "./NativeSessionPanel";
 import { withQuote, type ReaderQuote } from "./readerModel";
-import { composerPlan, executionReading, mentionCandidates, mentionedAgents, messageMaxLength, messageOutlook, messageWithSkill, overLimit, pasteKeptApart, pasteLabel, reachState, withPastes } from "./composerPresentation";
+import { composerPlan, executionReading, queueAfter, mentionCandidates, mentionedAgents, messageMaxLength, messageOutlook, messageWithSkill, overLimit, pasteKeptApart, pasteLabel, reachState, withPastes } from "./composerPresentation";
 import { isLeaderSession } from "./arrangementModel";
 import { latestPlan, planExplanation, planSteps } from "./conversationPresentation";
 import { agentStatusLabel } from "./sessionStatusPresentation";
@@ -37,6 +37,7 @@ import { sendSessionCommand } from "./sessionCommand";
 import { useDirectInput, type DirectSendResult } from "./useDirectInput";
 import { nameOnly } from "../../shared/workPresentation";
 import { noticeFor, useFileGuard } from "./fileGuard";
+import { UploadChips, pickFiles, useUploads } from "./useUploads";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
 import { grantBlockText } from "./queuedMessagePresentation";
 import type { ComposerSummary } from "./agentPagePresentation";
@@ -124,7 +125,29 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   // One withdrawal at a time: the row says 正在撤回… and its button cannot be pressed again until the answer is back.
   const [acting, setActing] = useState<QueueState["acting"]>(null);
   // A pasted or dropped file is not sent (Task 5415aed3): the line says so until the next typing or the next send.
-  const guard = useFileGuard();
+  // Where the agent can take pictures and files (a session of its own), a paste, a drop or the paperclip gives them to the box (canvas ChatImages 5).
+  const acceptFiles = useRef<((files: File[]) => void) | null>(null);
+  const guard = useFileGuard(acceptFiles);
+  const uploads = useUploads(projectId, owned);
+  // A picture added (or a failure that makes its chip taller) grows the box: on a page that scrolls as a whole (the phone) the box is kept in view.
+  const host = useRef<HTMLDivElement | null>(null);
+  const hasChips = uploads.uploads.length > 0;
+  useEffect(() => {
+    const node = host.current;
+    if (!hasChips || !node) return;
+    // The nearest ancestor that scrolls for the reader (overflow hidden does not count: scrolling it would shift the conversation under its frame).
+    let page = node.parentElement;
+    while (page && !/auto|scroll/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+    if (!page) return;
+    const scroller = page;
+    const keep = () => {
+      const over = node.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+      if (over > 0) scroller.scrollBy({ top: over, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    };
+    const watch = new ResizeObserver(keep);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [hasChips]);
   // Long pastes kept beside the box (canvas ChatSend 8): they join the message when it is sent.
   const [pastes, setPastes] = useState<Array<{ id: string; text: string }>>([]);
   const [pasteOpen, setPasteOpen] = useState<string | null>(null);
@@ -197,6 +220,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const running = live && !!activeTurn || session.busy === true;
   const canWriteSession = hasPermission(principal, projectId, "session") &&
     (!owned || mayAccessSession(principal, projectId, owned));
+  acceptFiles.current = owned && canWriteSession ? files => { const said = uploads.add(files); setOutcome(said ? { failed: true, text: said } : null); textarea()?.focus({ preventScroll: true }); } : null;
   const canDecideSession = hasDecisionAuthority(principal, projectId, "session") &&
     (!owned || mayAccessSession(principal, projectId, owned));
   const plan = composerPlan({
@@ -319,11 +343,11 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     }
     directSend.current = id; directTyped.current = item.typed ?? item.text;
     afterDirect.current = { content: item.content, agents: copies, sendId: id };
-    const result: DirectSendResult = await direct.send(item.content, { detached: true });
+    const result: DirectSendResult = await direct.send(item.content, { detached: true, ...(item.attachmentIds ? { attachmentIds: item.attachmentIds } : {}) });
     if (result === "skipped") {
       // Nothing was sent (nothing could take it just now): the words go back to the box, and the bubble goes.
       directSend.current = null; afterDirect.current = null;
-      sends.remove(id); putBack(item.text, item); setOutcome({ failed: true, text: "现在发不出去：它这会儿收不了，原话放回了输入框，稍后再发。" });
+      sends.remove(id); putBack(item.text, item); if (item.uploads) uploads.restore(item.uploads); setOutcome({ failed: true, text: "现在发不出去：它这会儿收不了，原话放回了输入框，稍后再发。" });
     } else if (result === "unknown") sends.patch(id, { state: "unknown" });
     else if (result === "rejected") { /* onRefused marked the bubble */ if (directSend.current === id) { directSend.current = null; sends.patch(id, send => ({ state: "failed", failure: directFailure(direct.refusal, send.way) })); } }
     // accepted / queued: onAccepted marked it delivered.
@@ -333,15 +357,29 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   }
 
   /** Enter or the send key: the bubble is drawn, the box is emptied, and the send goes on in the background. */
-  function deliver(action: "start" | "steer" | "post", text: string) {
+  function deliver(asked: "start" | "steer" | "post", typedText: string) {
+    let action = asked;
+    // Pictures and files go with a direct input only (a queued message carries words): it is said into the round now, or starts one.
+    const files = uploads.uploads;
+    if (files.length) {
+      if (uploads.holdReason) { setOutcome({ failed: true, text: uploads.holdReason }); return "skipped" as const; }
+      const mode = direct.capability?.available ? direct.capability.mode : null;
+      if (!mode) { setOutcome({ failed: true, text: "带图的消息要它马上收到，它现在收不了：等它空下来，或者先只发文字。" }); return "skipped" as const; }
+      // Said, not done quietly (review #763 item 7): the line above the chips names the way before sending, and the bubble's receipt after it.
+      if (asked === "post" && mode !== "start") setOutcome({ failed: false, text: "带图的话不排队：这条插进了正在做的这一轮。" });
+      action = mode;
+    }
+    const text = typedText.trim() || files.length === 0 ? typedText : files.every(item => item.kind === "image") ? (files.length > 1 ? `看这 ${files.length} 张图。` : "看这张图。") : "看附上的文件。";
     if (!text.trim()) return "skipped" as const;
     const quoted = withQuote(withPastes(text, pastes), quote);
     const content = messageWithSkill(quoted, skill);
     const tooLong = overLimit(content);
     if (tooLong) { setOutcome({ failed: true, text: `这条有 ${content.length.toLocaleString("zh-CN")} 字，比上限多 ${tooLong.toLocaleString("zh-CN")} 字：没有发出，也没有被截断。删掉一部分，或拆成两条再发。` }); return "skipped" as const; }
     const copies = mentionedAgents(text, picked);
+    const taken = files.length ? uploads.take() : [];
     const item: LocalSend = { id: sendKey(), text: quoted, typed: text, content, way: action === "post" ? "queue" : action, state: "sending", at: Date.now(),
-      skill, picked: picked.map(agent => ({ id: agent.id, name: agent.name })), taskAttached };
+      skill, picked: picked.map(agent => ({ id: agent.id, name: agent.name })), taskAttached,
+      ...(taken.length ? { uploads: taken, attachmentIds: taken.map(upload => upload.mediaId!) } : {}) };
     sends.add(item);
     // The words stay in the saved draft until they are delivered: a reload before that brings them back.
     writeDraft();
@@ -398,7 +436,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       launch(next, copies, item.taskAttached && snapshot.currentWork ? { taskId: snapshot.currentWork.id, taskRevisionId: snapshot.currentWork.revisionId } : undefined);
       return;
     }
-    resendText.current = item.text; if (item.skill) setSkill(item.skill); change(item.text);
+    resendText.current = item.text; if (item.skill) setSkill(item.skill); if (item.uploads) uploads.restore(item.uploads); change(item.text);
   }
   const resendText = useRef<string | null>(null);
   useEffect(() => {
@@ -408,7 +446,7 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
     deliver(steerOk ? "steer" : "start", text);
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 改一改: the words come back into the box (with the skill and @ names they had), the bubble goes. */
-  function reword(item: LocalSend) { sends.remove(item.id); putBack(item.text, item); }
+  function reword(item: LocalSend) { sends.remove(item.id); putBack(item.text, item); if (item.uploads) uploads.restore(item.uploads); }
   /** The bubble's actions, for the timeline. */
   sendActions.current = { resend, reword, discard: (item: LocalSend) => { sends.remove(item.id); dropChatDraft(draftKey); setSavedAt(null); },
     check: (item: LocalSend) => sends.patch(item.id, { notFound: false }), resendAsNew: (item: LocalSend) => { if (item.operationId) contextRef.current.onKnown(item.operationId); resend(item, "queue"); } };
@@ -475,15 +513,17 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
 
   // ------------------------------------------------------------------------------------------------ the send key
   const linkable = session.kind === "owned" ? snapshot.currentWork : null;
+  const attach = acceptFiles.current ? <IconButton label="加图片或文件" icon={<Icon name="paperclip" size={20} />} disabled={!canWriteSession}
+    className="text-text-secondary [@media(max-height:859px)]:size-7" onClick={() => pickFiles(files => acceptFiles.current?.(files))} data-attach="" /> : null;
   const linkTask = linkable ? <IconButton label="关联当前任务" icon={<Icon name="work" size={20} />} aria-pressed={taskAttached} disabled={!canWriteSession || direct.pending}
     title={taskAttached ? `已关联任务「${shownTaskTitle(linkable.title)}」，再按一次取消关联` : `关联当前任务「${shownTaskTitle(linkable.title)}」`}
     className="text-text-secondary aria-pressed:text-foreground [@media(max-height:859px)]:size-7" onClick={() => { setTaskAttached(old => !old); latest.current = { ...latest.current, taskAttached: !taskAttached }; scheduleDraft(); }} /> : null;
   // While a round runs: 排队 (default) or 插话; when inserting is not possible 插话 stays, disabled, and its tooltip says why. Idle: one send key.
   const steerOk = running && (plan.enter === "steer" || plan.modEnter === "steer");
   const steerCause = plan.steerNote ? plan.steerNote.replace(/^不能插入当前这一轮：/, "") : null;
-  const typing = !!value.trim() || pastes.length > 0;
+  const typing = !!value.trim() || pastes.length > 0 || uploads.uploads.length > 0;
   // Only the send in flight itself holds the key: an unknown result never does (the next message waits behind it).
-  const busyNow = !!plan.disabledReason || direct.busy;
+  const busyNow = !!plan.disabledReason || direct.busy || uploads.holdReason !== null;
   // Once the withdrawn text is in the box (the input hook reads the box), send it as the addition.
   useEffect(() => {
     const text = insertText.current;
@@ -503,11 +543,16 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const sendAction = steering ? "steer" as const : pair ? queueAction : plan.enter === "steer" ? null : plan.enter;
   // ⌘/Ctrl+Enter is the switch's other way; where the round cannot take 插话 both keys queue.
   const otherAction = pair ? (steering ? queueAction : steerOk ? "steer" as const : queueAction) : plan.modEnter;
+  const directOk = !!direct.capability?.available;
+  const uploadWay = sendAction !== "post" ? null
+    : pair ? (directOk ? direct.capability!.mode === "steer" ? "带图的话不排队：按发送会插进正在做的这一轮。" : "带图的话不排队：按发送会马上开始新的一轮。"
+      : "带图的话不排队，要它马上收到，它这一轮里收不了；先只发文字，或等这一轮做完。")
+    : directOk ? null : "带图的话要它马上收到，它现在收不了；先只发文字。";
   const placeholder = !pair || plan.disabledReason ? plan.placeholder : steering ? "插进这一轮，它这一轮里就能看到…" : "发消息，排在这一轮之后…";
   const sendLabel = session.kind === "external" ? "保存" : steering ? "发送（插话）" : pair ? "发送（排队）" : "发送";
   const sendButton = session.kind === "external"
     ? <Button variant="primary" disabled={!sendAction || !typing || busyNow} onClick={() => { if (sendAction) deliver(sendAction, value); }} data-send-primary="">{sendLabel}</Button>
-    : <Button variant="primary" size="icon" aria-label={sendLabel} disabled={!sendAction || !typing || busyNow} title={!typing && sendAction && !busyNow ? "先写点什么" : sendLabel} aria-keyshortcuts="Enter"
+    : <Button variant="primary" size="icon" aria-label={sendLabel} disabled={!sendAction || !typing || busyNow} title={uploads.holdReason ?? (!typing && sendAction && !busyNow ? "先写点什么" : sendLabel)} aria-keyshortcuts="Enter"
       className="rounded-full [@media(max-height:859px)]:size-8" onClick={() => { if (sendAction) deliver(sendAction, value); }} data-send-primary="" data-send-way={pair ? way : undefined}>
       <Icon name="arrow-up" size={18} /></Button>;
   const actions = <>
@@ -556,7 +601,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const reading = executionReading(execution);
   const queueBlocked = queued.length > 0 && !grantBlocked && reading.state === "blocked";
 
-  const state = reachState({ kind: session.kind, disabledReason: plan.disabledReason, held: routing.held, running, runtimeState: session.kind === "owned" ? session.runtimeState : null, enter: plan.enter });
+  const state = reachState({ kind: session.kind, disabledReason: plan.disabledReason, held: routing.held, running, runtimeState: session.kind === "owned" ? session.runtimeState : null, enter: plan.enter,
+    reasonCode: execution?.reasonCode ?? session.capabilities.send.reasonCode ?? null });
   const status = <>
     {recovered !== null
       ? <><Icon name="clock" size={12} />恢复了 {shortTime(new Date(recovered).toISOString())} 没发的话
@@ -568,12 +614,12 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
   const hasStatus = recovered !== null || (savedAt !== null && typing) || (state !== null && state.key !== "ready");
 
   // data-dirty: leaving the project, reloading or signing out asks first while a message is unsent.
-  return <div className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}
+  return <div ref={host} className="session-composer-host group/composer relative flex w-full max-w-[720px] shrink-0 flex-col gap-2 pt-2 compact:pb-6" data-dirty={value.trim() ? "true" : undefined}
     data-enter={sendAction ?? undefined} data-other={otherAction ?? undefined}>
     {/* On a short window the checklist folds to one line (and the box keeps one empty line while a checklist or queue sits above it), so the conversation keeps its room. */}
     {todo && <TodoList items={todo.items} note={todo.note || undefined} fold={shortWindow} className="max-compact:py-2" />}
     {queueBlocked && <Notice tone="error" action={onMessageDetail ? <Button size="compact" onClick={() => onMessageDetail(queued[0]!.origin!.id)}>看受阻原因</Button> : undefined}>
-      {reading.cause ? `${reading.cause}。` : "它现在处理不了。"}排着的消息都存着，不会丢；请把消息详情交给运营值守，由值守恢复。</Notice>}
+      {reading.cause ? `${reading.cause}。` : "它现在处理不了。"}{queueAfter(execution?.reasonCode)}</Notice>}
     {/* Shown only once the page's own checks have not settled an unknown input: then the person is asked (核对结果), never sooner. */}
     {direct.pending && direct.checks >= 3 && direct.receipt}
     {outcome && <p role={outcome.failed ? "alert" : "status"} className={outcome.failed ? "text-small text-destructive" : "text-small text-text-secondary"}>{outcome.text}</p>}
@@ -592,6 +638,15 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       <IconButton label="去掉引用" icon={<Icon name="x" size={15} />} compact onClick={() => onQuoteClear?.()} />
     </div>}
     <Composer
+      inside={uploads.uploads.length > 0 ? <>
+        <UploadChips uploads={uploads.uploads} onRemove={uploads.remove} onRetry={uploads.retry} />
+        {/* Pictures never wait in a queue; they go to the agent at once. A bar at reading size (not a grey aside: the owner's rule for small grey
+            sentences) says what 发送 does with them where that is not what the switch says: a round runs and 排队 is chosen, or the agent cannot
+            take them now. Idle and able to take them, 发送 simply sends them: nothing to say. */}
+        {uploadWay && <p role="status" className="m-0 flex items-start gap-1.5 rounded-md bg-warning-soft px-2.5 py-1.5 text-body text-foreground animate-in fade-in-0 duration-(--duration-base) motion-reduce:animate-none" data-upload-way="">
+          <Icon name="help" size={16} className="mt-0.5 shrink-0 text-warning" />
+          {uploadWay}</p>}
+      </> : undefined}
       value={value}
       onChange={change}
       label="消息"
@@ -599,7 +654,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       heading={`发给${agentDisplayName(session)}`}
       status={hasStatus ? status : undefined}
       rows={shortWindow && (todo || queued.length > 0) ? 1 : 2}
-      tools={linkTask}
+      tools={linkTask ?? undefined}
+      lead={attach ?? undefined}
       maxLength={messageMaxLength}
       placeholder={placeholder}
       disabled={!!plan.disabledReason && !(direct.canRestoreDraft && canWriteSession)}
@@ -608,8 +664,8 @@ export function SessionComposer({ context, snapshot, entries, activeTurn, live, 
       sendMode={plan.sendMode}
       actions={actions}
       notice={guard.notice ? { text: guard.notice, onDismiss: guard.dismiss } : undefined}
-      fileDrag={guard.dragging}
-      onPasteFiles={files => guard.setNotice(noticeFor(files))}
+      fileDrag={guard.dragging ? (acceptFiles.current ? "accept" : true) : false}
+      onPasteFiles={files => { if (acceptFiles.current) acceptFiles.current(files); else guard.setNotice(noticeFor(files)); }}
       onPasteText={(text, selection) => {
         // A long text is kept beside the box instead of filling it (and is never cut at the limit): it joins the message when it is sent.
         if (!pasteKeptApart(text, value)) return false;

@@ -131,7 +131,7 @@ export interface ComposerProps {
   /** One line above the box (for example that a pasted or dropped file was not sent); the person can close it. */
   notice?: { text: string; onDismiss: () => void } | undefined;
   /** A file is being dragged over the page: the box shows that nothing can be dropped here. */
-  fileDrag?: boolean | undefined;
+  fileDrag?: boolean | "accept" | undefined;
   /** A small line above the text, for example 发给功能开发 (the drawing's card). Clicking it puts the caret in the box. */
   heading?: React.ReactNode | undefined;
   /** How many lines the empty box shows on a window of ordinary height; it still grows with the text. A short window (under 860px
@@ -139,6 +139,10 @@ export interface ComposerProps {
   rows?: number | undefined;
   /** Small controls in the row under the text, left of the send button, for example 关联一项任务. Only controls that work belong here. */
   tools?: React.ReactNode | undefined;
+  /** Always in the tool row before the send key, never moved up beside the label on a short window (so it adds no line there): the paperclip. */
+  lead?: React.ReactNode | undefined;
+  /** Inside the box, above the text: what goes with the message (the pictures and files being sent), as the drawing has them (ChatImages). */
+  inside?: React.ReactNode | undefined;
 }
 
 type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; item: ComposerAgent };
@@ -146,7 +150,7 @@ type MenuItem = { type: "command"; item: ComposerCommand } | { type: "agent"; it
 export function Composer({
   value, onChange, onSend, onQueue, onQueueUnavailable, sendMode, splitSend, actions, busy, label = "消息", descriptionId, maxLength, onStop, running, placeholder = "发消息，/ 调用技能，@ 转给其他智能体",
   attachments = [], onRemoveAttachment, onAttach, commands = [], commandStatus, agentStatus, onPickCommand, agents = [], onPickAgent, meta, hints, disabled, className, skillScope,
-  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools,
+  onPasteFiles, onPasteText, onOpenAttachment, status, notice, fileDrag, heading, rows = 1, tools, lead, inside,
 }: ComposerProps) {
   // Two text buttons leave too little room beside the input on a phone.
   const keepInputRow = splitSend && onQueue;
@@ -320,8 +324,10 @@ export function Composer({
           </button>
         </p>
       )}
-      <div data-file-drag={fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
-        {fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
+      <div data-file-drag={fileDrag === "accept" ? "accept" : fileDrag ? "blocked" : undefined} className={cn("flex flex-col gap-1.5 rounded-xl border border-line-strong bg-raised pb-2 pl-4 pr-2.5 pt-3 [@media(max-height:859px)]:pt-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-2 has-[textarea:focus-visible]:outline-primary", open && "shadow-[var(--focus-ring),var(--shadow-panel)]", disabled && "opacity-60", fileDrag === "accept" ? "border-dashed border-primary bg-accent/30" : fileDrag && "cursor-not-allowed border-dashed border-destructive")}>
+        {fileDrag === "accept" ? <p role="status" data-file-drag-label="" className="m-0 text-label text-primary">松手就加上，和这条消息一起发</p>
+          : fileDrag && <p role="status" data-file-drag-label="" className="m-0 text-caption text-destructive">不能放在这里：现在还不能附图片或文件。</p>}
+        {inside && <div data-composer-inside="" className="-ml-2 mb-0.5 flex min-w-0 flex-col gap-1.5">{inside}</div>}
         {/* The label and the chips share one line, so the label costs no height where there are chips. On a short window the tools
             move up to this line too. The textarea can share the send row when there is room for it. */}
         {(heading || attachments.length > 0 || tools || status) && (
@@ -385,6 +391,7 @@ export function Composer({
               <Icon name="plus" size={20} />
             </button>
           )}
+          {lead && <span data-composer-lead="" className="-ml-1.5 mr-1.5 flex shrink-0 items-center">{lead}</span>}
           {tools && <span className="-ml-1.5 flex items-center gap-0.5 [@media(max-height:859px)]:hidden">{tools}</span>}
           <span className="min-w-0 flex-1 [@media(max-height:859px)]:hidden" />
           {showStop && <button type="button" aria-label="停止这一轮" title="停止这一轮" onClick={onStop} className="inline-flex size-10 shrink-0 [@media(max-height:859px)]:size-9 cursor-pointer items-center justify-center rounded-full border-0 bg-brand text-on-brand outline-none hover:bg-brand-hover active:bg-brand-pressed focus-visible:shadow-[var(--focus-ring)]">

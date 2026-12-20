@@ -1,5 +1,5 @@
 // Task 5415aed3, in a real browser over the built workbench and the fixture service: code blocks (language name, copy, wrap, diff colours, the
-// message a person sent) and the composer's answer to a pasted or dropped file (a line saying it was not sent; nothing is sent; the browser does
+// message a person sent) and the composer's answer to a pasted or dropped file (a chip to send with the message; nothing is sent on its own; the browser does
 // not open the file). Needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE (CI sets it with EVOLOOP_BROWSER_TEST_REQUIRED=1). EVOLOOP_TIMELINE_CAPTURE_DIR saves screenshots.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -14,7 +14,7 @@ const dist = resolve(import.meta.dirname, "../dist");
 const frontend = resolve(import.meta.dirname, "../../../scripts/frontend");
 const skip = !required && !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
-test("code blocks copy, wrap and colour a diff; a pasted or dropped file is answered and never sent", { skip, timeout: 180000 }, async t => {
+test("code blocks copy, wrap and colour a diff; a pasted or dropped file becomes a chip and is never sent on its own", { skip, timeout: 180000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
   const { startFixtureServer } = await import(pathToFileURL(`${frontend}/fixture/server.mjs`).href);
@@ -111,10 +111,10 @@ test("code blocks copy, wrap and colour a diff; a pasted or dropped file is answ
     assert.deepEqual(errors, []);
   });
 
-  await t.test("composer: a pasted or dropped file is answered and never sent; text is left alone", async () => {
+  await t.test("composer: a pasted or dropped file becomes a chip to send with the message, never sent on its own; text is left alone", async () => {
     const { page, context, errors, posts, log } = await open(1440, 900, "light"); t.after(() => context.close());
     const box = page.getByRole("combobox", { name: "消息" });
-    const notice = page.locator("[data-composer-notice]");
+    const chips = page.locator("[data-upload-chips] li");
     const paste = (files: Array<{ name: string; type: string }>, text?: string) => box.evaluate((element, input) => {
       const data = new DataTransfer();
       for (const file of input.files) data.items.add(new File(["x"], file.name, { type: file.type }));
@@ -123,21 +123,18 @@ test("code blocks copy, wrap and colour a diff; a pasted or dropped file is answ
     }, { files, text });
     const before = page.url();
 
+    // Since segment 4 the agent page takes images and files (they go up first and are sent with the message as attachments).
     await paste([{ name: "image.png", type: "image/png" }]);
-    await notice.waitFor();
-    assert.equal((await notice.innerText()).trim(), "现在还不能附图片或文件，剪贴板里的图片没有发送。可以把内容贴成文字，或让智能体去读工作区里的路径。");
-    await shot(page, "paste-notice-1440");
-    await notice.getByRole("button", { name: "关闭提示" }).click();
-    await notice.waitFor({ state: "detached" });
+    await chips.first().waitFor();
+    assert.match(await chips.first().innerText(), /截图 .*\.png/, "a clipboard image is named by the time");
+    await shot(page, "paste-chip-1440");
     await paste([{ name: "报告.pdf", type: "application/pdf" }], "有文字");
-    await notice.waitFor();
-    assert.match(await notice.innerText(), /报告\.pdf没有发送/);
-    await box.pressSequentially("a");
-    await notice.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelectorAll("[data-upload-chips] li").length === 2);
+    assert.match(await chips.nth(1).innerText(), /报告\.pdf/);
     await paste([], "只有文字");
-    assert.equal(await notice.count(), 0, "text alone brings no notice");
+    assert.equal(await chips.count(), 2, "text alone adds no chip");
 
-    // Drop: the page is not left, the file is not opened, the box says nothing can be dropped while a file is over the page, and the drop is answered.
+    // Drop: the page is not left, the file is not opened, the box says it will be added while a file is over the page, and the drop adds it.
     const drag = (type: string, target: string, files: boolean) => page.evaluate(({ type, target, files }) => {
       const element = document.querySelector(target)!;
       const data = new DataTransfer();
@@ -148,39 +145,35 @@ test("code blocks copy, wrap and colour a diff; a pasted or dropped file is answ
     }, { type, target, files });
     await drag("dragenter", "[role=log]", true);
     await page.locator("[data-file-drag-label]").waitFor();
-    assert.equal(await page.locator("[data-file-drag=blocked]").count(), 1);
+    assert.equal(await page.locator("[data-file-drag=accept]").count(), 1);
     await shot(page, "drag-over-1440");
     assert.equal((await drag("dragover", "[role=log]", true)).prevented, true);
     assert.equal((await drag("drop", "[role=log]", true)).prevented, true, "the browser does not open the file");
-    await notice.waitFor();
-    assert.match(await notice.innerText(), /drop\.txt没有发送/);
-    assert.equal(await page.locator("[data-file-drag-label]").count(), 0, "the drop ends the refusal state");
-    await box.pressSequentially("b");
-    await drag("dragenter", "textarea", true);
-    assert.equal((await drag("drop", "textarea", true)).prevented, true);
-    await notice.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll("[data-upload-chips] li").length === 3);
+    assert.equal(await page.locator("[data-file-drag-label]").count(), 0, "the drop ends the drag state");
     assert.equal(page.url(), before, "the address does not change");
 
-    await box.pressSequentially("c");
-    await notice.waitFor({ state: "detached" });
     assert.equal((await drag("dragover", "textarea", false)).prevented, false, "text dragged into the box is left to the browser");
     assert.equal((await drag("drop", "textarea", false)).prevented, false);
-    assert.equal(await notice.count(), 0, "no notice for text");
-    assert.deepEqual(posts.filter(url => /\/messages|\/session-work\//.test(url)), [], "nothing was sent");
+    assert.equal(await chips.count(), 3, "no chip for text");
+    // Removing a chip takes it away; nothing was sent as a message.
+    await chips.first().getByRole("button", { name: /^去掉/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-upload-chips] li").length === 2);
+    assert.deepEqual(posts.filter(url => /\/messages|\/direct-inputs/.test(url)), [], "nothing was sent");
     assert.equal(await log.count(), 1);
     assert.deepEqual(errors, []);
   });
 
-  await t.test("390 wide: the head fits, the notice wraps, nothing overflows", async () => {
+  await t.test("390 wide: the head fits, a long file name wraps in its chip, nothing overflows", async () => {
     const { page, context, errors } = await open(390, 844, "dark"); t.after(() => context.close());
     const fits = await page.locator("[data-code-block]").evaluateAll(els => els.every(el => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth; }));
     assert.equal(fits, true, "every block, head included, is inside the screen");
     const box = page.getByRole("combobox", { name: "消息" });
     await box.evaluate(element => { const data = new DataTransfer(); data.items.add(new File(["x"], "一个名字很长很长很长很长很长很长的文件名称.pdf", { type: "application/pdf" }));
       element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); });
-    await page.locator("[data-composer-notice]").waitFor();
+    await page.locator("[data-upload-chips] li").first().waitFor();
     assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, "the page does not overflow sideways");
-    await shot(page, "code-notice-390-dark");
+    await shot(page, "code-chip-390-dark");
     assert.deepEqual(errors, []);
   });
 });

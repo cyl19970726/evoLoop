@@ -15,7 +15,7 @@ export function LongMessage({ text, identity, projectId }: { text: string; ident
   return <>
     {messageSegments(shown).map((part, index) => part.kind === "code"
       ? <CodeBlock key={`${identity}:${index}`} code={part.value} />
-      : <span key={`${identity}:${index}`} className="block min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"><LinkedText value={part.value} projectId={projectId} className="text-current" /></span>)}
+      : <span key={`${identity}:${index}`} data-said="" className="block min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"><LinkedText value={part.value} projectId={projectId} className="text-current" /></span>)}
     {fold.folded && <Button variant="link" className="mt-1 h-auto p-0 text-caption text-current underline" aria-expanded={open} onClick={() => setOpen(value => !value)} data-message-fold="">
       {open ? "收起全文" : `展开全文（还有 ${fold.hiddenLines} 行）`}</Button>}
   </>;

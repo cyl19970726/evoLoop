@@ -32,6 +32,7 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { agentDisplayName, agentNameIsGenerated } from "../../shared/agentNamePresentation";
 import { currentPath, onNavigate, replaceQuietly } from "../../shared/navigation";
 import { clearChatDrafts } from "./chatDraft";
+import { clearSeen } from "./seenAgents";
 import { useDuties } from "../../shared/duties";
 import { returnParams } from "../../shared/returnLink";
 import { AllocationBacklinks } from "../discussions";
@@ -96,7 +97,7 @@ function viewFromHash(sessionKey: string) {
   } : { filter: "important" as ActivityFilter, open: [] as string[], informationOpen: false };
 }
 // Signing out also takes the words people had written to agents but not sent (kept on this device) with it.
-export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); }
+export function clearSessionSnapshots() { clearActivityDetails(); clearSessionTimelineReads(); clearSessionTimelineViews(); clearChatDrafts(); clearSeen(); }
 const wide = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
 const shortTime = (value: string | null | undefined) => value ? date(value) : "时间未记录";
 
@@ -346,6 +347,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const [reach, setReach] = useState<ComposerSummary | null>(null);
   // The 现在 card folds to one line while the conversation is read down.
   const [nowFolded, setNowFolded] = useState(false);
+  const [stopRequest, setStopRequest] = useState(0);
   useEffect(() => { setNowFolded(false); }, [sessionKey]);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>("talk");
   // On a phone the conversation stays mounted under the other tabs (its draft and its reading place are kept: the timeline puts its place back
@@ -434,6 +436,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const door = useMemo<ReaderDoor>(() => ({
     open: item => setReader(state => openItem(state, item)),
     showing: key => reader.mode !== "chat" && reader.active === key,
+    quote: next => setQuote(next),
   }), [reader.mode, reader.active]);
   if (!snapshot) return <div data-ui="" className="flex flex-col gap-3 p-4 compact:p-6">
     <h1 className="text-title font-semibold">智能体</h1>
@@ -716,12 +719,19 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
 
   // 你能对它做什么: what the composer says about each way to reach it now, and closing (which lives in ···).
   const closeConsequence = session.kind === "owned" ? "会退出团队，不再接新活；手上还有没做完的活时关不了，要先交出或改派" : "外部接入的会话只在这里归档，原来的宿主不受影响";
+  // Each row that can be done now is a way in: 写一句 puts the caret in the box (on a phone, on the 对话 tab), 停止… and 关闭… open their confirmations.
+  const write = () => {
+    if (!wideLayout) choosePhoneTab("talk");
+    window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".session-composer-host textarea")?.focus());
+  };
   const actionRows: ActionRow[] = [
-    { key: "send", label: "发消息", state: reach ? (reach.send.ok ? "ok" : "off") : "off", text: reach?.send.text ?? "正在读能不能发…" },
-    { key: "steer", label: "插话", state: reach ? (reach.steer.ok ? "ok" : "off") : "off", text: reach?.steer.text ?? "正在读能不能插话…" },
-    { key: "stop", label: "停止这一轮", state: reach ? (reach.stop.ok ? "ok" : "off") : "off", text: reach?.stop.text ?? "会中断当前命令；已做的改动不会撤回" },
+    { key: "send", label: "发消息", state: reach ? (reach.send.ok ? "ok" : "off") : "off", text: reach?.send.text ?? "正在读能不能发…", act: reach?.send.ok ? { label: "写一句", run: write } : undefined },
+    { key: "steer", label: "插话", state: reach ? (reach.steer.ok ? "ok" : "off") : "off", text: reach?.steer.text ?? "正在读能不能插话…", act: reach?.steer.ok ? { label: "插一句", run: write } : undefined },
+    { key: "stop", label: "停止这一轮", state: reach ? (reach.stop.ok ? "ok" : "off") : "off", text: reach?.stop.text ?? "会中断当前命令；已做的改动不会撤回",
+      act: reach?.stop.ok ? { label: "停止…", run: () => { if (!wideLayout) choosePhoneTab("talk"); setStopRequest(value => value + 1); } } : undefined },
     closedSeat ? { key: "close", label: "已关闭", state: "off", text: "它已经关闭：不再接新活，也不会处理新消息" }
-      : { key: "close", label: session.kind === "owned" ? "关闭它" : "归档它", state: "danger", text: `在右上角 ··· 里；${closeConsequence}` },
+      : { key: "close", label: session.kind === "owned" ? "关闭它" : "归档它", state: "danger", text: closeConsequence,
+        act: { label: session.kind === "owned" ? "关闭…" : "归档…", run: () => setCloseOpen(true) } },
   ];
 
   // 运行环境与诊断: one line folded at the foot of the rail; opened, it holds the layers (what it runs on and may use, the queue, records).
@@ -752,8 +762,8 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
 
   const timelineView = active && <SessionTimeline pinned={asks.pinned} key={`${context.principal.actorId}:${projectId}:${session.key}`} context={context} snapshot={current} taskHref={taskHref} titleOf={titleOf}
     refresh={refresh + readAgain} reauthorizeVersion={accessReadAgain} onApplied={() => void snapshotRead.refetch()} progress={observation.progress}
-    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded}
-    onGiven={setGiven} quote={quote} onQuoteClear={() => setQuote(null)}>
+    waitingTurnIds={waitingTurnIds} holdReason={headerFacts.holdReason ?? null} onReadFiles={setReadFiles} onRound={setRound} onReach={setReach} onReadingDown={setNowFolded} stopRequest={stopRequest}
+    onGiven={setGiven} quote={quote} onQuote={setQuote} onQuoteClear={() => setQuote(null)}>
     {session.kind === "owned" && session.target.kind === "owned" && (native.questions.some(request => request.state === "pending" || request.state === "response_saved") || native.error) &&
       <NativeSessionPanel projectId={projectId} sessionId={session.target.sessionId} questions={native.questions} progress={observation.progress} progressError={observation.error} progressCurrentRead={nativeReadCurrent && !observation.error}
         readError={(snapshotRead.isError ? errorText(snapshotRead.error) : "") || native.error}
@@ -821,9 +831,13 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       {(session.runtimeState === "unknown" || session.runtimeState === "closed" || recoveryRead.status === "failed") && session.kind === "owned" &&
         <Notice tone="waiting" action={<Button size="compact" variant="ghost" onClick={openDiagnostics}>看运行环境与诊断</Button>}>{session.runtimeState === "closed" ? "这个智能体已经关闭。" : "现在没读清它在不在运行。"}</Notice>}
       <SectionBoundary label="现在在做"><NowCard view={nowView} collapsed={nowFolded || (reading && chatNarrow && !narrowNowOpen)} onExpand={() => { setNowFolded(false); setNarrowNowOpen(true); }} /></SectionBoundary>
-      {!wideLayout && <PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
+      {/* On a phone, reading down the conversation folds the two tiles with the 现在 card, so the conversation gets the room (item 1); their
+          facts stay under the 手上 and 花费 tabs. The rows ease shut; reduced motion just hides them. */}
+      {!wideLayout && <div aria-hidden={nowFolded || undefined} inert={nowFolded || undefined} data-phone-tiles-fold={nowFolded ? "folded" : "open"}
+        className={cn("-mt-2.5 grid transition-[grid-template-rows,opacity] duration-(--duration-base) ease-out motion-reduce:transition-none", nowFolded ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100")}>
+        <div className="min-h-0 overflow-hidden pt-2.5"><PhoneTiles hands={{ count: handsCount, caption: unorderedRows.length ? `${unorderedRows.length} 项没排进队` : now.task ? "1 项在做" : "没有在做的" }}
         spend={{ figure: spendFigure, caption: spendView.status === "ready" && spendView.share !== null && spendView.share !== undefined ? `占团队 ${Math.max(1, Math.round(spendView.share))}%` : "" }}
-        onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} />}
+        onHands={() => choosePhoneTab("hands")} onSpend={() => choosePhoneTab("spend")} /></div></div>}
     </div>
     {wideLayout ? timelineView : <Tabs value={phoneTab} onValueChange={value => choosePhoneTab(value as PhoneTab)} className="agent-phone-tabs mt-3 flex flex-none flex-col gap-3">
       <TabsList aria-label="这个智能体的内容" className={cn(segmentedTrack("panel", true), "sticky top-0 z-10 w-full shadow-[0_-12px_0_var(--color-background)]")}>
