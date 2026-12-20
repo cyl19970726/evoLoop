@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { migrate } from "../src/index.ts";
-import { PgTaskTimingQueries, PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
+import { lateStartRule, PgTaskTimingQueries, PgTaskTimingStore, TaskTimingTickPartialError } from "../src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -17,6 +17,9 @@ const projectId = randomUUID(), roleId = randomUUID(), actorId = "timing-reviewe
 const first = "2026-11-07T00:00:00.000Z";
 const second = "2026-11-08T00:00:00.000Z";
 const third = "2026-11-09T00:00:00.000Z";
+/** A generated copy carries the late-start rule after the template text; the rest of the text is unchanged. */
+const withRule=(content:string,plannedAtUtc:string)=>content+lateStartRule(plannedAtUtc,"Asia/Taipei").content;
+const acceptWithRule=(acceptance:string,plannedAtUtc:string)=>`${acceptance}\n${lateStartRule(plannedAtUtc,"Asia/Taipei").acceptance}`;
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
 
 async function task(title:string,content:string,priority:number|null=null,convention?:{target:string;precondition:string;purpose?:"opinion"|"acceptance"}):Promise<string> {
@@ -107,7 +110,7 @@ test("root due once, open A/B do not prevent independent B/C and tick is idempot
       AND p.task_revision_id=t.current_revision_id
     JOIN task_work_plan w ON w.project_id=t.project_id AND w.task_id=t.task_id
     WHERE t.project_id=$1 AND t.task_id=$2`,[projectId,b.taskId]);
-  assert.equal(check.rows[0].state,"todo");assert.equal(check.rows[0].body,"Review current architecture");
+  assert.equal(check.rows[0].state,"todo");assert.equal(check.rows[0].body,withRule("Review current architecture",second));
   assert.equal(check.rows[0].priority,3);assert.equal(check.rows[0].consumer,"consumer");
   assert.equal(new Date(check.rows[0].planned_start_at).toISOString(),second);
   const cSource=await pool.query(`SELECT r.source_task_id,r.source_task_revision_id,r.template->>'content' AS content
@@ -142,7 +145,7 @@ test("this-only time and prose edits keep future template and audit previous slo
   const body=await pool.query(`SELECT dr.body FROM task t JOIN document_revision dr ON dr.project_id=t.project_id
     AND dr.document_id=t.content_document_id AND dr.revision_id=t.content_revision_id
     WHERE t.project_id=$1 AND t.task_id=$2`,[projectId,b.taskId]);
-  assert.equal(body.rows[0].body,"Original prompt");
+  assert.equal(body.rows[0].body,withRule("Original prompt",second));
   const rootView=await queries(q=>q.get(a));
   assert.equal(rootView?.nextTaskId,b.taskId);
   assert.equal(rootView?.nextAtUtc,third);
@@ -163,7 +166,7 @@ test("future template revision, stop and latest outage are bounded",async()=>{
   assert.equal(count.rows[0].n,2);
   const body=await pool.query(`SELECT dr.body FROM task t JOIN document_revision dr ON dr.project_id=t.project_id
     AND dr.document_id=t.content_document_id AND dr.revision_id=t.content_revision_id WHERE t.project_id=$1 AND t.task_id=$2`,
-    [projectId,b.taskId]);assert.equal(body.rows[0].body,"New prompt");
+    [projectId,b.taskId]);assert.equal(body.rows[0].body,withRule("New prompt",late));
   const stopped=await queries(q=>q.stop({type:"task.timing.stop",projectId,operationId:randomUUID(),
     taskId:a,expectedTimingVersion:2,reason:"End series"},actorId,late));
   assert.equal(stopped.seriesState,"stopped");
@@ -217,7 +220,7 @@ test("this and future changes current prose and later copy, retaining the old Ta
       AND dr.revision_id=t.content_revision_id WHERE t.project_id=$1 AND t.task_id=$2`,
     [projectId,b.taskId]);
   assert.deepEqual([copy.rows[0].title,copy.rows[0].acceptance,copy.rows[0].body],
-    ["After","After acceptance","After prompt"]);
+    ["After",acceptWithRule("After acceptance",second),withRule("After prompt",second)]);
 });
 
 test("an ineligible linked document blocks only its own series",async()=>{

@@ -41,6 +41,20 @@ interface SeriesRow {
   leader_role: boolean;
 }
 
+/**
+ * What every generated copy of a daily Task carries about starting late. A routine that waited behind a pause or a queue starts after
+ * the time written in its own text; that is a fact to report, not a technical failure of the work (Tasks c8f88a01, 5c4aa50e, 73e04b09...).
+ * The clause is appended to the copy only; the template, the root Task and old copies are not touched.
+ */
+export function lateStartRule(plannedAtUtc: string, timezone: string): { content: string; acceptance: string } {
+  const planned = new Intl.DateTimeFormat("zh-CN", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(plannedAtUtc));
+  return {
+    content: `\n\n迟启规则（系统附加）：这一份的计划时点是 ${planned}（${timezone}）。如果因为暂停或排队，实际开工时已晚于计划时点，照常做完并如实交付：报告里写明实际开工时间和晚了多久。晚点本身不算技术未通过，不要因为晚点把交付记成 failed；技术结果只看这项工作自己的检查是否通过。上文写“当天”“准点”的条件，按“已如实写明迟启”来判断。`,
+    acceptance: `（迟启规则：这一份晚于计划时点开工时，“当天/准点”一项以报告如实写明实际开工时间和迟启时长为准，不因晚点判不通过。）`,
+  };
+}
+
 /** A malformed timing is a bad request, not a conflict with existing state; every message carries the accepted form. */
 const invalidTiming = (message: string): TaskTimingConflict =>
   new TaskTimingConflict(`${message}（executeAtUtc 例：${canonicalUtcExample}；timezone 为 IANA 名称，如 Asia/Shanghai；repeat 为 none 或 daily）`, "INVALID_TASK_TIMING");
@@ -517,6 +531,38 @@ export class PgTaskTimingStore {
         AND planned_at_utc<=$5 ORDER BY planned_at_utc,task_id`, [projectId,actorId,roleId,scopeId,now])).rows;
   }
 
+  /**
+   * A pause or a busy Session lets daily copies pile up unstarted. Only the newest copy that is already due is worth running; every
+   * older copy of the same series that has no Run yet is returned here so the caller can close it (never one that started).
+   * Leader-Role series wait for their previous Task by rule and are not touched.
+   */
+  async staleUnstartedCopies(projectId: string, actorId: string, roleId: string, scopeId: string, now: string) {
+    return (await this.pool.query<{ taskId: string; version: number; seriesId: string; plannedAtUtc: Date; newestAtUtc: Date; timezone: string }>(
+      `SELECT b.task_id AS "taskId", t.version, s.series_id AS "seriesId", b.planned_at_utc AS "plannedAtUtc",
+         newest.planned_at_utc AS "newestAtUtc", r.timezone
+       FROM task_timing_series s
+       JOIN task_timing_series_revision r ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
+       JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
+       JOIN role_revision rev ON rev.project_id=role.project_id AND rev.role_id=role.role_id AND rev.revision_id=role.current_revision_id
+       JOIN LATERAL (SELECT max(b2.planned_at_utc) AS planned_at_utc FROM task_timing b2
+         JOIN task t2 ON t2.project_id=b2.project_id AND t2.task_id=b2.task_id
+         WHERE b2.project_id=s.project_id AND b2.series_id=s.series_id AND b2.planned_at_utc<=$5 AND t2.state<>'cancelled') newest ON newest.planned_at_utc IS NOT NULL
+       JOIN task_timing b ON b.project_id=s.project_id AND b.series_id=s.series_id AND b.planned_at_utc<newest.planned_at_utc
+       JOIN task t ON t.project_id=b.project_id AND t.task_id=b.task_id
+       WHERE s.project_id=$1 AND s.state='active' AND r.repeat='daily' AND s.authorized_actor_id=$2 AND s.authorized_role_id=$3
+         AND ($4='task-timing:*' OR $4='task-timing:'||s.root_task_id::text)
+         AND role.state IN ('trial','active') AND rev.proposal->>'templateKey' IS DISTINCT FROM 'lead'
+         AND t.state='todo' AND NOT EXISTS (SELECT 1 FROM runtime_run rr WHERE rr.project_id=t.project_id AND rr.task_id=t.task_id)
+       ORDER BY b.planned_at_utc, b.task_id LIMIT 50`, [projectId, actorId, roleId, scopeId, now])).rows;
+  }
+
+  /** The closed copies count as skipped slots, like the ones a stopped coordinator skips. */
+  async addSkipped(projectId: string, seriesId: string, count: number, now: string): Promise<void> {
+    if (count < 1) return;
+    await this.pool.query("UPDATE task_timing_series SET skipped_count=skipped_count+$3,updated_at_utc=$4 WHERE project_id=$1 AND series_id=$2",
+      [projectId, seriesId, count, now]);
+  }
+
   async readSeries(projectId: string, seriesId: string): Promise<SeriesRow | null> {
     const client = await this.pool.connect();
     try { return await loadSeries(client,projectId,seriesId); } finally { client.release(); }
@@ -563,7 +609,10 @@ export class PgTaskTimingStore {
           const key = `${projectId}:${row.series_id}:${plannedAtUtc}`;
           const taskId = stableId(`task-timing-task:${key}`), taskRevisionId = stableId(`task-timing-revision:${key}`);
           const documentId = stableId(`task-timing-document:${key}`), contentRevisionId = stableId(`task-timing-content:${key}`);
-          const t = row.template, reason = `Task timing series ${row.series_id} at ${plannedAtUtc}`;
+          const late = lateStartRule(plannedAtUtc, row.timezone);
+          const t = { ...row.template, content: row.template.content + late.content,
+            acceptance: `${row.template.acceptance}\n${late.acceptance}` };
+          const reason = `Task timing series ${row.series_id} at ${plannedAtUtc}`;
           await client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,kind,status)
             VALUES($1,$2,$3,1,$4,'task','draft')`,[projectId,documentId,t.title,contentRevisionId]);
           await client.query(`INSERT INTO document_revision(project_id,document_id,revision_id,body,format,content_hash,
