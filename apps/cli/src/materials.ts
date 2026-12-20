@@ -154,6 +154,8 @@ export async function exportOriginal(read: VerifiedOriginal, destinationDirector
     if (names.has(key)) throw new MaterialError("Export files contain duplicate paths");
     names.add(key);
   }
+  // A stored file inside a directory named like the manifest would collide with the manifest file too: its first segment counts as taken.
+  for (const name of [...names]) if (name.includes("/")) names.add(name.split("/")[0]!);
   // The system manifest is written as manifest.json unless an original file already uses that name
   // (revisions stored before the name was reserved); then it moves to the first free manifest.evoloop[-N].json.
   const manifestName = freeManifestName(names);
