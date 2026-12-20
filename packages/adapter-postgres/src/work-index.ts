@@ -169,7 +169,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       effective_run.updated_at AS run_updated_at,
       effective_delivery.delivery_id,effective_delivery.task_revision_id AS delivery_task_revision_id,
       effective_delivery.technical_result AS delivery_result,effective_delivery.created_at AS delivery_created_at,
-      effective_delivery.run_id AS delivery_run_id,
+      effective_delivery.run_id AS delivery_run_id,consumer_review.unchecked_only AS consumer_unchecked_only,
       observation.result AS observation_result,observation.observer AS observation_actor_id,
       observation.observer_kind AS observation_kind,observation.created_at AS observation_created_at,
       pending_impact.pending_impact_count,queue_gate.hold_code AS queue_hold,
@@ -190,7 +190,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       review_latest.created_at AS review_created_at,
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
-      consumer_conclusion.result AS consumer_conclusion_result,consumer_conclusion.unchecked_only AS consumer_unchecked_only,
+      consumer_conclusion.result AS consumer_conclusion_result,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       CASE
@@ -218,7 +218,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         -- A release handoff (or a publisher wait) comes first, then another Task that is still open; a prerequisite that is already closed is not a wait.
         -- The declared consumer's latest answer for the current Delivery is notUsed or failed: rework, not 待验收 (defect a29100df). A newer Delivery has no answer, so it is awaiting acceptance again.
         -- notUsed only because some conditions could not be checked yet: nothing was sent back, the same Delivery still waits for its consumer (Task 456f01b0).
-        WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.unchecked_only THEN 'awaiting_acceptance'
+        WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_review.unchecked_only THEN 'awaiting_acceptance'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result IN ('notUsed','failed') THEN 'rework'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result='used' THEN
           CASE WHEN follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher' THEN 'awaiting_release'
@@ -270,7 +270,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
     LEFT JOIN LATERAL (SELECT o.result,o.observer,o.observer_kind,o.created_at FROM consumer_observation o
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
       ORDER BY o.sequence DESC LIMIT 1) observation ON true
-    LEFT JOIN LATERAL (SELECT o.result,${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
+    LEFT JOIN LATERAL (SELECT o.result FROM consumer_observation o
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
@@ -282,6 +282,12 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
+    -- The declared consumer's latest observation, as in consumer_conclusion: did it send anything back?
+    LEFT JOIN LATERAL (SELECT ${uncheckedOnlySql("o")} AS unchecked_only FROM consumer_observation o
+      WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
+        AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
+          AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
+      ORDER BY o.sequence DESC LIMIT 1) consumer_review ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS pending_impact_count FROM impact_review i
       WHERE i.project_id=t.project_id AND i.task_id=t.task_id AND i.state='pending') pending_impact ON true
     LEFT JOIN session_line_entry line_entry ON line_entry.project_id=t.project_id AND line_entry.task_id=t.task_id
