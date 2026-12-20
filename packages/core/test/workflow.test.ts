@@ -538,6 +538,51 @@ test("new Task defaults to independent use; a registrar cannot make the submitte
   assert.equal(closed.status,"applied");
 });
 
+test("closure uses the latest persisted observation and enforces the declared consumer only after that", async () => {
+  const f=fixture();
+  const reviewer:Principal={actorId:"reviewer",projectIds:[projectId],permissions:["task","document","session"],identityKind:"agent"};
+  const unauthorizedObserver:Principal={...reviewer,actorId:"another-reviewer"};
+  await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
+  assert.equal((await f.service.execute(principal,{type:"task.create",projectId,operationId:f.operation(),taskId:taskA,
+    title:"Independent Task",content:"Deliver evidence",acceptance:"Different actor uses result",owner:ownerRoleId,
+    consumer:reviewer.actorId,acceptanceTarget:"named_agent"})).status,"applied");
+  assert.equal((await f.service.execute(principal,{type:"task.start",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:1,reason:"Start"})).status,"applied");
+  const delivered=await f.service.execute(principal,{type:"delivery.record",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:2,artifactRef:"repo/result",artifactRevision:"r1",contentHash:"a".repeat(64),
+    technicalResult:"passed",technicalEvidence:"Checks passed",reason:"Registered by Lead"});
+  assert.equal(delivered.status,"applied");
+  const deliveryId=delivered.status==="applied"?delivered.revisionId!:"";
+  const recordUse=()=>f.service.execute(reviewer,{
+    type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,deliveryId,
+    observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Read current artifact",reason:"Checked"});
+  assert.equal((await recordUse()).status,"applied");
+  f.uow.state.observations.at(-1)!.createdAt="2026-10-20T00:02:00.000Z";
+  const rejected=await f.service.execute(unauthorizedObserver,{type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,
+    deliveryId,observer:"another-reviewer",observerKind:"agent",result:"failed",evidence:"Rejected counterexample",reason:"Only the declared consumer may observe"});
+  assert.equal(rejected.status==="rejected"?rejected.code:null,"CONSUMER_MISMATCH");
+  assert.equal(f.uow.state.observations.length,1);
+  // Persist a later observation from the declared consumer, with an earlier timestamp to model a service clock rollback.
+  f.uow.state.observations.push({projectId,id:"00000000-0000-4000-8000-000000009901",taskId:taskA,deliveryId,
+    observer:reviewer.actorId,observerKind:"agent",result:"failed",evidence:"Later review failed",reason:"Found a defect",
+    actorId:reviewer.actorId,createdAt:"2026-10-20T00:01:00.000Z"});
+  const close=()=>f.service.execute(principal,{type:"task.close",projectId,operationId:f.operation(),taskId:taskA,
+    expectedVersion:3,deliveryId,acceptanceResult:"met",acceptanceEvidence:"Independent review passed",reason:"Close"});
+  const blocked=await close();
+  assert.equal(blocked.status==="rejected"?blocked.code:null,"USE_NOT_OBSERVED");
+  // A newer persisted observation by the declared consumer again makes closure valid even when its time is earlier.
+  assert.equal((await recordUse()).status,"applied");
+  assert.equal(f.uow.state.observations.at(-1)!.createdAt,"2026-10-20T00:00:00.000Z");
+  // Directly persist a historical observation from a Task that predates its acceptance policy; this did not pass through observation.record.
+  f.uow.state.observations.push({projectId,id:"00000000-0000-4000-8000-000000009902",taskId:taskA,deliveryId,
+    observer:"legacy-observer",observerKind:"agent",result:"failed",evidence:"Historical review failed",reason:"Retained historical evidence",
+    actorId:"legacy-observer",createdAt:"2026-10-19T00:00:00.000Z"});
+  const historicalBlocked=await close();
+  assert.equal(historicalBlocked.status==="rejected"?historicalBlocked.code:null,"USE_NOT_OBSERVED");
+  assert.equal((await recordUse()).status,"applied");
+  assert.equal((await close()).status,"applied");
+});
+
 test("human-required use needs the configured human principal; a reviewer can close after genuine use", async () => {
   const f=fixture();
   await f.service.execute(principal,{type:"project.create",projectId,operationId:f.operation(),title:"Project"});
@@ -1020,7 +1065,9 @@ test("a `merged` Task closes only on the repository's merge fact: refused while 
 
 test("a `merged` Task whose Delivery does not name a PR number and a full head cannot be checked, so it cannot close", async () => {
   const f = fixture({ mergeFacts: async () => ({ state: "merged", mainCommit: "b".repeat(40), via: "ancestor", detail: "x" }) });
-  const { close } = await deliveredTask(f, "merged", "repo/result", "r1");
+  const { close } = await deliveredTask(f, "merged");
+  // Historical deliveries predate write-time validation.
+  f.uow.state.deliveries[0] = { ...f.uow.state.deliveries[0]!, artifactRef: "repo/result", artifactRevision: "r1" };
   const refused = await close();
   assert.equal(refused.status === "rejected" ? refused.code : null, "MERGE_NOT_VERIFIABLE");
   const none = fixture(); // no repository reader at all
@@ -1133,4 +1180,86 @@ test("closing a Task whose method is new or on trial asks the configured identit
   assert.equal((await closeWith(undefined)).length, 0, "a Task with no method asks nobody");
   assert.equal((await closeWith("method-trial", null)).length, 0, "no configured identity: nobody is asked");
   assert.equal((await closeWith("method-trial", principal.actorId)).length, 0, "the closer is not asked to look at their own closure");
+});
+
+test("a merge Task accepts a new delivery for its bound PR without changing its business input", async () => {
+  const f = fixture({ mergeFacts: async () => ({ state: "merged", mainCommit: head, via: "ancestor", detail: "merged" }) });
+  await deliveredTask(f, "merged");
+  const before = await f.service.getTask(principal, projectId, taskA);
+  const submit = (artifactRef: string, artifactRevision: string) => f.service.execute(principal, {
+    type: "delivery.record", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: before.task.version,
+    artifactRef, artifactRevision, contentHash: "d".repeat(64), technicalResult: "passed", technicalEvidence: "Candidate checks passed", reason: "Reworked",
+  });
+  const nextHead = "b".repeat(40);
+  for (const [ref, revision, code] of [[pr.replace("/12", "/13"), nextHead, "TASK_PR_MISMATCH"],
+    [pr.replace("/repo/", "/other/"), nextHead, "TASK_PR_MISMATCH"], [pr, "bbbbbbbb", "MERGE_NOT_VERIFIABLE"]] as const) {
+    const outcome = await submit(ref, revision);
+    assert.equal(outcome.status === "rejected" && outcome.code, code);
+  }
+  assert.equal((await submit(pr, nextHead)).status, "applied");
+  const after = await f.service.getTask(principal, projectId, taskA);
+  assert.equal(after.task.contentRevisionId, before.task.contentRevisionId);
+  assert.equal(after.task.state, "in_progress");
+  assert.deepEqual(after.deliveries?.map(d => d.artifactRevision), [head, nextHead]);
+  assert.equal(after.completion?.pullRequest, 12);
+  assert.equal(after.completion?.head, nextHead);
+  const deliveryId = after.deliveries!.at(-1)!.id;
+  const close = () => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA,
+    expectedVersion: after.task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: "Checked", reason: "Done" });
+  const premature = await close();
+  assert.equal(premature.status === "rejected" && premature.code, "USE_NOT_OBSERVED");
+  const observer = { ...principal, actorId: "reviewer" };
+  const observe = (id: string) => f.service.execute(observer, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA,
+    deliveryId: id, observer: observer.actorId, observerKind: "agent", result: "used", evidence: "Verified candidate", reason: "Passed" });
+  const stale = await observe(before.deliveries![0]!.id);
+  assert.equal(stale.status === "rejected" && stale.code, "STALE_DELIVERY");
+  assert.equal((await observe(deliveryId)).status, "applied");
+  assert.equal((await close()).status, "applied");
+});
+
+test("release before acceptance conflicts with merged completion on create and update", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  const fields = { projectId, taskId: taskA, title: "Candidate", content: "Scope", acceptance: "Checked", owner: ownerRoleId };
+  const conflict = await f.service.execute(principal, { ...fields, type: "task.create", operationId: f.operation(), completionBoundary: "merged", acceptancePrecondition: "release" });
+  assert.equal(conflict.status === "rejected" && conflict.code, "ACCEPTANCE_PRECONDITION_CONFLICT");
+  assert.match(conflict.status === "rejected" ? conflict.message : "", /release.*发布/);
+  assert.equal((await f.service.execute(principal, { ...fields, type: "task.create", operationId: f.operation(), completionBoundary: "merged" })).status, "applied");
+  const update = await f.service.execute(principal, { ...fields, type: "task.update", operationId: f.operation(), expectedVersion: 1,
+    acceptancePrecondition: "release", reason: "Change precondition" });
+  assert.equal(update.status === "rejected" && update.code, "ACCEPTANCE_PRECONDITION_CONFLICT");
+  assert.equal((await f.service.execute(principal, { ...fields, taskId: taskB, type: "task.create", operationId: f.operation(),
+    completionBoundary: "delivered", acceptancePrecondition: "release" })).status, "applied");
+});
+
+test("inconsistent historical PR identities block redelivery, completion readback and closure", async () => {
+  const f = fixture({mergeFacts: async () => { throw new Error("unbound mirror must not be read"); }});
+  const {close} = await deliveredTask(f, "merged");
+  const latest = f.uow.state.deliveries[0]!;
+  f.uow.state.deliveries.unshift({...latest, id: f.operation(), artifactRef: pr.replace("owner/repo", "other/repo") + "/files#diff-abcd"});
+  const completion = (await f.service.getTask(principal, projectId, taskA)).completion;
+  assert.equal(completion?.met, null);
+  assert.match(completion!.reason, /历史交付/);
+  const result = await close();
+  assert.equal(result.status === "rejected" && result.code, "TASK_PR_MISMATCH");
+  const next = await f.service.execute(principal, {type: "delivery.record", projectId, taskId: taskA, expectedVersion: 3,
+    operationId: f.operation(), artifactRef: pr, artifactRevision: "e".repeat(40), technicalResult: "passed",
+    contentHash: "d".repeat(64), technicalEvidence: "new candidate", reason: "try redelivery"});
+  assert.equal(next.status === "rejected" && next.code, "TASK_PR_MISMATCH");
+});
+
+test("an unresolved passed historical delivery cannot bind a new repository by its next submission", async () => {
+  const f = fixture({ mergeFacts: async () => { throw new Error("unbound mirror must not be read"); } });
+  const {close} = await deliveredTask(f, "merged");
+  const latest = f.uow.state.deliveries[0]!;
+  f.uow.state.deliveries.unshift({...latest, id: f.operation(), artifactRef: "#12"});
+  const detail = await f.service.getTask(principal, projectId, taskA);
+  assert.equal(detail.completion?.met, null);
+  assert.match(detail.completion!.reason, /核对任务绑定/);
+  const closed = await close();
+  assert.equal(closed.status === "rejected" && closed.code, "MERGE_NOT_VERIFIABLE");
+  const attempted = await f.service.execute(principal, {type: "delivery.record", projectId, taskId: taskA,
+    operationId: f.operation(), expectedVersion: detail.task.version, artifactRef: pr, artifactRevision: head,
+    contentHash: "e".repeat(64), technicalResult: "passed", technicalEvidence: "candidate", reason: "resubmit"});
+  assert.equal(attempted.status === "rejected" && attempted.code, "TASK_PR_MISMATCH");
 });

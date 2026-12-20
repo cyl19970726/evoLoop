@@ -74,9 +74,6 @@ test("real CLI, session mode: a stuck arrangement whose message was replied is r
   const task = (await workflow.getTask(reviewer, projectId, taskId)).task;
   await pool.query(`INSERT INTO delivery(project_id,delivery_id,task_id,task_revision_id,artifact_ref,artifact_revision,content_hash,technical_result,technical_evidence,reason,actor_id,created_at)
     VALUES($1,$2,$3,$4,'fixture:report','r1',$5,'passed','fixture','delivery','author',now())`, [projectId, deliveryId, taskId, task.currentRevisionId, "a".repeat(64)]);
-  // The declared consumer (a person) has used the Delivery, so the Task-level use gate passes and what is left is the arrangement guard (migration 070).
-  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
-    VALUES($1,$2,$3,$4,'named-human','human','used','checked','recorded','named-human',now())`, [projectId, randomUUID(), taskId, deliveryId]);
   /** A session-mode arrangement and its acceptance message, as the Leader made them; `used` also records and links a use by the recipient. */
   const arrange = async (scope: string, state: string, messageState: string, used: boolean) => {
     const relayId = randomUUID(), messageId = randomUUID(), messageOperation = randomUUID();
@@ -102,10 +99,14 @@ test("real CLI, session mode: a stuck arrangement whose message was replied is r
   // 1. Before: the stuck arrangement (message already replied) is the only one: it cannot be released, and closure is refused.
   const stuck = await arrange("candidate-a", "blocked", "replied", false);
   assert.equal((await release(stuck.relayId, 1)).error?.code, "LAST_ARRANGEMENT");
-  assert.match(JSON.stringify(await close(1)), /lacks linked consumer use|23514/, "the stuck arrangement has no linked use: closure is refused");
   // 2. The replacement with a recorded use (linked). A stuck arrangement whose message still runs is refused; once replied it is released by the real process.
   await arrange("candidate-b", "pending", "replied", true);
   const moving = await arrange("candidate-c", "blocked", "processing", false);
+  // The declared consumer (a person) signs after the relay records, making this the latest persisted observation.
+  // The Task-level use gate passes and what is left is the arrangement guard (migration 070).
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'named-human','human','used','checked','recorded','named-human',now())`, [projectId, randomUUID(), taskId, deliveryId]);
+  assert.match(JSON.stringify(await close(1)), /lacks linked consumer use|23514/, "the stuck arrangement has no linked use: closure is refused");
   assert.equal((await release(moving.relayId, 1)).error?.code, "ACCEPTANCE_IN_FLIGHT", "a message still running is not released under");
   assert.match(JSON.stringify(await close(1)), /lacks linked consumer use|23514/, "still blocked by the stuck ones");
   const released = await release(stuck.relayId, 0);

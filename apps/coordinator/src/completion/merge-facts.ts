@@ -65,18 +65,28 @@ export async function mergeFactIn(root: string, pullRequest: number, head: strin
   return { state: "not_merged", mainCommit, detail: `头提交 ${head.slice(0, 8)} 在仓库里，但不在主干 ${mainCommit.slice(0, 8)} 上，主干上也没有带着它的改动的 PR #${pullRequest} 合并提交；PR 号在主干上出现过不等于这个头合并了` };
 }
 
-/** Reads the merge fact from the repositories registered for the project; the first repository that settles it decides. */
+/** Compare the bound host/owner/repo to the registered mirror's fetch origin, without contacting the network. */
+function repositoryIdentity(remote: string): string | null {
+  if (/\s/.test(remote)) return null;
+  const scp = /^git@([\w.-]+):([\w.-]+\/[\w.-]+)$/.exec(remote);
+  if (scp) return (scp[1] + "/" + scp[2]).replace(/\.git$/i, "").toLowerCase();
+  try {
+    const url = new URL(remote);
+    if (!["http:", "https:", "ssh:", "git:"].includes(url.protocol) || !/^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname)) return null;
+    return (url.host + url.pathname).replace(/\/$/, "").replace(/\.git$/i, "").toLowerCase();
+  } catch { return null; }
+}
+
 export function gitMergeFacts(repositories: () => ReadonlyArray<{ projectId: string; root: string }>): MergeFactReader {
-  return async ({ projectId, pullRequest, head }) => {
-    const roots = [...new Set(repositories().filter(item => item.projectId === projectId).map(item => item.root))];
-    if (!roots.length) return { state: "unreadable", detail: "这个项目没有登记仓库，系统读不到合并事实" };
-    let last = null as MergeFact | null;
+  return async ({ projectId, repository, pullRequest, head }) => {
+    const roots = new Set(repositories().filter(item => item.projectId === projectId).map(item => item.root));
+    const matches: string[] = [];
     for (const root of roots) {
-      const fact = await mergeFactIn(root, pullRequest, head);
-      if (!fact) continue;
-      if (fact.state === "merged") return fact;
-      last = last?.state === "not_merged" ? last : fact;
+      const origin = await git(root, ["config", "--get-all", "remote.origin.url"]);
+      if (origin.ok && repositoryIdentity(origin.out) === repository) matches.push(root);
     }
-    return last ?? { state: "unreadable", detail: "登记的仓库里没有 main 分支（refs/remotes/origin/main 或 refs/heads/main），系统读不到合并事实" };
+    if (matches.length !== 1) return {state: "unreadable", detail: `项目登记的镜像中有 ${matches.length} 个可对应 ${repository}，需要唯一匹配。`};
+    return await mergeFactIn(matches[0]!, pullRequest, head) ??
+      {state: "unreadable", detail: "绑定的仓库里没有 main 分支，系统读不到合并事实"};
   };
 }

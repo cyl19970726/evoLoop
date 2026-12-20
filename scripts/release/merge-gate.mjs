@@ -2,7 +2,7 @@
 // Merge entry that refuses to merge a Task's PR without an acceptance pass for its CURRENT head, and
 // lists PRs that are accepted and waiting to be merged. Read-only unless `merge --execute` is given.
 //
-// Manual compatibility checks use text claims. Automatic merges require the signed PR URL and full revision.
+// Merge-boundary Tasks use the latest fixed PR URL and full revision. Legacy text mapping is described below.
 //   PR -> Task:     Task ids written in the PR description (8+ hex or a full UUID), resolved against the project.
 //   PR head -> Delivery: the Delivery text (technicalEvidence/reason) must name "#<PR number> <head commit prefix>",
 //                   e.g. "#339 bb46b90a". A later push changes the head, so an older Delivery no longer matches.
@@ -20,6 +20,7 @@ import { describeOpenPrConflicts, openPrMigrationConflicts } from "../lib/migrat
 import { checkedPrFiles, readOpenPrState } from "../check-open-pr-migrations.mjs";
 
 import { automationProblems, finishIntent, mergeWithJournal, releaseState, requiredCheckProblems, sweep, withReleaseLock } from "./merge-worker.mjs";
+import { pullRequestBinding, pullRequestUrl } from "../../packages/contracts/src/pull-request.ts";
 
 import { reconcileUpdate, updateResolution } from "./merge-update-intent.mjs";
 import { attemptLog, auditRequest, githubRefused, githubRequestId } from "./merge-attempt-log.mjs";
@@ -103,8 +104,8 @@ const sameCommit = (claim, sha) => (sha ?? "").toLowerCase().startsWith(claim.to
 
 // GitHub supplies pr.url for the repository selected by the deployment.
 function namesPullRequest(delivery, pr) {
-  const ref = delivery.artifactRef?.trim().replace(/\/(?:files\/?)?$/, "").toLowerCase();
-  return Boolean(pr.url && ref === pr.url.toLowerCase());
+  const url = pr.url && pullRequestUrl(pr.url);
+  return Boolean(url && delivery.artifactRef && pullRequestUrl(delivery.artifactRef) === url);
 }
 
 function latestDeliveryForPr(data, pr) {
@@ -112,8 +113,28 @@ function latestDeliveryForPr(data, pr) {
     namesPullRequest(delivery, pr) || deliveryClaims(`${delivery.technicalEvidence ?? ""}\n${delivery.reason ?? ""}`).some(claim => claim.pr === pr.number));
 }
 
+function deliveryForMergedTask(data, pr) {
+  if (data.proposal?.completionBoundary !== "merged") return null;
+  // The task API returns deliveries in task revision order, including failed attempts.
+  const delivery = data.deliveries.at(-1);
+  const binding = pullRequestBinding(data.deliveries);
+  if (binding.problem) return { problem: binding.problem };
+  const prUrl = pr.url && pullRequestUrl(pr.url);
+  if (!delivery || !prUrl || binding.url !== prUrl || pullRequestUrl(delivery.artifactRef) !== prUrl)
+    return { problem: "最新交付须指向本仓库的这个 PR" };
+  if (!data.task.currentRevisionId || delivery.taskRevisionId !== data.task.currentRevisionId)
+    return { problem: "最新交付不属于当前任务修订，请按当前验收条件交付并验收" };
+  if (delivery.technicalResult !== "passed") return { problem: "最新交付的技术检查未通过" };
+  if (!/^[0-9a-f]{40}$/i.test(delivery.artifactRevision)) return { problem: "最新交付缺少完整的头提交" };
+  return { delivery, head: delivery.artifactRevision.toLowerCase() };
+}
+
 /** Does anything the Deliveries say about this PR need to be located in the head's history? */
 export function needsLineage({ pr, tasks, options = {} }) {
+  for (const data of tasks.values()) {
+    const fixed = deliveryForMergedTask(data, pr);
+    if (fixed?.head && fixed.head !== pr.headRefOid.toLowerCase()) return true;
+  }
   if (options.automatic) {
     return [...tasks.values()].some(data => {
       const delivery = latestDeliveryForPr(data, pr);
@@ -160,18 +181,42 @@ export function evaluatePr({ pr, files, tasks, taskIds, options = {}, baseBranch
     const where = `Task ${id.slice(0, 8)} 的交付 ${delivery.id.slice(0, 8)}`;
     const problem = pathProblem(at);
     if (problem) return { note: `${where}对应 ${short(chain[at].sha)},但${problem}` };
-    const latest = data.observations.filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
-    if (!latest) return { note: `${where}对应 ${short(chain[at].sha)},但还没有验收观察(应由 ${consumer ?? "约定验收者"} 签 used)` };
+    // The task read preserves the service's persistent write order. A later observation by any permitted
+    // observer wins, so a non-used result cannot be hidden by looking only at the designated consumer.
+    const latest = data.observations.filter(item => item.deliveryId === delivery.id).at(-1);
+    if (!latest) return { note: `${where}对应 ${short(chain[at].sha)},但还没有验收观察(约定验收者是 ${consumer ?? "未指定"}，需签 used)` };
     if (latest.result !== "used") return { note: `${where}的最新观察是 ${latest.result}(${latest.observer}, ${latest.createdAt}),不是 used` };
     if (consumer && latest.observer !== consumer) return { note: `${where}的 used 由 ${latest.observer} 签,约定验收者是 ${consumer}` };
     if (options.automatic && (consumer !== "dev-check" || latest.observer !== consumer ||
         latest.actorId !== consumer || latest.observerKind !== "agent" || !delivery.submittedByActorId?.trim()))
       return { note: `${where}缺少可核实的提交者或 dev-check 本人的独立验收签名` };
+    if (data.proposal?.acceptanceMode === "human_required" && (latest.observerKind !== "human" || latest.actorId !== consumer))
+      return { note: `${where}缺少具名使用者本人的签名` };
+    if (data.proposal?.completionBoundary === "merged" && (!consumer || !delivery.submittedByActorId ||
+        latest.actorId !== consumer || (data.proposal.acceptanceMode === "independent_agent" && latest.observerKind !== "agent")))
+      return { note: `${where}缺少独立验收者本人的签名或交付者身份` };
     if (latest.observer === delivery.submittedByActorId) return { note: `${where}的 used 与提交者同为 ${latest.observer},不是独立验收` };
     return { accepted: { taskId: id, deliveryId: delivery.id, observer: latest.observer, observerKind: latest.observerKind, passedAt: latest.createdAt, title: data.task.title, headSha: chain[at].sha, updated: at > 0 } };
   };
 
-  if (options.automatic) {
+  const linkedMergeTasks = linked.filter(id => tasks.get(id)?.proposal?.completionBoundary === "merged");
+  const mergeTasks = candidates.filter(id => tasks.get(id)?.proposal?.completionBoundary === "merged");
+  if (manual?.taskId && linkedMergeTasks.length && !linkedMergeTasks.includes(manual.taskId.toLowerCase()))
+    reasons.push("该 PR 已有绑定任务，请按绑定任务的最新交付核对");
+  if (mergeTasks.length) {
+    for (const id of mergeTasks) {
+      const data = tasks.get(id);
+      const fixed = deliveryForMergedTask(data, pr);
+      if (fixed.problem) { taskNotes.push(fixed.problem); continue; }
+      if (manual && fixed.delivery.id !== manual.deliveryId) { taskNotes.push("指定的交付已不是这项任务的最新交付"); continue; }
+      const at = chain.findIndex(entry => entry.sha.toLowerCase() === fixed.head);
+      if (at < 0) { taskNotes.push(`当前头不在最新交付验收头的纯主干更新链上，请核对更新依据或在原任务交付新头并验收${stopped}`); continue; }
+      const outcome = acceptance(id, data, fixed.delivery, at);
+      if (outcome.accepted) { accepted = { ...outcome.accepted, fixedDelivery: true }; break; }
+      taskNotes.push(outcome.note);
+    }
+    if (!accepted) return { verdict: "refuse", via: "task", reasons: reasons.concat(taskNotes), warnings };
+  } else if (options.automatic) {
     for (const id of linked) {
       const data = tasks.get(id);
       const delivery = data && latestDeliveryForPr(data, pr);

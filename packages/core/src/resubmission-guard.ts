@@ -1,3 +1,4 @@
+import { pullRequestBinding, pullRequestUrl } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 
@@ -50,4 +51,17 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
     `这份产物（${artifact.artifactRevision.slice(0, 12)}）已被退回：观察 ${observation.id}（${observation.observer}，${observation.result === "failed" ? "没做到" : "没用上"}）对交付 ${delivery.id}，`
     + `退回原因：${why || "（原因没有写）"} 产物和任务从那以后都没有变，再交一次只会让验收者重复核同一个东西。`
     + `请按退回原因修改后再交；如果认为不用改，请需求 Session 改任务的验收条件（任务有新修订后，同一份产物可以按新条件重新交）。`);
+}
+
+/** Bind a merge-boundary Task on its first PR delivery. Task revision order is the delivery order. */
+export async function assertTaskPullRequest(reader: Reader, taskId: string,
+  candidate: { artifactRef: string; artifactRevision: string; technicalResult: string }): Promise<void> {
+  if ((await reader.getTaskProposal(taskId))?.completionBoundary !== "merged") return;
+  const ref = pullRequestUrl(candidate.artifactRef);
+  if (!ref && candidate.technicalResult === "failed") return; // A blocked Run may deliver a diagnostic report.
+  if (!ref || !/^[a-f0-9]{40}$/i.test(candidate.artifactRevision))
+    throw new DomainError("MERGE_NOT_VERIFIABLE", "合并型任务的交付须填写 PR 地址和本次候选的 40 位完整提交。");
+  const bound = pullRequestBinding(await reader.listDeliveries(taskId));
+  if (bound.problem || (bound.url && bound.url !== ref))
+    throw new DomainError("TASK_PR_MISMATCH", bound.problem ?? `任务已绑定 ${bound.url}，请交付该 PR 的新提交。`);
 }

@@ -82,8 +82,41 @@ export interface WorkBoardSnapshot {
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
 
+export interface WorkBoardFirstProcessedMessageWait {
+  observedThrough: string;
+  /** First retained transitions from queued to processing in the window, including missing enqueue evidence. */
+  count: number;
+  queuedInWindow: number;
+  queuedBeforeWindow: number;
+  missingEnqueue: number;
+  /** First retained transitions out of the queue were cancellations in this window, including carry-in. */
+  cancelledBeforeProcessing: number;
+  longest: {
+    waitSeconds: number;
+    queued: Pick<SchedEvent, "seq" | "at">;
+    processing: Pick<SchedEvent, "seq" | "at">;
+  } | null;
+}
+
+export interface WorkBoardMessageWaitAtCutoff {
+  waitSeconds: number;
+  queued: Pick<SchedEvent, "seq" | "at">;
+  cutoffAt: string;
+}
+
+export interface WorkBoardMessageQueueAtCutoff {
+  /** Queued messages still awaiting their recipient at the cutoff, including carry-in. Null when unavailable. */
+  waitingAtEnd: number | null;
+  /** Longest of the waitingAtEnd samples, measured through the observed cutoff. */
+  longestWaitingAtEnd: WorkBoardMessageWaitAtCutoff | null;
+  /** Queued messages superseded before the cutoff whose sender had yet to confirm or cancel them. */
+  awaitingSenderDispositionAtEnd: number | null;
+  /** Original event-only count and longest wait for enqueues with no processing or cancellation before the cutoff. */
+  withoutQueueExitAtEnd: { count: number; longest: WorkBoardMessageWaitAtCutoff | null } | null;
+}
+
 /** Ordinary message waits identified from retained queue transitions. */
-export interface WorkBoardMessageQueueWait {
+export interface WorkBoardMessageQueueWait extends WorkBoardMessageQueueAtCutoff {
   /** Samples with both enqueue and first processing in the window. */
   count: number;
   longest: {
@@ -92,16 +125,10 @@ export interface WorkBoardMessageQueueWait {
     processing: Pick<SchedEvent, "seq" | "at">;
   } | null;
   cancelledBeforeProcessing: number;
-  /** Messages with a retained enqueue before the cutoff and no start or cancellation before it, including carry-in. Null when unavailable. */
-  waitingAtEnd: number | null;
-  /** Longest of the waitingAtEnd samples, measured through the observed cutoff. */
-  longestWaitingAtEnd: {
-    waitSeconds: number;
-    queued: Pick<SchedEvent, "seq" | "at">;
-    cutoffAt: string;
-  } | null;
   /** Leaving the queue with no enqueue visible in this window, including waits that began before it. */
   withoutEnqueueInWindow: { processing: number; cancelled: number };
+  /** Queue waits whose first processing fell in the window, including carry-in. Null for an unobserved window. */
+  firstProcessedInWindow: WorkBoardFirstProcessedMessageWait | null;
 }
 
 export interface WorkBoardRecoveryDecision {

@@ -1,4 +1,4 @@
-import type { SchedEvent, WorkBoardMessageQueueWait, WorkBoardMetrics } from "@evoloop/contracts/work-board";
+import type { SchedEvent, WorkBoardMessageQueueAtCutoff, WorkBoardMessageQueueWait, WorkBoardMetrics } from "@evoloop/contracts/work-board";
 
 const seconds = (a: string, b: string) => Math.max(0, (Date.parse(b) - Date.parse(a)) / 1000);
 function percentile(values: number[], p: number): number | null {
@@ -8,7 +8,7 @@ function percentile(values: number[], p: number): number | null {
 }
 const median = (values: number[]) => percentile(values, 0.5);
 
-type CompletedQueueWait = Omit<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">;
+type CompletedQueueWait = Omit<WorkBoardMessageQueueWait, keyof WorkBoardMessageQueueAtCutoff | "firstProcessedInWindow">;
 
 function messageQueueWait(events: SchedEvent[]): CompletedQueueWait {
   const waiting = new Map<string, Pick<SchedEvent, "seq" | "at">>();

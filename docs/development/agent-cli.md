@@ -377,6 +377,8 @@ Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私�
 
 **完成边界（`completionBoundary`）。** 发布后新建交付型 Task 的 `task.create` 要写 `"completionBoundary": "delivered"` 或 `"merged"`，缺了被拒（`COMPLETION_BOUNDARY_REQUIRED`）。`merged` 的 Task 交付时 `artifactRef` 写 PR 地址、`artifactRevision` 写完整头提交，PR 合并进主干前 `task.close` 被拒（`MERGE_NOT_VERIFIED`），说“已合并”没用；合并后先让项目登记的仓库同步，再关闭。`evoloop task TASK --project PROJECT` 的回读里 `proposal.completionBoundary` 是声明，`completion` 是现在是否满足（`met` 为 true/false，读不到为 null）。合并队列只合并、不关闭 Task，Leader 读到合并事实后关闭；发布后才能验的条件另建正式核验 Task。
 
+对于 `merged` 任务，在 PR 描述里写 Task 编号。首次带 PR 地址和完整提交的交付确定仓库与 PR 号。以后作者推新提交，在同一进行中的 Task 登记新的 Delivery，保留同一 `artifactRef` 并更新 `artifactRevision`。需求正文只描述范围和 PR，验收者对新交付登记观察。闸门读取最新交付的完整提交，允许经核实只同步主干的更新链。开发任务登记 `merged` 时若同时要求先 `release` 才验收，服务返回 `ACCEPTANCE_PRECONDITION_CONFLICT`。发布后的正式核验可另建 `delivered` 任务。
+
 **简要输出 `--brief`。** `work leader`（任务视图）、`work task TASK`、`work acceptance` 和 `work acceptance TASK` 都接受 `--brief`：服务的答案不变，CLI 只保留安排所需的字段再输出，不带 `--brief` 时输出与以前逐字节相同。一条 Task 简要保留：`taskId`、`version`、`revisionId`、`title`、`taskKind`（与完整视图同名；早先的短名 `kind` 保留）、`state`、`phase`、`nextAction`、`actionKey`、`responsible`、`assignment`、`run`（最近 Run 的 ID 与状态）、`delivery`（交付 ID、技术结果、声明的消费者与最新观察）、`waiting`（当前阶段、在等谁、从何时起）、`queueHold`、`pendingImpacts`、`blockedBy`（未满足的前置 Task）、`plan` 与 `acceptanceConvention`（与完整视图同名同形：`acceptanceTarget`、`acceptancePrecondition`、`readiness`、`namedAgent`，为空的值保留为 `null`——没有交付时 `readiness` 就是 `null`；Task 没声明验收约定时整项为 `null`；早先的短名 `acceptance` 保留，省略空值）。Leader 靠它区分“声明身份直接验收（`named_agent`）”和“要等发布后才能验收（`acceptancePrecondition: release`，`readiness: waiting_precondition`）”的 Task，不必再读完整视图；丢掉的是每个 Task 的计时历史（占大头）、日期、最近进展与依赖的完整记录。分页字段（`total`、`counts`、`changeSequence`、`nextCursor`、`partial`、`observedAt`）原样保留，输出里带 `"brief": true`。`work task --brief` 另读一次该 Task 的验收安排，只列仍有效的（未被取代、未释放）安排的 `relayId`、阶段、方式、状态、收件人、交付与观察结果，那次读取失败时 `acceptanceRelays` 为 `null` 而不是空数组。`work acceptance TASK --brief` 的每条安排保留 ID、版本、阶段、范围键、收件人、Session、交付、投递与处理状态、观察结果，去掉长说明。`work acceptance --brief` 的 Session 占用只留 ID、角色、状态、各项占用计数、`missingCapabilities` 与 `readyForAcceptance`。不适用的读取（`--documents`、`work acceptance mine`、`work leader changes|notices` 等）带 `--brief` 会在发请求前被拒绝。用简要输出定位要处理的 Task，要写命令或核对原件时再读不带 `--brief` 的完整输出或固定原件。
 
 
@@ -645,11 +647,15 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 普通消息结果在 `messageQueueWait`。按消息编号配对本窗口的 `message.queued` 与首次从排队进入 `message.processing` 的事件。`count` 只数有完整起止的样本，`longest` 给出秒数及两条事件的序号和时点，时长相同取入队序号较早的样本。将其中任一个序号作为 `SEQ`，用 `work events --project P --after $((SEQ - 1)) --limit 1 --category message` 读回，并核返回的 `seq` 是否等于 `SEQ`。
 
-`waitingAtEnd` 是截至窗末仍在排队的样本数。`longestWaitingAtEnd` 给出这组中等得最久的一条，包括等待秒数、入队事件的序号和时点，以及截止时点 `cutoffAt`。用上面的命令回查入队事件。时长相同取入队序号较早的一条。入队可早于窗首，依据仍保留的工作板事件。开始处理或取消发生在截止时点及以后时，该消息仍计入这次读数。尚未到窗末时，截止时点取读取时刻。
+`waitingAtEnd` 是截至窗末还待接收方处理的排队消息数，`longestWaitingAtEnd` 给出其中的最长等待。窗末前已被取代、截至窗末仍待发件人确认或取消的消息，计入 `awaitingSenderDispositionAtEnd`。统计配对窗末前的入队、处理和取消事件，并用原消息的取代及发件人确认时点复原当时的责任。处理、取消、取代或确认恰好发生在截止时点时，归之后的窗口。尚未到窗末时，截止时点取读取时刻。
 
-没有待处理样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，这两项均为 `null`。事件读取截断时，`truncated` 为真，已开始处理的最长样本来自已读事件。
+`withoutQueueExitAtEnd` 单列原事件口径下的数量和最长值。该口径保留所有截至窗末未见处理或取消事件的入队消息。两种最长值都给出入队事件序号、时点和截止时点 `cutoffAt`，可用上面的命令回查入队，时长相同取入队序号较早的一条。入队可以早于窗首。
+
+没有待接收方处理的样本时，`waitingAtEnd` 为 0，`longestWaitingAtEnd` 为 `null`。窗口尚未开始或事件读取截断时，窗末统计各项均为 `null`。事件读取截断时，`truncated` 为真，两端同窗最长样本来自已读事件。
 
 `cancelledBeforeProcessing` 数窗内入队后先取消的消息。`withoutEnqueueInWindow` 另列窗内从排队进入处理或取消且窗内没有入队记录的数量，常见于等待跨越窗首。
+
+`messageQueueWait.firstProcessedInWindow` 用保留的事件记录按消息找首次离队。首次从排队进入处理的时点落在本窗时，计入 `count`。其中 `queuedInWindow` 是本窗入队，`queuedBeforeWindow` 是窗前入队，`missingEnqueue` 是保留记录中未找到入队事件。只有可配对的样本参与 `longest`，可按上面的命令核两端事件。首次离队是取消的样本另列在这组的 `cancelledBeforeProcessing`。尚未离队的消息看 `waitingAtEnd`。这组从事件存储单独取数，计到 `observedThrough` 前。没有可计时的样本时 `longest` 为 `null`，窗口尚未开始时整组为 `null`。
 
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 
