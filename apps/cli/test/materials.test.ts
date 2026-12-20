@@ -44,6 +44,39 @@ test("fixed original verifies exact UTF-8 BOM/CRLF bytes and exports a new compl
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
+test("a stored revision whose own file is named manifest.json still exports; the system manifest moves aside", async () => {
+  const jsonAsset = Buffer.from('{"mine":true}');
+  const stored = { ...revision, assetsManifest: [{ path: "manifest.json", blobId: id(11), contentHash: sha(jsonAsset),
+    size: jsonAsset.length, mediaType: "application/json" }] };
+  const api = client({ [originalPath]: { status: "available", revision: stored, body: bytes.toString("utf8"),
+    assets: [{ path: "manifest.json", mediaType: "application/json", base64: jsonAsset.toString("base64") }] } });
+  const original = await readOriginal(api, projectId, documentId, documentRevisionId);
+  const parent = await mkdtemp(join(tmpdir(), "evoloop-cli-original-"));
+  try {
+    const destination = join(parent, "bundle");
+    await exportOriginal(original, destination);
+    assert.deepEqual(await readFile(join(destination, "manifest.json")), jsonAsset, "the user's file keeps its name and bytes");
+    const system = JSON.parse(await readFile(join(destination, "manifest.evoloop.json"), "utf8"));
+    assert.equal(system.revision.contentHash, sha(bytes));
+    assert.deepEqual((await readdir(destination)).sort(), ["index.html", "manifest.evoloop.json", "manifest.json"]);
+  } finally { await rm(parent, { recursive: true, force: true }); }
+});
+
+test("a stored revision with a file under a directory named manifest.json still exports; the system manifest moves aside", async () => {
+  const nested = Buffer.from("nested");
+  const stored = { ...revision, assetsManifest: [{ path: "manifest.json/a.txt", blobId: id(12), contentHash: sha(nested), size: nested.length, mediaType: "text/plain" }] };
+  const api = client({ [originalPath]: { status: "available", revision: stored, body: bytes.toString("utf8"),
+    assets: [{ path: "manifest.json/a.txt", mediaType: "text/plain", base64: nested.toString("base64") }] } });
+  const original = await readOriginal(api, projectId, documentId, documentRevisionId);
+  const parent = await mkdtemp(join(tmpdir(), "evoloop-cli-original-"));
+  try {
+    const destination = join(parent, "bundle");
+    await exportOriginal(original, destination);
+    assert.deepEqual(await readFile(join(destination, "manifest.json/a.txt")), nested);
+    assert.equal(JSON.parse(await readFile(join(destination, "manifest.evoloop.json"), "utf8")).revision.contentHash, sha(bytes));
+  } finally { await rm(parent, { recursive: true, force: true }); }
+});
+
 test("current todo context exposes linked planning pointers separately from read originals", async () => {
   const root = `/api/projects/${projectId}`;
   const linked = id(80), linkedRevision = id(81), primary = id(82), primaryRevision = id(83);
