@@ -41,7 +41,9 @@ export type ConditionResult = { number: number; result: "passed" } | { number: n
 
 export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
   /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
-  teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown> } | { directory: URL; leader: string }) {
+  teamExtra?: (actorOf: (seat: string) => string) => Record<string, unknown>;
+  /** The identity that decides for the project (private `projectOwners`), able to answer decision requests. Absent: none configured. */
+  projectOwner?: string } | { directory: URL; leader: string }) {
   const database = process.env.TEST_DATABASE_URL;
   assert.ok(database);
   const schema = "flow_" + randomUUID().replaceAll("-", "").slice(0, 16);
@@ -57,7 +59,9 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   });
   const uow = new PostgresUnitOfWork(pool), hash = (s: string) => createHash("sha256").update(s).digest("hex");
   const businessActors = new Map<string, string>();
-  const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
+  const boss = "projectOwner" in options ? options.projectOwner : undefined;
+  const deps = { uow,
+    ...(boss ? { projectOwner: async () => boss, decisionRequestRecipients: [] as Principal[] } : {}), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
     sessionLineBusinessActor: async (_: string, sessionId: string) => businessActors.get(sessionId) ?? null,
     // The identity file: every seat's identity is a registered project member once its Session exists.
     memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId),
@@ -72,6 +76,7 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   const projectId = dir?.projectId ?? randomUUID(), roleId = randomUUID(), roleRevisionId = randomUUID();
   const principal = (actorId: string, permissions: Principal["permissions"] = ["task", "document", "session"]): Principal =>
     ({ actorId, projectIds: [projectId], permissions, decisions: true });
+  if (boss) deps.decisionRequestRecipients!.push({ ...principal(boss), decisionSubject: `local:${boss}` });
   const owner = principal("owner", ["task", "document", "session", "management"]);
   // The Session line's controller and the Flow check sender: engine identities, never the Leader's.
   const lineDispatcher = principal("line-dispatcher", ["task", "document", "session", "management"]);
@@ -220,11 +225,13 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
 
   /** One acceptance-queue tick with routes from the team's Sessions and the Flow sender, as the coordinator builds them,
    * plus any old private automaticAcceptance routes. */
+  let lastRelay: AcceptanceRelayService | null = null;
   const tickChecks = async (legacy: AcceptanceRoute[] = []) => {
     const merged = mergeAcceptanceRoutes({ flow: await listFlowRecipients(pool), legacy,
       senders: [{ projectId, sender: checkSender.actorId }], leaderSenders: [] });
     const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [checkSender],
       canWrite: () => true, leaderSession: async () => sessions[options.leader]!, qualify: async () => null, capabilities: async () => [] });
+    lastRelay = relay;
     await tickAcceptanceQueue({ pool, workflow, relay, routes: async () => merged.routes, canWrite: () => true,
       principals: async () => [checkSender], qualify: async () => null });
     return merged;
@@ -248,7 +255,9 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     for (const m of team.members) if (m.sessionId)
       await reserveSeat(m.name, m.name === options.leader ? principal(m.actorId, ["task", "document", "session", "management"]) : principal(m.actorId), m.roleId, m.sessionId);
   };
-  return { pool, uow, workflow, runtime, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, run, apply, refuse, task, reserveSeat, principal,
+  /** `work acceptance mine` › direct, as one seat reads it. Needs one `tickChecks` before. */
+  const mine = async (seat: string) => (await lastRelay!.mineDirect(actors[seat]!, projectId)).items as Array<Record<string, unknown>>;
+  return { pool, uow, workflow, runtime, mine, decider: deps.decisionRequestRecipients?.[0] ?? null, projectId, roleId, owner, lineDispatcher, checkSender, actors, sessions, run, apply, refuse, task, reserveSeat, principal,
     createTask, firstDelivery, reworkDelivery, tickChecks, queue, observe, closeCommand, notices, sessionMessages, settleMessages, withdrawStale,
     appliedState, applyDirectory, reserveMembers, createOperationId };
 }

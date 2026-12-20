@@ -96,7 +96,7 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   const mark=(item:{readBefore:boolean})=>item.readBefore?"（上一轮已读到过）":"";
   // Three renderings of one item, richest first: full, a summary line, and the id alone. Every item has at least its id; the "read before" mark is never dropped.
   const forms=items.map((item,index)=>[
-    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}`,
+    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}`,
     `${index+1}. ${item.kind} 通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
     `${index+1}. 通知 ${item.noticeId}${mark(item)}（仅编号，详情读通知）`]);
   const size=(text:string)=>Buffer.byteLength(text,"utf8")+1;
