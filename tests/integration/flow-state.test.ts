@@ -17,9 +17,9 @@ const reviewOnNomination = (text: string) => text
   .replace("to: [check, check-2]", "to: [check]")
   .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict");
 
-async function project(t: Parameters<typeof flowProject>[0], projectOwner?: string) {
+async function project(t: Parameters<typeof flowProject>[0], projectOwner?: string, patchFlow = reviewOnNomination) {
   const p = await flowProject(t, { seats, leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
-    patchFlow: reviewOnNomination, ...(projectOwner ? { projectOwner } : {}) });
+    patchFlow, ...(projectOwner ? { projectOwner } : {}) });
   const nominate = async (taskId: string) => {
     await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
       session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#7',now())`,
@@ -156,4 +156,42 @@ test("a verdict given before the owner answers takes the question off their list
   const item = await without.index(other);
   assert.deepEqual([item.phase, item.responsible.kind, item.responsible.id], ["awaiting_acceptance", "consumer", "dev-check"]);
   assert.match(item.nextAction, /check 步等 dev-check 验收；review 步的结论是要使用者定（architect），等使用者决定/);
+});
+
+test("an answer that only could not check something waits for the same member, unless it did send the work back", async t => {
+  // Two plain required steps, so the second checker is not the Task's declared consumer.
+  const p = await project(t, undefined, text => text.replace("to: [check, check-2]", "to: [check]"));
+  const states = async (taskId: string) => (await p.index(taskId)).flowSteps!.map(s => [s.checkId, s.state, s.unchecked]);
+  const reworkOf = async (taskId: string) => (await p.pool.query(`SELECT o.observer FROM session_line_entry e JOIN consumer_observation o
+    ON o.project_id=e.project_id AND o.observation_id=e.rework_observation_id WHERE e.project_id=$1 AND e.task_id=$2`, [p.projectId, taskId])).rows.map(r => r.observer);
+  const unchecked = [{ number: 1, result: "notChecked" as const }];
+
+  // The first checker's real failure made the rework entry; the second one's "not checked yet" adds none and is no failure of its own.
+  const both = await p.createTask();
+  const first = await p.firstDelivery(both, "impl");
+  await p.observe("check", both, first.deliveryId, "failed", [{ number: 1, result: "failed", reason: "Wrong output" }]);
+  await p.observe("architecture", both, first.deliveryId, "notUsed", unchecked);
+  assert.deepEqual(await reworkOf(both), ["dev-check"]);
+  assert.deepEqual(await states(both), [["check", "failed", false], ["review", "waiting", true]]);
+  const item = await p.agree(both, first.deliveryId, false);
+  assert.equal(item.phase, "rework");
+  assert.match(item.nextAction, /^check 步没过（dev-check）；在原 Task 安排返工/);
+
+  // Alone, the index says whatever really happened: rework exactly when the answer made a rework entry.
+  const alone = await p.createTask();
+  const second = await p.firstDelivery(alone, "impl");
+  await p.observe("check", alone, second.deliveryId, "used");
+  await p.observe("architecture", alone, second.deliveryId, "notUsed", unchecked);
+  const sentBack = (await reworkOf(alone)).length > 0;
+  assert.deepEqual((await states(alone))[1], sentBack ? ["review", "failed", false] : ["review", "waiting", true]);
+  const told = await p.agree(alone, second.deliveryId, false);
+  assert.equal(told.phase, sentBack ? "rework" : "awaiting_acceptance");
+  if (!sentBack) {
+    assert.match(told.nextAction, /^review 步还有条目没核到，没有判作者要改，不用返工；缺的证据到了，由 architect 对同一份交付重新登记/);
+    assert.deepEqual([told.responsible.kind, told.responsible.id], ["consumer", "architect"]);
+    assert.deepEqual((await p.mine("architecture")).map(m => m["taskId"]).includes(alone), true);
+  }
+  // The evidence came: the same member settles the same Delivery either way, and it closes.
+  await p.observe("architecture", alone, second.deliveryId, "used");
+  assert.deepEqual((await states(alone))[1], ["review", "passed", false]);
 });

@@ -37,7 +37,7 @@ async function copyDirectory(from: string, patch: (text: string) => string): Pro
   await walk("");
   return to;
 }
-export type ConditionResult = { number: number; result: "passed" } | { number: number; result: "failed"; reason: string };
+export type ConditionResult = { number: number; result: "passed" | "notChecked" } | { number: number; result: "failed"; reason: string };
 
 export async function flowProject(t: TestContext, options: { seats: Seat[]; leader: string; flowFile: URL; patchFlow?: (text: string) => string;
   /** Extra team.yml fields (channels, notices), given the seats' actor IDs. */
