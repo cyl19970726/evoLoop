@@ -23,7 +23,7 @@
 
 ### 在被审交付上记结论（迁移 184 起，推荐）
 
-架构席直接在被审的那份交付上记一条观察，带 `verdict`。不用另开审核任务，也不用统筹登记。Task 固定了 Flow、审核步写了 `when: nominated` 时，被点名的 Task 每登记一份技术通过的交付，流转就给架构席排一条审这份交付的条目，消息里带 Task ID 和交付 ID。
+架构席直接在被审的那份交付上记一条观察，带 `verdict`。不用另开审核任务，也不用统筹登记。Task 固定了 Flow、审核步写了 `when: nominated` 时，被点名的 Task 每登记一份技术通过的交付，流转就给架构席排一条审这份交付的条目，消息里带 Task ID 和交付 ID。验收条件本身写了要架构结论的 Task，不点名也排（见[接口约定](../architecture/contracts.md)）；合并闸门要不要架构审核仍按它自己的规则。
 
 先用 `command schema observation.record` 核对结构，再写一个 JSON 文件，用架构席自己的身份提交：
 

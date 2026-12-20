@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptanceConditions } from "./acceptance-conditions.js";
 import { taskKindSchema, type TaskKind } from "./index.js";
 
 const id = z.uuid();
@@ -104,6 +105,21 @@ export function flowProblems(flowName: string, spec: FlowSpec,
       problems.push({ path: "spec.for.taskKind", code: "KIND_CLAIMED", message: `Flow ${other.name} already claims ${kind}` });
   }
   return problems;
+}
+
+const asksForReview = /架构(?:席|方)?(?:的)?(?:审核|复审|评审|审查|结论|通过|认可)/;
+const reviewOutcome = /架构(?:席|方|审核|复审|评审|审查)?[^；;。\n]{0,40}(?:通过|认可|结论|确认|签|对应)|签[^；;。\n]{0,60}架构(?:审核|复审|评审|审查)|(?:经|由|需|须|要|待|等)[^，,；;。\n]{0,24}架构(?:席|方)?(?:审核|复审|评审|审查|确认|认可)/;
+// A condition about the product itself ("a PR with no architecture review is refused") asks nobody for a verdict.
+const withoutReview = /(?:没有|没经|缺|未经|未获|无需|不需要?|不用|免)[^，,；;。\n]{0,10}架构/;
+/**
+ * The numbers of the acceptance conditions that ask for the architecture reviewer's verdict. In a Flow with an
+ * `accept: verdict` step that step guarantees them: the check seat cannot judge another seat's verdict, and a verdict
+ * that is merely still on its way is no reason to send the Delivery back. Read from the wording, sentence by sentence, so it can
+ * be wrong; a wrong match only adds a review, and the creator is told which numbers were taken this way.
+ */
+export function reviewStepConditions(acceptance: string): number[] {
+  return acceptanceConditions(acceptance).flatMap((condition, i) =>
+    condition.split(/[；;。\n]/).some(s => (asksForReview.test(s) || /架构席/.test(s)) && reviewOutcome.test(s) && !withoutReview.test(s)) ? [i + 1] : []);
 }
 
 /** A verdict on one commit of one Task, by the members of a step. */

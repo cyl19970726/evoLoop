@@ -23,7 +23,7 @@ import { currentRetentions } from "./runtime/basis.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
-import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, requireFlowChecksUsed } from "./flow.js";
+import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
@@ -629,6 +629,7 @@ export async function applyWorkflow({
         const conditions = acceptanceConditions(reviewed.acceptance);
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
+        if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
       }
