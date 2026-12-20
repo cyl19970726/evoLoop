@@ -7,17 +7,23 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { applyRenumber, numbersHeldByOtherPrs, ownMigrationFiles, planRenumber, proseMentions, touchedFiles } from "./lib/renumber-migration.mjs";
+import { applyRenumber, assertBaseFresh, numbersHeldByOtherPrs, ownMigrationFiles, planRenumber, proseMentions, touchedFiles } from "./lib/renumber-migration.mjs";
 import { readOpenPrState } from "./check-open-pr-migrations.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const { values } = parseArgs({ options: { from: { type: "string", multiple: true }, to: { type: "string" }, base: { type: "string", default: "origin/main" },
   repo: { type: "string" }, pr: { type: "string" }, offline: { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false } } });
 try {
-  const { own, onBase } = ownMigrationFiles(root, values.base);
-  let otherPrNumbers = [];
-  if (!values.offline) {
-    const state = readOpenPrState({ repo: values.repo ?? process.env.GITHUB_REPOSITORY, base: values.base });
+  let otherPrNumbers = [], mainFiles = [];
+  let state = null;
+  if (values.offline) console.log(`--offline：没法确认本地 ${values.base} 是最新的，也看不到别的开放 PR；请自己先 git fetch。`);
+  else {
+    assertBaseFresh(root, values.base);
+    state = readOpenPrState({ repo: values.repo ?? process.env.GITHUB_REPOSITORY, base: values.base });
+    mainFiles = state.mainFiles;
+  }
+  const { own, onBase } = ownMigrationFiles(root, values.base, undefined, mainFiles);
+  if (state) {
     let mine = values.pr === undefined ? null : Number(values.pr);
     if (mine === null) {
       // The branch's own PR, if it has one, must not count as "another" PR holding the number.
@@ -26,7 +32,7 @@ try {
     }
     otherPrNumbers = numbersHeldByOtherPrs(state.prs, state.mainFiles, mine);
   }
-  const plan = planRenumber({ own, onBase, otherPrNumbers, from: values.from ?? [], to: values.to ?? null });
+  const plan = planRenumber({ own, onBase: [...onBase, ...mainFiles], otherPrNumbers, from: values.from ?? [], to: values.to ?? null });
   const dry = values["dry-run"];
   for (const move of plan.moves) console.log(`${dry ? "[dry-run] " : ""}${move.from} -> ${move.to}`);
   if (!dry) {

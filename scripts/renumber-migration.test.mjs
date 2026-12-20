@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { applyRenumber, numbersHeldByOtherPrs, ownMigrationFiles, planRenumber, proseMentions, touchedFiles } from "./lib/renumber-migration.mjs";
+import { applyRenumber, assertBaseFresh, numbersHeldByOtherPrs, ownMigrationFiles, planRenumber, proseMentions, touchedFiles } from "./lib/renumber-migration.mjs";
 import { describeConflicts, describeOpenPrConflicts } from "./lib/migration-numbers.mjs";
 
 const P = "packages/adapter-postgres";
@@ -71,4 +71,43 @@ test("R2. a number at or below the base maximum is refused, a taken number is re
 test("R3. the failure messages name the one-step command", () => {
   assert.match(describeConflicts({ conflicts: [], outOfOrder: [], baseMaximum: 185, next: "186" }), /node scripts\/renumber-migration\.mjs/);
   assert.match(describeOpenPrConflicts({ conflicts: [], next: "188" }), /node scripts\/renumber-migration\.mjs/);
+});
+
+test("R4. a stale local origin/main never makes main's own merged migration look like this branch's: the script refuses, and GitHub's list of main overrides the ref", () => {
+  const root = repo();
+  try {
+    // Main moves on (186_theirs merged) while the local origin/main ref stays behind; the branch merges that newer main.
+    run(root, "checkout", "-q", "main"); pair(root, "186", "theirs"); run(root, "add", "-A"); run(root, "commit", "-qm", "theirs");
+    const real = run(root, "rev-parse", "HEAD").trim();
+    run(root, "checkout", "-q", "feature"); run(root, "merge", "-q", "--no-edit", "main");
+    pair(root, "187", "mine"); run(root, "add", "-A"); run(root, "commit", "-qm", "mine");
+    const stale = ownMigrationFiles(root, "origin/main").own.map(file => file.stem);
+    assert.deepEqual([...new Set(stale)].sort(), ["mine", "theirs"], "with the stale ref both look new: this is the hazard");
+    const fakeRemote = tip => (command, args, options) => args[0] === "ls-remote" ? `${tip}\trefs/heads/main\n` : execFileSync(command, args, options);
+    assert.throws(() => assertBaseFresh(root, "origin/main", fakeRemote(real)), /不是最新的.*git fetch origin main/);
+    run(root, "update-ref", "refs/remotes/origin/main", real);
+    assert.doesNotThrow(() => assertBaseFresh(root, "origin/main", fakeRemote(real)));
+    assert.deepEqual([...new Set(ownMigrationFiles(root, "origin/main").own.map(file => file.stem))], ["mine"]);
+    // Even with the stale ref, a file GitHub says main has is not own.
+    run(root, "update-ref", "refs/remotes/origin/main", run(root, "rev-parse", "main~1").trim());
+    const onMain = [`${P}/migrations/186_theirs.mjs`, `${P}/schema/186_theirs.sql`];
+    assert.deepEqual([...new Set(ownMigrationFiles(root, "origin/main", undefined, onMain).own.map(file => file.stem))], ["mine"]);
+    assert.throws(() => assertBaseFresh(root, "origin/main", () => { throw new Error("offline"); }), /连不上 origin/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("R5. --to must be a three-digit number that fits, may not land on a number this branch keeps, and a move never overwrites a file", () => {
+  const onBase = [`${P}/migrations/185_a.mjs`];
+  const file = (number, stem) => ({ dir: "migrations", name: `${number}_${stem}.mjs`, number, stem, path: `${P}/migrations/${number}_${stem}.mjs` });
+  const own = [file("186", "x"), file("187", "y")];
+  assert.throws(() => planRenumber({ own, onBase, to: "1000" }), /1 到 3 位数字/);
+  assert.throws(() => planRenumber({ own, onBase, to: "abc" }), /1 到 3 位数字/);
+  assert.throws(() => planRenumber({ own, onBase, to: "999" }), /超出三位数/);
+  assert.throws(() => planRenumber({ own, onBase, from: ["186"], to: "187" }), /这个分支里不改号的另一个迁移占用/);
+  const root = mkdtempSync(join(tmpdir(), "renumber-"));
+  try {
+    put(root, `${P}/migrations/186_x.mjs`, "a"); put(root, `${P}/migrations/190_x.mjs`, "keep");
+    assert.throws(() => applyRenumber(root, { renames: [["186_x", "190_x"]], moves: [{ from: `${P}/migrations/186_x.mjs`, to: `${P}/migrations/190_x.mjs` }] }), /已经存在，不覆盖/);
+    assert.equal(readFileSync(join(root, `${P}/migrations/190_x.mjs`), "utf8"), "keep");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
