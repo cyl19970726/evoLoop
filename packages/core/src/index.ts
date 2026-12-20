@@ -196,7 +196,8 @@ function throwAllProblems(problems: readonly DomainError[]): void {
   if (!first) return;
   if (problems.length === 1) throw first;
   throw new DomainError(first.code, `这次提交有 ${problems.length} 处要补，请一次改完再提交：` +
-    problems.map((problem, index) => `${index + 1}）[${problem.code}] ${problem.message}`).join("；"));
+    problems.map((problem, index) => `${index + 1}）[${problem.code}] ${problem.message}`).join("；"),
+    problems.find(problem => problem.currentVersion !== undefined)?.currentVersion);
 }
 
 function requireVersion(actual: number, expected: number): void {
