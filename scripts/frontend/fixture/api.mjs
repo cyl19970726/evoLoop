@@ -42,6 +42,7 @@ function projectRoutes(params) {
     "/runtime/usage": agents.usage(),
     "/runtime/provider-holds": { items: process.env.FIXTURE_HOLD === "1" ? [{ projectId, id: id(990), provider: process.env.FIXTURE_HOLD_PROVIDER ?? "codex", state: "held", category: process.env.FIXTURE_HOLD_CATEGORY ?? "quota_exhausted", causeSessionId: null, causeMessageId: null,
       reason: "额度用完", version: 1, openedAt: ago(30), releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null, impact: [], queuedMessages: 0 }] : [], observedAtUtc: ago(1) },
+    "/runtime/leader-recipient-alert": { alert: null },
     "/runtime/sessions": agents.runtimeSessions(),
     "/runtime/models": agents.runtimeModels,
     "/runtime": team.runtime(),

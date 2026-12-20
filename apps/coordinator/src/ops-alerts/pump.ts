@@ -38,7 +38,7 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
+  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>; scheduling?: SchedulingProbe; startedAt?: Date; settings: () => Promise<AlertSettings | null>; projects: () => Promise<string[]>; canWrite: () => boolean;
     now?: () => Date; send?: (outlet: AlertOutletConfig, message: AlertMessage) => Promise<OutletResult>; onError?: (error: unknown) => void; onGiveUp?: (line: string) => void }) {}
   start(): void { if (!this.stopped) return; this.stopped = false; this.schedule(1000); }
   stop(): void { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.timer = null; }
@@ -56,9 +56,11 @@ export class OpsAlertPump {
 
   private async cycle(): Promise<void> {
     const settings = await this.deps.settings();
-    if (!settings?.enabled || !this.deps.canWrite()) return;
+    if ((!settings?.enabled && !this.deps.notifyRequirements) || !this.deps.canWrite()) return;
     for (const projectId of new Set(await this.deps.projects())) {
       if (!this.deps.canWrite()) return;
+      try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
+      if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
       for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }

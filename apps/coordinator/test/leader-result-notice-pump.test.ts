@@ -5,7 +5,7 @@ import { canonicalJson } from "@evoloop/core";
 import type { Principal, RuntimeSessionRecord } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import { packetContent, LeaderResultNoticePump, type LeaderResultNotice, type LeaderResultNoticeConfig,
+import { packetContent, LeaderResultNoticePump, type LeaderResultNotice, type LeaderResultNoticeConfig, type LeaderResultNoticePumpDeps,
   type LeaderResultRecipient } from "../src/leader-results/pump.ts";
 
 const projectId="00000000-0000-4000-8000-000000000001";
@@ -28,7 +28,7 @@ const notice=(kind:LeaderResultNotice["kind"]="delivery"):LeaderResultNotice=>({
   messageId:"00000000-0000-4000-8000-000000000008",operationId:"00000000-0000-4000-8000-000000000009",
   state:"pending",stale:false,recipient:null});
 
-function fixture(initial=notice()){
+function fixture(initial=notice(), ambiguity?: NonNullable<LeaderResultNoticePumpDeps["ambiguity"]>){
   let row=initial, configured:LeaderResultNoticeConfig|undefined=config;
   let principals:Principal[]=[sender,receiver];
   let roles=[role],sessions=[session],grant=true,execution=true,write=true,native=true,inFlight=false;
@@ -108,7 +108,7 @@ function fixture(initial=notice()){
     },
     getOperation:async()=>operation,
   };
-  const pump=new LeaderResultNoticePump({store,workflow,messages:{get:async()=>{if(!saved)throw Error("missing message");return saved;}},
+  const pump=new LeaderResultNoticePump({...(ambiguity ? {ambiguity} : {}),store,workflow,messages:{get:async()=>{if(!saved)throw Error("missing message");return saved;}},
     configuration:async()=>configured,principals:async()=>principals,canExecuteSession:async()=>execution,
     readTaskFacts:async()=>{taskReads++;return taskFacts;},
     hasMessageGrant:async()=>grant,canWrite:()=>write,canStartNative:()=>native,
@@ -493,4 +493,55 @@ test("a target at level immediate (team.yml notices) leaves digest notices for t
   urgent.setConfig({ ...config, targets: [{ ...target, level: "immediate" }] });
   await urgent.pump.tick();
   assert.equal(urgent.commands.length, 1); assert.equal(urgent.row.state, "linked");
+});
+
+test("a change of ready Leaders preserves overlapping coverage and starts a new clock after a gap between polls", async () => {
+  let now = 0;
+  const transitions: Array<{sessionId: string; start: number; end: number | null}> = [];
+  const openings: string[] = [];
+  const f = fixture(notice(), {now: () => now, legacyWaiting: async () => true,
+    readyPeriods: async () => transitions,
+    sync: async (_project, alert) => { if (alert) openings.push(alert.since); },
+  });
+  const first = {sessionId: session.id, start: 0, end: null};
+  const second = {sessionId: "second", start: 1000, end: 4000};
+  const third = {sessionId: "third", start: 3000, end: null as number | null};
+  await f.pump.tick();
+  transitions.push(first, second, third);
+  now = 301000;
+  f.setSessions([session, {...session, id: third.sessionId}]);
+  await f.pump.tick();
+  assert.deepEqual(openings,[new Date(1000).toISOString()]);
+  third.end = 302000;
+  transitions.push({sessionId: "fourth", start: 303000, end: null});
+  f.setSessions([session, {...session, id: "fourth"}]);
+  now = 602999;
+  await f.pump.tick();
+  assert.equal(openings.length,1);
+  now++;
+  await f.pump.tick();
+  assert.deepEqual(openings,[new Date(1000).toISOString(),new Date(303000).toISOString()]);
+  assert.deepEqual(f.errors,[]);
+});
+
+test("a pump restarted before the first alert waits five minutes from restart", async () => {
+  let now = 0;
+  const openings: string[] = [];
+  const f = fixture(notice(), {
+    now: () => now, current: async () => null, legacyWaiting: async () => true,
+    readyPeriods: async () => [session.id,"second"].map(sessionId => ({sessionId,start:0,end:null})),
+    sync: async (_project, alert) => { if (alert) openings.push(alert.since); },
+  });
+  f.setSessions([session,{...session,id:"second"}]);
+  await f.pump.tick();
+  now = 240_000;
+  f.pump.stop();
+  await f.pump.tick();
+  now += 299_999;
+  await f.pump.tick();
+  assert.deepEqual(openings,[]);
+  now++;
+  await f.pump.tick();
+  assert.deepEqual(openings,[new Date(240_000).toISOString()]);
+  assert.deepEqual(f.errors,[]);
 });
