@@ -187,6 +187,7 @@ test("an answer that only could not check something waits for the same member, u
   const told = await p.agree(alone, second.deliveryId, false);
   assert.equal(told.phase, sentBack ? "rework" : "awaiting_acceptance");
   if (!sentBack) {
+    await p.tickChecks();
     assert.match(told.nextAction, /^review 步还有条目没核到，没有判作者要改，不用返工；缺的证据到了，由 architect 对同一份交付重新登记/);
     assert.deepEqual([told.responsible.kind, told.responsible.id], ["consumer", "architect"]);
     assert.deepEqual((await p.mine("architecture")).map(m => m["taskId"]).includes(alone), true);
@@ -194,4 +195,19 @@ test("an answer that only could not check something waits for the same member, u
   // The evidence came: the same member settles the same Delivery either way, and it closes.
   await p.observe("architecture", alone, second.deliveryId, "used");
   assert.deepEqual((await states(alone))[1], ["review", "passed", false]);
+});
+
+test("the declared consumer's 'not checked yet' does not hide a 要改 that did send the work back", async t => {
+  const p = await project(t);
+  for (const verdictFirst of [false, true]) {
+    const taskId = await p.createTask();
+    await p.nominate(taskId);
+    const first = await p.firstDelivery(taskId, "impl");
+    if (verdictFirst) await p.verdict(taskId, first.deliveryId, "changes");
+    await p.observe("check", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "notChecked" }]);
+    if (!verdictFirst) await p.verdict(taskId, first.deliveryId, "changes");
+    const item = await p.agree(taskId, first.deliveryId, false);
+    assert.equal(item.phase, "rework", `verdict first: ${verdictFirst}`);
+    assert.match(item.nextAction, /review 步判要改（architect）；在原 Task 安排返工/);
+  }
 });
