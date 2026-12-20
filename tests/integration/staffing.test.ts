@@ -260,6 +260,15 @@ test("review proof follows the signing Session, governing closure and exact rewo
   assert.deepEqual([incomplete.proven, incomplete.proofStatus, incomplete.adoptedReviews], [false,"insufficientEvidence",0]);
   assert.equal(incomplete.reviewEvidence.find(g => g.finding === "missingReworkSource")?.count, 2);
 
+  // Only not checked yet: no rework is owed for it, so it is not a missing rework source.
+  const waits = await task(), waiting = await observe(waits, await deliver(waits, await makeRun(waits, author, "implement")), "notUsed", reviewer);
+  await pool.query("ALTER TABLE consumer_observation DISABLE TRIGGER USER");
+  await pool.query(`UPDATE consumer_observation SET condition_review='{"results":[{"number":1,"condition":"Review evidence","result":"notChecked"}]}' WHERE observation_id=$1`, [waiting.observation]);
+  await pool.query("ALTER TABLE consumer_observation ENABLE TRIGGER USER");
+  const unchecked = await read([successor]);
+  assert.equal(unchecked.reviewEvidence.find(g => g.finding === "missingReworkSource")?.count, 2);
+  assert.equal(unchecked.reviewEvidence.find(g => g.finding === "noDecision")?.examples[0]?.observationId, waiting.observation);
+
   const redo = await makeRun(b, author, `交付 ${rejected}；观察 ${refusal.observation}`);
   await pool.query("INSERT INTO session_line(project_id,session_id,controller_actor_id,version,created_at,updated_at) VALUES($1,$2,'lead',1,now(),now())",[projectId,author]);
   await pool.query(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,source,source_actor_id,version,appended_at,updated_at,

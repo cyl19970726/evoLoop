@@ -80,6 +80,8 @@ test("最近一次变化 uses the latest registered milestone and hides internal
   assert.equal(latestChangePresentation({ ...registered, timing: timing("rework", { kind: "run", id: "r" }) }).word, "登记", "a run that ended without delivering is not a new rejection");
   const recorded = timing("awaiting_acceptance", { kind: "observation", id: "o" })!;
   assert.equal(latestChangePresentation({ ...registered, timing: recorded }).word, "验收通过");
+  const unchecked = { ...registered, phase: "awaiting_acceptance" as const, delivery: { ...registered.delivery!, observationResult: "notUsed" as const } };
+  assert.equal(latestChangePresentation({ ...unchecked, timing: recorded }).word, "登记", "not checked yet: neither passed nor sent back");
   assert.equal(latestChangePresentation({ ...registered, timing: timing("rework", { kind: "delivery", id: "d" }) }).word, "交付", "technical failure is a delivery, not a consumer return");
   assert.equal(latestChangePresentation({ ...registered, timing: timing("awaiting_delivery", { kind: "submission", id: "s" }) }).word, "登记");
   assert.equal(latestChangePresentation({ ...registered, timing: timing("awaiting_ack", { kind: "assignment", id: "a" }) }).word, "分派");

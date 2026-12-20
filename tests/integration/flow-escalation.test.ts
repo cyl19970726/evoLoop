@@ -3,6 +3,7 @@
 // notice, raised in the observation's transaction; the work itself still goes straight back to the author.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
 import { flowProject } from "./flow-fixture.js";
 
 test("a second return on the same condition and the Nth round trip each tell the Leader once, without relaying the work", async t => {
@@ -54,4 +55,21 @@ test("a second return on the same condition and the Nth round trip each tell the
   // The Leader's Session neither sent nor received anything: it got notices only.
   const leaderSession = p.sessions["leader"]!;
   assert.ok((await p.sessionMessages()).every(m => m.sender_actor_id !== "owner" && m.session_id !== leaderSession));
+});
+
+test("a Task pinned to a Flow keeps the Flow's rule: a check step answered notUsed is a return, also when it only could not check", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
+      { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url),
+  });
+  const taskId = await p.createTask(), first = await p.firstDelivery(taskId, "impl");
+  await p.tickChecks();
+  await p.observe("check", taskId, first.deliveryId, "notUsed", [{ number: 1, result: "notChecked" }]);
+  // What the work index shows and what the engine does are the same: rework is shown, and rework is queued.
+  const shown = await readLeaderWorkTask(p.pool, p.projectId, taskId, new Date().toISOString());
+  assert.equal(shown?.phase, "rework");
+  assert.equal(shown?.timing.current.stage, "rework");
+  const second = await p.reworkDelivery(taskId, "impl");
+  assert.notEqual(second.deliveryId, first.deliveryId);
 });

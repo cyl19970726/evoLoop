@@ -631,6 +631,9 @@ export async function applyWorkflow({
           throw new DomainError("TASK_OPINION_ALREADY_RECORDED", "The declared human already responded to the current Delivery");
       }
       let conditionReview: ConsumerObservation["conditionReview"];
+      if (c.outsideConditions && (!c.conditionResults || c.result === "used"))
+        throw new DomainError("CONDITION_RESULT_CONTRADICTS",
+          "outsideConditions 表示条件之外还有作者要改的问题，只和 conditionResults 以及 failed 或 notUsed 一起用。");
       if (c.conditionResults) {
         if (opinionRequested || c.opinionBaseline)
           throw new DomainError("CONDITION_REVIEW_UNAVAILABLE", "A response to an opinion request has no acceptance checklist");
@@ -639,10 +642,11 @@ export async function applyWorkflow({
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
+          ...(c.outsideConditions ? { outsideConditions: true as const } : {}),
           results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
-        if (!c.verdict && c.result === "failed" && onlyUnchecked(c.conditionResults))
+        if (!c.verdict && !c.outsideConditions && !proposal?.flowName && c.result === "failed" && onlyUnchecked(c.conditionResults))
           throw new DomainError("CONDITION_RESULT_CONTRADICTS",
-            "整体记了 failed，逐条里却没有一条是 failed，只有没核到的。要作者改：把没做到的那一条记 failed 并写原因，系统会自动交回作者返工。只是还没核到（等架构审核、合并或别的证据）：整体记 notUsed，不返工，证据到了再对同一份交付登记。");
+            "整体记了 failed，逐条里却没有一条是 failed，只有没核到的。要作者改：把没做到的那一条记 failed 并写原因，系统会自动交回作者返工。要改的问题不在这些条件里：加 outsideConditions: true，问题写进 reason，同样交回作者返工。只是还没核到（等架构审核、合并或别的证据）：整体记 notUsed，不返工，证据到了再对同一份交付登记。");
       }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,

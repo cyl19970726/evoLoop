@@ -600,10 +600,10 @@ test("one notUsed observation creates the same one-time internal rework path", a
 // ---- Task 456f01b0: a Delivery the consumer signed used must have a supported way to a closed Task ----
 
 const observe = (taskId: string, deliveryId: string, result: "used" | "failed" | "notUsed",
-  condition?: { result: "passed" | "failed" | "notChecked"; reason?: string }) => ({
+  condition?: { result: "passed" | "failed" | "notChecked"; reason?: string }, outsideConditions?: true) => ({
   type: "observation.record" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
   observer: consumer.actorId, observerKind: "agent" as const, result, evidence: "Read the fixed result", reason: `Recorded ${result}`,
-  ...(condition ? { conditionResults: [{ number: 1, ...condition }] } : {}),
+  ...(condition ? { conditionResults: [{ number: 1, ...condition }] } : {}), ...(outsideConditions ? { outsideConditions } : {}),
 });
 const closeWith = async (taskId: string, deliveryId: string) => ({
   type: "task.close" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
@@ -648,6 +648,23 @@ test("after a not-checked review the consumer can still send the Delivery back t
   await apply(observe(taskId, deliveryId, "notUsed", { result: "notChecked" }), consumer);
   await apply(observe(taskId, deliveryId, "failed", { result: "failed", reason: "The result cannot be read." }), consumer);
   assert.equal((await reworkEntries(taskId, session)).length, 1);
+});
+
+test("a problem outside the conditions goes back to the author although some conditions are only not checked", async () => {
+  for (const result of ["failed", "notUsed"] as const) {
+    const session = await newSession(), taskId = await createTask(`Broken outside the conditions: ${result}`);
+    await lineAppend(taskId, session);
+    await removeLiveLineEntry(taskId, session);
+    const deliveryId = await recordDelivery(taskId, await startAndRun(taskId, "completed", session));
+    const refused = await reject(observe(taskId, deliveryId, "failed", { result: "notChecked" }), consumer);
+    assert.match(refused.message, /outsideConditions: true/, "the refusal names the way on");
+    assert.equal((await reject(observe(taskId, deliveryId, "used", { result: "notChecked" }, true), consumer)).code, "CONDITION_RESULT_CONTRADICTS");
+    assert.equal((await reject(observe(taskId, deliveryId, result, undefined, true), consumer)).code, "CONDITION_RESULT_CONTRADICTS");
+
+    await apply(observe(taskId, deliveryId, result, { result: "notChecked" }, true), consumer);
+    assert.equal((await reworkEntries(taskId, session)).length, 1);
+    assert.equal((await workflow.getTask(lead, projectId, taskId)).observations?.at(-1)?.conditionReview?.outsideConditions, true);
+  }
 });
 
 test("a revision without a Delivery closes through the author's new record of the same artifact and the consumer's new use", async () => {
