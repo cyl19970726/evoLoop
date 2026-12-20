@@ -88,6 +88,8 @@ const integrationSchema = z.strictObject({
     taskTimingGrants: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().min(1).max(100), roleId: z.uuid() }))
       .max(200).refine(values => new Set(values.map(value => `${value.projectId}:${value.actorId}:${value.roleId}`)).size === values.length,
         "Task timing grants must be unique per project, actor and Role").default([]),
+    /** Projects whose generated daily Tasks carry the late-start rule: starting late is reported, not a failure. Off unless listed; it changes how "same day" conditions are judged. */
+    lateStartRuleProjects: z.array(z.uuid()).max(200).default([]),
   }).optional(),
   residentQueue: z.strictObject({
     enabled: z.boolean(), pollIntervalMs: z.number().int().min(500).max(60000).default(2000),
