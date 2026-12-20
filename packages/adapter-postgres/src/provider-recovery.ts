@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { nextProbeAt } from "@evoloop/contracts/provider-hold";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
 
-// What the automatic recovery reads and records (migration 186): the tries of a spent quota, and the gates a rate limit closed.
+// What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates a rate limit closed.
 // Releasing a hold and opening a gate are not done here; they go through the same commands a person uses.
 
 type Queryable = Pick<Pool | PoolClient, "query">;

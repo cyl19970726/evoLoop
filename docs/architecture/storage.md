@@ -158,7 +158,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `task_assignment_confirmation` | 087 | 按分派版本记录执行确认：`verdict`、`plan`、`missing`、`expectedRevisionId`，不可变；`confirm` 必须有 plan，`return` 必须有 missing |
 | `session_recovery_gate` / `session_recovery_decision` | 034、039、083 | 每个 Session 一道恢复门；决定是 `retry_failed` 或 `resume`，每个门版本至多一个。预检失败（`requested` → `failed`，没有原生 Turn、没有队伍占用）不再关门；派发后的原生拒绝、未知或中断结果和真实失败仍然关门 |
 | `session_message` / `_processing` / `_read_receipt` / `_schedule` | 031、048、079、084、090、114、128 | 发给 Session 的消息、每条消息至多一条处理、读取回执和业务让行标记。处理记中断请求、失败类别 `failure_category`（原生错误类别，或协调器据原生历史证实未启动时写的 `never_started`）、回复来源 `response_kind`（外部连接器只能发原生回复正文）；消息记被停止的 Run 取代的标记（只有发送者能撤销或确认）和 Hub 签名发送者的来源 `sender_origin`（空表示本机身份）；已绑定 Turn 仍在核对完成时，只在消息上记等待原因 |
-| `session_message_rate_limited_attempt` | 186 | 模型服务没有容量时被拒的那次处理，整行保存、只追加；有了这一行，原处理才能移走，消息才能带着 `retry_at` 回到队列 |
+| `session_message_rate_limited_attempt` | 190 | 模型服务没有容量时被拒的那次处理，整行保存、只追加；有了这一行，原处理才能移走，消息才能带着 `retry_at` 回到队列 |
 | `session_message_manual_stop_evidence` / `_preflight` | 049、050 | 外部核实停止原消息 Turn 的证据，只追加；新停止必须指向停止前抓取的身份锚点 |
 | `session_native_input_request` | 037 | 原生运行时向人请求输入的记录 |
 | `session_native_observation` | 038 | 每个 Session 一行有界的当前投影；原生历史不进这张表 |
@@ -236,8 +236,8 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `coordinator_lease_epoch` | 049 | 单行：当前协调进程租约的 nonce 和取得时间。独占写入资格本身是协调进程用一条专用连接持有的会话级咨询锁（`apps/coordinator/src/lease.ts`），连接断开就失去资格 |
 | `native_execution_environment` | 035、036 | 单行：显式采用的 App Server 环境；036 起不再用于新启动，行和原操作 epoch 作为历史保留 |
 | `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
-| `runtime_provider_hold` | 085、133、186 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
-| `runtime_provider_hold_probe` | 186 | 系统对额度类暂停的每次自动试调：第几次、用的模型、结果（通过、被拒、没问到）和提供方新给的恢复时间；没有结果的一行表示服务在试调中停了，也算一次 |
+| `runtime_provider_hold` | 085、133、190 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
+| `runtime_provider_hold_probe` | 190 | 系统对额度类暂停的每次自动试调：第几次、用的模型、结果（通过、被拒、没问到）和提供方新给的恢复时间；没有结果的一行表示服务在试调中停了，也算一次 |
 | `ops_alert` | 110、120 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。只由告警泵读写，不被业务流程等待；表可单独丢弃。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
 | `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
 | `session_media` | 173 | 对话里的图片与附件：来源（Agent 看过、回复引用、上传、文件读取）、种类、`stored`/`skipped`、类型、大小、宽高、内容 hash、字节文件的键（缩略图另有键）、没存的原因、所属 Turn 与 Item、被哪条输入使用。`stored` 行必有文件键，`skipped` 行必有原因；字节在媒体根目录下，不在表里。详见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md) |

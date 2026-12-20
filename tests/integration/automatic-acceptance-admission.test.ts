@@ -505,7 +505,7 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
       [[job.messageOperationId,restored.message_operation_id]])).rows,
   });
   const before = await snapshot();
-  // Migrations 154 and 186 add these nullable clocks to existing messages. Keep the full
+  // Migrations 154 and 190 add these nullable clocks to existing messages. Keep the full
   // 148 rows as evidence and also verify their values after the upgrade.
   const expected = {
     ...before,
