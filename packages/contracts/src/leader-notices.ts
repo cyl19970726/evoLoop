@@ -113,3 +113,9 @@ export function leaderNoticePostCommand(notice: Pick<LeaderNotice,"projectId"|"k
     target:{kind:"owned" as const,sessionId},
     context:{taskId:notice.taskId,taskRevisionId:notice.taskRevisionId},content};
 }
+
+/** Current episode, as observed by the result pump. Session IDs are never abbreviated. */
+export interface LeaderRecipientAlert {
+  since: string;
+  sessionIds: string[];
+}

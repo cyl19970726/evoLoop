@@ -236,7 +236,8 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `native_execution_environment` | 035、036 | 单行：显式采用的 App Server 环境；036 起不再用于新启动，行和原操作 epoch 作为历史保留 |
 | `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
 | `runtime_provider_hold` | 085、133 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间该提供方所有 Session 都不开新的原生 Turn，一次决定解除；每个提供方至多一条生效的暂停，解除后保留谁解除和解除做了什么；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
-| `ops_alert` | 110、120 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。只由告警泵读写，不被业务流程等待；表可单独丢弃。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
+| `leader_recipient_alert_delivery` | 192 | 按项目、告警和需求会话固定原消息、操作与正文，记录送达或拒绝，用于重试对账。 |
+| `ops_alert` | 110、120、192 | 工作台之外的告警，一行一次事件：提供方暂停按暂停编号、停摆按开始时刻、调度停滞（`state=error` 或调度器最近一次 tick 太久）每个项目至多一条打开的；开始与恢复消息各记尝试次数、送达时间和最后错误。结果通知泵按项目登记及解除统筹接收人并存告警，告警泵投递，工作台读当前状态。见[运行文档](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110) |
 | `client_render_error` | 115 | 工作台页面停止渲染时浏览器报上来的诊断：消息、组件名、路由、构建 commit、时间；服务端先脱敏、限长；每个项目保留最新 200 行，同一操作者一分钟内的同一错误只存一次 |
 | `session_media` | 173 | 对话里的图片与附件：来源（Agent 看过、回复引用、上传、文件读取）、种类、`stored`/`skipped`、类型、大小、宽高、内容 hash、字节文件的键（缩略图另有键）、没存的原因、所属 Turn 与 Item、被哪条输入使用。`stored` 行必有文件键，`skipped` 行必有原因；字节在媒体根目录下，不在表里。详见[对话里的图片、附件、改动、PR 与页面](chat-media-diff-preview.md) |
 | `turn_diffs` / `turn_diff_files` | 173 | 每个 Turn 自己的改动：文件数、增删行数、是否截断与完成；每个文件一行（路径、改动类型、增删行数、补丁，补丁过大时为空并标注） |

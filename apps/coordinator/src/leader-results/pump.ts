@@ -65,6 +65,11 @@ export interface LeaderResultNoticeConfig {
 }
 
 export interface LeaderResultNoticePumpDeps {
+  ambiguity?: {
+    legacyWaiting(projectId: string, immediateOnly: boolean): Promise<boolean>;
+    sync(projectId: string, alert: import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null): Promise<void>;
+    now?(): number;
+  };
   store: LeaderResultNoticeStore;
   workflow: Pick<WorkflowService,"listRoles"|"listRuntimeSessions"|"execute"|"getOperation">;
   messages: Pick<SessionMessageService,"get">;
@@ -111,7 +116,7 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   return `${head}\n${chosen.join("\n")}`;
 }
 
-type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string};
+type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string;sessionIds?:string[]};
 
 function sameRecipient(a: LeaderResultRecipient, b: LeaderResultRecipient): boolean {
   return a.sessionId===b.sessionId && a.receiverRoleId===b.receiverRoleId &&
@@ -121,6 +126,8 @@ function sameRecipient(a: LeaderResultRecipient, b: LeaderResultRecipient): bool
 export class LeaderResultNoticePump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
+  private ambiguousSince = new Map<string, number>();
+  private reported = new Map<string, string>();
   private cursors=new Map<string,string>();
   private diagnosed=new Set<string>();
   constructor(private readonly deps: LeaderResultNoticePumpDeps) {}
@@ -131,7 +138,7 @@ export class LeaderResultNoticePump {
     this.timer.unref();
     void this.tick();
   }
-  stop(): void { if(this.timer)clearInterval(this.timer);this.timer=null; }
+  stop(): void { if(this.timer)clearInterval(this.timer);this.timer=null;this.resetAlertClock(); }
   tick(): Promise<void> {
     if(this.busy)return this.busy;
     this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;});
@@ -212,11 +219,16 @@ export class LeaderResultNoticePump {
    */
   private async packetCycle(projectId: string, config: LeaderResultNoticeConfig | undefined, principals: Principal[]): Promise<void> {
     const ports=this.deps.packets;
-    if(!ports||!this.deps.canWrite())return;
+    if((!ports && !this.deps.ambiguity)||!this.deps.canWrite())return;
     const enabled=!!config?.enabled;
-    await ports.syncMode(projectId,enabled&&config!.packets===true);
+    await ports?.syncMode(projectId,enabled&&config!.packets===true);
     const eligibility:Eligibility=enabled?await this.eligibleRecipient(projectId,config!,principals):{recipient:null,reason:"LEADER_NOTICES_DISABLED"};
     const target=config?.targets.find(value=>value.projectId===projectId);
+    if (this.deps.ambiguity) {
+      try { await this.observeAmbiguity(projectId, eligibility, target?.level === "immediate"); }
+      catch (error) { this.deps.onError(error); }
+    }
+    if(!ports)return;
     const service=target?this.sender(principals,projectId,target.senderActorId):null;
     for(const packet of await ports.openPackets(projectId)){
       try{await this.reconcilePacket(projectId,packet,principals,eligibility,service);}
@@ -387,7 +399,8 @@ export class LeaderResultNoticePump {
     const sessions=(await this.deps.workflow.listRuntimeSessions(sender,projectId)).filter(session=>
       session.roleId===target.receiverRoleId&&session.state==="ready"&&
       !!session.nativeThreadId&&!!session.nativeSessionId);
-    if(sessions.length!==1)return {recipient:null,reason:sessions.length?"LEADER_SESSION_AMBIGUOUS":"LEADER_SESSION_UNAVAILABLE"};
+    if(sessions.length>1)return {recipient:null,reason:"LEADER_SESSION_AMBIGUOUS",sessionIds:sessions.map(s=>s.id).sort()};
+    if(!sessions.length)return {recipient:null,reason:"LEADER_SESSION_UNAVAILABLE"};
     if(sessions[0]!.id!==target.sessionId)return {recipient:null,reason:"LEADER_SESSION_MISMATCH"};
     const session=sessions[0]!;
     if(!await this.deps.canExecuteSession(session))return {recipient:null,reason:"LEADER_EXECUTION_AUTHORITY_MISSING"};
@@ -397,8 +410,36 @@ export class LeaderResultNoticePump {
       senderActorId:sender.actorId},reason:null};
   }
 
+  private resetAlertClock(): void {
+    this.ambiguousSince.clear();
+    this.reported.clear();
+  }
+
+  private async observeAmbiguity(projectId: string, eligibility: Eligibility, immediateOnly: boolean): Promise<void> {
+    const watch = this.deps.ambiguity!;
+    const ids = eligibility.recipient ? undefined : eligibility.sessionIds;
+    let alert = null;
+    if (ids) {
+      const now = watch.now?.() ?? Date.now();
+      const since = this.ambiguousSince.get(projectId) ?? now;
+      this.ambiguousSince.set(projectId, since);
+      if (now - since >= 5 * 60_000) {
+        const legacyWaiting = await watch.legacyWaiting(projectId, immediateOnly);
+        const packetWaiting = !legacyWaiting && this.deps.packets &&
+          (await this.scanCandidates(projectId)).chosen.some(item => !immediateOnly || item.level === "immediate");
+        if (legacyWaiting || packetWaiting) alert = {since: new Date(since).toISOString(), sessionIds: ids};
+      }
+    } else {
+      this.ambiguousSince.delete(projectId);
+    }
+    const signature = JSON.stringify(alert);
+    if (this.reported.get(projectId) === signature || !this.deps.canWrite()) return;
+    await watch.sync(projectId, alert);
+    this.reported.set(projectId, signature);
+  }
+
   private async cycle(): Promise<void> {
-    if(!this.deps.canWrite())return;
+    if(!this.deps.canWrite()){this.resetAlertClock();return;}
     const config=await this.deps.configuration();
     const principals=await this.deps.principals();
     for(const projectId of new Set(principals.flatMap(principal=>principal.projectIds))){

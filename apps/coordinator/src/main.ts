@@ -20,11 +20,9 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, taskAttentionNoticeCurrent,
-  disposeStaleTaskAttentionNotice } from "@evoloop/adapter-postgres";
-import { disposeStalePendingTodo, disposeStaleTodoMessage, getLeaderNotice, getLeaderNoticeByMessageId, hasInFlightLeaderNoticeMessage, linkLeaderNoticeMessage,
-  listLeaderNotices, listPendingLeaderNotices, markLeaderNoticeBlocked, pinLeaderNoticeRecipient,
-  recoverRejectedLeaderNotice, setLeaderNoticePendingReason } from "@evoloop/adapter-postgres/leader-result-notices";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions } from "@evoloop/adapter-postgres";
+import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
+import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-records";
@@ -113,6 +111,9 @@ import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
+import { currentLeaderRecipientAlert, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { notifyRequirementsOfAmbiguity } from "./ops-alerts/requirements.js";
+import type { SessionAttentionDeps } from "./session-attention/pump.js";
 import { OpsAlertPump } from "./ops-alerts/pump.js";
 import type { AlertOutletConfig } from "./ops-alerts/outlet.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
@@ -860,25 +861,11 @@ schedRetention.unref();
 const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
 const leaderResultNoticePump = new LeaderResultNoticePump({
   packets: leaderPacketPorts,
-  store: {
-    listPending: (projectId, query) => listPendingLeaderNotices(pool, projectId, query),
-    getByMessageId: (projectId, messageId) => getLeaderNoticeByMessageId(pool, projectId, messageId),
-    disposeStalePendingTodo: (projectId, noticeId) => disposeStalePendingTodo(pool, projectId, noticeId),
-    disposeStaleTodo: (projectId, noticeId, messageId) => disposeStaleTodoMessage(pool, projectId, noticeId, messageId),
-    attentionSourceCurrent: (projectId,noticeId) => taskAttentionNoticeCurrent(pool,projectId,noticeId),
-    disposeStaleAttention: (projectId,noticeId) => disposeStaleTaskAttentionNotice(pool,projectId,noticeId),
-    hasInFlightOnOtherSession: (projectId, sessionId) => hasInFlightLeaderNoticeMessage(pool, projectId, sessionId),
-    notePendingReason: async (projectId, noticeId, reason) => {
-      await setLeaderNoticePendingReason(pool, projectId, noticeId, reason);
-    },
-    block: async (projectId, noticeId, reason) => {
-      await markLeaderNoticeBlocked(pool, projectId, noticeId, reason);
-    },
-    pinRecipient: (projectId, noticeId, recipient) => pinLeaderNoticeRecipient(pool, projectId, noticeId, recipient),
-    markPosted: async (projectId, noticeId, messageId, sessionId) => {
-      await linkLeaderNoticeMessage(pool, projectId, noticeId, messageId, sessionId);
-    },
+  ambiguity: {
+    legacyWaiting: (projectId, immediateOnly) => hasAmbiguousLegacyNotice(pool, projectId, immediateOnly),
+    sync: (projectId, alert) => syncLeaderRecipientAlert(pool, projectId, alert),
   },
+  store: pgLeaderResultStore(pool),
   workflow: service, messages: messageService,
   configuration: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices,
   principals: currentIdentity, canExecuteSession: currentSessionExecutionAuthority,
@@ -923,7 +910,31 @@ const taskAttentionPump = new TaskAttentionPump({pool,canWrite:lease.canWrite,no
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p=>p.projectIds),
   pollIntervalMs:30000,onError:()=>console.error("Task attention evaluation needs source reconciliation.")});
 // Alerts that leave the workbench (Task 5da8b6d9). Read-only on the system it reports on; the outlet is private configuration.
-const opsAlertPump = new OpsAlertPump({ pool, canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
+const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions" | "post"> = {
+  requirementsSessions: async projectId => {
+    const live = (await pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready'", [projectId])).rows as Array<{ session_id: string }>;
+    return uow.read(projectId, async reader => {
+      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      const identities = await currentIdentity();
+      const recipients = [];
+      for (const row of live) {
+        const recipient = await requirementsAttentionRecipient(reader, config, identities, projectId, row.session_id);
+        if (recipient) recipients.push(recipient);
+      }
+      return recipients;
+    });
+  },
+  post: async (projectId, recipient, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipient.sessionId));
+    return postAttentionMessage(service, sender ?? null, projectId, recipient.sessionId, content, messageId, operationId, async reader => {
+      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      await requireRequirementsAttentionRecipient(reader, config, await currentIdentity(), projectId, recipient);
+    });
+  },
+};
+const opsAlertPump = new OpsAlertPump({ pool,
+  notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
   projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p => p.projectIds),
@@ -1114,27 +1125,7 @@ const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
   refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
-  requirementsSessions: async projectId => {
-    const live = (await pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready'", [projectId])).rows as Array<{ session_id: string }>;
-    return uow.read(projectId, async reader => {
-      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-      const identities = await currentIdentity();
-      const recipients = [];
-      for (const row of live) {
-        const recipient = await requirementsAttentionRecipient(reader, config, identities, projectId, row.session_id);
-        if (recipient) recipients.push(recipient);
-      }
-      return recipients;
-    });
-  },
-  post: async (projectId, recipient, content, messageId, operationId) => {
-    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
-    const sender = (await currentIdentity()).find(p => p.actorId === target?.senderActorId && mayAccessSession(p, projectId, recipient.sessionId));
-    return postAttentionMessage(service, sender ?? null, projectId, recipient.sessionId, content, messageId, operationId, async reader => {
-      const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-      await requireRequirementsAttentionRecipient(reader, config, await currentIdentity(), projectId, recipient);
-    });
-  },
+  ...requirementsMessagePorts,
   onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
   onError: () => console.error("Session attention delivery failed; the item stays and is tried again next round.") });
 // An answered or expired decision request tells the Session that raised it (a queued system message from the notice sender); see decision-delivery/pump.ts.
@@ -1284,6 +1275,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
+  leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
   clientErrors: createClientErrorStore(pool),
   ownerSessionAttention: (projectId, sessionIds) => openOwnerSessionAttention(pool, projectId, sessionIds),
   isSessionAttentionOwner: async (projectId, actorId) => {

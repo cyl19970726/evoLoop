@@ -7,6 +7,13 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pgLeaderResultStore } from "../../apps/coordinator/src/leader-results/store.js";
+import { LeaderResultNoticePump } from "../../apps/coordinator/src/leader-results/pump.js";
+import { currentLeaderRecipientAlert, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
+import { notifyRequirementsOfAmbiguity } from "../../apps/coordinator/src/ops-alerts/requirements.js";
+import { postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.js";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { buildServer } from "../../apps/coordinator/src/server.js";
 import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
@@ -465,4 +472,91 @@ test("Task 70da6d67 rework: a provider pause that opens while a stall alert is o
   await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
   await pump.tick(); await pump.tick();
   assert.deepEqual(h.received.map(m => `${m.kind}:${m.event}`), ["stall:opened", "provider_hold:opened"], "no false 'stall resolved' when a pause opens");
+});
+
+test("two ready Leaders block pending results for five minutes after pump restart; both alerts clear when the original recipient can receive", async t => {
+  const h = await harness(t);
+  const leadRole = randomUUID(), first = "a0000000-0000-4000-8000-000000000001", second = "a0000000-0000-4000-8000-000000000006";
+  const reqSession = randomUUID(), sender = { ...h.reviewer, actorId: "notifier" };
+  const conf = { enabled: true, targets: [{ projectId: h.projectId, sessionId: first, receiverRoleId: leadRole,
+    receiverActorId: h.reviewer.actorId, senderActorId: sender.actorId }] };
+  await seedFixtureRole(h.pool, h.projectId, leadRole, { templateKey: "lead", roleClass: "system" });
+  async function ready(id: string, role: string) {
+    await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,
+      state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,'/tmp','project','danger-full-access','never','ready',1,$4,$4,$5,'fixture',now(),now())`,
+    [h.projectId, id, role, randomUUID(), randomUUID()]);
+  }
+  await ready(first, leadRole);
+  await ready(reqSession, h.role);
+  const clock = { now: () => new Date().toISOString() }, uow = new PostgresUnitOfWork(h.pool);
+  const messages = new SessionMessageService({ uow, clock, ids: { next: randomUUID }, grantFor: async () => null });
+  let now = Date.now();
+  const pump = () => new LeaderResultNoticePump({
+    store: pgLeaderResultStore(h.pool), workflow: h.workflow, messages,
+    configuration: async () => conf, principals: async () => [h.reviewer, sender], canExecuteSession: async () => true,
+    hasMessageGrant: async () => true, canWrite: () => true, canStartNative: () => true, pollIntervalMs: 2000,
+    onError: error => { throw error; }, readTaskFacts: (projectId, taskId) => uow.read(projectId, async reader => {
+      const task = await reader.getTask(taskId);
+      return task && { state: task.state, currentRevisionId: task.currentRevisionId, assigned: false };
+    }),
+    ambiguity: { now: () => now, legacyWaiting: (p, immediate) => hasAmbiguousLegacyNotice(h.pool,p,immediate),
+      sync: (p,alert) => syncLeaderRecipientAlert(h.pool,p,alert) },
+  });
+  const workflow = h.workflow;
+  const app = await buildServer({ service: workflow, credentials: [{ ...h.reviewer, token: "r".repeat(40) }],
+    leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(h.pool, projectId))?.alert ?? null });
+  t.after(() => app.close());
+  async function readAlert() {
+    const response = await app.inject({url: `/api/projects/${h.projectId}/runtime/leader-recipient-alert`, headers: {authorization: "Bearer " + "r".repeat(40)}});
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().alert;
+  }
+  const notices = (taskId: string) => h.pool.query("SELECT state,linked_session_id,blocked_reason FROM leader_result_notice WHERE project_id=$1 AND task_id=$2", [h.projectId,taskId]);
+  let results = pump();
+  const control = await h.readyTask();
+  await results.tick();
+  assert.equal((await notices(control)).rows[0].linked_session_id, first);
+  assert.equal(await readAlert(), null);
+  await ready(second, leadRole);
+  const task = await h.readyTask();
+  await results.tick();
+  now += 4 * 60_000;
+  results.stop();
+  results = pump();
+  await results.tick();
+  const restartedAt = now;
+  now += 299_999;
+  await results.tick();
+  assert.equal(await readAlert(), null);
+  assert.equal((await notices(task)).rows[0].blocked_reason, "LEADER_SESSION_AMBIGUOUS");
+  now++;
+  await results.tick();
+  const open = await readAlert();
+  assert.deepEqual(open, { since: new Date(restartedAt).toISOString(), sessionIds: [first, second] });
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 1500 };
+  const outlet = h.pump();
+  await outlet.tick();
+  const opened = h.received.find(item => item.kind === "leader_session_ambiguous");
+  assert.ok(opened?.text.includes(first) && opened.text.includes(second));
+  const notify = () => notifyRequirementsOfAmbiguity(h.pool,h.projectId, { canWrite: () => true,
+    requirementsSessions: async () => [{actorId: "requirements",sessionId: reqSession}],
+    post: (p,r,content,mid,oid) => postAttentionMessage(workflow,sender,p,r.sessionId,content,mid,oid) });
+  await notify();
+  await notify();
+  const req = await h.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2",[h.projectId,reqSession]);
+  assert.deepEqual(req.rows,[{content: opened.text}]);
+  const close = randomUUID();
+  const result = await workflow.execute(h.reviewer, {type:"runtime.session.close",projectId:h.projectId,sessionId:second,
+    expectedVersion:1,operationId:close,reason:"Finish isolated dual-Leader sample"});
+  assert.equal(result.status,"applied",JSON.stringify(result));
+  const closing = await workflow.getRuntimeSession(h.reviewer,h.projectId,second);
+  await h.runtime.confirmSessionClosed(h.projectId,{projectId:h.projectId,sessionId:second,roleId:leadRole,
+    nativeThreadId:closing.nativeThreadId!,nativeSessionId:closing.nativeSessionId!,cwd:closing.cwd,
+    authorizationScope:closing.authorizationScope,owner:"evoloop-codex-app-server"},close);
+  await results.tick();
+  await outlet.tick();
+  assert.equal(await readAlert(), null);
+  assert.deepEqual(h.received.filter(item => item.kind === "leader_session_ambiguous").map(item => item.event), ["opened","resolved"]);
+  assert.equal((await notices(task)).rows[0].linked_session_id, first);
 });
