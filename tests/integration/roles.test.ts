@@ -263,6 +263,8 @@ test("role standing names who accepted the text in force, keeps it through a pen
   // A first proposal still pending, with no binding: nothing is in force, and the pointer is none, not the proposal.
   assert.equal(await effectiveRoleRevisionId(pool, projectId, roleId, randomUUID()), null);
   await run(cmd("role.decide", roleId, {decision: "accept-trial", expectedVersion: 1, reason: "the user asked for it"}));
+  const empty = await standing();
+  assert.deepEqual([empty.sessionScope, empty.sessions, empty.closedSessions], ["project", [], []]);
   const sessionId = randomUUID(), otherSession = randomUUID();
   for (const id of [sessionId, otherSession]) await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
     native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
@@ -388,4 +390,38 @@ test("role standing names who accepted the text in force, keeps it through a pen
   assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:10:00.000Z", 8], "a Turn that ran and was interrupted, with no category, did work");
   await message("2026-10-20T19:20:00.000Z", "Native Turn failed", "turn_failed");
   assert.deepEqual(await lastWork(), ["message", "2026-10-20T19:20:00.000Z", 8], "a Turn that ran and failed with a native error class did work");
+
+  await run(cmd("role.bindSession", roleId, {sessionId: otherSession, expectedVersion: 8, note: "replacement binding"}));
+  await pool.query("UPDATE role_session_notice SET delivered_at=$3 WHERE project_id=$1 AND session_id=$2 AND initial",
+    [projectId, sessionId, now]);
+  const tokens = {owner: "o".repeat(40), scoped: "s".repeat(40), document: "d".repeat(40)};
+  const app = await buildServer({
+    service: workflow,
+    roleStanding: (who, project, role, days) => roleStanding({pool, service: workflow, nowUtc: () => "2026-10-21T09:00:00.000Z"}, who, project, role, days),
+    credentials: [
+      {...principal, token: tokens.owner},
+      {...principal, token: tokens.scoped, actorId: "only-original", sessionIds: [sessionId]},
+      {...principal, token: tokens.document, actorId: "document-reader", permissions: ["document"]},
+    ],
+  });
+  t.after(() => app.close());
+  const read = async (token: string) => {
+    const response = await app.inject({url: `/api/projects/${projectId}/roles/${roleId}/standing`, headers: {authorization: `Bearer ${token}`}});
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json<Awaited<ReturnType<typeof roleStanding>>>();
+  };
+  const before = await read(tokens.owner);
+  assert.deepEqual(before.sessions.map(row => row.sessionId).sort(), [sessionId, otherSession].sort());
+  const original = before.sessions.find(row => row.sessionId === sessionId);
+  assert.equal(original?.deliveredAt, now);
+
+  await pool.query("UPDATE runtime_session SET state='closed',version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2", [projectId, sessionId]);
+  const [after, scopedAfter, documentAfter] = await Promise.all([read(tokens.owner), read(tokens.scoped), read(tokens.document)]);
+  assert.deepEqual(after.sessions.map(row => row.sessionId), [otherSession]);
+  assert.deepEqual(after.closedSessions, [original]);
+  assert.deepEqual(after.evidence, before.evidence, "closing the Session preserves historical work and deliveries");
+  assert.deepEqual([scopedAfter.sessionScope, scopedAfter.sessions, scopedAfter.closedSessions], ["restricted", [], [original]]);
+  assert.deepEqual(scopedAfter.evidence.deliveries, before.evidence.deliveries, "the scoped reader keeps its own history");
+  assert.deepEqual([documentAfter.sessionScope, documentAfter.sessions, documentAfter.closedSessions, documentAfter.evidence.runs,
+    documentAfter.evidence.deliveries.count], ["restricted", [], [], {}, 0]);
 });
