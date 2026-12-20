@@ -12,7 +12,7 @@ import { seedFixtureRole } from "./role-fixture.test.ts";
 
 import { PgSchedulingStore } from "@evoloop/adapter-postgres/scheduling";
 import { SchedulingPump } from "../../apps/coordinator/src/scheduling/pump.js";
-import { dispatchDueDailyTasks, mergeStaleDailyTasks } from "../../apps/coordinator/src/scheduling/daily-tasks.js";
+import { dispatchDueDailyTasks, MAX_MERGED_PER_DISPATCH, mergeStaleDailyTasks } from "../../apps/coordinator/src/scheduling/daily-tasks.js";
 import { SessionLinePump } from "../../apps/coordinator/src/session-line/pump.js";
 import { readLeaderWorkTask } from "../../packages/adapter-postgres/src/work-index.ts";
 import type { Principal } from "@evoloop/contracts";
@@ -91,7 +91,7 @@ test("daily copies piled up unstarted merge into the newest one; a started copy 
   const apply = async (cmd: Parameters<typeof wf.execute>[1]) => { const r = await wf.execute(lead, cmd); assert.equal(r.status, "applied", JSON.stringify(r)); };
   await apply({ type: "task.create", projectId, operationId: randomUUID(), taskId: root, title: "Daily check", content: "每天 09:30 的检查",
     acceptance: "当天出报告", consumer: "reader", owner, timing: { executeAtUtc: first, timezone: "Asia/Shanghai", repeat: "daily" } });
-  const store = new PgTaskTimingStore(pool), scope = taskTimingScopeId(root);
+  const store = new PgTaskTimingStore(pool, { lateStartRuleFor: () => true }), scope = taskTimingScopeId(root);
   const state = async (taskId: string) => (await pool.query("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [projectId, taskId])).rows[0].state as string;
   now = first;
   await store.tick(projectId, first, lead.actorId, owner, scope);
@@ -118,6 +118,40 @@ test("daily copies piled up unstarted merge into the newest one; a started copy 
   assert.match(reason, /11\/8.*11\/10/, "the reason names both days");
   assert.deepEqual(await mergeStaleDailyTasks(store, wf, projectId, lead, owner, scope, now), [], "a second pass has nothing left to merge");
   assert.equal((await pool.query("SELECT skipped_count FROM task_timing_series WHERE root_task_id=$1", [root])).rows[0].skipped_count, "2");
+});
+
+test("merging never closes the root Task the user wrote, and too many stale copies are reported instead of closed", async t => {
+  await migrate(url!);
+  const pool = new pg.Pool({ connectionString: url });
+  t.after(() => pool.end());
+  const projectId = randomUUID(), owner = randomUUID(), root = randomUUID();
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Daily merge cap fixture',now())", [projectId]);
+  await seedFixtureRole(pool, projectId, owner);
+  const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["management","session","task","document"], decisions: true };
+  const first = Date.parse("2026-11-07T00:00:00.000Z");
+  let now = "2026-11-06T00:00:00.000Z";
+  const wf = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => now }, ids: { next: randomUUID },
+    hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") }, taskTimingAuthority: async () => true });
+  const r = await wf.execute(lead, { type: "task.create", projectId, operationId: randomUUID(), taskId: root, title: "Daily check", content: "检查",
+    acceptance: "出报告", consumer: "reader", owner, timing: { executeAtUtc: new Date(first).toISOString(), timezone: "Asia/Shanghai", repeat: "daily" } });
+  assert.equal(r.status, "applied");
+  const store = new PgTaskTimingStore(pool), scope = taskTimingScopeId(root);
+  const state = async (taskId: string) => (await pool.query("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [projectId, taskId])).rows[0].state as string;
+  const copies: string[] = [];
+  const day = (n: number) => new Date(first + n * 86_400_000).toISOString();
+  now = day(0); await store.tick(projectId, now, lead.actorId, owner, scope);
+  for (const n of [1, 2]) { now = day(n); copies.push((await store.tick(projectId, now, lead.actorId, owner, scope)).find(i => i.created)!.taskId); }
+  // The root was never started (state todo) and is older than the newest copy: it still stays.
+  const notices: string[] = [];
+  assert.deepEqual(await mergeStaleDailyTasks(store, wf, projectId, lead, owner, scope, now, async (_p, text) => { notices.push(text); }), []);
+  assert.deepEqual([await state(root), await state(copies[0]!), await state(copies[1]!)], ["todo", "cancelled", "todo"], "the root Task is not closed");
+  // Many more days pile up: above the cap nothing is closed and the Leader is told once.
+  for (let n = 3; n <= MAX_MERGED_PER_DISPATCH + 5; n++) { now = day(n); copies.push((await store.tick(projectId, now, lead.actorId, owner, scope)).find(i => i.created)!.taskId); }
+  const failures = await mergeStaleDailyTasks(store, wf, projectId, lead, owner, scope, now, async (_p, text, key) => { notices.push(`${key}|${text}`); });
+  assert.deepEqual(failures, []);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /超过一次最多合并 20 份的上限/);
+  assert.equal((await pool.query("SELECT count(*) FROM task WHERE project_id=$1 AND state='cancelled'", [projectId])).rows[0].count, "1", "nothing more was closed");
 });
 
 test("the daily clock queues work and the recipient starts both days without a Leader dispatch or a prior closure", async t => {
