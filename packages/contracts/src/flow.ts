@@ -131,7 +131,37 @@ export interface FlowCheckItem {
   verdictGiven?: boolean;
 }
 
+/**
+ * One step of the pinned Flow on one Delivery (migration 188): the single answer closing, the work index and the
+ * Leader's notices all read. `waiting`: nobody answered yet; `owner`: the verdict is 要使用者定.
+ */
+export interface FlowStepState {
+  checkId: string; required: boolean;
+  /** Settled by a named verdict on the commit (`accept: verdict`), not by plain use. */
+  verdict: boolean;
+  state: "passed" | "waiting" | "failed" | "changes" | "reject" | "owner";
+  /** Who it waits for, or who answered; null when nobody could be picked. */
+  actorId: string | null; sessionId: string | null;
+  /** The observation that decided the state (null: none, or a gate line). */
+  observationId: string | null;
+}
+/** Whether every required step has passed. An empty list says nothing: the Task follows no Flow. */
+export const flowStepsPassed = (steps: ReadonlyArray<Pick<FlowStepState, "required" | "state">>) => steps.every(s => !s.required || s.state === "passed");
+/** One step in words, as the Leader and the work index say it. */
+export function flowStepText(step: Pick<FlowStepState, "checkId" | "verdict" | "state" | "actorId">): string {
+  const who = step.actorId ?? "还没有人接的席位";
+  switch (step.state) {
+    case "passed": return `${step.checkId} 步已通过（${who}）`;
+    case "waiting": return step.verdict ? `${step.checkId} 步等 ${who} 给架构结论` : `${step.checkId} 步等 ${who} 验收`;
+    case "failed": return `${step.checkId} 步没过（${who}）`;
+    case "owner": return `${step.checkId} 步的结论是要使用者定（${who}）`;
+    default: return `${step.checkId} 步判${flowVerdictWords[step.state]}（${who}）`;
+  }
+}
+
 export interface FlowReader {
+  /** Every step that applies to this Delivery and where it stands; empty for a Task without a Flow. */
+  deliverySteps(deliveryId: string): Promise<FlowStepState[]>;
   /** The latest revision of every name, retired ones included (spec null). */
   current(): Promise<FlowRevision[]>;
   get(name: string, version?: number): Promise<FlowRevision | null>;

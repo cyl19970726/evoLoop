@@ -24,6 +24,7 @@ import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmission-guard.js";
 import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, requireFlowChecksUsed } from "./flow.js";
+import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
@@ -63,6 +64,8 @@ export interface WorkflowContext {
   nextId(): string;
   subjectsFor?: (actorId: string) => string[];
   methodResultReview?: MethodResultReview | undefined;
+  /** Who a 要使用者定 verdict asks; null or absent: nobody. */
+  projectOwner?: string | null;
   personalSubmitter?: string; // Taken from the stored personal response, never from delivery.record input.
   /** The repository read behind the `merged` completion boundary; absent: that boundary cannot be verified, so a Task that declares it cannot close. */
   mergeFacts?: MergeFactReader;
@@ -245,6 +248,7 @@ export async function applyWorkflow({
   mergeFacts,
   subjectsFor,
   methodResultReview,
+  projectOwner,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -636,10 +640,18 @@ export async function applyWorkflow({
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,
         evidence: c.evidence, reason: c.opinionBaseline ? taskOpinionReason : c.reason, actorId, createdAt: now,
         ...(conditionReview ? { conditionReview } : {}), ...(c.verdict ? { reviewVerdict: c.verdict } : {}) };
+      const earlier = c.verdict ? await tx.listObservations(task.id) : [];
       await tx.insertObservation(observation);
       const rework = await appendObservationRework({ tx, task, delivery, observation, now, nextId });
       const outcome = result(c.operationId, task.id, observation.id, task.version);
       if (rework) outcome.effects.push({ kind: "line.append", entityId: rework.id, version: rework.version });
+      if (c.verdict) outcome.effects.push(...await withdrawSettledOwnerQuestions(tx, earlier, now));
+      if (c.verdict === "owner") {
+        const step = (await tx.flows!.deliverySteps(delivery.id)).find(item => item.verdict && item.actorId === actorId);
+        const asked = await askOwnerForVerdict(tx, principal, task, observation, projectOwner ?? null,
+          projectOwner ? subjectsFor?.(projectOwner) ?? [] : [], step?.sessionId ?? null);
+        if (asked) outcome.effects.push(asked);
+      }
       return outcome;
     }
     case "task.close": {

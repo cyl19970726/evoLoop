@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
+import { flowStepText } from "@evoloop/contracts/flow";
 import { judgeTodoNoticeInTransaction } from "./leader-result-notices.js";
 import type { LeaderNoticeCandidate, LeaderNoticePacket, LeaderNoticePacketAttempt, LeaderNoticePacketItem, LeaderNoticePacketTransaction } from "@evoloop/contracts/leader-notice-packets";
 
@@ -17,9 +18,17 @@ const itemOf = (r: Row): LeaderNoticePacketItem => ({ projectId: r.project_id, p
 export const PACKET_BYTE_LIMIT = 8192;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
+function flowText(steps: Parameters<typeof flowStepText>[0][]): string {
+  const open = steps.filter(step => step.state !== "passed");
+  return open.length ? `流转还差：${open.map(flowStepText).join("；")}` : "流转要求的检查都已通过，可以关闭";
+}
+
 /** Candidates: a notice never packaged, a returned item (unknown, requeue), or a deferred one whose time has come. */
 const CANDIDATES = `
   SELECT n.*, i.item_state, i.item_read_before, i.item_version, i.eligible_at,
+    CASE WHEN n.kind='observation_used' THEN (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'verdict',s.accepts_verdict,'state',s.state,'actorId',s.actor_id) ORDER BY s.ord)
+      FROM consumer_observation o CROSS JOIN LATERAL flow_delivery_steps(o.project_id,o.delivery_id) s
+      WHERE o.project_id=n.project_id AND o.observation_id=n.source_event_id AND s.required) END AS flow_steps,
     EXTRACT(EPOCH FROM (now() - COALESCE(i.eligible_at, n.occurred_at))) AS waited_seconds
   FROM leader_result_notice n
   LEFT JOIN LATERAL (
@@ -40,7 +49,7 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
     return r.rows.map(row => ({ noticeId: row.notice_id, kind: row.kind, level: row.level === "immediate" ? "immediate" as const : "digest" as const, sourceEventId: row.source_event_id, taskId: row.task_id,
       taskRevisionId: row.task_revision_id, sourceRef: row.source_ref, occurredAt: iso(row.occurred_at)!, sourceActorId: row.source_actor_id,
       sourceSessionId: row.source_session_id, state: row.state, readBefore: row.item_read_before === true, version: row.item_version ?? 0,
-      waitedSeconds: Number(row.waited_seconds) }));
+      waitedSeconds: Number(row.waited_seconds), ...(row.flow_steps ? { flowText: flowText(row.flow_steps) } : {}) }));
   }
   /** Seconds the earliest candidate has waited, by the database clock (null when there is none). */
   async earliestWaitSeconds(): Promise<number | null> {

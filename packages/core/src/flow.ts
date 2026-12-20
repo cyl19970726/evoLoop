@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import { flowProblems, flowVerdictWords, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
+import { flowProblems, flowVerdictWords, type FlowCommand, type FlowCheck, type FlowRevision, type FlowVerdict } from "@evoloop/contracts/flow";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -107,31 +107,17 @@ export async function flowVerdictReviewers(tx: Transaction, proposal: { flowName
 }
 
 /**
- * Closure of a pinned Task: every required check of the pinned revision has an item on this Delivery, and that item's
- * recipient's own latest observation of the Delivery is an independent agent `used`.
+ * Closure of a pinned Task: every required step of the pinned revision that applies to this Delivery has passed. The work
+ * index reads the same steps (`deliverySteps`), so it never says "only closing is left" while this still refuses.
  */
 export async function requireFlowChecksUsed(tx: Transaction, proposal: { flowName?: string; flowVersion?: number },
   delivery: ReviewedDelivery & { id: string }) {
   const flow = await tx.flows?.get(proposal.flowName!, proposal.flowVersion);
-  if (!flow?.spec) fail("FLOW_UNAVAILABLE", "The pinned Flow revision cannot be read");
-  const items = await tx.flows!.checkItems(delivery.id);
-  const observations = (await tx.listObservations(delivery.taskId)).filter(o => o.deliveryId === delivery.id);
-  const missing: string[] = [];
-  for (const check of flow.spec.checks.filter(c => c.required)) {
-    if (check.when || check.accept) {
-      const state = await reviewState(tx, flow, check, delivery);
-      if (check.when === "nominated" && !state.nominated) continue;
-      if (check.accept === "verdict") {
-        // Only 通过 on the commit of this Delivery settles it; an older commit's verdict does not carry over.
-        if (state.verdict !== "pass") missing.push(`${check.id} (${state.verdict ? flowVerdictWords[state.verdict] : "还没有结论"} @ ${delivery.artifactRevision.slice(0, 12)})`);
-        continue;
-      }
-    }
-    const item = items.find(i => i.checkId === check.id);
-    const latest = item && observations.filter(o => o.observer === item.recipient && o.actorId === item.recipient).at(-1);
-    if (!item || latest?.result !== "used" || latest.observerKind !== "agent" || !delivery.submittedByActorId ||
-        latest.actorId === delivery.submittedByActorId)
-      missing.push(item ? `${check.id} (${item.recipient})` : check.id);
-  }
+  const steps = flow?.spec ? await tx.flows!.deliverySteps(delivery.id) : [];
+  // At least one step is required for every Delivery (flowSpecSchema), so none means the Flow could not be read.
+  if (!flow?.spec || !steps.some(s => s.required)) fail("FLOW_UNAVAILABLE", "The pinned Flow revision cannot be read");
+  const missing = steps.filter(s => s.required && s.state !== "passed").map(s => s.verdict
+    ? `${s.checkId} (${s.state === "waiting" ? "还没有结论" : flowVerdictWords[s.state as FlowVerdict]} @ ${delivery.artifactRevision.slice(0, 12)})`
+    : s.actorId ? `${s.checkId} (${s.actorId})` : s.checkId);
   if (missing.length) fail("FLOW_CHECKS_INCOMPLETE", `Every required check of Flow ${flow.name} v${flow.version} needs independent use of the current Delivery; waiting: ${missing.join(", ")}`);
 }

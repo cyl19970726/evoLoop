@@ -275,6 +275,7 @@ const service = new WorkflowService({
     return kind === "leader" || kind === "requirements" ? kind : null;
   },
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
+  projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),

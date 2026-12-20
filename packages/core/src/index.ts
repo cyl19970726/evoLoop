@@ -71,6 +71,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   communicationCheck?: import("./communication.js").CommunicationCheck;
   reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   decisionRequestRecipients?: readonly Principal[];
+  /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
+  projectOwner?(projectId: string): Promise<string | null>;
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -255,7 +257,9 @@ export class WorkflowService {
     const command = parsed.data;
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
-    const resolveRecipient = command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
+    const projectOwner = command.type === "observation.record" && command.verdict === "owner"
+      ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
+    const resolveRecipient = !!projectOwner || command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
       command.type === "task.close" && !!this.deps.taskMethods?.resultReviewer;
     const previous = resolveRecipient ? await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId)) : null;
     let methodResultReview: MethodResultReview | undefined;
@@ -263,6 +267,7 @@ export class WorkflowService {
     if (resolveRecipient && !previous) {
       let recipient: string | undefined;
       if (command.type === "decision.request.create") recipient = command.requestedFrom;
+      if (projectOwner) recipient = projectOwner;
       if (command.type === "decision.request.recipient.resolve") {
         recipient = await this.deps.uow.read(command.projectId, async reader => {
           const request = await reader.decisionRequests?.getDecisionRequest(command.requestId);
@@ -296,7 +301,7 @@ export class WorkflowService {
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -343,7 +348,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -1181,7 +1186,7 @@ export class WorkflowService {
           return reserveRuntime({ tx, command, principal, now, bypassedStaffingChecks, nextId: () => this.deps.ids.next(), hash: value => this.deps.hasher.hash(value),
             ...(this.deps.runtimeProvider ? { runtimeProvider: this.deps.runtimeProvider } : {}), runtimeProviders: this.runtimeProviders() });
         }
-        return applyWorkflow({ tx, subjectsFor, methodResultReview, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
+        return applyWorkflow({ tx, subjectsFor, projectOwner, methodResultReview, command:command as Parameters<typeof applyWorkflow>[0]["command"], principal, now, nextId: () => this.deps.ids.next(), ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) }).then(outcome => ({ ...outcome, effects: outcome.effects.map(effect => ({ ...effect, kind: effect.kind === "workflow" ? command.type : effect.kind })) }));
     }
   }
 

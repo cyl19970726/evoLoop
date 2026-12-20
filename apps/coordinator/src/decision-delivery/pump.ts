@@ -29,6 +29,7 @@ export function decisionMessageText(job: DecisionDeliveryJob, reachedOrigin: boo
       `答复人：${job.answeredBy ?? "未记录"}，答复时间：${job.answeredAt ?? "未记录"}`);
   }
   if (!reachedOrigin) lines.push(`这条请求原来由会话 ${job.originSessionId} 提出，它已经关闭，所以送到了你这里；请按这条结果接着做，或转给能接着做的人。`);
+  if (job.verdictOn) lines.push(`这是你对任务 ${job.verdictOn.taskId} 的交付 ${job.verdictOn.deliveryId} 给的“要使用者定”。请按答复在同一份交付上重新记一次结论：observation.record 带 verdict，pass、changes 或 reject 选一个。不重新记，任务会一直停在这里。`);
   lines.push(job.kind === "expired"
     ? "这是系统通知：请按默认的结果从停下的地方接着做，并把结果发回原来的对话。使用者想改主意会另发消息告诉你。"
     : "这是系统通知，不是使用者的新消息：请从停下的地方接着做，并把结果发回原来的对话。");

@@ -12,6 +12,8 @@ import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
 } from "@evoloop/contracts/work-index";
 import { DomainError } from "@evoloop/contracts/ports";
+import { flowStepText, flowVerdictWords } from "@evoloop/contracts/flow";
+import type { LeaderWorkFlowStep } from "@evoloop/contracts/work-index";
 
 type Database = Pick<Pool | PoolClient, "query">;
 export type LeaderWorkView = "tasks" | "documents";
@@ -181,7 +183,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       review_latest.created_at AS review_created_at,
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
-      consumer_conclusion.result AS consumer_conclusion_result,
+      consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       CASE
@@ -263,7 +265,17 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       WHERE o.project_id=t.project_id AND o.delivery_id=effective_delivery.delivery_id
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
-      ORDER BY o.sequence DESC LIMIT 1) consumer_conclusion ON true
+      ORDER BY o.sequence DESC LIMIT 1) declared_conclusion ON true
+    -- A Task in a Flow is settled by every required step (188, the function closing uses), not by its one declared consumer.
+    LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'required',s.required,'verdict',s.accepts_verdict,'state',s.state,
+          'actorId',s.actor_id,'sessionId',s.session_id,'observationId',s.observation_id,
+          'decision',(SELECT jsonb_build_object('requestId',q.request_id,'state',q.state,'requestedFrom',q.requested_from) FROM decision_request q
+            WHERE s.state='owner' AND q.project_id=t.project_id AND q.request_id=s.observation_id)) ORDER BY s.ord) AS steps,
+        bool_or(s.required AND s.state IN ('failed','changes','reject')) AS returned,
+        bool_and(s.state='passed') FILTER (WHERE s.required) AS passed
+      FROM flow_delivery_steps(t.project_id,CASE WHEN t.state='in_progress' THEN effective_delivery.delivery_id END) s) flow_gate ON true
+    LEFT JOIN LATERAL (SELECT CASE WHEN flow_gate.steps IS NULL OR flow_gate.returned AND declared_conclusion.result='notUsed' THEN declared_conclusion.result
+        WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
@@ -400,6 +412,32 @@ function consumerAnswered(row: QueryResultRow): boolean {
 function conventionResponsible(row: QueryResultRow, phase: LeaderWorkPhase, base: LeaderWorkTask["responsible"]): LeaderWorkTask["responsible"] {
   return phase === "awaiting_acceptance" && !consumerAnswered(row) && row.acceptance_target === "named_agent" && row.consumer
     ? { kind: "consumer", id: String(row.consumer), label: `验收者 ${row.consumer}（直接验收）` } : base;
+}
+
+const flowSteps = (row: QueryResultRow): LeaderWorkFlowStep[] => Array.isArray(row.flow_steps) ? row.flow_steps : [];
+/** The required step the Delivery waits for first, when it is only waiting (nothing was sent back). */
+const flowWaiting = (row: QueryResultRow) => flowSteps(row).filter(step => step.required && step.state !== "passed");
+const ownerAnswered = (step: LeaderWorkFlowStep) => step.decision?.state === "answered" || step.decision?.state === "expired";
+/** A Task in a Flow says which steps it waits for: the wording for one declared consumer does not cover an architecture verdict. */
+function flowAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  const open = flowWaiting(row);
+  if (phase === "awaiting_close" && flowSteps(row).length) return "流转要求的检查都已通过；只差负责关闭的责任者按验收结论关闭，不需要再验收";
+  if (phase === "awaiting_acceptance" && open.length)
+    return open.map(step => step.state !== "owner" ? flowStepText(step)
+      : ownerAnswered(step) ? `${step.checkId} 步：使用者已答复，等 ${step.actorId} 按答复重新给架构结论`
+      : `${flowStepText(step)}，等${step.decision?.state === "open" ? ` ${step.decision.requestedFrom} ` : "使用者"}决定`).join("；") + "。这些都通过后才能关闭";
+  const returned = open.filter(step => step.state === "failed" || step.state === "changes" || step.state === "reject");
+  if (phase === "rework" && returned.length)
+    return `${returned.map(flowStepText).join("；")}；在原 Task 安排返工并重新交付，新交付登记后重新检查`;
+  return base;
+}
+function flowResponsible(row: QueryResultRow, phase: LeaderWorkPhase, base: LeaderWorkTask["responsible"]): LeaderWorkTask["responsible"] {
+  const step = phase === "awaiting_acceptance" ? flowWaiting(row)[0] : undefined;
+  if (!step) return base;
+  if (step.state === "owner" && !ownerAnswered(step))
+    return { kind: "user", id: step.decision?.requestedFrom ?? null, label: `使用者（架构结论：${flowVerdictWords.owner}）` };
+  return step.actorId ? { kind: "consumer", id: step.actorId, label: step.verdict ? `架构结论 ${step.actorId}` : `验收者 ${step.actorId}` }
+    : { kind: "unknown", id: null, label: `${step.checkId} 步还没有人接` };
 }
 
 /** The latest Run ended because someone stopped it: say so in the next step instead of reading it as failed work to redo. */
@@ -714,7 +752,18 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
   if (needsReassignment)
     begin("unassigned", validTime(row.business_changed_at),
       { kind: "task_revision", id: String(row.current_revision_id) });
+  // The Flow's steps decide where its Delivery is, whichever observation came last: a check seat's use does not end a wait
+  // for the verdict or undo a 要改, and 要使用者定 is not rework.
+  const flowStep = flowSteps(row).length ? flowWaiting(row).find(step => phase === "rework" ? !["waiting", "owner"].includes(step.state) : true) : undefined;
+  if (flowStep && (phase === "rework" && getActive()?.stage === "awaiting_acceptance" || phase === "awaiting_acceptance" && getActive()?.stage === "rework")) {
+    const decided = uniqueEvents.find(event => event.kind === "observation" && event.id === flowStep.observationId);
+    begin(phase, decided?.at ?? null, decided ? { kind: "observation", id: decided.id } : null);
+  }
   let current = getActive()!;
+  if (flowStep && phase === "awaiting_acceptance" && current.stage === "awaiting_acceptance") {
+    const { kind, id } = flowResponsible(row, phase, { kind: "unknown", id: null, label: "" });
+    current.waitingFor = { kind: kind as LeaderWorkWaitingFor["kind"], id };
+  }
   const followUpWaiting = row.follow_up_task_revision_id === row.current_revision_id
     ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
   if (needsReassignment && followUpWaiting &&
@@ -860,7 +909,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : stoppedRunAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))),
+      : stoppedRunAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
@@ -869,11 +918,12 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : { kind: "task", id: reader.nextTask.id, label: reader.nextTask.title }
       : reader?.kind === "missing-question" || reader?.kind === "purpose-unspecified" || reader?.kind === "answered" ? { kind: "role", id: row.owner ?? null, label: "负责职责" }
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
-      : conventionResponsible(row, phase, taskResponsibility(row, phase, timing)), assignment,
+      : flowResponsible(row, phase, conventionResponsible(row, phase, taskResponsibility(row, phase, timing))), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),
+    flowSteps: flowSteps(row).length ? flowSteps(row) : null,
     latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state,
       ...(row.latest_run_stopped_at ? { stopped: { at: iso(row.latest_run_stopped_at), reason: row.latest_run_stop_reason ?? null } } : {}) } : null,
     delivery: row.delivery_id ? {
