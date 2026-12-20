@@ -266,10 +266,10 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
       ORDER BY o.sequence DESC LIMIT 1) consumer_conclusion ON true
-    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
-      AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
+    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
+      AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
         (wt.state NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM task_closure wc
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
