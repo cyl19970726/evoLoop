@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TaskAttentionFollowUp, TaskAttentionTimedTask } from "@evoloop/contracts";
-import { assessTaskAttention,trialAttentionThreshold } from "../src/task-attention.ts";
+import { assessTaskAttention,recheckGraceMs, trialAttentionThreshold } from "../src/task-attention.ts";
 
 const now="2026-11-04T12:00:00.000Z";
 function task():TaskAttentionTimedTask {
@@ -57,6 +57,19 @@ test("current revision waiting suppresses only until its checkpoint",()=>{
     .find(x=>x.signal==="stage_overdue")?.reason,"NEXT_CHECKPOINT_DUE");
   assert.equal(assessTaskAttention(source,config,now,{...followUp,taskRevisionId:"other"})
     .find(x=>x.signal==="stage_overdue")?.status,"triggered");
+});
+test("an agreed recheck that stays untouched turns urgent once the grace is over",()=>{
+  const source=task(); source.timing.current.stage="awaiting_acceptance";
+  const due=Date.parse("2026-11-04T13:00:00.000Z");
+  const followUp={taskId:source.taskId,taskRevisionId:source.currentRevisionId,version:1,
+    waitingOn:{kind:"consumer" as const,id:"qa"},decision:"waiting" as const,
+    actionTaken:"Asked QA",evidenceRef:null,nextCheckAt:new Date(due).toISOString(),
+    releaseHandoff:null,publication:null,actorId:"lead",reason:"QA scheduled",updatedAt:now} satisfies TaskAttentionFollowUp;
+  const at=(ms:number)=>{const x=assessTaskAttention(source,trialAttentionThreshold("awaiting_acceptance"),new Date(due+ms).toISOString(),followUp)
+    .find(x=>x.signal==="stage_overdue")!;return [x.severity,x.reason];};
+  assert.deepEqual(at(0),["watch","NEXT_CHECKPOINT_DUE"]);
+  assert.deepEqual(at(recheckGraceMs-1),["watch","NEXT_CHECKPOINT_DUE"]);
+  assert.deepEqual(at(recheckGraceMs),["urgent","NEXT_CHECKPOINT_MISSED"]);
 });
 test("publication requires a fixed handoff; no normal Delivery implies it",()=>{
   const source=task();source.timing.current.stage="awaiting_publication";

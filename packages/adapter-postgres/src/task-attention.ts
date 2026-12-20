@@ -210,6 +210,7 @@ export class PgTaskAttention {
       evidence,actor_id,reason,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [this.projectId,command.itemId,next,command.disposition,item.severity,item.evidence,actorId,command.reason,now]);
     await this.retireNotice(item.notice_id);
+    await this.retireReminder(item);
     return {entityId:command.itemId,version:next};
   }
   async retireNotice(noticeId:string|null):Promise<void> {
@@ -266,10 +267,11 @@ export class PgTaskAttention {
       if(prior){
         if(prior.severity==="watch" && assessment.severity==="urgent"){
           await this.retireNotice(prior.notice_id);
-          const next=Number(prior.version)+1;
+          const next=Number(prior.version)+1, reminder=prior.evidence?.reminder;
           await this.db.query(`UPDATE task_attention_item SET severity='urgent',version=$3,
             last_detected_at=$4,source_observed_at=$5,evidence=$6,reason=$7
-            WHERE project_id=$1 AND item_id=$2`,[this.projectId,prior.item_id,next,now,task.timing.observedAt,assessment.evidence,assessment.reason]);
+            WHERE project_id=$1 AND item_id=$2`,[this.projectId,prior.item_id,next,now,task.timing.observedAt,
+              reminder?{...assessment.evidence,reminder}:assessment.evidence,assessment.reason]);
           await this.eventAndNotice(prior.item_id,task,next,"escalated","urgent",assessment,now);
         }else await this.db.query(`UPDATE task_attention_item SET last_detected_at=$3
           WHERE project_id=$1 AND item_id=$2`,[this.projectId,prior.item_id,now]);
@@ -294,6 +296,15 @@ export class PgTaskAttention {
       evidence,actor_id,reason,created_at) VALUES($1,$2,$3,$4,$5,$6,NULL,$7,$8)`,
       [this.projectId,item.item_id,next,kind,item.severity,item.evidence,reason,now]);
     await this.retireNotice(item.notice_id as string|null);
+    await this.retireReminder(item);
+  }
+  /** The waited-on party's reminder that its Session has not started yet has nothing left to say. */
+  private async retireReminder(item:Row):Promise<void>{
+    const messageId=(item.evidence as {reminder?:RecheckReminder}|null)?.reminder?.messageId;
+    if(messageId)await this.db.query(`UPDATE session_message m SET state='cancelled',version=version+1,
+      blocked_reason='ATTENTION_SOURCE_EXPIRED',updated_at=greatest(now(),updated_at) WHERE project_id=$1 AND message_id=$2 AND state='queued'
+      AND NOT EXISTS (SELECT 1 FROM session_message_processing p WHERE p.project_id=m.project_id AND p.message_id=m.message_id)`,
+      [this.projectId,messageId]);
   }
   private async eventAndNotice(itemId:string,task:TaskAttentionTimedTask,version:number,
     kind:"opened"|"escalated",severity:"watch"|"urgent",
@@ -351,6 +362,38 @@ export async function disposeStaleTaskAttentionNotice(pool:Pool,projectId:string
     await client.query("COMMIT");
     return current;
   }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
+}
+
+/** What became of telling the waited-on party, kept in the open item's evidence: at most one for each follow-up version. */
+export interface RecheckReminder {
+  followUpVersion: number; state: "posted" | "skipped" | "rejected"; at: string;
+  sessionId?: string; messageId?: string; reason?: string;
+}
+export interface DueRecheck {
+  itemId: string; taskId: string; title: string; followUpVersion: number;
+  waitingOn: NonNullable<TaskAttentionFollowUp["waitingOn"]>; nextCheckAt: string; actionTaken: string;
+}
+/** Open items whose agreed recheck time has passed and whose waited-on party has not been told under this follow-up version. */
+export async function listDueRechecks(db:Db,projectId:string,now:string,limit=50):Promise<DueRecheck[]>{
+  const r=await db.query(`SELECT i.item_id,i.task_id,t.title,f.version,f.waiting_on,f.next_check_at,f.action_taken
+    FROM task_attention_item i JOIN task t USING(project_id,task_id) JOIN task_attention_follow_up f USING(project_id,task_id)
+    WHERE i.project_id=$1 AND i.state='open' AND i.signal='stage_overdue' AND t.state IN ('todo','in_progress')
+      AND f.task_revision_id=t.current_revision_id AND f.waiting_on->>'kind'<>'unknown' AND f.next_check_at<=$2
+      AND (i.evidence->'reminder'->>'followUpVersion') IS DISTINCT FROM f.version::text
+    ORDER BY f.next_check_at,i.item_id LIMIT $3`,[projectId,now,limit]);
+  return r.rows.map(row=>({itemId:String(row.item_id),taskId:String(row.task_id),title:String(row.title),followUpVersion:Number(row.version),
+    waitingOn:row.waiting_on,nextCheckAt:iso(row.next_check_at),actionTaken:String(row.action_taken)}));
+}
+export async function recordRecheckReminder(db:Db,projectId:string,itemId:string,reminder:RecheckReminder):Promise<void>{
+  await db.query(`UPDATE task_attention_item SET evidence=evidence||jsonb_build_object('reminder',$3::jsonb)
+    WHERE project_id=$1 AND item_id=$2 AND state='open'`,[projectId,itemId,JSON.stringify(reminder)]);
+}
+/** The Session a team identity works in: its primary seat, otherwise the first listed; null when the team gives it none. */
+export async function teamMemberSession(db:Db,projectId:string,actorId:string):Promise<string|null>{
+  const r=await db.query(`SELECT m.value->>'sessionId' AS session_id FROM (SELECT spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1) t
+    CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') WITH ORDINALITY m WHERE m.value->>'actorId'=$2 AND m.value->>'sessionId' IS NOT NULL
+    ORDER BY COALESCE((m.value->>'primary')::boolean,false) DESC,m.ordinality LIMIT 1`,[projectId,actorId]);
+  return r.rows[0]?String(r.rows[0].session_id):null;
 }
 
 /** Two bounded indexed streams, including terminal Tasks only while an item remains open. */
