@@ -74,6 +74,27 @@ test("task.create must choose: a stage (with consumer, evidence, stop condition)
   assert.equal(await f.rows("task_stage"), 3, "refused creations wrote nothing");
 });
 
+test("task.create lists every missing or wrong field in one refusal, keeps the first code, and writes nothing", async t => {
+  const f = await setup(t, "ts_all");
+  const strict = new WorkflowService({ uow: new PostgresUnitOfWork(f.pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+    hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") },
+    requireTaskStage: true, requireInterfaceDeclaration: true, requireCompletionBoundary: true });
+  const send = (extra: Record<string, unknown>) => strict.execute(f.decider, { ...base(f.owner), taskId: randomUUID(), ...extra, projectId: f.projectId, operationId: randomUUID() } as never);
+  const bad = await send({ acceptanceTarget: "named_agent", acceptancePurpose: "opinion" });
+  assert.equal(bad.status, "rejected", JSON.stringify(bad));
+  if (bad.status !== "rejected") return;
+  assert.equal(bad.code, "STAGE_CHOICE_REQUIRED", "the first problem keeps its code");
+  for (const code of ["STAGE_CHOICE_REQUIRED", "TASK_INTERFACE_DECLARATION_REQUIRED", "COMPLETION_BOUNDARY_REQUIRED"]) assert.ok(bad.message.includes(code), `${code} is listed: ${bad.message}`);
+  assert.match(bad.message, /named_agent acceptance needs the declared consumer/);
+  assert.match(bad.message, /acceptance purpose applies only to a named human reader/);
+  assert.equal(await f.rows("task_stage"), 0, "a refused creation wrote nothing");
+  const one = await send({ noStageReason: "测试", affectsInterface: false });
+  assert.equal(one.status === "rejected" ? one.code : one.status, "COMPLETION_BOUNDARY_REQUIRED");
+  assert.doesNotMatch(one.status === "rejected" ? one.message : "", /处要补/, "a single problem keeps its plain message");
+  const fixed = await send({ noStageReason: "测试", affectsInterface: false, completionBoundary: "delivered" });
+  assert.equal(fixed.status, "applied", JSON.stringify(fixed));
+});
+
 test("task.stage.set assigns without touching the Task: any open state, no stage requirements, no revision, closed Tasks refused, history appended", async t => {
   const f = await setup(t, "ts_set");
   const a = await f.stage({}, true), b = await f.stage({}, true);

@@ -188,6 +188,16 @@ async function requireRealTaskOwner(tx: Transaction, owner: string): Promise<voi
     throw new DomainError("TASK_OWNER_ROLE_REQUIRED", "new Task responsibility must name an active or trial Role");
 }
 
+/** Several refusals at once: the first one's code (so callers keep their handling) and every message, numbered. */
+function throwAllProblems(problems: readonly DomainError[]): void {
+  const [first] = problems;
+  if (!first) return;
+  if (problems.length === 1) throw first;
+  throw new DomainError(first.code, `这次提交有 ${problems.length} 处要补，请一次改完再提交：` +
+    problems.map((problem, index) => `${index + 1}）[${problem.code}] ${problem.message}`).join("；"),
+    problems.find(problem => problem.currentVersion !== undefined)?.currentVersion);
+}
+
 function requireVersion(actual: number, expected: number): void {
   if (actual !== expected) throw new DomainError("VERSION_CONFLICT", "The observed version is no longer current", actual);
 }
@@ -573,17 +583,45 @@ export class WorkflowService {
         const noStageChosen = !command.stageId && command.noStageReason !== undefined;
         if (command.stageId && command.noStageReason !== undefined) throw new DomainError("STAGE_CHOICE_INVALID", "Give stageId or noStageReason, not both. " + STAGE_CHOICE_MESSAGE);
         if (command.stageId === null && !noStageChosen) throw new DomainError("STAGE_CHOICE_INVALID", "stageId: null (not part of any stage) needs noStageReason. " + STAGE_CHOICE_MESSAGE);
-        if (!noStageChosen && !command.stageId && this.deps.requireTaskStage) throw new DomainError("STAGE_CHOICE_REQUIRED", STAGE_CHOICE_MESSAGE);
+        // Missing or malformed fields are collected and refused together, so one try shows everything to fix.
+        const problems: DomainError[] = [];
+        const collect = async (check: () => void | Promise<unknown>): Promise<void> => {
+          try { await check(); } catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
+        };
+        if (!noStageChosen && !command.stageId && this.deps.requireTaskStage) problems.push(new DomainError("STAGE_CHOICE_REQUIRED", STAGE_CHOICE_MESSAGE));
         if (command.stageId) {
           const stage = required(await tx.getStage(command.stageId), "Stage");
           if (stage.state !== "active") throw new DomainError("INVALID_STAGE", "Stage task requires an active stage");
-          if (!command.consumer || !command.evidence || !command.stopCondition) throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
+          if (!command.consumer || !command.evidence || !command.stopCondition) problems.push(new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition"));
         }
         for (const id of documentIds) required(await tx.getDocument(id), "Linked document");
         if (this.deps.requireInterfaceDeclaration && command.affectsInterface === undefined)
-          throw new DomainError("TASK_INTERFACE_DECLARATION_REQUIRED", "请声明这项任务是否改变使用者可见的页面、组件或交互");
-        const visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds);
-        const method = await this.checkedMethod(command.method ?? null);
+          problems.push(new DomainError("TASK_INTERFACE_DECLARATION_REQUIRED", "请声明这项任务是否改变使用者可见的页面、组件或交互"));
+        let visualEvidence = undefined as Awaited<ReturnType<typeof taskVisualEvidence>> | undefined;
+        await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
+        let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
+        await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
+        // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
+        // stage, consumed by its own owner and created with Task decision authority, may be one.
+        const ownerRole = await tx.getRole(command.owner);
+        const decisionOnly = command.acceptanceTarget === "decision";
+        if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
+          ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
+          problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
+        // The stored mode follows the target: human means the named human must use the result, anything else (or nothing) an Agent other
+        // than the author. A decision-only Task stores no mode and no target.
+        const createdMode = decisionOnly ? undefined : command.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
+        const createdTarget = command.acceptanceTarget === "decision" ? null : command.acceptanceTarget ?? null;
+        if (createdMode === "human_required" && !command.consumer)
+          problems.push(new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor"));
+        if (command.acceptancePurpose && createdMode !== "human_required")
+          problems.push(new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader"));
+        if (command.acceptanceTarget === "named_agent" && !command.consumer)
+          problems.push(new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly"));
+        // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
+        if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
+          problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)"));
+        throwAllProblems(problems);
         const revisionId = this.deps.ids.next();
         const documentId = this.deps.ids.next();
         const contentRevisionId = this.deps.ids.next();
@@ -605,26 +643,6 @@ export class WorkflowService {
         await tx.insertDocumentRevision(contentRevision);
         await tx.insertTask(task);
         await tx.insertTaskRevision(revision);
-        const ownerRole = await tx.getRole(command.owner);
-        // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
-        // stage, consumed by its own owner and created with Task decision authority, may be one.
-        const decisionOnly = command.acceptanceTarget === "decision";
-        if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
-          ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
-          throw new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use");
-        // The stored mode follows the target: human means the named human must use the result, anything else (or nothing) an Agent other
-        // than the author. A decision-only Task stores no mode and no target.
-        const createdMode = decisionOnly ? undefined : command.acceptanceTarget === "human" ? "human_required" as const : "independent_agent" as const;
-        const createdTarget = command.acceptanceTarget === "decision" ? null : command.acceptanceTarget ?? null;
-        if (createdMode === "human_required" && !command.consumer)
-          throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
-        if (command.acceptancePurpose && createdMode !== "human_required")
-          throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
-        if (command.acceptanceTarget === "named_agent" && !command.consumer)
-          throw new DomainError("ACCEPTANCE_POLICY", "named_agent acceptance needs the declared consumer: the business identity that accepts directly");
-        // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
-        if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
-          throw new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used) or \"merged\" (also needs its PR merged into the main line, as the repository shows)");
         // A Task that declares no acceptance of its own takes it from the Flow that claims its kind: the first required check's member
         // becomes the consumer, accepting directly, and the proposal pins that Flow revision for every later Delivery. A Task that names
         // a consumer who is a member of that check (as named_agent, business_session or no target) is taken over the same way, and the
