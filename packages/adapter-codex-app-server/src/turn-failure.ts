@@ -22,6 +22,13 @@ function leadingStatus(text: string): number | null {
   const found = /^\s*(?:HTTP\/?\d*(?:\.\d)?\s+)?(402\s+Payment Required|401\s+Unauthorized|403\s+Forbidden|429\s+Too Many Requests)\b/im.exec(text);
   return found ? Number(found[1]!.slice(0, 3)) : null;
 }
+/**
+ * Codex labels any 429 it cannot retry `usageLimitExceeded`, also one whose own words say the service had no room for the
+ * request ("Codex is at capacity, please try again later"). The label is the client's reading, not the provider's: without a
+ * provider code for a spent quota, those words decide. "Rate limited: not asked again before …" is no such evidence, because a
+ * gateway also says it while a quota really is spent.
+ */
+const saysNoCapacity = (text: string): boolean => /\b(?:is|are) (?:currently |temporarily )?(?:at capacity|overloaded)\b/i.test(text);
 export function turnFailure(value: unknown, completedAt?: Date | null): RuntimeTurnFailure | undefined {
   const native = object(value);
   if (!native) return undefined;
@@ -40,12 +47,14 @@ export function turnFailure(value: unknown, completedAt?: Date | null): RuntimeT
   const text = `${raw} ${providerMessage}`;
   // Structured evidence first (typed variant, its httpStatusCode, the JSON envelope), then only an explicit status line.
   const status = info.status ?? envelopeStatus ?? leadingStatus(raw);
-  const insufficientQuota = providerCode === "insufficient_quota" || providerCode === "usage_limit_reached" || info.kind === "usageLimitExceeded";
+  const quotaByCode = providerCode === "insufficient_quota" || providerCode === "usage_limit_reached";
+  const noCapacity = info.kind === "usageLimitExceeded" && !quotaByCode && saysNoCapacity(providerMessage || raw);
+  const insufficientQuota = quotaByCode || (info.kind === "usageLimitExceeded" && !noCapacity);
   const authenticationFacts = info.kind === "unauthorized" || status === 401 ||
     providerCode === "invalid_api_key" || providerCode === "authentication_error" || /invalid[\s_-]?api[\s_-]?key/i.test(providerMessage || raw);
   // A rate limit (429) is never a balance problem unless the provider says so by code: "quota exceeded" in a per-minute limit
   // would otherwise become a provider-wide pause that only a person can lift.
-  const rateLimited = status === 429 && !insufficientQuota;
+  const rateLimited = noCapacity || (status === 429 && !insufficientQuota);
   const quota = insufficientQuota || (!rateLimited && (status === 402 ||
     /payment required|insufficient[\s_-]?(?:balance|quota|funds|credits?)|out of credits?|billing[\s_-]?hard[\s_-]?limit/i.test(providerMessage || raw)));
   const connection = /connection (?:closed|reset|refused|lost|error)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|stream (?:closed|disconnected|ended)|socket hang up|network (?:error|unreachable)/i.test(text) ||

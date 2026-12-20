@@ -107,3 +107,16 @@ test("undated quota clocks use the next matching minute from the failed turn and
   assert.equal(cap?.quotaResetText, null);
   assert.equal(cap?.quotaResetAt, null);
 });
+
+test("the client's usage-limit label on a service that is full is a rate limit, not a spent quota", () => {
+  // Real texts: the gateway answered 429 while the service was at capacity, and the Codex client put its usage-limit sentence around it.
+  const full = classify("You’ve hit your usage limit. ChatGPT: Codex is at capacity, please try again later (rate limited: not asked again before 06:14 UTC-8), or try again at 6:14 AM.", "usageLimitExceeded");
+  assert.equal(full?.category, "rate_limited");
+  assert.equal(full?.quotaResetAt, undefined, "its time is the gateway's own backoff, not a quota reset");
+  // The same label on a limit that is really spent stays a spent quota.
+  for (const spent of ["You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 21st, 2026 11:51 AM.",
+    "You’ve hit your usage limit. Kimi Code (China): You've reached your 5-hour usage limit. Your quota will be reset later."])
+    assert.equal(classify(spent, "usageLimitExceeded")?.category, "quota_exhausted", spent);
+  // A code that says the balance is gone wins over any wording.
+  assert.equal(classify(JSON.stringify({ status: 429, error: { type: "insufficient_quota", message: "The account is at capacity" } }), "usageLimitExceeded")?.category, "quota_exhausted");
+});

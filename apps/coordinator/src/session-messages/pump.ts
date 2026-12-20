@@ -134,6 +134,8 @@ export function dispatchBlockedReason(error:DomainError):string{
   if(error.code==='SESSION_NOT_READY'&&/^SESSION_/.test(waitCodeOf(error.message)??''))return error.message;
   return `${error.code}: ${WAIT_TEXT[error.code]??error.message}`;
 }
+/** Told to the Session when this message's earlier Turn ended because the provider had no room: part of the work may already be done in this Thread. */
+const RETRIED_TEXT='The platform is sending this message again: the earlier Turn for it in this Thread ended because the model service had no capacity. If that Turn already did part of the work, carry on from there and do not repeat finished actions.\n';
 type CurrentNativeObservation=Pick<NativeObservationRecord,'threadId'|'freshness'|'status'|'currentTurn'>
   &Partial<Pick<NativeObservationRecord,'lastEventAt'>>&{lastNonIdleStatusAt?:string|null};
 
@@ -254,6 +256,8 @@ export class SessionMessagePump {
   }
   private async process(message:SessionMessageRecord):Promise<void>{
     if(message.target.kind!=='owned')return;
+    // The provider had no room for an earlier try: it is sent again at that time, not before, and its saved reason says so.
+    if(message.state==='queued'&&message.retryAt&&(this.deps.now?.()??Date.now())<Date.parse(message.retryAt))return;
     const session=await this.deps.service.session(message.projectId,message.target.sessionId);
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId){
       this.quietTurns.delete(message.id);
@@ -352,7 +356,7 @@ export class SessionMessagePump {
         const sender:SenderClass=connector?{kind:'unknown',actorId:message.senderActorId}
           :await this.deps.senderClass?.(message)??{kind:'unknown',actorId:message.senderActorId};
         const compose=(opening:string,withContext:boolean)=>{
-          const base=`${marker(record!.operationId)}\n${opening} A reply does not by itself record Task delivery or acceptance.\n${message.context?`Fixed Task context: ${message.context.taskId}@${message.context.taskRevisionId}\n`:''}`;
+          const base=`${marker(record!.operationId)}\n${opening} A reply does not by itself record Task delivery or acceptance.\n${message.retryAt?RETRIED_TEXT:''}${message.context?`Fixed Task context: ${message.context.taskId}@${message.context.taskRevisionId}\n`:''}`;
           return {withRole:`${base}${withContext&&roleContext?`${roleContext}\n`:''}${message.content}`,legacy:`${base}${message.content}`};
         };
         const current=compose(connector?connectorText:senderPreamble(sender),true);

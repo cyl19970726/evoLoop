@@ -7,6 +7,45 @@ export const providerHoldCategories=['quota_exhausted','authentication_failed'] 
 export const holdsProvider=(category:string|null|undefined):boolean=>
   !!category&&(providerHoldCategories as readonly string[]).includes(category);
 
+/**
+ * Failure categories that say "not now", about one request and not about the account: a rate limit, or a service without room.
+ * They never pause the provider. The message goes back to its queue and is tried again after a wait.
+ */
+export const retriesAfterWait=(category:string|null|undefined):boolean=>category==='rate_limited'||category==='provider_unavailable';
+const MINUTE=60_000;
+/** Waits before each new try of a message the provider had no room for: about six hours in all, then it fails like any other. */
+export const RATE_LIMIT_RETRY_DELAYS_MS:readonly number[]=[0.5,1,2,5,10,15,30,30,60,60,60,60].map(minutes=>minutes*MINUTE);
+/** A Session whose gate such a failure closed (a Task Run, or a message past its last try) is opened again after this wait. */
+export const RATE_LIMITED_GATE_WAIT_MS=2*MINUTE;
+
+/** Who a release or a resume made by the system itself is recorded under. No token can carry this name's authority. */
+export const PROVIDER_RECOVERY_ACTOR='system:provider-recovery';
+/** The system tries a spent quota by itself at most this often per hold; after that only a person releases it. */
+export const PROVIDER_PROBE_MAX_ATTEMPTS=12;
+/** After a try that did not pass: the wait before the next one, unless the provider named a later reset. */
+const PROBE_DELAYS_MS:readonly number[]=[5,10,20,30,60,60,120,120,240,240,240].map(minutes=>minutes*MINUTE);
+/** A hold whose failure named no reset time is first tried after this long. */
+const PROBE_WITHOUT_RESET_MS=30*MINUTE;
+/** The provider answers "reset at 04:20" in whole minutes, so the first try waits one more. */
+const PROBE_RESET_MARGIN_MS=MINUTE;
+/** A hold opened soon after the system released the last one: the small request passed but real work did not, so wait longer. */
+export const PROBE_REOPENED_WITHIN_MS=60*MINUTE;
+const PROBE_REOPENED_WAIT_MS=30*MINUTE;
+/** When a new hold is first tried, or null for a failure only the account owner can clear (authentication). */
+export function firstProbeAt(hold:{category:string;quotaResetAt:string|null;openedAt:string;reopenedAfterAutoRelease:boolean}):string|null{
+  if(hold.category!=='quota_exhausted')return null;
+  const opened=Date.parse(hold.openedAt),reset=hold.quotaResetAt?Date.parse(hold.quotaResetAt):NaN;
+  const due=Number.isFinite(reset)?Math.max(reset,opened)+PROBE_RESET_MARGIN_MS:opened+PROBE_WITHOUT_RESET_MS;
+  return new Date(hold.reopenedAfterAutoRelease?Math.max(due,opened+PROBE_REOPENED_WAIT_MS):due).toISOString();
+}
+/** After the `attempt`-th try did not pass; null once the tries are used up. */
+export function nextProbeAt(attempt:number,now:string,quotaResetAt:string|null):string|null{
+  if(attempt>=PROVIDER_PROBE_MAX_ATTEMPTS)return null;
+  const wait=PROBE_DELAYS_MS[Math.min(Math.max(attempt,1),PROBE_DELAYS_MS.length)-1]!;
+  const reset=quotaResetAt?Date.parse(quotaResetAt)+PROBE_RESET_MARGIN_MS:0;
+  return new Date(Math.max(Date.parse(now)+wait,Number.isFinite(reset)?reset:0)).toISOString();
+}
+
 export const providerHoldCommands=[
   /** One decision frees the provider and resumes every Session whose gate was closed by the hold's quota/auth failure. */
   z.strictObject({projectId:id,operationId:id,type:z.literal('runtime.providerHold.release'),
@@ -18,6 +57,10 @@ export interface ProviderHold {
   projectId:string;id:string;provider:'codex'|'claude';state:'held'|'released';category:string;
   quotaResetAt:string|null;quotaResetText:string|null;
   causeSessionId:string|null;causeMessageId:string|null;reason:string;version:number;openedAt:string;
+  /** When the system next tries the provider by itself; null when it will not (authentication, tries used up, released). */
+  nextProbeAt:string|null;probeAttempts:number;
+  /** The latest of those tries, in the hold list only; `outcome` null: started and not reported back. */
+  lastProbe:{at:string;outcome:'passed'|'refused'|'error'|null;detail:string|null}|null;
   releasedAt:string|null;releasedBy:string|null;releaseReason:string|null;
   /** Sessions resumed by the release and those it could not resume, with the refusal code. */
   releaseSummary:{resumed:string[];skipped:{sessionId:string;code:string}[]}|null;
@@ -32,4 +75,4 @@ export interface ProviderHoldView extends ProviderHold {
 }
 export interface ProviderHoldListing { items:ProviderHoldView[]; observedAtUtc:string }
 export const providerHeldMessage=(provider:string,category:string)=>
-  `模型服务${provider}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停该提供方的新 Turn；新消息照常保存排队。由账户使用者处理后，在“运行受阻”处一次放行。`;
+  `模型服务${provider}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停该提供方的新 Turn；新消息照常保存排队。${category==='quota_exhausted'?'到恢复时间系统会自动试调，通了就放行；也可以由账户使用者处理后，':'由账户使用者处理后，'}在“运行受阻”处一次放行。`;

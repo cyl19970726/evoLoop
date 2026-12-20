@@ -75,6 +75,8 @@ export interface SessionMessageRecord {
   /** Set when a Run stop made this queued message superseded; it is not delivered until its sender confirms it (or cancels it). */
   supersededAt?: string | null; supersededConfirmedAt?: string | null;
   blockedReason: string | null;
+  /** Set when the provider had no room for an earlier try of this message (see RateLimitedAttempt): it is not sent again before this time. */
+  retryAt?: string | null;
   readReceipt: { actorId: string; evidence: string; at: string } | null;
   createdAt: string; updatedAt: string;
 }
@@ -166,7 +168,18 @@ export interface SessionMessageReader {
 export interface ResumeRefusalReceipt {
   attempt: number; connectionId: string; requestId: number; inputHash: string;
 }
+/** One try of a message that the provider refused for lack of room. The message itself goes on; this keeps what that try was. */
+export interface RateLimitedAttempt {
+  category: string; failure: string; retryAt: string; failedAt: string; blockedReason: string;
+}
 export interface SessionMessageTransaction extends SessionMessageReader {
+  /** How many tries of this message the provider refused for lack of room. */
+  countRateLimitedAttempts?(messageId: string): Promise<number>;
+  /**
+   * Archive the current, running processing and put its message back in the queue under the same message ID, to be sent as a new
+   * operation after `retryAt`. False when the processing carries evidence that must stay with it (a direct input, a stop, a resume receipt).
+   */
+  requeueRateLimitedMessage?(message: SessionMessageRecord, processing: SessionMessageProcessing, attempt: RateLimitedAttempt): Promise<boolean>;
   /** Fence a negative history observation against a writer settling the original dispatch. */
   tryLockMessageHistory?(messageId: string): Promise<boolean>;
   recordResumeRefusal(processing: SessionMessageProcessing, receipt: ResumeRefusalReceipt): Promise<boolean>;

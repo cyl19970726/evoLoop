@@ -1,6 +1,6 @@
-import { holdsProvider, providerHeldMessage } from '@evoloop/contracts/provider-hold';
+import { holdsProvider, providerHeldMessage, RATE_LIMIT_RETRY_DELAYS_MS, retriesAfterWait } from '@evoloop/contracts/provider-hold';
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
-import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind } from "@evoloop/contracts/session-messages";
+import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -555,6 +555,23 @@ export class SessionMessageService {
       await store.markSessionMessageSettled(p.sessionId,messageId,now);
     });
   }
+  /**
+   * The provider had no room for this Turn (rate limit, overload): nothing is wrong with the message or the account, so the message
+   * waits and is sent again instead of failing and closing the Session's gate. False: past the last try, or not a case for it.
+   */
+  private async retryAfterWait(store:SessionMessageTransaction,m:SessionMessageRecord,p:SessionMessageProcessing,
+    turn:RuntimeTurn,failure:string,now:string):Promise<boolean>{
+    const category=turn.error?.category;
+    // Only a processing that was never in doubt: one already marked unknown has closed the gate and is settled on the record.
+    if(turn.status!=='failed'||!category||!retriesAfterWait(category)||p.state!=='running'||p.interruptOperationId||
+      !store.requeueRateLimitedMessage||!store.countRateLimitedAttempts)return false;
+    const attempt=await store.countRateLimitedAttempts(m.id)+1;
+    const wait=RATE_LIMIT_RETRY_DELAYS_MS[attempt-1];
+    if(wait===undefined)return false;
+    const retryAt=new Date(Date.parse(now)+wait).toISOString();
+    return store.requeueRateLimitedMessage(m,p,{category,failure:failure.slice(0,4000),failedAt:now,retryAt,
+      blockedReason:`RATE_LIMITED: 模型服务暂时没有容量（第 ${attempt} 次，最多再试 ${RATE_LIMIT_RETRY_DELAYS_MS.length} 次），${wait<60_000?`${wait/1000} 秒`:`${wait/60_000} 分钟`}后自动重发，不用处理。`});
+  }
   async settle(projectId:string,messageId:string,turn:RuntimeTurn,response:string|null,
     responseKind:SessionMessageResponseKind='native',quietFailure?:QuietFailureEvidence):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{
@@ -576,12 +593,14 @@ export class SessionMessageService {
         throw new DomainError('TURN_NOT_SETTLED','exact native Turn completion is required');
       if(['completed','failed'].includes(p.state))return;
       const ok=turn.status==='completed';const visible=!!response?.trim();
-      await store.updateSessionMessageProcessing({...p,state:ok?'completed':'failed',response:ok&&visible?response!.slice(0,65536):null,
-        responseKind:ok&&visible?responseKind:'native',
-        failure:ok?null:failure.slice(0,4000),
-        failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
-      await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
-      await store.markSessionMessageSettled(p.sessionId,messageId,now);
+      if(ok||!await this.retryAfterWait(store,m,p,turn,failure,now)){
+        await store.updateSessionMessageProcessing({...p,state:ok?'completed':'failed',response:ok&&visible?response!.slice(0,65536):null,
+          responseKind:ok&&visible?responseKind:'native',
+          failure:ok?null:failure.slice(0,4000),
+          failureCategory:ok?null:turn.error?.category??null,version:p.version+1,updatedAt:now},p.version);
+        await store.updateSessionMessage({...m,blockedReason:null,state:ok?(visible?'replied':'completed_without_reply'):'failed',version:m.version+1,updatedAt:now},m.version);
+        await store.markSessionMessageSettled(p.sessionId,messageId,now);
+      }
       // Codex's cumulative native observation already counts this Turn; only a runtime without that
       // source writes the bound Turn's provider accounting here.
       // Claude learns the exact model only from the settled Turn's own messages.

@@ -506,11 +506,11 @@ for (const stage of ["waiting","reserved","posted","dispatching","running"] as c
       [[job.messageOperationId,restored.message_operation_id]])).rows,
   });
   const before = await snapshot();
-  // Migration 154 adds this nullable clock to existing messages. Keep the full
-  // 148 rows as evidence and also verify its value after the upgrade.
+  // Migrations 154 and 190 add these nullable clocks to existing messages. Keep the full
+  // 148 rows as evidence and also verify their values after the upgrade.
   const expected = {
     ...before,
-    messages: before.messages.map(message => ({...message, unknown_since: null})),
+    messages: before.messages.map(message => ({...message, unknown_since: null, retry_at: null})),
   };
   assert.equal(before.claims[0]?.state, stage === "running" || stage === "dispatching" ? stage : undefined);
   const beforeQueue = (await f.pool.query("SELECT to_jsonb(q) AS row FROM delivery_acceptance_queue q WHERE delivery_id=$1",[deliveryId])).rows[0].row;

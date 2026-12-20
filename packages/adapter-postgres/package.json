@@ -29,6 +29,7 @@
     "./acceptance-queue": "./dist/acceptance-queue.js",
     "./client-errors": "./dist/client-errors.js",
     "./instance-drain": "./dist/instance-drain.js",
+    "./provider-recovery": "./dist/provider-recovery.js",
     "./ops-alerts": "./dist/ops-alerts.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
