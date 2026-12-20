@@ -6,6 +6,15 @@
 // and the conversation's own resize handling would put the reader back where they were. The list asks `travelling` first and, during a
 // trip, calls `reaim` instead. When the trip ends (scrollend, or 1.2s at the latest) the target is checked once more and, if it is not
 // where it should be, put there without animation, so the result holds whatever cut the motion short.
+//
+// The list is told when a move starts and when it ends (`placing`, `placed`). Its scroll events cannot say so: the move itself resizes the
+// list, and events that come with a resize are not taken as reading. Without it the list still believed the reader was at the end, and the
+// next change of size (a notice at the top of the page) pulled them back down, away from what they had just been taken to.
+
+/** A move to something in the conversation starts: the reader is leaving wherever the list thought they were. */
+export const placing = "conversation-placing";
+/** The move is over (arrived, or the reader took over): where the list stands now is the reading place. */
+export const placed = "conversation-placed";
 
 const fade = 32;
 const tripLimit = 1200;
@@ -42,6 +51,7 @@ function finish(list: HTMLElement) {
   list.removeEventListener("scrollend", trip.done);
   for (const name of readerInput) list.removeEventListener(name, trip.drop);
   if (trip.target.isConnected && !inView(trip.target)) aim(list, trip.target, "auto");
+  list.dispatchEvent(new Event(placed));
 }
 
 /** The reader takes over (wheel, touch, keys, a press): the trip ends where it is, with no correction. */
@@ -52,13 +62,15 @@ function drop(list: HTMLElement) {
   window.clearTimeout(trip.timer);
   list.removeEventListener("scrollend", trip.done);
   for (const name of readerInput) list.removeEventListener(name, trip.drop);
+  list.dispatchEvent(new Event(placed));
 }
 
 export function placeInView(target: Element, options: { reduced?: boolean } = {}): void {
   const list = target.closest<HTMLElement>(".session-conversation-scroll");
   if (!list) { target.scrollIntoView({ block: "center", behavior: options.reduced ? "auto" : "smooth" }); return; }
   finish(list);
-  if (options.reduced) { aim(list, target, "auto"); return; }
+  list.dispatchEvent(new Event(placing));
+  if (options.reduced) { aim(list, target, "auto"); list.dispatchEvent(new Event(placed)); return; }
   const done = () => finish(list);
   const leave = () => drop(list);
   trips.set(list, { target, done, drop: leave, timer: window.setTimeout(done, tripLimit) });

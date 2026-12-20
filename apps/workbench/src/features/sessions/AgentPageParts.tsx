@@ -184,13 +184,14 @@ function nowLine(view: NowCardView): { text: string; tone: "run" | "warn" | "idl
  */
 export function NowCard({ view, collapsed = false, onExpand }: { view: NowCardView; collapsed?: boolean; onExpand?: (() => void) | undefined }) {
   const line = nowLine(view);
-  return <div data-now-fold={collapsed ? "collapsed" : "open"} className="relative">
-    <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none", collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100")}
+  // Both views share a cell so the compact line does not add height while the full card is folding.
+  return <div data-now-fold={collapsed ? "collapsed" : "open"} className="relative grid grid-cols-1 items-start">
+    <div className={cn("col-start-1 row-start-1 grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none", collapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100")}
       aria-hidden={collapsed || undefined} {...(collapsed ? { inert: true } : {})}>
       <div className="min-h-0 overflow-hidden"><NowCardFull view={view} /></div>
     </div>
     {collapsed && <Button variant="ghost" onClick={onExpand} aria-label="展开「现在在做」" data-now-line=""
-      className={cn("h-9 w-full min-w-0 justify-start gap-2 rounded-lg border px-3 text-small font-normal animate-in fade-in-0 duration-200 motion-reduce:animate-none",
+      className={cn("col-start-1 row-start-1 h-9 w-full min-w-0 justify-start gap-2 rounded-lg border px-3 text-small font-normal animate-in fade-in-0 duration-200 motion-reduce:animate-none",
         line.tone === "warn" ? "border-warning bg-warning-soft" : line.tone === "run" ? "border-running bg-raised" : "border-border bg-raised")}>
       <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", line.tone === "warn" ? "bg-warning" : line.tone === "run" ? "bg-running" : "bg-muted-foreground")} />
       <span className="min-w-0 truncate font-medium text-foreground">{line.text}</span>
