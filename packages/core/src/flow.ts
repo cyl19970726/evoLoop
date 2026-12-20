@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
-import { flowProblems, flowVerdictWords, reviewStepConditions, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
+import { flowProblems, flowVerdictWords, onlyAwaitsReview, reviewStepConditions, type FlowCommand, type FlowCheck, type FlowRevision } from "@evoloop/contracts/flow";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -60,14 +60,14 @@ export async function flowReviewConditions(tx: Transaction, pin: { flowName: str
 /**
  * A check seat failing a Delivery because the review step has not given its verdict yet is refused: that verdict is the
  * review step's, closing already waits for it, and recorded as a failure it only sends finished work back to the author.
- * A failure of anything else in the same condition stands; its reason then does not talk about architecture.
+ * A failure of anything else in the same condition stands, also one whose reason mentions architecture.
  */
 export function refuseWaitingForReviewAsFailure(proposal: { flowReviewConditions?: number[] } | null, acceptance: string,
   results: ReadonlyArray<{ number: number; result: string; reason?: string }>) {
   if (!proposal?.flowReviewConditions?.length) return;
   const review = new Set(reviewStepConditions(acceptance));
-  const waiting = results.filter(r => r.result === "failed" && review.has(r.number) && /架构/.test(r.reason ?? "")).map(r => r.number);
-  if (waiting.length) fail("CONDITION_OF_REVIEW_STEP", `第 ${waiting.join("、")} 条里的架构结论由流转的审核步给，不由验收者判，没有“通过”任务本来就关不了。这条其余部分都成立就记 passed，没有其余部分就记 notChecked；别的条目都通过，这条观察就记 used。如果这条里有别的部分没过，reason 只写那一部分。`);
+  const waiting = results.filter(r => r.result === "failed" && review.has(r.number) && onlyAwaitsReview(r.reason ?? "")).map(r => r.number);
+  if (waiting.length) fail("CONDITION_OF_REVIEW_STEP", `第 ${waiting.join("、")} 条里的架构结论由流转的审核步给，不由验收者判，没有“通过”任务本来就关不了。这条其余部分都成立就记 passed，没有其余部分就记 notChecked；别的条目都通过，这条观察就整体记 used，不要因此记 notUsed。如果这条里有别的部分没过，reason 只写那一部分。`);
 }
 
 /** The members whose check items are queued for this Delivery of a pinned Task. */

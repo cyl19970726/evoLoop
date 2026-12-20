@@ -293,6 +293,7 @@ test("acceptance conditions that ask for the architecture verdict: the review st
     [p.projectId, taskId])).rows as { content: string }[];
   assert.equal(sent.length, 1);
   assert.match(sent[0]!.content, /第 2、3 条要的架构结论由流转的审核步给，不由你判/);
+  assert.match(sent[0]!.content, /不要因此整体记 notUsed，别的条目都通过就整体记 used/);
   assert.deepEqual((await p.pool.query("SELECT outcome FROM automatic_acceptance_reservation_outcome WHERE project_id=$1 AND outcome='conflict'", [p.projectId])).rows, []);
 
   // The check seat fails them only because the verdict is not there yet: refused with the way to fill it in, nothing goes back.
@@ -317,7 +318,7 @@ test("a real failure inside such a condition still goes back, and a revision tha
   const taskId = await p.createTask({ acceptance: withReviewCondition });
   const first = await p.firstDelivery(taskId, "impl");
   await p.observe("check", taskId, first.deliveryId, "failed", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "新头上复验失败：第二项输出不对" },
-    { number: 3, result: "failed", reason: "交付的头和任务写的不是同一个" }]);
+    { number: 3, result: "failed", reason: "没按架构复审意见改，架构文档也没写新表用途" }]);
   const lines = await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'", [p.projectId, taskId]);
   assert.equal(lines.rows[0].n, 1);
 
