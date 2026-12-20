@@ -40,8 +40,8 @@ export function todayWorkGroups(work: readonly DailyWork[], today: string, now: 
 const closingPhases: ReadonlySet<string> = new Set(["awaiting_prerequisite", "awaiting_release", "awaiting_close"]);
 
 /**
- * What a row under 验收过了，等发布或关闭 says beyond whose turn it is: a delivery recorded as failed that its consumer signed used cannot be closed
- * by the acceptance alone, so that is said; and the reason the latest follow-up of this revision gives, in its first sentence. Null when neither applies.
+ * What a row under 验收过了，等发布或关闭 says beyond whose turn it is: a delivery recorded as failed that its consumer signed used cannot be closed at all
+ * (task.close refuses it), so the page says the author must register a passed Delivery again; and the reason the latest follow-up of this revision gives, in its first sentence. Null when neither applies.
  */
 export function closingNote(item: LeaderWorkTask, followUp: DailyWork["followUp"]): { failedThenUsed: boolean; reason: string | null } | null {
   if (!closingPhases.has(item.phase)) return null;

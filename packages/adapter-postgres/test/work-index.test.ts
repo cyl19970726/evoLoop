@@ -1519,9 +1519,9 @@ test("a Delivery recorded as failed that the declared consumer signed used is no
   assert.equal(row(usedClose).phase, "awaiting_close");
   assert.equal(row(usedRelease).phase, "awaiting_release");
   assert.equal(row(passedUsed).phase, "awaiting_close");
-  assert.match(row(usedClose).nextAction, /技术结果是 failed/);
-  assert.match(row(usedRelease).nextAction, /技术结果是 failed/);
-  assert.doesNotMatch(row(passedUsed).nextAction, /技术结果是 failed/);
+  assert.match(row(usedClose).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
+  assert.match(row(usedRelease).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
+  assert.doesNotMatch(row(passedUsed).nextAction, /技术结果记的是 failed，关不掉.*作者重新登记一份技术检查通过的交付，使用方再重签/);
   assert.equal(row(unsigned).phase, "rework");
   assert.equal(row(signedByOther).phase, "rework", "only the declared consumer's answer settles a failed Delivery");
   assert.equal(row(rejected).phase, "rework");

@@ -74,7 +74,7 @@ function NextWork({ projectId, actorId, today, now, facts, work }: ReportContext
   return <><WorkResponsibility projectId={projectId} actorId={actorId} work={work} facts={facts} />
     {at && Date.parse(at) > now && item.phase !== "rework" && <span className="block">约在 <When at={at} today={today} /> 处理。</span>}
     {item.phase === "rework" && <span className="mt-1 block" style={{ color: toneColor("waiting") }}>{observation ? <>上次退回：{returnReason(facts?.get(item.taskId), observation.id)}。</> : "上次执行或交付未通过，原因见任务。"}</span>}
-    {closing && <span className="mt-1 block" data-closing-note="">{closing.failedThenUsed && "交付时记的是未通过，使用方已签可用，关闭前要写明这条失败为什么不再成立。"}
+    {closing && <span className="mt-1 block" data-closing-note="">{closing.failedThenUsed && "使用方已签可用，但交付的技术检查没通过，关不掉：等作者重新登记一份通过的交付，使用方再重签。"}
       {closing.failedThenUsed && closing.reason && " "}{closing.reason && <>跟进：{closing.reason}</>}</span>}</>;
 }
 

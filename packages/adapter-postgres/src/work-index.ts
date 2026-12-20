@@ -414,10 +414,10 @@ function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: s
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
   return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
 }
-/** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but the Task cannot be closed by the acceptance alone. */
+/** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
 function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (!["awaiting_prerequisite", "awaiting_release", "awaiting_close"].includes(phase) || row.delivery_result !== "failed") return base;
-  return `${base}；交付当时记的技术结果是 failed，关闭前要先写明这条失败为什么不再成立`;
+  return `${base}；这份交付的技术结果记的是 failed，关不掉：要作者重新登记一份技术检查通过的交付，使用方再重签`;
 }
 function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (!row.latest_run_stopped_at || phase === "running" || phase === "unknown") return base;
