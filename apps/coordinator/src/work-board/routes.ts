@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SchedEvent, SchedEventsPage, WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueAtCutoff, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import { z } from "zod";
 import { briefWorkBoard } from "./brief.js";
 import { USABILITY_UNKNOWN } from "../runtime/session-usability.js";
@@ -12,7 +12,7 @@ import { computeRecoveryBlocking } from "./recovery-metrics.js";
 export interface WorkBoardReads {
   board(projectId: string): Promise<WorkBoardSnapshot>;
   events(projectId: string, query: { after?: number; limit: number; from?: string; to?: string; category?: string }): Promise<SchedEventsPage>;
-  waitingMessages(projectId: string, cutoffAt: string): Promise<Pick<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">>;
+  waitingMessages(projectId: string, cutoffAt: string): Promise<WorkBoardMessageQueueAtCutoff>;
   firstProcessedMessages(projectId: string, from: string, through: string): Promise<WorkBoardFirstProcessedMessageWait>;
   recovery(projectId: string, from: string, through: string): Promise<{ episodes: WorkBoardRecoveryEpisode[]; truncated: boolean }>;
   recoveryDecision(projectId: string, id: string): Promise<WorkBoardRecoveryDecision | null>;
@@ -139,7 +139,7 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
     const [recovery, waiting, firstProcessedInWindow] = await Promise.all([
       deps.reads.recovery(p.projectId, from, observedThrough),
       truncated || !hasObservedWindow
-        ? { waitingAtEnd: null, longestWaitingAtEnd: null }
+        ? { waitingAtEnd: null, longestWaitingAtEnd: null, awaitingSenderDispositionAtEnd: null, withoutQueueExitAtEnd: null }
         : deps.reads.waitingMessages(p.projectId, observedThrough),
       hasObservedWindow ? deps.reads.firstProcessedMessages(p.projectId, from, observedThrough) : null,
     ]);

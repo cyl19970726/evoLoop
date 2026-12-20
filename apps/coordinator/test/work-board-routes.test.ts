@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
-import type { SchedEvent, SchedEventsPage, WorkBoardMetrics, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
+import type { SchedEvent, SchedEventsPage, WorkBoardMessageQueueAtCutoff, WorkBoardMetrics, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "../src/work-board/hub.ts";
 import { registerWorkBoardRoutes } from "../src/work-board/routes.ts";
 
@@ -17,7 +17,8 @@ function fixture(initial: { head: number; floor?: number; makeEvent?: (seq: numb
   const state = { head: initial.head, floor: initial.floor ?? 0, reads: 0, heads: 0 };
   const reads = {
     board: async () => { throw new Error("not used"); },
-    waitingMessages: async (_p: string, _cutoff: string): Promise<Pick<WorkBoardMetrics["messageQueueWait"], "waitingAtEnd" | "longestWaitingAtEnd">> => ({ waitingAtEnd: 0, longestWaitingAtEnd: null }),
+    waitingMessages: async (_p: string, _cutoff: string): Promise<WorkBoardMessageQueueAtCutoff> =>
+      ({ waitingAtEnd: 0, longestWaitingAtEnd: null, awaitingSenderDispositionAtEnd: 0, withoutQueueExitAtEnd: { count: 0, longest: null } }),
     firstProcessedMessages: async (_p: string, _from: string, through: string): Promise<NonNullable<WorkBoardMetrics["messageQueueWait"]["firstProcessedInWindow"]>> =>
       ({ observedThrough: through, count: 0, queuedInWindow: 0, queuedBeforeWindow: 0, missingEnqueue: 0, cancelledBeforeProcessing: 0, longest: null }),
     recovery: async () => ({ episodes: initial.recovery ?? [], truncated: false }),
@@ -135,7 +136,7 @@ test("work metrics follows event pages and its message references open the origi
   }
 });
 
-test("work metrics exposes the longest unfinished wait and its original enqueue at the cutoff", async t => {
+test("work metrics exposes recipient and sender waits separately from the original queue event", async t => {
   const f = fixture({ head: 1, makeEvent: seq => ({
     ...event(seq), at: "2026-11-12T00:00:01.125Z", category: "message", kind: "message.queued",
     subject: { kind: "message", id: "private-carry-in", title: null, link: "/internal" },
@@ -150,7 +151,8 @@ test("work metrics exposes the longest unfinished wait and its original enqueue 
     ...f.reads,
     waitingMessages: async (_p: string, cutoff: string) => {
       observedCutoff = cutoff;
-      return { waitingAtEnd: 1, longestWaitingAtEnd: { waitSeconds: 38.875, queued, cutoffAt: cutoff } };
+      return { waitingAtEnd: 0, longestWaitingAtEnd: null, awaitingSenderDispositionAtEnd: 1,
+        withoutQueueExitAtEnd: { count: 1, longest: { waitSeconds: 38.875, queued, cutoffAt: cutoff } } };
     },
     firstProcessedMessages: async (p: string, start: string, through: string) => {
       assert.deepEqual([p, start, through], [projectId, from, cutoffAt]);
@@ -164,8 +166,10 @@ test("work metrics exposes the longest unfinished wait and its original enqueue 
   assert.doesNotMatch(raw, /private-carry-in|internal/);
   const result = JSON.parse(raw) as WorkBoardMetrics;
   assert.equal(result.events, 0);
-  assert.deepEqual(result.messageQueueWait.longestWaitingAtEnd, { waitSeconds: 38.875, queued, cutoffAt });
-  assert.equal(result.messageQueueWait.waitingAtEnd, 1);
+  assert.equal(result.messageQueueWait.longestWaitingAtEnd, null);
+  assert.equal(result.messageQueueWait.waitingAtEnd, 0);
+  assert.equal(result.messageQueueWait.awaitingSenderDispositionAtEnd, 1);
+  assert.deepEqual(result.messageQueueWait.withoutQueueExitAtEnd, { count: 1, longest: { waitSeconds: 38.875, queued, cutoffAt } });
   assert.equal(result.messageQueueWait.count, 0);
   assert.deepEqual(result.messageQueueWait.firstProcessedInWindow, firstProcessed);
   assert.equal(observedCutoff, cutoffAt);

@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
 import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
-import type { WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueWait, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
+import type { WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueAtCutoff, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
 const iso = (v: Date | string | null): string | null => v === null ? null : v instanceof Date ? v.toISOString() : v;
@@ -75,34 +75,47 @@ export async function readSchedEvents(db: Db, projectId: string, query: SchedEve
   return { items, cursor: items.at(-1)?.seq ?? (timed ? head : query.after ?? head), head, resetRequired: false, more: rows.length > query.limit };
 }
 
-/** Read the historical queue as of the cutoff, even for messages that left it later. */
-export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cutoffAt: string): Promise<
-  Pick<WorkBoardMessageQueueWait, "waitingAtEnd" | "longestWaitingAtEnd">
-> {
-  const { rows: [row] } = await db.query<{ seq: string; at: Date; count: string }>(`
+/** Use event history for exits and persisted supersession timestamps for who was waiting at the cutoff. */
+export async function readWorkBoardWaitingMessages(db: Db, projectId: string, cutoffAt: string): Promise<WorkBoardMessageQueueAtCutoff> {
+  const { rows } = await db.query<{ seq: string; at: Date; count: string; awaiting_sender: boolean }>(`
     WITH enqueues AS (
       SELECT DISTINCT ON (subject_id) subject_id,seq,at
       FROM sched_event
       WHERE project_id=$1 AND at<$2 AND subject_kind='message'
         AND kind='message.queued' AND new_state='queued'
       ORDER BY subject_id,seq
+    ), waiting AS (
+      SELECT q.seq,q.at,
+        (m.superseded_at IS NOT NULL AND m.superseded_at<$2
+          AND (m.superseded_confirmed_at IS NULL OR m.superseded_confirmed_at>=$2)) AS awaiting_sender
+      FROM enqueues q
+      LEFT JOIN session_message m ON m.project_id=$1 AND m.message_id=q.subject_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM sched_event e
+        WHERE e.project_id=$1 AND e.at<$2 AND e.subject_kind='message'
+          AND e.subject_id=q.subject_id AND e.seq>q.seq
+          AND e.prior_state='queued' AND e.kind IN ('message.processing','message.cancelled')
+      )
+    ), longest_by_side AS (
+      SELECT DISTINCT ON (awaiting_sender) seq,at,awaiting_sender,count(*) OVER (PARTITION BY awaiting_sender) AS count
+      FROM waiting
+      ORDER BY awaiting_sender,date_trunc('milliseconds',at),seq
     )
-    SELECT q.seq,q.at,count(*) OVER () AS count
-    FROM enqueues q
-    WHERE NOT EXISTS (
-      SELECT 1 FROM sched_event e
-      WHERE e.project_id=$1 AND e.at<$2 AND e.subject_kind='message'
-        AND e.subject_id=q.subject_id AND e.seq>q.seq
-        AND e.prior_state='queued' AND e.kind IN ('message.processing','message.cancelled')
-    )
-    ORDER BY date_trunc('milliseconds',q.at),q.seq LIMIT 1
+    SELECT * FROM longest_by_side ORDER BY date_trunc('milliseconds',at),seq
   `, [projectId, cutoffAt]);
-  if (!row) return { waitingAtEnd: 0, longestWaitingAtEnd: null };
-  return { waitingAtEnd: num(row.count), longestWaitingAtEnd: {
+  const toWait = (row: (typeof rows)[number] | undefined) => row ? {
     waitSeconds: (Date.parse(cutoffAt) - row.at.getTime()) / 1000,
     queued: { seq: num(row.seq), at: row.at.toISOString() },
     cutoffAt,
-  } };
+  } : null;
+  const recipient = rows.find(row => !row.awaiting_sender);
+  const sender = rows.find(row => row.awaiting_sender);
+  const waitingAtEnd = num(recipient?.count ?? 0);
+  const awaitingSenderDispositionAtEnd = num(sender?.count ?? 0);
+  return {
+    waitingAtEnd, longestWaitingAtEnd: toWait(recipient), awaitingSenderDispositionAtEnd,
+    withoutQueueExitAtEnd: { count: waitingAtEnd + awaitingSenderDispositionAtEnd, longest: toWait(rows[0]) },
+  };
 }
 
 /** Use retained queue history to resolve first exits and enqueue evidence before slicing the report window. */
