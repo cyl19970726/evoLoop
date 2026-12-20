@@ -1,6 +1,7 @@
 // 团队 (`/team`): one page in place of 统筹安排, 职责 and 复盘, drawn from the canvas boards Team, TeamScale and ShellTeam (2026-12-11). From the top: one
 // sentence, four figures, 出了状况的, 职责和人, 这周分工改了什么, 花了多少. Only what the service already gives is shown; a part that was not read says so.
 // The rules of the page (states, rows, limits, words) live in teamModel.ts.
+import { LeaderRecipientAlertNotice } from "../../shared/LeaderRecipientAlertNotice";
 import * as React from "react";
 import { useIsFetching } from "@tanstack/react-query";
 import { AgentAvatar, Button, DayBars, ErrorState, Icon, IconButton, IdentityAvatar, LoadingState, Meter, Notice, StackedBar, StatusDot, cn, type AgentPresence, type Ground, type Tone } from "@evoloop/ui";
@@ -127,6 +128,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   ].join("");
 
   return <Frame busy={busy} reread={reread} meta={<span className="text-label text-primary">{people.length} 个智能体 · {dutyCount} 项职责</span>}>
+    <LeaderRecipientAlertNotice projectId={projectId} />
     <p className="m-0 max-w-[900px] text-body text-foreground compact:text-heading" data-team-sentence="">{sentence}</p>
     {sessions.data.page.nextCursor && <Notice tone="waiting">智能体较多，下面只包含已读到的前 {agents.length} 个。</Notice>}
     <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 desktop:grid-cols-4" data-team-tiles="">

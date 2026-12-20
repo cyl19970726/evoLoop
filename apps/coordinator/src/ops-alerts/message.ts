@@ -4,6 +4,7 @@ import { redact } from "../session-messages/error-line.js";
 export interface PendingWork { ready: number; queued: number; awaitingAcceptance: number }
 export interface AffectedSession { sessionId: string; role: string | null }
 export interface AlertDetails {
+  sessionIds?: string[]; since?: string;
   provider?: string; category?: string; reason?: string; heldAt?: string;
   releasedBy?: string; releaseReason?: string;
   sessions?: AffectedSession[]; sessionTotal?: number; pending?: PendingWork;
@@ -32,11 +33,15 @@ const duration = (from: string, to: string) => {
 };
 
 /** The alert as it is sent. Times are UTC ISO strings, so a reader in any zone can place them. Free text from a provider is redacted and cut short. */
-export function buildAlert(input: { projectId: string; key: string; kind: "provider_hold" | "stall" | "scheduling_stall"; event: "opened" | "resolved"; openedAt: string; resolvedAt: string | null; details: AlertDetails }): AlertMessage {
+export function buildAlert(input: { projectId: string; key: string; kind: AlertMessage["kind"]; event: "opened" | "resolved"; openedAt: string; resolvedAt: string | null; details: AlertDetails }): AlertMessage {
   const { projectId, key, kind, event, openedAt, resolvedAt, details } = input;
   const reason = details.reason ? redact(details.reason).replace(/\s+/g, " ").slice(0, 200) : "";
   let text: string;
-  if (kind === "provider_hold" && event === "opened") {
+  if (kind === "leader_session_ambiguous") {
+    text = event === "opened"
+      ? `【evoLoop 告警】结果通知停发。从 ${details.since} 起有多个统筹会话同时就绪，已满五分钟。请确认保留哪个接收会话：${details.sessionIds?.join("、")}。`
+      : `【evoLoop 恢复】项目 ${projectId} 的双统筹阻塞告警已于 ${resolvedAt} 解除。`;
+  } else if (kind === "provider_hold" && event === "opened") {
     text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {
     text = `【evoLoop 恢复】${providerName(details.provider)} 提供方已放行，共暂停 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。${details.releasedBy ? `放行人 ${details.releasedBy}。` : ""}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;

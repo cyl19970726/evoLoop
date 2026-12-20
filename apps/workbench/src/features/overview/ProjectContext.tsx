@@ -1,5 +1,6 @@
 import { Fragment, lazy, Suspense, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plainNames } from "../../shared/actorNames";
+import { LeaderRecipientAlertNotice } from "../../shared/LeaderRecipientAlertNotice";
 import { useQueries } from "@tanstack/react-query";
 import { hasPermission, mayRespondAsHuman, type Principal } from "@evoloop/contracts";
 import type { DecisionItem } from "@evoloop/contracts/decision-requests";
@@ -167,6 +168,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const milestoneState = milestones.isError ? "里程碑暂未读回" : milestones.isPending ? "正在读取里程碑"
     : goal ? "当前目标还没有里程碑" : "当前目标的里程碑未核出";
   return <div data-today-report="" className={pageStack}>
+    <LeaderRecipientAlertNotice projectId={projectId} />
     <p data-today-block="summary" className="m-0 max-w-[55rem] text-body leading-(--leading-body) text-foreground compact:text-date [overflow-wrap:anywhere]">
       {!decisionLoading && !decisionIncomplete && !pendingDecisions ? "今天 0 件待决定" : decisionSummary}，{workSummary}，{deadline}，{milestoneSummary}。
     </p>

@@ -174,6 +174,7 @@ export function api(token = "", timeoutMs = 15000) {
     personalHandoffs: (p: string, cursor: string | null, signal: AbortSignal) =>
       call<Page<import("@evoloop/contracts/team").Handoff & { title: string; stale: boolean }>>(
         `${projectPath(p)}/handoffs/inbox?limit=100${cursor ? `&cursor=${key(cursor)}` : ""}`, { signal, cache: "no-store" }),
+    leaderRecipientAlert: (p: string, signal?: AbortSignal) => call<{alert: import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null}>(`${projectPath(p)}/runtime/leader-recipient-alert`, {signal}),
     providerHolds: (p: string) => call<ProviderHoldListing>(`${projectPath(p)}/runtime/provider-holds`),
     /** Repositories configured for this project; `unavailable` is not "none". */
     projectRepositories: async (p: string) => checkedProjectView<ProjectRepositoriesView>(await call<unknown>(`${projectPath(p)}/repositories`), p),

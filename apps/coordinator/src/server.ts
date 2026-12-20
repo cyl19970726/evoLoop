@@ -219,6 +219,7 @@ export async function buildServer(options: {
   /** The work board and the scheduling event stream (DEC-045 Q2). */
   workBoard?: Omit<WorkBoardRouteDeps, "service">;
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
+  leaderRecipientAlert?: (projectId: string) => Promise<import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null>;
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
   /** Where each repeated-cause attention item went (delivered, blocked with its reason, skipped for lack of a requirements Session). */
   sessionAttention?: (projectId: string, visibility?: SessionStallVisibility) => Promise<unknown>;
@@ -761,6 +762,11 @@ export async function buildServer(options: {
   });
   app.get("/api/projects/:projectId/runtime/provider-holds", async request =>
     options.service.listProviderHolds(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId/runtime/leader-recipient-alert", async request => {
+    const projectId = params(request.params).projectId!;
+    await options.service.getProject(who(request.principal), projectId);
+    return { alert: await options.leaderRecipientAlert?.(projectId) ?? null };
+  });
   app.get("/api/projects/:projectId/runtime/disk-space", async request => {
     await options.service.getProject(who(request.principal), params(request.params).projectId!);
     const minimumBytes = minimumFreeBytes(process.env.EVOLOOP_MIN_FREE_GIB);

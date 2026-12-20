@@ -265,7 +265,8 @@ export class RuntimeWorkflowService {
         observedModel:binding.observedModel??null,observedProvider:binding.observedProvider??null,
         updatedAt: this.deps.clock.now() };
       await tx.updateRuntimeSession(next, current.version);
-      await this.emit(tx, null, sessionId, "session.bound", "Owned native thread bound", null, projectId);
+      await tx.appendRuntimeEvent(event(projectId, this.deps.ids.next(), null, sessionId, "session.bound",
+        "Owned native thread bound", null, internalActor, next.updatedAt));
       return next;
     });
   }
