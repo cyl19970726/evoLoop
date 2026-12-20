@@ -50,6 +50,8 @@ function validate(command: DocumentPayloadCommand): void {
   if (source.assets.length && source.entrypoint === null) throw new DomainError("INVALID_COMMAND", "Assets require a bundle entrypoint");
   const seen = new Set<string>();
   for (const asset of source.assets) {
+    if (asset.path.normalize("NFC").toLocaleLowerCase("en-US") === "manifest.json")
+      throw new DomainError("INVALID_COMMAND", "Asset path manifest.json is reserved for the exported bundle manifest; rename the file");
     if (!safePath(asset.path) || seen.has(asset.path) || asset.blobId === source.payloadRef)
       throw new DomainError("INVALID_COMMAND", "Unsafe or duplicate asset path or blob ID");
     seen.add(asset.path);

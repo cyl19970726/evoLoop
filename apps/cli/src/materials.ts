@@ -127,6 +127,15 @@ export async function readOriginal(client: ReadClient, projectId: string, docume
   return { status: "complete", revision, body, assets, totalBytes };
 }
 
+function freeManifestName(taken: ReadonlySet<string>): string {
+  const key = (name: string) => name.normalize("NFC").toLocaleLowerCase("en-US");
+  if (!taken.has(key("manifest.json"))) return "manifest.json";
+  for (let n = 0; ; n++) {
+    const name = n === 0 ? "manifest.evoloop.json" : `manifest.evoloop-${n}.json`;
+    if (!taken.has(key(name))) return name;
+  }
+}
+
 /** Publish a verified bundle as one new directory; cleanup removes failed temporary writes. */
 export async function exportOriginal(read: VerifiedOriginal, destinationDirectory: string): Promise<string> {
   if (read.status !== "complete" || !destinationDirectory || !read.revision) throw new MaterialError("Verified original is required");
@@ -140,11 +149,14 @@ export async function exportOriginal(read: VerifiedOriginal, destinationDirector
   if (originalName.includes("/")) throw new MaterialError("Original filename is unsafe");
   const mainName = read.revision.entrypoint === null ? originalName : relativePath(read.revision.entrypoint);
   const names = new Set<string>();
-  for (const name of [mainName, ...read.assets.map(asset => relativePath(asset.path)), "manifest.json"]) {
+  for (const name of [mainName, ...read.assets.map(asset => relativePath(asset.path))]) {
     const key = name.normalize("NFC").toLocaleLowerCase("en-US");
     if (names.has(key)) throw new MaterialError("Export files contain duplicate paths");
     names.add(key);
   }
+  // The system manifest is written as manifest.json unless an original file already uses that name
+  // (revisions stored before the name was reserved); then it moves to the first free manifest.evoloop[-N].json.
+  const manifestName = freeManifestName(names);
   // Recheck the in-memory verified object: callers may have mutated it after readOriginal.
   const bodyBytes = utf8(read.body);
   if (digest(bodyBytes) !== read.revision.contentHash ||
@@ -172,7 +184,7 @@ export async function exportOriginal(read: VerifiedOriginal, destinationDirector
     };
     await put(mainName, bodyBytes);
     for (const asset of assetBytes) await put(asset.path, asset.bytes);
-    await put("manifest.json", utf8(JSON.stringify({ revision: read.revision, totalBytes, assets: read.assets.map(({ base64: _base64, ...asset }) => asset) }, null, 2)));
+    await put(manifestName, utf8(JSON.stringify({ revision: read.revision, totalBytes, assets: read.assets.map(({ base64: _base64, ...asset }) => asset) }, null, 2)));
     try { await lstat(destination); throw new MaterialError("Export destination already exists"); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     await rename(temporary, destination);
