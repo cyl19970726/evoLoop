@@ -44,3 +44,41 @@ test("a checker's turn that ended without a conclusion is one immediate Leader n
   await finish(review);
   assert.equal(await escalateFlowChecks(p.pool, at(6)), 0);
 });
+
+test("a verdict step already answered by the gate line in the reviewer's own Delivery is not told as unrecorded; without the line it is", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url), patchFlow: text => text.replace("to: [check, check-2]", "to: [check]")
+      .replace("to: [architecture]\n      required: true", "to: [architecture]\n      required: true\n      when: nominated\n      accept: verdict") });
+  const reviewed = async () => {
+    const taskId = await p.createTask(), commit = randomUUID().replaceAll("-", "").padEnd(40, "0");
+    await p.pool.query(`INSERT INTO session_message_review_nomination(project_id,message_id,operation_id,nominator_class,sender_actor_id,
+      session_id,context_task_id,context_task_revision_id,content,created_at) VALUES($1,$2,$3,'leader','owner',$4,$5,$6,'要求架构审核 team/repo#7',now())`,
+    [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], taskId, (await p.task(taskId)).currentRevisionId]);
+    const { deliveryId } = await p.firstDelivery(taskId, "impl", { artifactRevision: commit });
+    await p.settleMessages(p.sessions["architecture"]!);
+    await p.tickChecks();
+    // The reviewer's turn on the item ends with no observation on this Delivery.
+    await p.settleMessages(p.sessions["architecture"]!);
+    return { taskId, commit, deliveryId };
+  };
+  const signed = await reviewed();
+  const own = await p.firstDelivery(await p.createTask({ kind: "validation", title: "Review team/repo#7" }), "architecture",
+    { technicalEvidence: `读过改动\n架构审核 team/repo#7 ${signed.taskId} ${signed.commit} 通过` });
+  // The gate reads the line from a business Session's sealed Run submission; record that the review Delivery came that way.
+  const submission = randomUUID(), zero = "0".repeat(64);
+  await p.pool.query(`INSERT INTO ordinary_run_submission(project_id,submission_id,run_id,task_id,session_id,task_revision_id,run_input_hash,
+      operation_id,command_hash,delivery_operation_id,delivery_intent,submitted_by,state,version,created_at_utc,updated_at_utc)
+    SELECT d.project_id,$3,d.run_id,d.task_id,u.session_id,u.task_revision_id,u.input_hash,$5,$4,$6,
+      jsonb_build_object('artifactRef',d.artifact_ref,'artifactRevision',d.artifact_revision,'contentHash',$4::text,'technicalResult','passed',
+        'technicalEvidence',d.technical_evidence,'reason','review'),'architect','submitted',1,now(),now()
+    FROM delivery d JOIN runtime_run u ON u.project_id=d.project_id AND u.run_id=d.run_id WHERE d.project_id=$1 AND d.delivery_id=$2`,
+  [p.projectId, own.deliveryId, submission, zero, randomUUID(), randomUUID()]);
+  await p.pool.query(`UPDATE ordinary_run_submission SET state='sealing',version=2,expected_task_version=1,terminal_run_version=1,
+    sealed_by='fixture-sealer',delivery_command_hash=$3,updated_at_utc=now() WHERE project_id=$1 AND submission_id=$2`, [p.projectId, submission, zero]);
+  await p.pool.query(`UPDATE ordinary_run_submission SET state='sealed',version=3,delivery_id=$3,updated_at_utc=now()
+    WHERE project_id=$1 AND submission_id=$2`, [p.projectId, submission, own.deliveryId]);
+  const silent = await reviewed();
+  await escalateFlowChecks(p.pool, new Date(Date.now() + 6 * 60_000));
+  assert.deepEqual((await p.notices("check_not_recorded")).map(n => n.ref), [`flow-check:${silent.deliveryId}:review`]);
+});
