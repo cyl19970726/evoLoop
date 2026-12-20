@@ -142,7 +142,12 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
   return "ready";
 }
 
-function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
+/** Whether this schema has the Flow steps (migration 188). A schema migrated only part of the way is read as one without Flows. */
+async function hasFlowSteps(db: Database): Promise<boolean> {
+  return (await db.query("SELECT to_regprocedure('flow_delivery_steps(uuid,uuid)') IS NOT NULL AS present")).rows[0]?.present === true;
+}
+
+function taskFactsSql(includeClosed: boolean, flowSteps: boolean, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
       tr.content_document_id,tr.content_revision_id,tr.acceptance AS task_acceptance,
@@ -273,7 +278,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
             WHERE s.state='owner' AND q.project_id=t.project_id AND q.request_id=s.observation_id)) ORDER BY s.ord) AS steps,
         bool_or(s.required AND s.state IN ('failed','changes','reject')) AS returned,
         bool_and(s.state='passed') FILTER (WHERE s.required) AS passed
-      FROM flow_delivery_steps(t.project_id,CASE WHEN t.state='in_progress' THEN effective_delivery.delivery_id END) s) flow_gate ON true
+      FROM ${flowSteps ? "flow_delivery_steps(t.project_id,CASE WHEN t.state='in_progress' THEN effective_delivery.delivery_id END)"
+        : "(SELECT NULL::int ord,NULL::text check_id,NULL::boolean required,NULL::boolean accepts_verdict,NULL::text state,NULL::text actor_id,NULL::uuid session_id,NULL::uuid observation_id WHERE false)"} s) flow_gate ON true
     LEFT JOIN LATERAL (SELECT CASE WHEN flow_gate.steps IS NULL OR flow_gate.returned AND declared_conclusion.result='notUsed' THEN declared_conclusion.result
         WHEN flow_gate.returned THEN 'failed' WHEN flow_gate.passed THEN 'used' END AS result) consumer_conclusion ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
@@ -1131,7 +1137,7 @@ function assertSnapshot(cursor: SnapshotCursor | null, view: LeaderWorkView, pro
  * 待验收 is `counts.awaiting_acceptance`, so it can only equal the Task list's (defect 422d95ce). Closed and cancelled Tasks are not in it.
  */
 export async function readLeaderWorkPhaseCounts(db: Database, projectId: string): Promise<Record<string, number>> {
-  const result = await db.query(`${taskFactsSql(false)}
+  const result = await db.query(`${taskFactsSql(false, await hasFlowSteps(db))}
     SELECT phase,count(*)::int AS n FROM facts GROUP BY phase`, [projectId]);
   const counts: Record<string, number> = Object.fromEntries(Object.keys(phaseOrder).map(phase => [phase, 0]));
   for (const row of result.rows) counts[row.phase as string] = int(row.n);
@@ -1143,7 +1149,7 @@ export async function readLeaderWorkPhaseCounts(db: Database, projectId: string)
  * `task_stage` ownership row. The stage projection counts from this, so its 卡住 is the Task page's 受阻 and cannot drift from it.
  */
 export async function readTaskStageFacts(db: Database, projectId: string): Promise<Array<{ taskId: string; phase: string; state: string; link: { stageId: string | null } | null }>> {
-  const result = await db.query(`${taskFactsSql(true)}
+  const result = await db.query(`${taskFactsSql(true, await hasFlowSteps(db))}
     SELECT facts.task_id,facts.phase,facts.state,ts.task_id IS NOT NULL AS has_link,ts.stage_id
     FROM facts LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id`, [projectId]);
   return result.rows.map(row => ({ taskId: String(row.task_id), phase: String(row.phase), state: String(row.state),
@@ -1157,7 +1163,8 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const cursor = decodeCursor(query.cursor, "tasks") as SnapshotCursor | null;
     assertSnapshot(cursor, "tasks", projectId, query.includeClosed === true, sequence, query.taskId);
     const offset = cursor?.offset ?? 0;
-    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 2 : undefined)}
+    const flowSteps = await hasFlowSteps(snapshot);
+    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, flowSteps, query.taskId ? 2 : undefined)}
       SELECT count(*)::int AS total,
         ${Object.keys(phaseOrder).map(phase =>
           `count(*) FILTER (WHERE phase='${phase}')::int AS ${phase}`).join(",")},
@@ -1166,7 +1173,7 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
       FROM facts`, query.taskId ? [projectId, query.taskId] : [projectId]);
     const total = int(summary.rows[0]?.total ?? 0);
     if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
-    const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, query.taskId ? 4 : undefined)}
+    const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, flowSteps, query.taskId ? 4 : undefined)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
         proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
