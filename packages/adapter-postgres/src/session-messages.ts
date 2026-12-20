@@ -153,7 +153,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
   private async readMessages(rows: QueryResultRow[]): Promise<SessionMessageRecord[]> {
     const records = rows.map(message);
     const candidates = records.filter(m => m.context && m.target.kind === 'owned' &&
-      !m.senderOrigin && m.content.startsWith('要求架构审核 '));
+      !m.senderOrigin && m.content.includes('要求架构审核'));
     if (!candidates.length) return records;
 
     // Historical upgrade fixtures can read messages before migration 181.

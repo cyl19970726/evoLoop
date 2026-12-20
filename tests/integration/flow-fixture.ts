@@ -60,7 +60,9 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
   const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
     sessionLineBusinessActor: async (_: string, sessionId: string) => businessActors.get(sessionId) ?? null,
     // The identity file: every seat's identity is a registered project member once its Session exists.
-    memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId) };
+    memberRegistered: async (_: string, actorId: string) => [...businessActors.values()].includes(actorId),
+    // The Leader's identity is the one that may nominate a Task for architecture review.
+    reviewNominatorClass: async (_: string, actorId: string) => actorId === "owner" ? "leader" as const : null };
   const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
   // A directory is copied with each Role's review date moved inside its trial from today, as a real file would be written.
   const review = new Date(Date.now() + 7 * 86_400_000).toISOString();
