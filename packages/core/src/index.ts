@@ -1300,6 +1300,30 @@ export class WorkflowService {
     }
     return { ...detail, completion };
   }
+  /**
+   * Why `task.close` on this Delivery would be refused now, or null when only the closer's own judgement is left. It runs the close rule itself and writes nothing.
+   * The merge is read first, so the repository is not read while the project's transaction is open.
+   */
+  async closeRefusal(projectId: string, taskId: string, deliveryId: string): Promise<{ code: string; message: string } | null> {
+    const { boundary, deliveries } = await this.deps.uow.read(projectId, async reader => ({
+      boundary: (await reader.getTaskProposal(taskId))?.completionBoundary, deliveries: await reader.listDeliveries(taskId) }));
+    const completion = boundary === "merged" ? await completionView(projectId, boundary, deliveries, this.deps.mergeFacts) : null;
+    if (completion && !completion.met) return { code: "MERGE_NOT_VERIFIED", message: completion.reason };
+    try {
+      await this.deps.uow.transaction(projectId, async tx => {
+        const task = required(await tx.getTask(taskId), "Task");
+        await applyWorkflow({ tx, checkOnly: true, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(),
+          principal: { actorId: "close-check", projectIds: [projectId], permissions: [] },
+          command: { type: "task.close", projectId, operationId: this.deps.ids.next(), taskId, deliveryId, expectedVersion: task.version,
+            acceptanceResult: "met", acceptanceEvidence: "check only", reason: "check only" },
+          ...(completion?.fact ? { mergeFacts: async () => completion.fact! } : {}) });
+      });
+      return null;
+    } catch (error) {
+      if (error instanceof DomainError) return { code: error.code, message: error.message };
+      throw error;
+    }
+  }
   private readTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     return this.read(principal, projectId, async (reader) => {
       const task = required(await reader.getTask(taskId), "Task");

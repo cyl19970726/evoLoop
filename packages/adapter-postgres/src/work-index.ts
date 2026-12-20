@@ -82,7 +82,8 @@ function relatedTaskChangeScope(projectColumn: string, taskColumn: string, chang
 /** The wait that is left once the declared consumer has signed `used` (defect b1f5d4c7). The same order as the `phase` CASE in taskFactsSql. */
 function usedWait(row: QueryResultRow): LeaderWorkPhase {
   const waiting = row.follow_up_task_revision_id === row.current_revision_id ? row.follow_up_waiting_on as LeaderWorkWaitingFor | null : null;
-  if (row.current_release_handoff && row.follow_up_task_revision_id === row.current_revision_id || waiting?.kind === "publisher") return "awaiting_release";
+  // A declared boundary (`delivered` or `merged`) ends before any release: a publisher does not hold the closure, the check after the release is its own Task (DEC-050).
+  if (!row.completion_boundary && (row.current_release_handoff && row.follow_up_task_revision_id === row.current_revision_id || waiting?.kind === "publisher")) return "awaiting_release";
   if (waiting?.kind === "task" && row.waiting_task_open !== false) return "awaiting_prerequisite";
   return "awaiting_close";
 }
@@ -184,6 +185,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
       consumer_conclusion.result AS consumer_conclusion_result,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
+      declared.completion_boundary,
       CASE
         WHEN t.state='cancelled' THEN 'cancelled'
         WHEN t.state='done' OR closure.closure_id IS NOT NULL THEN 'closed'
@@ -210,7 +212,7 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         -- The declared consumer's latest answer for the current Delivery is notUsed or failed: rework, not 待验收 (defect a29100df). A newer Delivery has no answer, so it is awaiting acceptance again.
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result IN ('notUsed','failed') THEN 'rework'
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL AND consumer_conclusion.result='used' THEN
-          CASE WHEN follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher' THEN 'awaiting_release'
+          CASE WHEN declared.completion_boundary IS NULL AND (follow_up_wait.release_handoff IS NOT NULL OR follow_up_wait.waiting_on->>'kind'='publisher') THEN 'awaiting_release'
                WHEN follow_up_wait.waiting_on->>'kind'='task' AND waiting_task.open IS NOT FALSE THEN 'awaiting_prerequisite'
                ELSE 'awaiting_close' END
         WHEN t.state='in_progress' AND effective_delivery.delivery_id IS NOT NULL THEN 'awaiting_acceptance'
@@ -264,6 +266,8 @@ function taskFactsSql(includeClosed: boolean, taskParam?: 2 | 4): string {
         AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
           AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
       ORDER BY o.sequence DESC LIMIT 1) consumer_conclusion ON true
+    LEFT JOIN LATERAL (SELECT to_jsonb(p)->>'completion_boundary' AS completion_boundary FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
+      AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1) declared ON true
     LEFT JOIN LATERAL (SELECT f.waiting_on,f.release_handoff FROM task_attention_follow_up f
       WHERE f.project_id=t.project_id AND f.task_id=t.task_id AND f.task_revision_id=t.current_revision_id) follow_up_wait ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
@@ -386,8 +390,16 @@ function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["
       evidence: String(v.evidence), markedAt: new Date(String(v.markedAt)).toISOString(), satisfiedAt: v.satisfiedAt ? new Date(String(v.satisfiedAt)).toISOString() : null,
       voidedBy: String(v.voidedBy), voidedAt: new Date(String(v.voidedAt)).toISOString(), voidReason: String(v.voidReason) })) };
 }
+/** What closing still needs when the Task declared a boundary: never a release. */
+function closeAction(row: QueryResultRow, base: string): string {
+  if (!row.completion_boundary) return base;
+  return row.completion_boundary === "merged"
+    ? "声明消费者已对当前交付签 used；完成边界是 merged：PR 合并进主干后由负责关闭的责任者关闭，不等发布，发布后的正式核验另建 Task"
+    : "声明消费者已对当前交付签 used；完成边界是 delivered：由负责关闭的责任者按验收结论关闭，不等发布，发布后的正式核验另建 Task";
+}
 /** A delivery that is waiting for its precondition is not "ready to accept"; a named-agent Task needs no arrangement. */
 function conventionAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (phase === "awaiting_close") return closeAction(row, base);
   if (phase !== "awaiting_acceptance" || consumerAnswered(row)) return base;
   const waiting = row.acceptance_precondition && row.acceptance_precondition !== "none" && row.precondition_marked !== true;
   const who = row.acceptance_target === "named_agent" ? `由声明的业务身份 ${row.consumer || "（未写明）"} 直接验收，不经验收接力，不要安排接力` : base;
