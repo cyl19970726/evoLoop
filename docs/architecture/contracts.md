@@ -688,8 +688,8 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
   - 合并闸门的结论读取（`apps/coordinator/src/merge-review.ts`）照旧读结论行，另加读观察上的结论：交付的 `artifact_ref` 指向这个 PR，提交取交付的 `artifact_revision`；观察人的资格和结论行一样核：观察时生效的团队版本里，这个身份的某一席 Session 已绑定审核职责（绑定记录里的 `actor_id` 是做绑定的人，不拿它认人），当时生效的修订是 trial 或 active，职责在那之前没有被合并或退役。
 - **检查人和作者直接说话。** 当前交付上有还开着的 Flow 检查项（待派、已预留或已发出，检查人还没在这份交付上记观察）时，这些检查人（含排给的席位 Session）和交付作者（含交付那次 Run 的 Session）算这个 Task 的参与者，标 `flowRole`（`checker`／`author`）。检查人和作者之间在这个 Task 内互发消息不受 `team.yml` 的 `channels` 限制；其余成员之间照旧按团队通道。
 - **不重复派。** 固定了 Flow 的 Task，交付由 Flow 派给检查席位；对同一份交付再人工安排验收（验收接力 `arrange`）拒绝 `ACCEPTANCE_FLOW_DISPATCHED`，原因里列出 Flow 名和每一步派给的身份与会话。
-- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。团队成员 Session 建出的路由只派 Flow 的检查项（`check_id` 非空），从不派没固定 Flow 的 Task 的声明验收人项：所以启用 Flow 前登记的 Task 一项也不会被自动派出，照旧由 Leader 安排，`business_session` 那种发件人没有安排权的项也不会被反复重排。私有 `automaticAcceptance` 的路由照旧派声明验收人项；同一接收身份或同一 Session 两边都配了时各派各的，启动和改动时日志各记一行。“启用前登记的 Task 不受影响”有两个例外，都是私有路由本来的行为：
-  - 私有路由和某个成员路由完全相同（同一接收身份、同一 Session、同一发件人，常见于私有路由正好写的是成员自己的 Session、又没配 `flowCheckSenders`，发件人回落成私有路由的）时，两条合成一条、两种项都派：启用前登记、写了这个验收人的 Task 的交付，仍会自动派到这个 Session。
+- **派到哪个 Session。** 检查人是当前团队成员，消息发到成员绑定的 Session，不用另配路由。发件身份按顺序取：私有配置 `flowCheckSenders` 里这个项目的发件人、这个项目 `automaticAcceptance` 的发件人、Leader 通知的发件人。Flow 建出的路由只派检查项（`check_id` 非空）。没固定 Flow 的 Task，声明验收人在当前团队里有 Session 时，也由系统按同样的发件人顺序派到那个 Session（一个身份有几席时派 `primary` 那一席，没写就派第一席），与有没有启用 Flow 无关；`business_session` 和 `leader` 两种项要求发件人有 Task 决定权，没有就留在队列里写 `FORBIDDEN`。私有 `automaticAcceptance` 写了同一验收人或同一 Session 时以它为准。私有路由与 Flow 路由的接收身份或 Session 相同时各派各的项，启动和改动时日志各记一行；两种特别情况：
+  - 私有路由和某个 Flow 路由完全相同（同一接收身份、同一 Session、同一发件人，常见于私有路由正好写的是成员自己的 Session、又没配 `flowCheckSenders`，发件人回落成私有路由的）时，两条合成一条，两种项都派。
   - 有 Flow 时，私有路由与成员路由的身份或 Session 有一项相同，第一版会丢掉私有路由；现在保留它，只派声明验收人项。也就是说第一版启用 Flow 时停掉的私有路由，这一版恢复派声明验收人项。
 
 合同见 `packages/contracts/src/flow.ts`，执行见 `packages/core/src/flow.ts`，命令见[用 YAML 写流转](../development/agent-cli.md#用-yaml-写流转)。

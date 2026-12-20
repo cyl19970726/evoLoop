@@ -2,6 +2,8 @@ import type { AcceptanceRoute, FlowRecipient } from "@evoloop/adapter-postgres/a
 
 export interface FlowRouteInput {
   flow: FlowRecipient[];
+  /** Team members' Sessions that a declared-consumer item concerns (listDeclaredRecipients). */
+  declared?: FlowRecipient[];
   /** The old private `automaticAcceptance` routes. */
   legacy: AcceptanceRoute[];
   /** Explicit `flowCheckSenders` entries, then the project's legacy acceptance sender, then its Leader notice sender. */
@@ -11,9 +13,9 @@ export interface FlowRouteInput {
 export interface MergedRoutes { routes: AcceptanceRoute[]; overridden: string[]; unsent: string[] }
 
 /**
- * A route made from a team member's Session dispatches only the Flow's check items (scope `checks`): turning a Flow on
- * never sends the items of Tasks it did not pin, such as every Task registered before it, which keep waiting for the
- * Leader as before. An old `automaticAcceptance` route keeps dispatching declared-consumer items; where a team route
+ * A Flow's route to a team member's Session dispatches only the Flow's check items (scope `checks`). The items of a
+ * Task no Flow pins go to its declared consumer's own Session in the team (scope `declared`), with or without any Flow
+ * in the project; a private route that names the recipient or the Session wins over that. An old `automaticAcceptance` route keeps dispatching declared-consumer items; where a team route
  * names the same recipient or Session it takes only those (scope `declared`), and where both are the very same route
  * one route takes both. `overridden` names the projects where both existed and `unsent` the projects whose Flow
  * routes have no sender, for the startup log.
@@ -38,6 +40,15 @@ export function mergeAcceptanceRoutes(input: FlowRouteInput): MergedRoutes {
     if (near) overridden.add(r.projectId);
     if (same) delete same.scope;
     else legacy.push(near ? { ...r, scope: "declared" } : r);
+  }
+  for (const d of input.declared ?? []) {
+    if (input.legacy.some(r => r.projectId === d.projectId && (r.recipient === d.recipient || r.sessionId === d.sessionId))) continue;
+    const from = sender(d.projectId);
+    if (!from) { unsent.add(d.projectId); continue; }
+    if (from === d.recipient) continue;
+    const same = routes.find(f => f.projectId === d.projectId && f.recipient === d.recipient && f.sessionId === d.sessionId && f.sender === from);
+    if (same) delete same.scope;
+    else legacy.push({ projectId: d.projectId, recipient: d.recipient, sessionId: d.sessionId, sender: from, scope: "declared" });
   }
   return { routes: [...routes, ...legacy], overridden: [...overridden].sort(), unsent: [...unsent].sort() };
 }
