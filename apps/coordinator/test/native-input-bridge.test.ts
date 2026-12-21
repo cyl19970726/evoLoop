@@ -10,7 +10,7 @@ import { NativeInputBridge } from "../src/runtime/native-input.js";
 const now = "2026-10-27T06:00:00.000Z";
 function setup() {
   const projectId = randomUUID(), sessionId = randomUUID(), connectionId = randomUUID();
-  const principal: Principal = { actorId: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
+  const principal: Principal = { actorId: "human", identityKind: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
   const session = { projectId, id: sessionId, state: "ready", nativeThreadId: "thread" } as RuntimeSessionRecord;
   const capture: NativeInputCapture = { projectId, sessionId, id: randomUUID(), connectionId, nativeRequestId: "rpc-1",
     threadId: "thread", turnId: "turn", itemId: "item", method: "item/tool/requestUserInput",
@@ -124,6 +124,13 @@ test("a question a Turn is blocked on is listed for whoever may answer it, and l
   assert.deepEqual(question.questions[0]?.options?.map(option => option.label), ["A", "B"]);
   const stranger: Principal = { ...f.principal, actorId: "stranger", decisions: false, permissions: ["task"] };
   assert.deepEqual(await f.bridge.sessionQuestions(stranger, f.projectId), [], "someone who may not reply is not shown it");
+  // Agent identities never answer for the owner: not the one that sent the work (the source), not one with decision rights.
+  for (const agent of [{ ...f.principal, actorId: "worker", identityKind: "agent" as const, decisions: false },
+                       { ...f.principal, actorId: "leader", identityKind: "agent" as const, decisions: true },
+                       { ...f.principal, actorId: "leader", identityKind: undefined }]) {
+    assert.deepEqual(await f.bridge.sessionQuestions(agent, f.projectId), [], `${agent.actorId} is not shown it`);
+    await assert.rejects(() => f.bridge.requireReply(agent, f.projectId, f.capture.id), /只能由使用者本人回答/);
+  }
   f.stopLive();
   assert.deepEqual(await f.bridge.sessionQuestions(f.principal, f.projectId), [], "a request the runtime no longer holds cannot be answered, so it is not offered");
 });

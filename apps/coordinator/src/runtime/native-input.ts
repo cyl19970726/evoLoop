@@ -57,12 +57,15 @@ export class NativeInputBridge {
         !mayAccessSession(principal, record.projectId, record.sessionId)) return "当前身份没有本会话的回复权限。";
     if (record.state !== "pending" || !record.supported) return record.reason ?? "原生请求当前不可回复。";
     if (!record.source) return "原生请求的运行或消息归属仍在核对。";
+    // A seat's question is put to the people of the project: the answer reaches the seat as theirs, without a name, so no agent identity
+    // (the Leader that sent the work, an assistant with decision rights) may answer it in their place.
+    if (principal.identityKind !== "human") return "席位的提问只能由使用者本人回答，智能体身份不能代答。";
     if (record.source.actorId !== principal.actorId && !hasDecisionAuthority(principal, record.projectId, "session"))
       return "需要原请求发起者或本项目复核者回复。";
     if (!this.deps.canWrite() || !this.runtime?.hasPendingInput?.(record.id, record.connectionId))
       return "原生请求已清理、连接已断开或协调者当前不可写。";
     const current = await this.deps.principal(record.projectId, principal.actorId);
-    if (!current || !hasPermission(current, record.projectId, "session") ||
+    if (!current || current.identityKind !== "human" || !hasPermission(current, record.projectId, "session") ||
         !mayAccessSession(current, record.projectId, record.sessionId) ||
         (record.source.actorId !== current.actorId && !hasDecisionAuthority(current, record.projectId, "session")))
       return "当前回复身份的授权已失效。";
