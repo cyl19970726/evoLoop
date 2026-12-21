@@ -99,7 +99,7 @@ export class NativeInputService {
       }return count;
     });
   }
-  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked',at:string):Promise<NativeInputRecord|null>{
+  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked'|'role_not_allowed'|'answer_timeout',at:string):Promise<NativeInputRecord|null>{
     return this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.nativeInputs;if(!store)return null;const value=await store.get(projectId,id);
       if(!value||value.connectionId!==connectionId||['resolved','unavailable'].includes(value.state))return value;

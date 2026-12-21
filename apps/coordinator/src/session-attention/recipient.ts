@@ -48,7 +48,7 @@ export async function standInAttentionRecipient(reader: Reader, config: Configur
   if (explained === "PROVIDER_HELD") return "PROVIDER_HELD: 模型服务暂停中，暂停自己有提醒；放行后仍卡住再告诉统筹";
   if (explained === "PROVIDER_JUST_RELEASED") return "PROVIDER_JUST_RELEASED: 模型服务刚放行，会话正在接回排队的事；过了卡住时限仍不动再告诉统筹";
   if (explained === "RATE_LIMITED") return "RATE_LIMITED: 模型服务暂时没有容量，原消息到点自动重发；重试用完仍不动再告诉统筹";
-  if (explained === "SESSION_ASKING") return "SESSION_ASKING: 会话在等使用者回答它的提问（在要你决定里），不是卡住；不要停掉这一回合，问题会作废";
+  if (explained === "SESSION_ASKING") return "SESSION_ASKING: 会话在等使用者回答它的提问（在要你决定里），不是卡住；到时限没人答会自动让它接着做，不要停掉这一回合";
   if (explained === "SESSION_WORKING") return "SESSION_WORKING: 会话正在做前一件事，消息在正常排队；等太久再告诉统筹";
   return leader;
 }

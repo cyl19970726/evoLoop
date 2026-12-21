@@ -7,6 +7,9 @@ import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { NativeInputService } from "@evoloop/core/native-input";
 
+const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
+const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
+
 /** Lives inside the existing runner cycle. It does not start Turns or own another work queue. */
 export class NativeInputBridge {
   private runtime: RuntimePort | null = null;
@@ -20,6 +23,10 @@ export class NativeInputBridge {
     session(projectId: string, sessionId: string): Promise<RuntimeSessionRecord | null>;
     executionAuthorized(session: RuntimeSessionRecord, sourceActorId: string): Promise<boolean>;
     now(): string;
+    /** Whether this Session's Role may put questions to the owner (`runtime.nativeUserInputRoles`); others are answered at once. Absent: any Role. */
+    mayAsk?(session: RuntimeSessionRecord): boolean;
+    /** How long a question waits for the owner before it is answered "not answered, go on" (`runtime.nativeUserInputAnswerHours`). */
+    answerWithinMs?: number;
   }) {}
 
   attach(runtime: RuntimePort): void {
@@ -46,8 +53,26 @@ export class NativeInputBridge {
     }
     const request = await this.deps.service.capture(event.request);
     // A resolved/disconnect notification can overtake the database insert. Never leave a dead RPC answerable.
-    if (request.supported && !runtime.hasPendingInput?.(request.id, request.connectionId))
+    if (request.supported && !runtime.hasPendingInput?.(request.id, request.connectionId)) {
       await this.deps.service.closed(request.projectId, request.id, request.connectionId, "request_unavailable", this.deps.now());
+      return;
+    }
+    // The switch reaches every Session of the shared App Server; a Role not on the list (an assistant facing customers) must not stop and wait.
+    if (request.state === "pending" && request.supported && request.method === "item/tool/requestUserInput") {
+      const session = await this.deps.session(request.projectId, request.sessionId);
+      if (session && this.deps.mayAsk && !this.deps.mayAsk(session)) await this.answerInstead(runtime, request, ROLE_MAY_NOT_ASK, "role_not_allowed");
+    }
+  }
+  /**
+   * Answers a question for nobody, in words that say so, and takes it off the owner's list: the Turn goes on instead of waiting. Used
+   * when the Session's Role may not ask, and when the owner has not answered within the time allowed.
+   */
+  private async answerInstead(runtime: RuntimePort, record: NativeInputRecord, text: string, reason: "role_not_allowed" | "answer_timeout") {
+    if (!runtime.respondToInput || !runtime.hasPendingInput?.(record.id, record.connectionId)) return;
+    const answers = Object.fromEntries(record.questions.map(question => [question.id, [text]]));
+    try { await runtime.respondToInput(record.id, record.connectionId, answers); }
+    catch { /* the Turn ended or the connection went; the record is closed below either way */ }
+    await this.deps.service.closed(record.projectId, record.id, record.connectionId, reason, this.deps.now());
   }
   async drain(): Promise<void> { await Promise.all([...this.pending]); }
   detach(): void { this.unsubscribe?.(); this.unsubscribe = null; this.runtime = null; }
@@ -113,6 +138,14 @@ export class NativeInputBridge {
     const connectionId = runtime?.nativeInputConnectionId?.();
     if (!runtime?.respondToInput || !connectionId || !this.deps.canWrite()) return;
     for (const session of sessions) await this.deps.service.refreshSources(projectId, session.id);
+    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed the seat goes on by itself.
+    const within = this.deps.answerWithinMs;
+    if (within && within > 0) {
+      const now = Date.parse(this.deps.now());
+      for (const record of await this.deps.service.pendingQuestions(projectId, 50))
+        if (record.connectionId === connectionId && now - Date.parse(record.createdAt) >= within)
+          await this.answerInstead(runtime, record, notAnsweredInTime(within), "answer_timeout");
+    }
     for (const record of await this.deps.service.pendingResponses(projectId, 20)) {
       if (!record.response) continue;
       if (!runtime.hasPendingInput?.(record.id, record.connectionId)) {
