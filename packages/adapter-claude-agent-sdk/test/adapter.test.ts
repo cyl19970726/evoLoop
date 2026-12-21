@@ -808,3 +808,20 @@ test("a model probe is one process of its own: answered, refused with its catego
     } finally { await h.cleanup(); }
   }
 });
+
+test("pictures are refused as not sent before anything starts; the same Turn without them runs", async () => {
+  const h = await setup();
+  try {
+    const binding = await h.adapter.create(h.spec);
+    const operationId = randomUUID();
+    const picture = join(h.root, "shot.png");
+    await writeFile(picture, Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex"));
+    await assert.rejects(h.adapter.startTurn(binding, `${marker(operationId)}\nLook at this`, operationId, undefined,
+      { images: [picture] }), (error: Error) => error instanceof RuntimeNotSentError && /no image input/.test(error.message));
+    assert.deepEqual(await h.launches(), [], "no process was started");
+    assert.deepEqual((await h.adapter.listTurns(binding)).data, [], "no Turn was recorded");
+    const started = await h.adapter.startTurn(binding, `${marker(operationId)}\nLook at this`, operationId, undefined, { images: [] });
+    assert.equal((await settled(h.adapter, binding, started.id)).status, "completed");
+    assert.equal((await h.launches()).length, 1);
+  } finally { await h.cleanup(); }
+});
