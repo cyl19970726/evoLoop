@@ -238,7 +238,8 @@ export const INTERFACE_TASK_METHOD = "method-prototype-ui";
 function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null): DomainError | null {
   if (affectsInterface !== true || method === INTERFACE_TASK_METHOD) return null;
   return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
-    `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}`);
+    `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
+    "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
 export class WorkflowService {
@@ -801,10 +802,14 @@ export class WorkflowService {
         const contentChanged = task.content !== command.content;
         const kind = command.kind === undefined ? task.kind : command.kind;
         const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
-        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(affectsInterface, method); if (problem) throw problem; }
-        // Giving an interface Task the method it must have is allowed in any state: it only adds the way to compare with the prototype.
-        const addsInterfaceMethod = affectsInterface === true && method === INTERFACE_TASK_METHOD;
-        if (method !== (prior.method ?? null) && task.state !== "todo" && !addsInterfaceMethod)
+        // Checked when a revision makes the Task an interface Task or changes its method: an interface Task made before the rule keeps
+        // working (titles, acceptance, owner handoffs, the workbench forms that never send a method) until someone sets either.
+        if (this.deps.requireInterfaceMethod && (method !== (prior.method ?? null) || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
+          const problem = interfaceMethodProblem(affectsInterface, method); if (problem) throw problem;
+        }
+        // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
+        // already made under the old input could no longer be delivered.
+        if (method !== (prior.method ?? null) && task.state !== "todo")
           throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its method");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||

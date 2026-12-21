@@ -1157,7 +1157,7 @@ test("a Task's method must be a readable method skill or `new`; it rides every l
   assert.equal((await plain.service.getTask(principal, projectId, taskA)).revision!.method, undefined, "a Task that names no method stores none");
 });
 
-test("a Task that changes what users see is created and revised only with method-prototype-ui; adding it never needs a reopen", async () => {
+test("a Task that changes what users see is created, or made one, only with method-prototype-ui; an old one keeps working until its method is set", async () => {
   const known = { taskMethods: { describe: async (name: string) => ["method-prototype-ui", "method-approved"].includes(name)
     ? { name, title: name, maturity: "approved" as const } : null, resultReviewer: () => null } };
   const f = fixture({ ...known, requireInterfaceMethod: true });
@@ -1187,7 +1187,8 @@ test("a Task that changes what users see is created and revised only with method
   assert.equal(code(await update(taskB, 1, { affectsInterface: true, documentIds: [documentId] })), "TASK_INTERFACE_METHOD_REQUIRED",
     "turning a Task into an interface Task needs the method in the same revision");
   assert.equal((await update(taskB, 1, { affectsInterface: true, documentIds: [documentId], method: "method-prototype-ui" })).status, "applied");
-  // An interface Task made before the rule and already started: any revision asks for the method, and adding it needs no reopen.
+  // An interface Task made before the rule and already started: revisions that touch neither the method nor the interface flag go on as
+  // before; adding the method changes the Task's input, so like any method change it needs the Task back in todo.
   const old = fixture(known);
   await old.service.execute(principal, { type: "project.create", projectId, operationId: old.operation(), title: "Project" });
   await old.service.execute(principal, { type: "document.create", projectId, operationId: old.operation(), documentId, title: "原型", body: "r1" });
@@ -1198,10 +1199,13 @@ test("a Task that changes what users see is created and revised only with method
     acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], affectsInterface: true })).status, "applied", "off: the old rule");
   assert.equal((await old.service.execute(principal, { type: "task.start", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" })).status, "applied");
   (old.service as unknown as { deps: { requireInterfaceMethod?: boolean } }).deps.requireInterfaceMethod = true;
-  const oldUpdate = (extra: Record<string, unknown> = {}) => old.service.execute(principal, { type: "task.update", projectId, operationId: old.operation(), taskId: taskA,
-    expectedVersion: 2, title: "旧任务", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, reason: "Edit", ...extra });
-  assert.equal(code(await oldUpdate()), "TASK_INTERFACE_METHOD_REQUIRED");
-  assert.equal((await oldUpdate({ method: "method-prototype-ui" })).status, "applied", "in progress, and no reopen to add the method it must have");
+  const oldUpdate = (version: number, extra: Record<string, unknown> = {}) => old.service.execute(principal, { type: "task.update", projectId, operationId: old.operation(), taskId: taskA,
+    expectedVersion: version, title: "旧任务", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, reason: "Edit", ...extra });
+  assert.equal((await oldUpdate(2)).status, "applied", "a revision that sets neither is not refused, so the workbench forms keep working");
+  assert.equal(code(await oldUpdate(3, { method: "method-prototype-ui" })), "REOPEN_REQUIRED", "a Run under the old input could no longer be delivered");
+  assert.equal(code(await oldUpdate(3, { method: "method-approved" })), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.equal((await old.service.execute(principal, { type: "task.reopen", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 3, reason: "补方法" })).status, "applied");
+  assert.equal((await oldUpdate(4, { method: "method-prototype-ui" })).status, "applied", "back in todo it takes the method");
   assert.equal((await old.service.getTask(principal, projectId, taskA)).revision!.method, "method-prototype-ui");
 });
 
