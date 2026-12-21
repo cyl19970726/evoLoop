@@ -408,7 +408,7 @@ test("Task creation owns a primary Document and pins each changed body to an imm
   assert.equal(premature.status === "rejected" ? premature.code : null, "REOPEN_REQUIRED");
 });
 
-test("`used` names every condition and leaves none unchecked; one that cannot be checked yet is notUsed, and a pass then closes", async () => {
+test("`used` names every condition; one left unchecked for after the merge is recorded, but the Task closes only on a use that checked them all", async () => {
   const f = fixture();
   await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
   await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(),
@@ -419,30 +419,50 @@ test("`used` names every condition and leaves none unchecked; one that cannot be
     contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "Fixture passed", reason: "Ready for acceptance" });
   const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
   const reviewer: Principal = { actorId: "independent-reviewer", projectIds: [projectId], permissions: ["task", "document", "session"] };
-  const observe = (result: "used" | "notUsed", conditionResults?: { number: number; result: "passed" | "notChecked" }[]) =>
+  type Row = { number: number; result: "passed" | "failed" | "notChecked"; reason?: string };
+  const observe = (result: "used" | "notUsed", conditionResults?: Row[]) =>
     f.service.execute(reviewer, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
       observer: reviewer.actorId, observerKind: "agent", result, evidence: "Opened it", reason: "Checked",
       ...(conditionResults ? { conditionResults } : {}) });
+  const close = () => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "Checked", reason: "Close" });
   const code = (outcome: Awaited<ReturnType<typeof observe>>) => outcome.status === "rejected" ? outcome.code : outcome.status;
 
   // No list: the pass would say nothing about which conditions were looked at.
-  const bare = await observe("used");
-  assert.equal(code(bare), "CONDITION_RESULTS_REQUIRED");
-  assert.match(bare.status === "rejected" ? bare.message : "", /逐条/);
-  // One left unchecked (the merge has not happened yet): not a pass, and the refusal says what to record instead.
-  const partial = await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }]);
-  assert.equal(code(partial), "CONDITION_NOT_CHECKED");
-  assert.match(partial.status === "rejected" ? partial.message : "", /第 2 条.*notUsed/);
+  assert.equal(code(await observe("used")), "CONDITION_RESULTS_REQUIRED");
+  // A failed condition under an overall pass contradicts itself.
+  const contradiction = await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "没合并" }]);
+  assert.equal(code(contradiction), "CONDITION_RESULT_CONTRADICTS");
+  assert.match(contradiction.status === "rejected" ? contradiction.message : "", /第 2 条/);
   assert.equal(f.uow.state.observations.length, 0, "nothing was recorded");
-  // The same review as notUsed is recorded, and nothing closes on it.
-  assert.equal(code(await observe("notUsed", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }])), "applied");
-  const early = await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
-    deliveryId, acceptanceResult: "met", acceptanceEvidence: "Not yet", reason: "Close" });
-  assert.equal(early.status, "rejected");
-  // Every condition checked and passed: used, and the Task closes.
+  // The candidate passes and the merge cannot be checked yet: the use is recorded (the merge gate merges on it), the Task does not close.
+  assert.equal(code(await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }])), "applied");
+  const early = await close();
+  assert.equal(code(early), "TASK_CONDITIONS_UNCHECKED");
+  assert.match(early.status === "rejected" ? early.message : "", /第 2 条还没核.*再记一次 used/);
+  // After the merge the acceptor checks the rest on the same Delivery: every condition passed, and the Task closes.
   assert.equal(code(await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "passed" }])), "applied");
-  assert.equal((await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
-    deliveryId, acceptanceResult: "met", acceptanceEvidence: "Both conditions passed", reason: "Close" })).status, "applied");
+  assert.equal(code(await close()), "applied");
+});
+
+test("a person's own acceptance closes the Task whatever its checklist shows", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: taskA, title: "Validate",
+    content: "Check", acceptance: "1. 能打开\n2. 数字对", owner: ownerRoleId, acceptanceTarget: "human", consumer: "real-user" });
+  await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.service.execute(principal, { type: "delivery.record", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 2,
+    artifactRef: "repo/check", artifactRevision: "abc123", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "Ready" });
+  const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
+  // The workbench sends every condition, untouched ones as 这次没核: the person chose 用过 and that is their acceptance.
+  const human: Principal = { actorId: "real-user", projectIds: [projectId], permissions: ["task", "document", "session"], identityKind: "human" };
+  const used = await f.service.execute(human, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
+    observer: "real-user", observerKind: "human", result: "used", evidence: "用过了", reason: "本人验收",
+    conditionResults: [{ number: 1, result: "notChecked" }, { number: 2, result: "notChecked" }] });
+  assert.equal(used.status, "applied", JSON.stringify(used));
+  const closed = await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "本人用过", reason: "Close" });
+  assert.equal(closed.status, "applied", JSON.stringify(closed));
 });
 
 test("reopen invalidates an earlier delivery before the same Task can close again", async () => {

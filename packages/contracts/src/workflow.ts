@@ -134,7 +134,7 @@ export const workflowCommands = [
     opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional()
       .describe("Only for the declared human's response (result: used) to a Task that requests an opinion with a question. Omit for formal acceptance and independent agent acceptance."),
     conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional()
-      .describe("Every condition of the Delivery's Task revision, in order from 1. Required with result used (except an opinion or a verdict), and then none may be notChecked: one that cannot be checked yet means result notUsed."),
+      .describe("Every condition of the Delivery's Task revision, in order from 1. Required with result used (except an opinion or a verdict). An agent's used may not have a failed condition. A condition only checkable after the merge may be notChecked; the Task then closes only after another used with every condition passed."),
     outsideConditions: z.literal(true).optional()
       .describe("Only with conditionResults and result failed or notUsed: the author must change something that is not one of the conditions; say what in reason. The Delivery goes back for rework even when no condition failed and some are notChecked."),
     observer: text,

@@ -337,7 +337,7 @@ export class AcceptanceRelayService {
     return { type: "observation.record", observer: principal.actorId, observerKind: "agent",
       // A Flow's review step is settled by a verdict, and each one goes with one result.
       ...(verdict ? { verdict: { required: true, result: flowVerdictResult } } : {}),
-      // `used` must name every condition, none left notChecked; a list is never wrong with the other results either.
+      // `used` must name every condition (notChecked only for what the merge or a release has to show); a list is never wrong with the other results.
       conditionResults: { required: true, count: acceptanceConditions(fixed.revision.acceptance).length },
       omit: ["acceptanceBaseline", "opinionBaseline"] };
   }
