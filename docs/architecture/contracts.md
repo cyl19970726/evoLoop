@@ -340,6 +340,7 @@
 
 - `task.create` 接收 title、content、acceptance、owner 和按需元数据，一次创建 Task 与主 DocumentRevision。验收相关字段（`acceptanceTarget`、`acceptancePurpose`、`acceptancePrecondition`、`completionBoundary`）和界面申报见[验收](#验收声明接力与关闭条件)。
 - `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。
+- 申报改变界面（`affectsInterface: true`）的任务创建和每次修订都必须带方法 `method-prototype-ui`（照原型改界面），缺了或写别的方法时拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`；给已开工的旧界面任务补上这个方法不需要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
 - `delivery.record` 登记后 Task 仍是 `in_progress`。`delivery.record.runId` 可显式关联同项目、同 Task 的确定终态 Run；登记前核对当前完整业务输入与该 Run 的固定执行修订一致。
@@ -397,7 +398,6 @@
 - **验收前置。** 有 Task 决定权者用 `task.acceptancePrecondition.mark` 按交付显式标记已满足（不从部署版本推断：仓库还没有可核的只读部署版本）。标记必须写 `satisfiedAt`（它引用的发布、刷新、迁移或重启发生的时间）。标错了用 `task.acceptancePrecondition.void`（写 `reason`）作废当前标记，之后可以重新标记（下一代标记生效）。发布记录本身（`task.attention.publication.record`，决定正式接力是否停在 `PUBLICATION_PENDING`）是另一条路径。
 - **本人请求用途。** `task.create` 和有 Task 决定权限的 `task.update` 通过 `acceptancePurpose` 声明用途。它随固定 Task 约定保存，和正文中的问题区分别读取。更新省略用途时继承，显式 `null` 清空，旧修订照其原约定读取。征求意见的交付只走该交付的意见入口，作者没有提供具体问题时等待负责人补充。
 - **界面影响与对照图。** 申报为真时，从 `documentIds` 中固定已发布的同项目修订，`current/` 与 `target/` 下的 PNG、JPEG、WebP、GIF 对应现在和目标；入口为 `target.html` 或位于 `target/` 下的 HTML 静态原型也可作为目标。任务修订的 `visualEvidence.documents` 保存所用文档及修订。普通更新省略申报与材料时继承，显式更换材料或开启界面影响时重新校验。
-- **界面任务的方法。** 申报为真的任务创建和每次修订都必须带方法 `method-prototype-ui`（照原型改界面），缺了或写别的方法时拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`；给已开工的旧界面任务补上这个方法不需要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - **接力记录。** Leader 用 `task_acceptance_relay` 安排验收：固定 Task 修订、当前 Delivery、阶段（候选 `candidate` 或正式 `formal`）、验收范围、入口与收件人。非人工方式同时固定一条发给收件 Session 的消息。改派以原安排和版本为前提（`supersedesRelayId` 只能取代没有被读、没有链接观察的接力）。
 - **验收证据。** 人的阅读记入 `task_acceptance_human_read`；验收者本人的 Observation 经 `task_acceptance_observation_link` 关联到安排，并标明证据级别。原接收者仍为项目成员时可以确认已读。
 - **逐条完成条件。** `observation.record` 可填 `conditionResults`，按固定交付所用 Task 修订提交从 1 起顺序编号的全部条目。每项写 `number` 和 `result`（`passed`、`failed` 或 `notChecked`），只有 `failed` 加一行 `reason`。显式列表按顶层条目编号，旧版整段算一条。系统从固定修订取每条原文，与判定共同保存为 Observation 的 `conditionReview`。整体结果仍由验收者填写。整体 `failed` 而逐条里没有一条 `failed`、却有 `notChecked` 时拒绝 `CONDITION_RESULT_CONTRADICTS`，除非带 `outsideConditions: true`（带 `verdict` 的审核观察和固定了流转的 Task 不受此限）。
