@@ -65,8 +65,9 @@ function harness(native: ProviderRuntime, session: RuntimeSessionRecord, run: Ru
     workflow, trusted, principals: [{ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
     canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true,
     ...(steerLock ? { steerLock } : {}) });
-  (runner as unknown as { lightweightInput: () => Promise<unknown> }).lightweightInput = async () =>
-    ({ input: "fixed Task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16, images });
+  // Like the real preparation: pictures are prepared to go with the message only for a runtime that takes them.
+  (runner as unknown as { lightweightInput: (...args: unknown[]) => Promise<unknown> }).lightweightInput = async (...args: unknown[]) =>
+    ({ input: "fixed Task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16, images: args[3] === true ? images : [] });
   return { runner, calls };
 }
 
