@@ -201,14 +201,19 @@ async function recordSkills({ config, sourceDir, env, runner, log, stoppedWindow
       ? await verifySkills({ workspaces: settings.workspaces, sourceDir, sha })
       : await syncSkills({ workspaces: settings.workspaces, sourceDir, sha, stoppedWindow, rollbackFrom,
         baseBranch: settings.baseBranch ?? config.baseBranch ?? "main", remote: settings.remote ?? config.remote ?? "origin", lister: settings.lister });
-    log(result.summary);
+    log(result.failed ? `FAILED ${result.summary}` : result.summary);
     for (const item of result.updated ?? []) if (item.fromBranch) log(`  已切换 ${item.path}：${item.mode}`);
     for (const item of result.unsynced ?? []) log(`  未同步 ${item.path}：${item.reason}`);
+    for (const item of verify ? result.workspaces.filter(row => row.result !== "consistent") : [])
+      log(`  不一致 ${item.path}：${item.reason ?? item.differentFiles.slice(0, 5).join("、")}`);
+    // Leftovers are listed, never deleted: a person decides whether a file the release does not have should go.
+    for (const item of verify ? result.workspaces.filter(row => row.extraFiles?.length).map(row => ({ path: row.path, files: row.extraFiles })) : result.leftovers ?? [])
+      log(`  多出的技能文件（未删除）${item.path}：${item.files.slice(0, 8).join("、")}${item.files.length > 8 ? ` 等 ${item.files.length} 个` : ""}`);
     return verify ? result : { ...result, stoppedWindow };
   } catch (error) {
     const summary = `${label}：没有完成（${error.message}）`;
-    log(`WARN ${summary} (the release continues)`);
-    return { error: error.message, summary, workspaces: await skippedWorkspaces(config.skillSync.workspaces, error.message) };
+    log(`FAILED ${summary} (the release continues, and ends as failed)`);
+    return { error: error.message, summary, failed: true, workspaces: await skippedWorkspaces(config.skillSync.workspaces, error.message) };
   }
 }
 
@@ -415,6 +420,13 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
     // A successful run clears the failure that was being resumed; the history stays in `failures`.
     delete state.failedAt; delete state.recovery; acceptance.postCheck = "passed"; delete acceptance.dataMayBeChanged;
   }
+  // Every seat workspace must carry the release's skills. The instance is already back up here; a workspace left behind fails the release loudly
+  // (non-zero exit, the record says which and why) instead of waiting quietly for the next one.
+  const skillFailures = [acceptance.skillSync, acceptance.skillVerification].filter(item => item?.failed).map(item => item.summary);
+  if (execute && skillFailures.length) {
+    state.skillSyncFailed = skillFailures.join("；");
+    log(`FAILED skills: ${state.skillSyncFailed}. The instance runs the new release; fix the workspaces listed above, then run the release again from stop or sync them by hand.`);
+  } else delete state.skillSyncFailed;
   state.endedAt = new Date().toISOString(); await save();
   if (execute && steps.includes("post-check") && STEPS.every(step => state.steps.some(entry => entry.step === step && ["ok", "skipped"].includes(entry.result)))) {
     try {
@@ -520,6 +532,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   try {
     const config = loadConfig(await readFile(path, "utf8"), resolve(path));
     if (command === "rollback") await rollback({ config, id: values.id, execute: values.execute });
-    else await run({ config, id: values.id, ref: values.ref, execute: values.execute && command === "run", from: values.from, only: values.only?.split(","), allowNoPrevious: values["allow-no-previous"], allowOffMain: values["allow-off-main"], acknowledgeManualRecovery: values["acknowledge-manual-recovery"] });
+    else if ((await run({ config, id: values.id, ref: values.ref, execute: values.execute && command === "run", from: values.from, only: values.only?.split(","), allowNoPrevious: values["allow-no-previous"], allowOffMain: values["allow-off-main"], acknowledgeManualRecovery: values["acknowledge-manual-recovery"] }))?.skillSyncFailed) process.exitCode = 1;
   } catch (error) { console.error(error.message); process.exit(1); }
 }

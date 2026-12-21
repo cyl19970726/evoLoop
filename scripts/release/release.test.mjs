@@ -496,7 +496,7 @@ test("V7. sameCommit takes a prefix of either side (7 to 40 hex digits) and noth
   assert.ok(lines.some(line => /PLAN post-check:.*GET \/api\/version must report the release commit/.test(line)));
 });
 
-test("K1. skill sync: the release records which workspaces read the release's skills and which do not; a missing directory or a broken sync never fails the release", async () => {
+test("K1. skill sync: the release records which workspaces read the release's skills and which do not; a workspace left behind does not stop the steps, and the release then ends as failed", async () => {
   const root = await fresh();
   const { runner: inner } = sim();
   const source = join(root, "rel", "r1");
@@ -511,8 +511,10 @@ test("K1. skill sync: the release records which workspaces read the release's sk
   const result = await run({ config, id: "r1", execute: true, env: ENV, log: line => lines.push(line), runner });
   assert.equal(result.steps.at(-1).step, "post-check");
   const saved = await stateOf(root, "r1");
-  assert.equal(saved.acceptance.postCheck, "passed", "the release still succeeded");
-  assert.equal(saved.acceptance.skillSync.summary, "技能同步：1 个工作区，0 个一致（其中本次更新 0 个），1 个未同步，下次发布再试");
+  assert.equal(saved.acceptance.postCheck, "passed", "every step ran: the instance is up on the new release");
+  assert.equal(saved.acceptance.skillSync.summary, "技能同步：1 个工作区，0 个一致（其中本次更新 0 个），1 个未同步，这次发布算失败，要人处理");
+  assert.match(saved.skillSyncFailed, /1 个未同步/, "the release ends as failed and says why");
+  assert.ok(lines.some(line => /^FAILED skills: /.test(line)), "loudly, as the last word of the run");
   assert.deepEqual(saved.acceptance.skillSync.unsynced.map(item => item.reason), ["目录不存在"]);
   assert.ok(lines.some(line => /技能同步：1 个工作区/.test(line)) && lines.some(line => /未同步 .*no-such-workspace：目录不存在/.test(line)));
   // a release with no skillSync configured records nothing about it
