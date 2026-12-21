@@ -244,7 +244,9 @@ export async function flowProject(t: TestContext, options: { seats: Seat[]; lead
     WHERE project_id=$1 AND delivery_id=$2 ORDER BY check_id`, [projectId, deliveryId])).rows as { check_id: string; recipient: string; state: string }[];
   const observe = (seat: string, taskId: string, deliveryId: string, result: "used" | "notUsed" | "failed", conditionResults?: ConditionResult[]) =>
     apply({ type: "observation.record", taskId, deliveryId, observer: actors[seat]!.actorId, observerKind: "agent", result,
-      evidence: `${seat} checked the fixed Delivery`, reason: result, ...(conditionResults ? { conditionResults } : {}) }, actors[seat]);
+      evidence: `${seat} checked the fixed Delivery`, reason: result,
+      // A pass names every condition: the fixtures' Tasks have one unless a test passes its own list.
+      ...(conditionResults ? { conditionResults } : result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}) }, actors[seat]);
   const closeCommand = async (taskId: string, deliveryId: string) => ({ type: "task.close", taskId, deliveryId,
     expectedVersion: (await task(taskId)).version, acceptanceResult: "met", acceptanceEvidence: "every check used", reason: "done" });
   const notices = async (kind?: string) => (await pool.query(`SELECT kind,level,source_actor_id,source_ref AS ref FROM leader_result_notice

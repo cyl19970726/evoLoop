@@ -52,7 +52,7 @@ async function delivered(boundary: "merged" | "delivered" | null, artifact: { ar
   return { taskId, deliveryId: delivery.revisionId!, version: delivery.version! };
 }
 const observe = async (item: { taskId: string; deliveryId: string }, result: string) =>
-  yes(await run(consumer, { type: "observation.record", taskId: item.taskId, deliveryId: item.deliveryId, observer: "consumer", observerKind: "agent", result, evidence: "Read it", reason: "Checked" }));
+  yes(await run(consumer, { type: "observation.record", taskId: item.taskId, deliveryId: item.deliveryId, observer: "consumer", observerKind: "agent", result, evidence: "Read it", reason: "Checked", ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}) }));
 const close = (item: { taskId: string; deliveryId: string; version: number }) => run(owner, { type: "task.close", taskId: item.taskId, deliveryId: item.deliveryId,
   expectedVersion: item.version, acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
 

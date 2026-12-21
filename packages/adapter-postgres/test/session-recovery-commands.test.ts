@@ -191,7 +191,7 @@ test('formal commands preserve failure, fixed business input and original M thro
     expectedTaskVersion,deliveryIntent);
   const delivery=await apply({type:'delivery.record',operationId:deliveryOperationId,taskId:taskA,runId:reworkId,
     expectedVersion:expectedTaskVersion,...deliveryIntent},business);
-  await apply({type:'observation.record',taskId:taskA,deliveryId:delivery.revisionId,observer:'lead',observerKind:'agent',result:'used',evidence:'Read exact fixture result',reason:'Independent fixture consumption'});
+  await apply({type:'observation.record',taskId:taskA,deliveryId:delivery.revisionId,observer:'lead',observerKind:'agent',result:'used',evidence:'Read exact fixture result',reason:'Independent fixture consumption', conditionResults: [{ number: 1, result: "passed" }]});
   await apply({type:'task.close',taskId:taskA,expectedVersion:(await workflow.getTask(lead,projectId,taskA)).task.version,deliveryId:delivery.revisionId,acceptanceResult:'met',acceptanceEvidence:'Current delivery used',reason:'Accept fixture A'});
   await apply({type:'queue.release',queueId,entryId:entryA,claimId});
   assert.equal((await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!.phase,'open');

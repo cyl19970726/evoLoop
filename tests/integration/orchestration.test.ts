@@ -217,7 +217,7 @@ test("PG orchestration enrolls only new sources, deduplicates inbox and preserve
   const observationSource=async(who:string,result:"used"|"failed"|"notUsed")=>{
     const operationId=randomUUID();
     const recorded=await workflow.execute(principal(who),{type:"observation.record",projectId,operationId,taskId,
-      deliveryId:delivery.revisionId,observer:who,observerKind:"agent",result,evidence:"Independent consumer observation",reason:"Observed fixed delivery"});
+      deliveryId:delivery.revisionId,observer:who,observerKind:"agent",result,evidence:"Independent consumer observation",reason:"Observed fixed delivery", ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {})});
     assert.equal(recorded.status,"applied",JSON.stringify(recorded));
     const sourceId=(await pool.query("SELECT event_id FROM outbox_event WHERE project_id=$1 AND operation_id=$2 AND kind='observation.record'",[projectId,operationId])).rows[0]?.event_id;
     assert.ok(sourceId);
@@ -241,7 +241,7 @@ test("PG orchestration enrolls only new sources, deduplicates inbox and preserve
   for(const who of [worker,actor]) {
     const rejected=await workflow.execute(principal(who),{type:"observation.record",projectId,operationId:randomUUID(),taskId,
       deliveryId:delivery.revisionId,observer:who,observerKind:"agent",result:"used",
-      evidence:"Self observation attempt",reason:"Test independent consumer boundary"});
+      evidence:"Self observation attempt",reason:"Test independent consumer boundary", conditionResults: [{ number: 1, result: "passed" }]});
     assert.equal(rejected.status,"rejected");
     if(rejected.status==="rejected") assert.equal(rejected.code,"CONSUMER_MISMATCH");
   }
@@ -258,7 +258,7 @@ test("PG orchestration enrolls only new sources, deduplicates inbox and preserve
     technicalResult:"passed",technicalEvidence:"Separate artifact",reason:"Other delivery"});
   assert.equal(foreignDelivery.status,"applied");
   const foreignObservation=await workflow.execute(principal("consumer-observer"),{type:"observation.record",projectId,operationId:foreignObservationOp,
-    taskId:foreignTaskId,deliveryId:foreignDelivery.revisionId,observer:"consumer-observer",observerKind:"agent",result:"used",evidence:"Separate use",reason:"Other goal"});
+    taskId:foreignTaskId,deliveryId:foreignDelivery.revisionId,observer:"consumer-observer",observerKind:"agent",result:"used",evidence:"Separate use",reason:"Other goal", conditionResults: [{ number: 1, result: "passed" }]});
   assert.equal(foreignObservation.status,"applied");
   const foreignSourceId=(await pool.query("SELECT event_id FROM outbox_event WHERE project_id=$1 AND operation_id=$2 AND kind='observation.record'",[projectId,foreignObservationOp])).rows[0]?.event_id;
   assert.ok(foreignSourceId);

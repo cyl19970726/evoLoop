@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
-import { taskOpinionReason, type CommandResult } from "@evoloop/contracts";
+import { acceptanceConditions, taskOpinionReason, type CommandResult } from "@evoloop/contracts";
 import { opinionFixture } from "./task-opinion-fixture.js";
 
 function rejected(result: CommandResult, code: string) {
@@ -171,7 +171,7 @@ test("formal human acceptance without an opinion request stays visible and guard
   rejected(await f.issue(f.human, command), "VERSION_CONFLICT");
   assert.equal((await f.task(taskId)).observations?.length, 0);
   const { opinionBaseline: currentBaseline, ...currentDraft } = await f.opinion(taskId, command.evidence);
-  const current = { ...currentDraft, operationId: randomUUID(), acceptanceBaseline: currentBaseline };
+  const current = { ...currentDraft, operationId: randomUUID(), acceptanceBaseline: currentBaseline, conditionResults: [{ number: 1, result: "passed" }] };
   const applied = await f.issue(f.human, current);
   assert.equal(applied.status, "applied", JSON.stringify(applied));
   assert.deepEqual(await f.issue(f.human, current), applied);
@@ -241,7 +241,8 @@ test("only the saved purpose classifies reworded and historical requests, and it
   assert.equal(originalProposal.acceptancePurpose, "opinion");
   assert.equal(changedProposal.acceptancePurpose, "acceptance");
   const { opinionBaseline, ...draft } = await f.opinion(original, "37 + 52 = 89。");
-  assert.equal((await f.issue(f.human, { ...draft, acceptanceBaseline: opinionBaseline })).status, "applied");
+  const conditionResults = acceptanceConditions((await f.task(original)).revision.acceptance).map((_, i) => ({ number: i + 1, result: "passed" as const }));
+  assert.equal((await f.issue(f.human, { ...draft, acceptanceBaseline: opinionBaseline, conditionResults })).status, "applied");
   assert.deepEqual((await f.task(original)).observations?.map(value => [value.deliveryId, value.evidence]), [[delivery.id, draft.evidence]]);
 
   const legacy = await f.create({ title: "旧记录 · 用途未声明", acceptancePurpose: null,
@@ -252,5 +253,5 @@ test("only the saved purpose classifies reworded and historical requests, and it
   assert.equal(judgeMyDelivery(unknown, f.human.actorId).kind, "none");
   assert.equal(unknown.responsible.id, (await f.task(legacy)).task.owner);
   const { opinionBaseline: legacyBaseline, ...legacyDraft } = await f.opinion(legacy, "我实际核对了历史报告。");
-  assert.equal((await f.issue(f.human, { ...legacyDraft, acceptanceBaseline: legacyBaseline })).status, "applied");
+  assert.equal((await f.issue(f.human, { ...legacyDraft, acceptanceBaseline: legacyBaseline, conditionResults: [{ number: 1, result: "passed" }] })).status, "applied");
 });
