@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, readlink, readFile, rm, statfs, symlink, write
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import test from "node:test";
-import { STEPS, checkDatabaseTarget, checkVersion, loadConfig, repoRoot, rollback, run, sameCommit, selectSteps, writeBuildInfo } from "./release.mjs";
+import { STEPS, checkDatabaseTarget, checkVersion, loadConfig, repoRoot, rollback, run, sameCommit, selectSteps, syncRunningSkills, writeBuildInfo } from "./release.mjs";
 import { duplicateMigrationNumbers } from "./preflight.mjs";
 
 const hooks = { "wait-idle": ["wait"], stop: ["stop"], start: ["start"], "post-check": ["check"] };
@@ -512,7 +512,7 @@ test("K1. skill sync: the release records which workspaces read the release's sk
   assert.equal(result.steps.at(-1).step, "post-check");
   const saved = await stateOf(root, "r1");
   assert.equal(saved.acceptance.postCheck, "passed", "every step ran: the instance is up on the new release");
-  assert.equal(saved.acceptance.skillSync.summary, "技能同步：1 个工作区，0 个一致（其中本次更新 0 个），1 个未同步，这次发布算失败，要人处理");
+  assert.equal(saved.acceptance.skillSync.summary, "技能同步：1 个工作区，0 个一致（其中本次更新 0 个），1 个未同步，没同步的要人处理");
   assert.match(saved.skillSyncFailed, /1 个未同步/, "the release ends as failed and says why");
   assert.ok(lines.some(line => /^FAILED skills: /.test(line)), "loudly, as the last word of the run");
   assert.deepEqual(saved.acceptance.skillSync.unsynced.map(item => item.reason), ["目录不存在"]);
@@ -669,4 +669,76 @@ test("a threshold higher than available space stops release before hooks, worktr
   assert.deepEqual(await readdir(root), []);
   assert.throws(() => loadConfig(JSON.stringify({ ...config, retainReleases: 1 }), join(root, "config.json")), /retainReleases/);
   assert.equal(loadConfig(JSON.stringify({ ...config, retainReleases: 3 }), join(root, "config.json")).retainReleases, 3);
+});
+
+test("K4. a workspace left behind ends the release with code 3 and is synced later while the service runs; a seat at work waits, a clean check clears the mark", async t => {
+  const root = await fresh();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" }).trim();
+  const head = dir => git(dir, "rev-parse", "HEAD");
+  const previous = join(root, "rel", "old"), source = join(root, "rel", "next");
+  const seat = join(root, "seat"), file = ".agents/skills/example/SKILL.md";
+  await mkdir(join(previous, ".agents/skills/example"), { recursive: true });
+  git(previous, "init", "-qb", "main");
+  await writeFile(join(previous, file), "old");
+  git(previous, "add", "."); git(previous, "commit", "-qm", "old");
+  for (const dest of [source, seat]) git(root, "clone", "-q", previous, dest);
+  await writeFile(join(source, file), "new"); git(source, "commit", "-qam", "new");
+  git(seat, "fetch", "-q", source, "main");
+  await writeFile(join(seat, "README.md"), "a tracked edit\n"); git(seat, "add", "README.md");
+  const old = head(previous), next = head(source);
+  const config = { ...base(root), skillSync: { workspaces: [seat], lister: async () => [] } };
+  const id = "next", lines = [];
+  const { runner: simulate } = sim();
+  const runner = async (argv, options) => argv[0] === "git" && argv.includes("rev-parse") ? (argv[2] === previous ? old : next) : simulate(argv, options);
+  const options = { id, config, env: ENV, log: line => lines.push(line), runner };
+  await run({ ...options, ref: next, execute: true });
+  const failed = await stateOf(root, id);
+  assert.equal(failed.acceptance.postCheck, "passed", "the release itself is in place");
+  assert.match(failed.skillSyncFailed, /1 个未同步/);
+  assert.ok(lines.some(line => /^FAILED skills: the new release is running/.test(line)));
+  assert.ok(lines.some(line => line.includes(`release.mjs skills --id ${id} --execute`)), "the way on is named");
+  assert.equal(head(seat), old);
+
+  // The person deals with the edit; the seat is at work when the live sync comes, so it waits and the mark stays.
+  git(seat, "reset", "-q", "--hard");
+  const plan = await syncRunningSkills({ ...options, runActive: async () => false });
+  assert.equal(head(seat), old, "without --execute nothing moves");
+  assert.equal(plan.plan.workspaces[0].result, "different");
+  const busy = await syncRunningSkills({ ...options, execute: true, runActive: async () => "Run 1234abcd" });
+  assert.equal(head(seat), old);
+  assert.match(busy.acceptance.skillSync.unsynced[0].reason, /进行中的 Run（Run 1234abcd）/);
+  assert.ok(busy.skillSyncFailed);
+  // Idle now: synced without any hook (no stop, backup, migrate or start), and the clean check clears the mark.
+  const hooksBefore = lines.filter(line => /^RUN /.test(line)).length;
+  const done = await syncRunningSkills({ ...options, execute: true, runActive: async () => false });
+  assert.equal(head(seat), next);
+  assert.equal(done.skillSyncFailed, undefined);
+  assert.equal((await stateOf(root, id)).skillSyncFailed, undefined);
+  assert.equal(lines.filter(line => /^RUN /.test(line)).length, hooksBefore, "no release step ran");
+  await assert.rejects(syncRunningSkills({ ...options, id: "other", execute: true, runActive: async () => false }), /No release record/);
+});
+
+test("K5. a post-check alone clears an earlier skills failure once every workspace matches, and only then", async t => {
+  const root = await fresh();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" }).trim();
+  const previous = join(root, "rel", "old"), source = join(root, "rel", "next"), seat = join(root, "seat"), file = ".agents/skills/example/SKILL.md";
+  await mkdir(join(previous, ".agents/skills/example"), { recursive: true });
+  git(previous, "init", "-qb", "main");
+  await writeFile(join(previous, file), "old"); git(previous, "add", "."); git(previous, "commit", "-qm", "old");
+  for (const dest of [source, seat]) git(root, "clone", "-q", previous, dest);
+  await writeFile(join(source, file), "new"); git(source, "commit", "-qam", "new");
+  await writeFile(join(seat, file), "local");
+  const old = git(previous, "rev-parse", "HEAD"), next = git(source, "rev-parse", "HEAD");
+  const { runner: simulate } = sim();
+  const runner = async (argv, options) => argv[0] === "git" && argv.includes("rev-parse") ? (argv[2] === previous ? old : next) : simulate(argv, options);
+  const options = { id: "next", ref: next, config: { ...base(root), skillSync: { workspaces: [seat], lister: async () => [] } }, env: ENV, log: () => {}, runner };
+  await run({ ...options, execute: true });
+  assert.ok((await stateOf(root, "next")).skillSyncFailed);
+  await run({ ...options, execute: true, only: ["post-check"] });
+  assert.ok((await stateOf(root, "next")).skillSyncFailed, "still different: still marked");
+  git(seat, "checkout", "-q", "--", file); git(seat, "fetch", "-q", source, "main"); git(seat, "merge", "-q", "--ff-only", "FETCH_HEAD");
+  await run({ ...options, execute: true, only: ["post-check"] });
+  assert.equal((await stateOf(root, "next")).skillSyncFailed, undefined, "fixed by hand and checked: cleared");
 });

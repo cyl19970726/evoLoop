@@ -82,13 +82,13 @@ test("S3. the summary line and the list: counts of consistent and unsynced, a mi
   const already = clone(root, repo, "already", c2), edited = clone(root, repo, "edited", c1); write(edited, `${SKILLS_DIR}/b/SKILL.md`, "local\n");
   const workspaces = [idleMain, idleDetached, already, edited, join(root, "gone")];
   const first = await syncSkills({ workspaces, sourceDir, sha: c2, lister: none });
-  assert.equal(first.summary, "技能同步：5 个工作区，3 个一致（其中本次更新 2 个），2 个未同步，这次发布算失败，要人处理");
+  assert.equal(first.summary, "技能同步：5 个工作区，3 个一致（其中本次更新 2 个），2 个未同步，没同步的要人处理");
   assert.deepEqual(first.unsynced.map(item => [item.path.split("/").pop(), item.reason.slice(0, 9)]), [["edited", "技能目录有本地改动"], ["gone", "目录不存在"]]);
   assert.equal(first.consistent, 3); assert.equal(first.updated.length, 2); assert.equal(first.commit, c2);
   // the same release again: the two updated ones are consistent now, nothing else moves
   const heads = Object.fromEntries(workspaces.slice(0, 4).map(dir => [dir, git(dir, "rev-parse", "HEAD")]));
   const second = await syncSkills({ workspaces, sourceDir, sha: c2, lister: none });
-  assert.equal(second.summary, "技能同步：5 个工作区，3 个一致（其中本次更新 0 个），2 个未同步，这次发布算失败，要人处理");
+  assert.equal(second.summary, "技能同步：5 个工作区，3 个一致（其中本次更新 0 个），2 个未同步，没同步的要人处理");
   assert.deepEqual(second.updated, []);
   for (const dir of workspaces.slice(0, 4)) assert.equal(git(dir, "rev-parse", "HEAD"), heads[dir], `${dir} did not move`);
   assert.equal(git(edited, "status", "--porcelain", "--", SKILLS_DIR), "M .agents/skills/b/SKILL.md", "the local change is untouched and still the only change");

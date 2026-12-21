@@ -193,7 +193,7 @@ export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remot
   const extra = results.filter(item => item.leftovers?.length).map(({ path, leftovers: files }) => ({ path, files }));
   return { checkedAt: new Date().toISOString(), commit: sha, files: want.size, consistent: total, updated: updated.map(({ path, mode, from, changed, fromBranch }) => ({ path, mode, from, changedFiles: changed, ...(fromBranch ? { fromBranch } : {}) })), unsynced,
     leftovers: extra, workspaces: results, failed: unsynced.length > 0,
-    summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，这次发布算失败，要人处理" : ""}` +
+    summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，没同步的要人处理" : ""}` +
       (extra.length ? `；${extra.length} 个工作区有发布里没有的技能文件（已列出，未删除）` : "") };
 }
 

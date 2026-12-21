@@ -322,7 +322,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 - 工作区技能目录里有、发布里没有的文件算**多出的文件**：不算差异，从不删除，逐个列在 `skillSync.leftovers` 和核对结果的 `extraFiles` 里，交给人决定。
 - 空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交、且工作树完全干净（含未跟踪文件，那可能是没提交的活）时才能切到游离提交，原分支保留。
 - 在发布记录的 `acceptance.skillSync.workspaces` 中，每个工作区都有同步前后的提交 `from`、`to`，无法读到的提交记为 `null`。移动方式在 `mode`，跳过原因在 `reason`，本轮的排空和停服依据在 `skillSync.stoppedWindow`。
-- `post-check` 通过后只读核对各工作区。查看 `acceptance.skillVerification.workspaces` 的 `differentFiles` 可定位缺少或内容不同的文件，`extraFiles` 是多出的文件。读文件出错时记录原因。**任何一个工作区没同步上，或核对仍有差异，发布照常走完每一步（实例已在新版本上运行），最后以失败结束**：退出码非零，日志末行 `FAILED skills: …`，记录的 `skillSyncFailed` 写明原因，未同步的工作区逐个列出。处理完后从 `stop` 重跑发布，或手工同步。
+- `post-check` 通过后只读核对各工作区。查看 `acceptance.skillVerification.workspaces` 的 `differentFiles` 可定位缺少或内容不同的文件，`extraFiles` 是多出的文件。读文件出错时记录原因。**任何一个工作区没同步上，或核对仍有差异，发布照常走完每一步（实例已在新版本上运行），最后以退出码 3 结束**：这不是发布失败，不要回滚。日志 `FAILED skills: …` 首句写明新版本已在运行，记录的 `skillSyncFailed` 写明原因，未同步的工作区逐个列出。按每行原因处理后运行 `release.mjs skills --id 发布号 --execute`：不停服，经 `skillSync.sessions` 向协调服务确认每个工作区的会话空闲后才同步，有进行中 Run 的留到下次并写明；随后只读核对，全部一致才清掉 `skillSyncFailed`。不带 `--execute` 只核对。手工同步后单跑 `--only post-check` 也会在全部一致时清掉标记。
 - 回滚以**上一个发布目录**为目标。在排空、停服后按相同规则同步，重启和核对后在 `rollbacks` 对应记录中查看上述两组结果。若主干正好指向被回滚的发布提交，工作区以游离方式检出旧版，主干引用保留。故障自动恢复时，同步与核对结果随 `recovery` 记录。
 
 **钩子必须做到什么**（都不得回显密钥，失败时以非零退出；每个都要能重复执行而不出错）：
