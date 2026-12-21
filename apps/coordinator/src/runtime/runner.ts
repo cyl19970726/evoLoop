@@ -17,7 +17,7 @@ import type { RuntimeGrant } from "../configuration.js";
 import type { WorkerIdentity } from "../workers/types.js";
 import { fixedDocumentMaterial, fixedDocumentSummary } from "./materials.js";
 import { buildLightweightInput, type CliBootstrap, type RoleContextReference } from "./lightweight-input.js";
-import { materializeTaskImages, selectTaskImages, type TaskImages } from "./task-images.js";
+import { TASK_IMAGES_FAILED, materializeTaskImages, selectTaskImages, taskImagePath, taskImagesSection } from "./task-images.js";
 import type { DocumentPayloadRevision } from "@evoloop/contracts/process-documents";
 import type { RuntimeCapabilities } from "@evoloop/contracts/runtime";
 import type { SessionSteerLock } from "./session-steer-lock.js";
@@ -31,7 +31,7 @@ import { buildEvaluationPacket, canonicalEvaluationJson, evaluationPacketBlobId,
   uniqueEvaluationSources, verifyEvaluationPacket, type ReadEvaluationMaterial } from "./evaluation-materials.js";
 
 interface TaskInputMaterial { input: string; sources: EvaluationFixedRef[]; revision: TaskRevision; basis: BasisSet }
-type RuntimeFaultPhase = "project_scan" | "session_create" | "session_name_sync" | "session_close" | "profile_activation" | "run_preflight" | "business_profile_restore" | "run_start" | "run_bind" | "run_reconcile" | "approval_receipt";
+type RuntimeFaultPhase = "project_scan" | "session_create" | "session_name_sync" | "session_close" | "profile_activation" | "run_preflight" | "business_profile_restore" | "run_start" | "run_bind" | "run_reconcile" | "approval_receipt" | "task_images";
 /** Limits of automatic recovery of a lost Codex child. `delaysMs` is the wait before each attempt, so its length is the attempts allowed inside `windowMs`. */
 export interface AutoRecoverPolicy { enabled: boolean; delaysMs: number[]; windowMs: number; exitEvidenceWaitMs: number }
 /** Off unless the service turns it on (the coordinator does, apps/coordinator/src/main.ts): a runner built by a test or a tool never starts a child by itself. */
@@ -57,6 +57,7 @@ const faultMessage: Record<RuntimeFaultPhase, string> = {
   run_bind: "原生已返回 Turn，但运行绑定尚未保存；保留原 Run ID，只读核对原操作。",
   run_reconcile: "运行暂不可对账；保留原 Run ID 与未知状态。",
   approval_receipt: "审批拒绝回执尚未保存；请核对原会话或运行。",
+  task_images: "任务的界面对照图没能准备好，这个 Run 只发了文字并写明了图没带上；请核对附件存储和磁盘空间。",
 };
 const faultCategory = (error: unknown): RuntimeFaultCategory => error instanceof RuntimeServerError ?
   error.category === "permission_denied" ? "authorization" : "native_rejected" :
@@ -1092,7 +1093,7 @@ export class RuntimeRunner {
     return { input, sources: uniqueEvaluationSources(sources), revision: fixed.revision, basis: fixed.basis };
   }
 
-  private async lightweightInput(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null = null) {
+  private async lightweightInput(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null = null, takesImages = false) {
     const fixed = await this.deps.workflow.getTaskRevision(principal, run.projectId, run.taskId, run.taskRevisionId);
     const current = await this.deps.workflow.getTask(principal, run.projectId, run.taskId);
     if (!fixed.basis || fixed.basis.id !== run.basisSetId || current.impacts.some(i => i.state === "pending"))
@@ -1125,11 +1126,13 @@ export class RuntimeRunner {
     const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
     const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
       current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null, taskMethod);
-    const images = await this.taskImages(principal, run, fixed.revision, fixed.basis, fixedRevisions);
-    if (!images.paths.length) return { ...built, images: [] as string[] };
-    // The pictures are named in the text, so the recorded input hash covers which ones were sent.
-    const input = built.input + images.section;
-    return { protocol: built.protocol, input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8"), images: images.paths };
+    const pictures = await this.taskImages(principal, run, fixed.revision, fixedRevisions, takesImages);
+    const variant = (section: string) => { const input = built.input + section; return { input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8") }; };
+    // The pictures are named in the text, so the recorded input hash covers which ones were sent. A reviewed continuation must match the hash
+    // recorded before its first attempt, which may have gone out as text only (its pictures failed, or it was prepared before pictures
+    // were sent): those texts are offered as alternatives, never with pictures.
+    const alternatives = pictures.selected ? [TASK_IMAGES_FAILED, ""].filter(section => section !== pictures.section).map(variant) : [];
+    return { protocol: built.protocol, ...variant(pictures.section), images: pictures.paths, alternatives };
   }
 
   private takesImages(binding: RuntimeBinding): boolean {
@@ -1139,19 +1142,29 @@ export class RuntimeRunner {
     } catch { return false; }
   }
 
-  /** The Task revision's pictures as local files for the Run's first message; nothing when no folder or Blob store is configured. */
-  private async taskImages(principal: Principal, run: RuntimeRunRecord, revision: TaskRevision, basis: BasisSet,
-    fixedRevisions: DocumentPayloadRevision[]): Promise<TaskImages> {
-    if (!this.deps.taskImageRoot || !this.deps.blobsForPrincipal) return { paths: [], section: "" };
-    const all = [...fixedRevisions];
-    for (const ref of revision.visualEvidence?.documents ?? []) {
-      if (all.some(item => item.documentId === ref.documentId && item.id === ref.revisionId)) continue;
-      try { all.push(await this.deps.workflow.getDocumentPayloadRevision(principal, run.projectId, ref.documentId, ref.revisionId)); }
-      catch { /* A picture that cannot be read is left out; the handoff still lists its document. */ }
+  /**
+   * The current and target pictures of an interface Task's fixed visual evidence, kept as local files: attached to the Run's first message
+   * where the runtime takes images, named by path either way. Optional: any failure here sends the Run as text with a fixed note and records
+   * a `task_images` fault; it never refuses the dispatch.
+   */
+  private async taskImages(principal: Principal, run: RuntimeRunRecord, revision: TaskRevision, fixedRevisions: DocumentPayloadRevision[],
+    takesImages: boolean): Promise<{ paths: string[]; section: string; selected: boolean }> {
+    const root = this.deps.taskImageRoot;
+    if (!root || !this.deps.blobsForPrincipal || revision.visualEvidence?.affectsInterface !== true || !revision.visualEvidence.documents.length)
+      return { paths: [], section: "", selected: false };
+    try {
+      const visual: DocumentPayloadRevision[] = [];
+      for (const ref of revision.visualEvidence.documents)
+        visual.push(fixedRevisions.find(item => item.documentId === ref.documentId && item.id === ref.revisionId) ??
+          await this.deps.workflow.getDocumentPayloadRevision(principal, run.projectId, ref.documentId, ref.revisionId));
+      const selected = selectTaskImages(revision, visual);
+      if (!selected.length) return { paths: [], section: "", selected: false };
+      const paths = await materializeTaskImages(root, run.projectId, selected, await this.deps.blobsForPrincipal(principal));
+      return { paths: takesImages ? paths : [], section: taskImagesSection(selected, selected.map(image => taskImagePath(root, run.projectId, image.asset)), takesImages), selected: true };
+    } catch (error) {
+      this.recordFault(run.projectId, "task_images", error, run.sessionId, run.id);
+      return { paths: [], section: TASK_IMAGES_FAILED, selected: true };
     }
-    const selected = selectTaskImages(revision, basis, all);
-    if (!selected.length) return { paths: [], section: "" };
-    return materializeTaskImages(this.deps.taskImageRoot, run.projectId, run.id, selected, await this.deps.blobsForPrincipal(principal));
   }
 
   private async evaluationSources(principal: Principal, session: RuntimeSessionRecord, run: RuntimeRunRecord,
@@ -1321,9 +1334,12 @@ export class RuntimeRunner {
           run = prepared.run; input = prepared.input;
           inputReceipt = { protocol: run.evaluationPacket?.builderVersion ?? "evaluation-packet", contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8") };
         } else {
-          const prepared = await this.lightweightInput(principal, run, session);
-          input = prepared.input; images = prepared.images ?? [];
-          inputReceipt = { protocol: prepared.protocol, contentHash: prepared.contentHash, byteLength: prepared.byteLength };
+          const prepared = await this.lightweightInput(principal, run, session, this.takesImages(binding));
+          // A reviewed continuation sends exactly what was recorded before its first attempt: a text-only variant when that is what matched.
+          const recorded = continuation ? (prepared.alternatives ?? []).find(item => item.contentHash === run.preTurnProof?.inputHash) : undefined;
+          const chosen = recorded && prepared.contentHash !== run.preTurnProof?.inputHash ? recorded : null;
+          input = chosen?.input ?? prepared.input; images = chosen ? [] : prepared.images ?? [];
+          inputReceipt = { protocol: prepared.protocol, contentHash: chosen?.contentHash ?? prepared.contentHash, byteLength: chosen?.byteLength ?? prepared.byteLength };
         }
       }
       catch (error) { if(unstarted)await this.deps.trusted.rejectDispatch(run.projectId, run.id, safePreflightReport(error).summary);

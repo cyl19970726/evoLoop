@@ -494,7 +494,7 @@ export interface RuntimePort {
   readWorkspaceHistory?(binding: RuntimeBinding, options?: NativeWorkspaceReadOptions): Promise<NativeWorkspacePage>;
   /** Public display updates from this same native owner connection, not a replay log. */
   onWorkspaceUpdate?(listener: (event: WorkspaceRuntimeUpdate) => void): () => void;
-  /** `extra.images`: absolute paths of local pictures sent with the text; a runtime without image input sends the text alone. */
+  /** `extra.images`: absolute paths of local pictures sent with the text. Only for a runtime that declares `delivery.imageInput`; an adapter without it refuses images as not sent rather than dropping them. */
   startTurn(binding: RuntimeBinding, input: string, operationId: string,
     executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn>;
   interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void>;
