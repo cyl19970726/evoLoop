@@ -295,7 +295,7 @@ const service = new WorkflowService({
   // Task b5993311: a Task that declares the `merged` boundary closes only on the repository's own merge fact, and a new delivery Task must declare a boundary.
   taskMethods: { describe: name => methodSource.describe(name),
     resultReviewer: projectId => integrations.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
-  mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireCompletionBoundary: true, requireTaskStage: true,
+  mergeFacts: gitMergeFacts(() => integrations.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
   taskTimingAuthority: async (projectId, actorId, roleId, scopeId) => {
     const current = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).scheduling;
     return hasTaskTimingGrant(current, projectId, actorId, roleId, scopeId) &&

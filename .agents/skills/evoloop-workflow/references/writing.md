@@ -16,7 +16,7 @@
 
 **登记时在 `method` 里写这一类事的方法。** 方法是一份项目 skill，说明这一类事怎么做、怎么验；执行者和验收者会收到同一份的固定版本。`get /api/projects/PROJECT/task-methods` 列出现有方法及其阶段（试行、已认可）。
 
-- 这类事有方法：`"method": "<方法 skill 名>"`，例如 `method-prototype-ui`（照原型改界面），并按那份方法的“登记时写什么”补齐正文。
+- 这类事有方法：`"method": "<方法 skill 名>"`，并按那份方法的“登记时写什么”补齐正文。申报改变界面（`affectsInterface: true`）的任务一律写 `method-prototype-ui`，只有截图的界面缺陷也算，系统不收别的。
 - 这类事没做过：`"method": "new"`，并在正文里答三问：结果给谁用？用完他能做到什么？验收者怎样照做一遍？
 - `method` 和工作类型 `kind`、业务领域是三回事：`kind` 和领域只做分类，不带做法。
 - 方法只在任务待处理时能改；写了读不到的名字会被拒绝（`TASK_METHOD_UNKNOWN`）。
