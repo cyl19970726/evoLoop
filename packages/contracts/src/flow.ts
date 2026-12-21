@@ -123,19 +123,21 @@ export function verdictConditions(acceptance: string): number[] {
   return acceptanceConditions(acceptance).flatMap((condition, i) => asksForVerdict(condition) ? [i + 1] : []);
 }
 
-// Anything a seat other than the reviewer has to check, or a second clause that may say so.
-const otherDuty = /验收|复验|检查|核验|核对|测试|回归|CI|闸门|合并|发布|亲用|使用|体验|运行|实测|截图|页面|输出|功能|文档|[，,；;。、：:\n]|和|与|及|并|且|或|后|再|先/;
+// What may stand around the architecture reviewer in a condition that asks for nothing else: a few function words and qualifiers taken
+// from the conditions recorded that ask for the verdict alone. Anything else (another seat or duty, any Latin letter or digit, a space,
+// a bracket, a slash, a second clause) makes the condition mixed. An allow list on purpose: a wording nobody listed counts as mixed.
+const onlyReviewWords = /^(?:由|经|须|需|要|待|对|新头|同头|本头|该头|具名|复审|审核|评审|审查|通过|确认|认可|结论|签字?|给出)*$/;
 /**
  * The numbers of the conditions that ask only for the architecture verdict, nothing else ("由同头具名架构复审确认"): the review step
  * answers the whole condition, so the check seat may leave it notChecked and the Task still closes. A condition that also asks for
  * anything else ("验收席对新头复验通过，架构席对新头具名复审通过") keeps the check seat's duty for the rest: its result is still
- * needed to close. Strict on purpose: any other duty word or a second clause makes it a mixed condition, since checking one more
- * condition costs a look and leaving one unchecked costs the check.
+ * needed to close. Strict on purpose: once the reviewer's name is taken out, only the words of `onlyReviewWords` may be left; checking
+ * one more condition costs a look, leaving one unchecked costs the check.
  */
 export function reviewStepConditions(acceptance: string): number[] {
   return acceptanceConditions(acceptance).flatMap((condition, i) => {
-    const text = condition.replace(/^\s*\d+[.、)）]\s*/, "").replace(/[\s。；;.！!]+$/, "");
-    return asksForVerdict(text) && !otherDuty.test(text.replace(/架构(?:席|方)?(?:的)?(?:审核|复审|评审|审查)?/g, "")) ? [i + 1] : [];
+    const text = condition.trim().replace(/^\d+[.、)）]\s*/, "").replace(/[。；;.！!]+$/, "");
+    return asksForVerdict(text) && onlyReviewWords.test(text.replace(/架构(?:席|方)?(?:审核|复审|评审|审查)?/g, "")) ? [i + 1] : [];
   });
 }
 
