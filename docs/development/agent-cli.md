@@ -667,7 +667,9 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 
-`intervals` 给出原起点和恢复决定，以及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 可核对恢复决定；`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。只有恢复决定或当前闸门、缺可证起点的记录列在 `missingStarts`，时长未知。汇总基于仍保留的原事件、恢复决定和仍受阻的闸门。超过 10,000 段时，本组单独标明 `truncated`。
+`intervals` 给出原起点、恢复决定、已关闭会话的 `closure` 及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 核对恢复决定，读取 `closure.link` 核对确认关闭时刻（`closeVerifiedAt`），或沿 `closure.eventsLink` 与 `eventId` 核对已确认关闭的原事件。受阻计时在确认恢复或关闭的较早时刻结束，窗前已关闭的席不贡献本窗时长。关闭请求仍待确认时沿原闸门计时。`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。
+
+缺可证起点的记录列在 `missingStarts`。已关闭但缺可证关闭时间和恢复决定的记录列在 `missingEnds`，时长未知。汇总只累加可证时段，存在缺项时应一起阅读，没有任何可证时段且有缺项时汇总为 `null`。超过 10,000 段时，本组单独标明 `truncated`。
 
 ## Leader 通知包
 
