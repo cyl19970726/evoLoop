@@ -225,13 +225,20 @@ export async function readWorkBoardRecovery(db: Db, projectId: string, from: str
         AND f.at <= COALESCE(p.created_at,p.gate_updated_at)
       ORDER BY p.session_id,p.decision_id,f.at,f.seq
     )
-    SELECT m.*,rr.proposal->>'title' AS role_title
+    SELECT m.*,rr.proposal->>'title' AS role_title,s.state AS session_state,s.close_operation_id,
+      COALESCE(s.close_verified_at,c.created_at) AS closed_at,c.event_id AS close_event_id
     FROM matched m
     JOIN runtime_session s ON s.project_id=$1 AND s.session_id=m.session_id
+    LEFT JOIN LATERAL (
+      SELECT e.created_at,e.event_id FROM runtime_record_event e
+      WHERE e.project_id=s.project_id AND e.session_id=s.session_id AND e.kind='session.closed'
+      ORDER BY e.sequence LIMIT 1
+    ) c ON s.state='closed'
     LEFT JOIN role_definition d ON d.project_id=$1 AND d.role_id::text=s.role_id
     LEFT JOIN role_revision rr ON rr.project_id=$1 AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
-    WHERE m.event_seq IS NOT NULL OR m.blocked_since IS NOT NULL
-      OR m.created_at < $3 OR (m.decision_id IS NULL AND m.gate_updated_at < $3)
+    WHERE (m.event_seq IS NOT NULL OR m.blocked_since IS NOT NULL
+      OR m.created_at < $3 OR (m.decision_id IS NULL AND m.gate_updated_at < $3))
+      AND (COALESCE(s.close_verified_at,c.created_at) IS NULL OR COALESCE(s.close_verified_at,c.created_at) > $2)
     ORDER BY COALESCE(m.event_at,m.blocked_since,m.created_at,m.gate_updated_at),m.session_id,m.decision_id
     LIMIT $4
   `, [projectId, from, through, MAX_RECOVERY_EPISODES + 1]);
@@ -241,6 +248,11 @@ export async function readWorkBoardRecovery(db: Db, projectId: string, from: str
       : row.blocked_since ? { kind: "gate", at: iso(row.blocked_since)!, version: row.gate_version,
         link: `/api/projects/${projectId}/runtime/sessions/${row.session_id}/recovery` } : null,
     recovery: row.decision_id ? recoveryDecision(projectId, row as RecoveryDecisionRow) : null,
+    ...(row.session_state === "closed" ? { closure: {
+      at: iso(row.closed_at), operationId: row.close_operation_id, eventId: row.close_event_id,
+      link: `/api/projects/${projectId}/runtime/sessions/${row.session_id}`,
+      eventsLink: `/api/projects/${projectId}/runtime/sessions/${row.session_id}/events`,
+    } } : {}),
   }));
   return { episodes, truncated: rows.length > MAX_RECOVERY_EPISODES };
 }
