@@ -224,9 +224,21 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
 
     // 5. The line: the keyboard moves it 16px; dragged past the column's narrowest it snaps closed; 并排 brings it back at the kept width.
     const line = page.getByRole("separator", { name: "对话和阅读的分隔线" });
+    // The separator reports the target width before the CSS width transition finishes.
+    const waitForSettledWidth = () => page.waitForFunction(() => {
+      const reader = document.querySelector<HTMLElement>("[data-reader-column]");
+      const separator = document.querySelector("[data-reader-line]");
+      return reader && separator
+        && Math.round(reader.getBoundingClientRect().width) === Number(separator.getAttribute("aria-valuenow"))
+        && !reader.getAnimations().some(animation => animation instanceof CSSTransition
+          && animation.transitionProperty === "width" && animation.playState !== "finished");
+    }, undefined, { timeout: 10000 });
+    await line.focus();
+    await waitForSettledWidth();
     const before = await width("[data-reader-column]");
-    await line.focus(); await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
     await page.waitForTimeout(350);
+    await waitForSettledWidth();
     assert.equal(await width("[data-reader-column]"), before + 16, "← widens the column by 16");
     const lineBox = (await line.boundingBox())!;
     await page.mouse.move(lineBox.x + 4, lineBox.y + lineBox.height / 2);
