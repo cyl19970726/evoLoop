@@ -155,14 +155,14 @@ test("ordinary submission attribution requires the frozen terminal Run version",
     assert.equal((await observeAgain()).version,3,"same evidence after Delivery preserves its acceptance path");
     const independent={actorId:"independent",projectIds:[p.id],permissions:["task","document","session"] as ("task"|"document"|"session"|"management")[]};
     const acceptedUse=await workflow.execute(independent,{type:"observation.record",projectId:p.id,operationId:randomUUID(),
-      taskId:item.head.id,deliveryId,observer:"independent",observerKind:"agent",result:"used",evidence:"Read artifact",reason:"Use"});
+      taskId:item.head.id,deliveryId,observer:"independent",observerKind:"agent",result:"used",evidence:"Read artifact",reason:"Use", conditionResults: [{ number: 1, result: "passed" }]});
     assert.equal(acceptedUse.status,"applied",JSON.stringify(acceptedUse));
     const changed=await runtime.reconcileTerminalObservation(p.id,runId,`turn-${runId}`,"completed",null,
       {itemsDigest:sha("different native items"),completedAtUtc:now},3,reviewer,"Native items changed");
     assert.equal(changed.version,4,"changed evidence remains a versioned, auditable reconciliation");
     assert.equal(await signer(),null,"stale sealing version cannot attribute a later Run state");
     const use=await workflow.execute(independent,{type:"observation.record",projectId:p.id,operationId:randomUUID(),
-      taskId:item.head.id,deliveryId,observer:"independent",observerKind:"agent",result:"used",evidence:"Read artifact",reason:"Use"});
+      taskId:item.head.id,deliveryId,observer:"independent",observerKind:"agent",result:"used",evidence:"Read artifact",reason:"Use", conditionResults: [{ number: 1, result: "passed" }]});
     assert.equal(use.status==="rejected"?use.code:null,"DELIVERY_RUN_CHANGED");
     const close=await workflow.execute(signerPrincipal,{type:"task.close",projectId:p.id,operationId:randomUUID(),
       taskId:item.head.id,expectedVersion:2,deliveryId,acceptanceResult:"met",acceptanceEvidence:"Old Run",reason:"Close"});

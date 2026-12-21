@@ -172,7 +172,7 @@ test("HTTP and PostgreSQL: a simple Task owns its Document body and closes witho
     technicalResult: "passed", technicalEvidence: "Check passed", reason: "Corrected candidate" })).result);
   const oldUse=applied((await send({type:"observation.record",taskId,deliveryId:delivered.revisionId,
     observer:"report-consumer",observerKind:"agent",result:"used",evidence:"Inspected first report",
-    reason:"First use"},randomUUID(),consumerToken)).result);
+    reason:"First use", conditionResults: [{ number: 1, result: "passed" }]},randomUUID(),consumerToken)).result);
   const closed = applied((await send({ type: "task.close", taskId, expectedVersion: delivered.version,
     deliveryId: delivered.revisionId, acceptanceResult: "met", acceptanceEvidence: "Report and check inspected", reason: "Accepted" })).result);
   const done = await service.getTask(principal, projectId, taskId);
@@ -206,7 +206,7 @@ test("HTTP and PostgreSQL: a simple Task owns its Document body and closes witho
     technicalResult:"passed",technicalEvidence:"New report checked",reason:"New reporting cycle"})).result);
   const secondUse=applied((await send({type:"observation.record",taskId,deliveryId:secondDelivery.revisionId,
     observer:"report-consumer",observerKind:"agent",result:"used",evidence:"Inspected new report",
-    reason:"Second use"},randomUUID(),consumerToken)).result);
+    reason:"Second use", conditionResults: [{ number: 1, result: "passed" }]},randomUUID(),consumerToken)).result);
   const secondCloseCommand={type:"task.close",taskId,expectedVersion:secondDelivery.version,
     deliveryId:secondDelivery.revisionId,acceptanceResult:"met",acceptanceEvidence:"New report and check inspected",
     reason:"Accepted second cycle"};

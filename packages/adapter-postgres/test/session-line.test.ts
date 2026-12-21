@@ -1186,7 +1186,7 @@ test("named dispatch preserves personal handoff and the recipient binding while 
       expectedVersion: 2, artifactRef: "repo:readme", artifactRevision: "proof", contentHash: hash("proof"),
       technicalResult: "passed", technicalEvidence: "proof", reason: "record"});
     await apply({type: "observation.record", projectId: p, operationId: randomUUID(), taskId: closing, deliveryId: d.revisionId!,
-      observer: worker.actorId, observerKind: "agent", result: "used", evidence: "checked delivery", reason: "consumer readback"}, worker);
+      observer: worker.actorId, observerKind: "agent", result: "used", evidence: "checked delivery", reason: "consumer readback", conditionResults: [{ number: 1, result: "passed" }]}, worker);
     await apply({type: "task.close", projectId: p, operationId: randomUUID(), taskId: closing, expectedVersion: 3,
       deliveryId: d.revisionId!, acceptanceResult: "met", acceptanceEvidence: "checked", reason: "close"});
     assert.equal((await workflow.getTask(lead, p, closing)).personalHandoff?.state, "released");

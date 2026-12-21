@@ -57,7 +57,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   const firstLink = prUrl + "/files/" + firstHead + "#diff-abcdR1";
   const first = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: 2, artifactRef: firstLink, artifactRevision: firstHead,
     contentHash: "b".repeat(64), technicalResult: "passed", technicalEvidence: "First candidate", reason: "Delivered" }));
-  yes(await run(consumer, { type: "observation.record", taskId, deliveryId: first.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "Used first head", reason: "Checked" }));
+  yes(await run(consumer, { type: "observation.record", taskId, deliveryId: first.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "Used first head", reason: "Checked", conditionResults: [{ number: 1, result: "passed" }] }));
   const originalInput = (await service.getTask(owner, projectId, taskId)).task.contentRevisionId;
   git("checkout", "-q", "feature"); const headSha = commit("revised"); git("checkout", "-q", "main");
   const delivered = yes(await run(owner, { type: "delivery.record", taskId, expectedVersion: first.version, artifactRef: prUrl, artifactRevision: headSha, contentHash: "c".repeat(64),
@@ -70,7 +70,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   observationTime = "2026-12-12T10:00:00Z";
   yes(await run(consumer, { type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "notUsed", evidence: "First read", reason: "Incomplete check" }));
   observationTime = "2026-12-12T09:00:00Z";
-  yes(await run(consumer, { type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "used", evidence: "Used it", reason: "Checked" }));
+  yes(await run(consumer, { type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "used", evidence: "Used it", reason: "Checked", conditionResults: [{ number: 1, result: "passed" }] }));
   observationTime = undefined;
   const history = (await service.getTask(owner, projectId, taskId)).observations!.filter(obs => obs.deliveryId === deliveryId);
   assert.deepEqual(history.map(obs => obs.result), ["notUsed", "used"]);
@@ -110,7 +110,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   const reopened = yes(await run(owner, {type: "task.reopen", taskId, expectedVersion: (await service.getTask(owner, projectId, taskId)).task.version, reason: "new criteria"}));
   const change = yes(await run(owner, {title: base.title, content: base.content, owner: roleId, type: "task.update", taskId, expectedVersion: reopened.version, acceptance: "Verify revised criteria", reason: "changed criteria"}));
   const restarted = yes(await run(owner, {type: "task.start", taskId, expectedVersion: change.version, reason: "recheck"}));
-  refused(await run(consumer, {type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "used", evidence: "old candidate", reason: "recheck"}), "STALE_DELIVERY");
+  refused(await run(consumer, {type: "observation.record", taskId, deliveryId, observer: "consumer", observerKind: "agent", result: "used", evidence: "old candidate", reason: "recheck", conditionResults: [{ number: 1, result: "passed" }]}), "STALE_DELIVERY");
   refused(await close({expectedVersion: restarted.version}), "STALE_DELIVERY");
   const current = await service.getTask(owner, projectId, taskId);
   const completion = current.completion!;
@@ -132,7 +132,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   yes(await run(owner, { ...base, taskId: sentBack, completionBoundary: "merged" }));
   yes(await run(owner, { type: "task.start", taskId: sentBack, expectedVersion: 1, reason: "Start" }));
   const artifact = { type: "delivery.record", taskId: sentBack, artifactRef: prUrl, artifactRevision: headSha, contentHash: "c".repeat(64), technicalResult: "passed", technicalEvidence: "CI green", reason: "Delivered" };
-  const observe = (id: string, result: string) => run(consumer, { type: "observation.record", taskId: sentBack, deliveryId: id, observer: "consumer", observerKind: "agent", result, evidence: "Read it", reason: "Checked" });
+  const observe = (id: string, result: string) => run(consumer, { type: "observation.record", taskId: sentBack, deliveryId: id, observer: "consumer", observerKind: "agent", result, evidence: "Read it", reason: "Checked", ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}) });
   const original = yes(await run(owner, { ...artifact, expectedVersion: 2 }));
   yes(await observe(original.revisionId!, "failed"));
   const again = yes(await run(owner, { type: "task.reopen", taskId: sentBack, expectedVersion: original.version, reason: "Rework" }));
@@ -174,7 +174,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   yes(await run(owner, { ...base, taskId: plain, completionBoundary: "delivered" }));
   yes(await run(owner, { type: "task.start", taskId: plain, expectedVersion: 1, reason: "Start" }));
   const plainDelivery = yes(await run(owner, { type: "delivery.record", taskId: plain, expectedVersion: 2, artifactRef: "repo://x", artifactRevision: "r1", contentHash: "d".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "d" }));
-  yes(await run(consumer, { type: "observation.record", taskId: plain, deliveryId: plainDelivery.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "ok", reason: "c" }));
+  yes(await run(consumer, { type: "observation.record", taskId: plain, deliveryId: plainDelivery.revisionId, observer: "consumer", observerKind: "agent", result: "used", evidence: "ok", reason: "c", conditionResults: [{ number: 1, result: "passed" }] }));
   yes(await run(owner, { type: "task.close", taskId: plain, expectedVersion: plainDelivery.version, deliveryId: plainDelivery.revisionId, acceptanceResult: "met", acceptanceEvidence: "ok", reason: "Close" }));
   assert.equal((await service.getTask(owner, projectId, plain)).completion?.boundary, "delivered");
 });

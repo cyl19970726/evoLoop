@@ -48,14 +48,14 @@ test("a declared agent can record direct use from either CLI read after removing
   const detail = await f.task(taskId, consumer);
   const observation = { type: "observation.record", projectId: f.projectId, operationId: randomUUID(), taskId,
     deliveryId: delivery.id, observer: consumer.actorId, observerKind: "agent", result: "used",
-    evidence: "Read the report and compared the daily totals.", reason: "Independent use" };
+    evidence: "Read the report and compared the daily totals.", reason: "Independent use", conditionResults: [{ number: 1, result: "passed" }] };
   const mine = await cli(["work", "acceptance", "mine"]);
   const item = mine.direct.find((entry: { taskId: string }) => entry.taskId === taskId);
   assert.ok(item);
   const taskRead = await cli(["work", "acceptance", taskId]);
   assert.deepEqual(taskRead.direct, item);
   assert.deepEqual(item.observation, { type: "observation.record", observer: consumer.actorId, observerKind: "agent",
-    conditionResults: { required: false, count: 2 }, omit: ["acceptanceBaseline", "opinionBaseline"] });
+    conditionResults: { required: true, count: 2 }, omit: ["acceptanceBaseline", "opinionBaseline"] });
   const elsewhere = await app.inject({ url: `/api/projects/${f.projectId}/tasks/${taskId}/acceptance-relay?direct=1`,
     headers: { authorization: `Bearer ${otherToken}` } });
   assert.equal(elsewhere.statusCode, 200, elsewhere.body);

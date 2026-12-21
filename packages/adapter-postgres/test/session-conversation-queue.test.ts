@@ -178,7 +178,7 @@ test('one full Session executes A, queues M while busy, records its reply, and a
   await queuePump.tick();assert.equal((await workflow.getResidentQueue(lead,project,queueId)).entries[0]?.state,'claimed');
   await apply({type:'observation.record',projectId:project,operationId:randomUUID(),taskId:taskA,
     deliveryId:delivery.revisionId!,observer:'lead',observerKind:'agent',result:'used',
-    evidence:'Fixture consumer explicitly used A',reason:'A informed next step'});
+    evidence:'Fixture consumer explicitly used A',reason:'A informed next step', conditionResults: [{ number: 1, result: "passed" }]});
   await queuePump.tick();assert.equal((await workflow.getResidentQueue(lead,project,queueId)).entries[0]?.state,'claimed');
   const beforeClose=(await workflow.getTask(lead,project,taskA)).task;
   await apply({type:'task.close',projectId:project,operationId:randomUUID(),taskId:taskA,

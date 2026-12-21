@@ -164,14 +164,14 @@ test("a dev-team Flow queues both checks at once, sends a not-used back to the a
     { kind: "check_not_started", level: "immediate", source_actor_id: "dev-check" }]);
 
   const observe = (as: Principal, result: "used" | "notUsed") => apply({ type: "observation.record", taskId, deliveryId,
-    observer: as.actorId, observerKind: "agent", result, evidence: `${as.actorId} checked the fixed Delivery`, reason: result }, as);
+    observer: as.actorId, observerKind: "agent", result, evidence: `${as.actorId} checked the fixed Delivery`, reason: result, ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}) }, as);
   const close = () => ({ type: "task.close", taskId, deliveryId, expectedVersion: 0, acceptanceResult: "met",
     acceptanceEvidence: "both checks used", reason: "done" });
   const tryClose = async () => refuse({ ...close(), expectedVersion: (await task()).version });
 
   // Someone the Flow did not queue cannot check this Task.
   assert.equal((await refuse({ type: "observation.record", taskId, deliveryId, observer: "dev-check-2", observerKind: "agent",
-    result: "used", evidence: "x", reason: "x" }, checker2)).code, "CONSUMER_MISMATCH");
+    result: "used", evidence: "x", reason: "x", conditionResults: [{ number: 1, result: "passed" }] }, checker2)).code, "CONSUMER_MISMATCH");
   await observe(checker, "used");
   assert.equal((await tryClose()).code, "FLOW_CHECKS_INCOMPLETE");
 
@@ -190,8 +190,15 @@ test("a dev-team Flow queues both checks at once, sends a not-used back to the a
   const sticky = await pool.query("SELECT flow_pick_member($1,$2,'check',ARRAY['check-2','check'],NULL,'dev-impl',1) AS actor", [projectId, taskId]);
   assert.equal(sticky.rows[0].actor, "dev-check");
 
-  // Once the architecture check uses the same Delivery, the Task closes.
+  // Every step used the Delivery, but the checker's latest use left condition 1 unchecked (to check after the merge, say): no close yet.
   await observe(architect, "used");
+  await apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent", result: "used",
+    evidence: "candidate checked; the rest after the merge", reason: "used", conditionResults: [{ number: 1, result: "notChecked" }] }, checker);
+  const unchecked = await tryClose();
+  assert.equal(unchecked.code, "TASK_CONDITIONS_UNCHECKED");
+  assert.match(unchecked.message, /第 1 条还没核/);
+  // Signed again with every condition passed, the Task closes.
+  await observe(checker, "used");
   await apply({ ...close(), expectedVersion: (await task()).version });
   assert.equal((await task()).state, "done");
 

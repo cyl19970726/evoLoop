@@ -364,7 +364,7 @@ test("real CLI Leader writes connect to the HTTP round, recovery, authorization 
   const used = await command(consumerToken, {
     projectId, operationId: randomUUID(), type: "observation.record", taskId: prerequisiteTaskId,
     deliveryId, observer: consumer.actorId, observerKind: "agent", result: "used",
-    evidence: "Consumer used the fixed artifact", reason: "Independent use confirmed",
+    evidence: "Consumer used the fixed artifact", reason: "Independent use confirmed", conditionResults: [{ number: 1, result: "passed" }]
   });
   assert.equal(used.statusCode, 200, used.body);
   const current = (await workflow.getTask(lead, projectId, prerequisiteTaskId)).task;

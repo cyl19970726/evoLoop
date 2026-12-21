@@ -111,15 +111,34 @@ const asksForReview = /架构(?:席|方)?(?:的)?(?:审核|复审|评审|审查|
 const reviewOutcome = /架构(?:席|方|审核|复审|评审|审查)?[^；;。\n]{0,40}(?:通过|认可|结论|确认|签|对应)|签[^；;。\n]{0,60}架构(?:审核|复审|评审|审查)|(?:经|由|需|须|要|待|等)[^，,；;。\n]{0,24}架构(?:席|方)?(?:审核|复审|评审|审查|确认|认可)/;
 // A condition about the product itself ("a PR with no architecture review is refused") asks nobody for a verdict.
 const withoutReview = /(?:没有|没经|缺|未经|未获|无需|不需要?|不用|免)[^，,；;。\n]{0,10}架构/;
+const asksForVerdict = (condition: string) =>
+  condition.split(/[；;。\n]/).some(s => (asksForReview.test(s) || /架构席/.test(s)) && reviewOutcome.test(s) && !withoutReview.test(s));
 /**
- * The numbers of the acceptance conditions that ask for the architecture reviewer's verdict. In a Flow with an
- * `accept: verdict` step that step guarantees them: the check seat cannot judge another seat's verdict, and a verdict
+ * The numbers of the acceptance conditions that ask, among anything else, for the architecture reviewer's verdict. In a Flow
+ * with an `accept: verdict` step that step gives the verdict: the check seat cannot judge another seat's verdict, and a verdict
  * that is merely still on its way is no reason to send the Delivery back. Read from the wording, sentence by sentence, so it can
  * be wrong; a wrong match only adds a review, and the creator is told which numbers were taken this way.
  */
+export function verdictConditions(acceptance: string): number[] {
+  return acceptanceConditions(acceptance).flatMap((condition, i) => asksForVerdict(condition) ? [i + 1] : []);
+}
+
+// What may stand around the architecture reviewer in a condition that asks for nothing else: a few function words and qualifiers taken
+// from the conditions recorded that ask for the verdict alone. Anything else (another seat or duty, any Latin letter or digit, a space,
+// a bracket, a slash, a second clause) makes the condition mixed. An allow list on purpose: a wording nobody listed counts as mixed.
+const onlyReviewWords = /^(?:由|经|须|需|要|待|对|新头|同头|本头|该头|具名|复审|审核|评审|审查|通过|确认|认可|结论|签字?|给出)*$/;
+/**
+ * The numbers of the conditions that ask only for the architecture verdict, nothing else ("由同头具名架构复审确认"): the review step
+ * answers the whole condition, so the check seat may leave it notChecked and the Task still closes. A condition that also asks for
+ * anything else ("验收席对新头复验通过，架构席对新头具名复审通过") keeps the check seat's duty for the rest: its result is still
+ * needed to close. Strict on purpose: once the reviewer's name is taken out, only the words of `onlyReviewWords` may be left; checking
+ * one more condition costs a look, leaving one unchecked costs the check.
+ */
 export function reviewStepConditions(acceptance: string): number[] {
-  return acceptanceConditions(acceptance).flatMap((condition, i) =>
-    condition.split(/[；;。\n]/).some(s => (asksForReview.test(s) || /架构席/.test(s)) && reviewOutcome.test(s) && !withoutReview.test(s)) ? [i + 1] : []);
+  return acceptanceConditions(acceptance).flatMap((condition, i) => {
+    const text = condition.trim().replace(/^\d+[.、)）]\s*/, "").replace(/[。；;.！!]+$/, "");
+    return asksForVerdict(text) && onlyReviewWords.test(text.replace(/架构(?:席|方)?(?:审核|复审|评审|审查)?/g, "")) ? [i + 1] : [];
+  });
 }
 
 const notYet = "(?:还没|还未|没有|没|尚未|尚无|未|无|缺|等|待|查不到|找不到|读不到|看不到)";

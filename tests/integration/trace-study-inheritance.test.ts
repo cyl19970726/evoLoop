@@ -83,7 +83,7 @@ test("declared finite Run study copies exact formal refs, dispatches once and re
   const consumer=principal("study-consumer");
   applied(await workflow.execute(consumer,{type:"observation.record",projectId,operationId:randomUUID(),
     taskId:businessTaskId,deliveryId:businessDelivery.revisionId,observer:consumer.actorId,observerKind:"agent",
-    result:"used",evidence:"Independent use of actual work",reason:"Consumer checked result"} as never));
+    result:"used",evidence:"Independent use of actual work",reason:"Consumer checked result", conditionResults: [{ number: 1, result: "passed" }]} as never));
   applied(await business({type:"task.close",taskId:businessTaskId,expectedVersion:businessDelivery.version,
     deliveryId:businessDelivery.revisionId,acceptanceResult:"met",acceptanceEvidence:"Result inspected",
     reason:"Business accepted"}));
@@ -104,7 +104,7 @@ test("declared finite Run study copies exact formal refs, dispatches once and re
     reason:"Carrier delivered"}));
   applied(await workflow.execute(consumer,{type:"observation.record",projectId,operationId:randomUUID(),
     taskId:sourceTaskId,deliveryId:sourceDelivered.revisionId,observer:consumer.actorId,observerKind:"agent",
-    result:"used",evidence:"Independent use of source study",reason:"Consumer checked study"} as never));
+    result:"used",evidence:"Independent use of source study",reason:"Consumer checked study", conditionResults: [{ number: 1, result: "passed" }]} as never));
   applied(await business({type:"task.close",taskId:sourceTaskId,expectedVersion:sourceDelivered.version,
     deliveryId:sourceDelivered.revisionId,acceptanceResult:"met",acceptanceEvidence:"Source inspected",
     reason:"Carrier accepted"}));

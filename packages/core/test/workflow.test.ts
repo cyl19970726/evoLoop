@@ -14,6 +14,8 @@ import { taskInputSignature } from "../src/task-input.ts";
 import type { RoleRecord, RoleRevision, RoleTrialReview, RoleHandoff, RoleSessionBinding } from "@evoloop/contracts/roles";
 import type { RoleRuntimeRevision } from "@evoloop/contracts/role-skills";
 import type { ScheduleDefinition, ScheduleRevision, Occurrence } from "@evoloop/contracts/scheduling";
+/** A `used` observation names every condition (one here: each fixture writes a single-line acceptance). */
+const allPassed = [{ number: 1, result: "passed" as const }];
 
 const projectId = "00000000-0000-4000-8000-000000000001";
 const documentId = "00000000-0000-4000-8000-000000000002";
@@ -406,6 +408,96 @@ test("Task creation owns a primary Document and pins each changed body to an imm
   assert.equal(premature.status === "rejected" ? premature.code : null, "REOPEN_REQUIRED");
 });
 
+test("`used` names every condition; one left unchecked for after the merge is recorded, but the Task closes only on a use that checked them all", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(),
+    taskId: taskA, title: "Validate", content: "Check current behavior", acceptance: "1. 页面能打开\n2. 已合并", owner: ownerRoleId });
+  await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.service.execute(principal, { type: "delivery.record", projectId, operationId: f.operation(),
+    taskId: taskA, expectedVersion: 2, artifactRef: "repo/check", artifactRevision: "abc123",
+    contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "Fixture passed", reason: "Ready for acceptance" });
+  const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
+  const reviewer: Principal = { actorId: "independent-reviewer", projectIds: [projectId], permissions: ["task", "document", "session"] };
+  type Row = { number: number; result: "passed" | "failed" | "notChecked"; reason?: string };
+  const observe = (result: "used" | "notUsed", conditionResults?: Row[]) =>
+    f.service.execute(reviewer, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
+      observer: reviewer.actorId, observerKind: "agent", result, evidence: "Opened it", reason: "Checked",
+      ...(conditionResults ? { conditionResults } : {}) });
+  const close = () => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "Checked", reason: "Close" });
+  const code = (outcome: Awaited<ReturnType<typeof observe>>) => outcome.status === "rejected" ? outcome.code : outcome.status;
+
+  // No list: the pass would say nothing about which conditions were looked at.
+  assert.equal(code(await observe("used")), "CONDITION_RESULTS_REQUIRED");
+  // A failed condition under an overall pass contradicts itself.
+  const contradiction = await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "没合并" }]);
+  assert.equal(code(contradiction), "CONDITION_RESULT_CONTRADICTS");
+  assert.match(contradiction.status === "rejected" ? contradiction.message : "", /第 2 条/);
+  assert.equal(f.uow.state.observations.length, 0, "nothing was recorded");
+  // The candidate passes and the merge cannot be checked yet: the use is recorded (the merge gate merges on it), the Task does not close.
+  assert.equal(code(await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }])), "applied");
+  const early = await close();
+  assert.equal(code(early), "TASK_CONDITIONS_UNCHECKED");
+  assert.match(early.status === "rejected" ? early.message : "", /第 2 条还没核.*再记一次 used/);
+  // After the merge the acceptor checks the rest on the same Delivery: every condition passed, and the Task closes.
+  assert.equal(code(await observe("used", [{ number: 1, result: "passed" }, { number: 2, result: "passed" }])), "applied");
+  assert.equal(code(await close()), "applied");
+});
+
+test("a person's own acceptance closes the Task whatever its checklist shows", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: taskA, title: "Validate",
+    content: "Check", acceptance: "1. 能打开\n2. 数字对", owner: ownerRoleId, acceptanceTarget: "human", consumer: "real-user" });
+  await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.service.execute(principal, { type: "delivery.record", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 2,
+    artifactRef: "repo/check", artifactRevision: "abc123", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "Ready" });
+  const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
+  // The workbench sends every condition, untouched ones as 这次没核: the person chose 用过 and that is their acceptance.
+  const human: Principal = { actorId: "real-user", projectIds: [projectId], permissions: ["task", "document", "session"], identityKind: "human" };
+  const used = await f.service.execute(human, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
+    observer: "real-user", observerKind: "human", result: "used", evidence: "用过了", reason: "本人验收",
+    conditionResults: [{ number: 1, result: "notChecked" }, { number: 2, result: "notChecked" }] });
+  assert.equal(used.status, "applied", JSON.stringify(used));
+  const closed = await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "本人用过", reason: "Close" });
+  assert.equal(closed.status, "applied", JSON.stringify(closed));
+});
+
+test("on a Task without an acceptance mode, the owner's own record closes it whatever the form's user-kind field said", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: taskA, title: "Validate",
+    content: "Check", acceptance: "1. 能打开\n2. 数字对", owner: ownerRoleId });
+  await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.service.execute(principal, { type: "delivery.record", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 2,
+    artifactRef: "repo/check", artifactRevision: "abc123", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "Ready" });
+  const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
+  // A Task from before acceptance modes: use is required, nobody in particular is named.
+  f.uow.state.proposals = f.uow.state.proposals.map(item => item.taskId === taskA ? { ...item, acceptanceMode: null, useRequired: true, consumer: null } : item) as typeof f.uow.state.proposals;
+  type Row = { number: number; result: "passed" | "failed" | "notChecked"; reason?: string };
+  const record = (as: Principal, kind: "human" | "agent", conditionResults: Row[]) => f.service.execute(as, { type: "observation.record", projectId,
+    operationId: f.operation(), taskId: taskA, deliveryId, observer: as.actorId, observerKind: kind, result: "used", evidence: "Opened it", reason: "Checked", conditionResults });
+  const close = (version: number) => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: version,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "本人用过", reason: "Close" });
+  const code = (outcome: Awaited<ReturnType<typeof close>>) => outcome.status === "rejected" ? outcome.code : outcome.status;
+  // An agent cannot pass for a person: one with decision rights recording "human use" is still held to its checklist.
+  assert.equal(code(await record(principal, "human", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "没合并" }])), "CONDITION_RESULT_CONTRADICTS");
+  assert.equal(code(await record(principal, "human", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }])), "applied");
+  assert.equal(f.uow.state.observations.at(-1)?.conditionReview?.recordedBy, "agent");
+  assert.equal(code(await close(3)), "TASK_CONDITIONS_UNCHECKED", "a decision-holding agent's \"human\" use does not close it");
+  // The older form starts on 智能体使用 with every condition 这次没核; the owner just picks 用过.
+  const owner: Principal = { actorId: "real-user", projectIds: [projectId], permissions: ["task", "document", "session"], identityKind: "human", decisions: true };
+  const used = await f.service.execute(owner, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
+    observer: "real-user", observerKind: "agent", result: "used", evidence: "用过了", reason: "本人验收",
+    conditionResults: [{ number: 1, result: "notChecked" }, { number: 2, result: "notChecked" }] });
+  assert.equal(used.status, "applied", JSON.stringify(used));
+  assert.equal(f.uow.state.observations.at(-1)?.conditionReview?.recordedBy, "human");
+  const closed = await close(3);
+  assert.equal(closed.status, "applied", JSON.stringify(closed));
+});
+
 test("reopen invalidates an earlier delivery before the same Task can close again", async () => {
   const f = fixture();
   await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
@@ -420,7 +512,7 @@ test("reopen invalidates an earlier delivery before the same Task can close agai
   const reviewer: Principal = { actorId: "independent-reviewer", projectIds: [projectId], permissions: ["task", "document", "session"] };
   const use = await f.service.execute(reviewer, { type: "observation.record", projectId, operationId: f.operation(),
     taskId: taskA, deliveryId: delivery.status === "applied" ? delivery.revisionId! : "", observer: reviewer.actorId,
-    observerKind: "agent", result: "used", evidence: "Reviewed current fixture", reason: "Independent use" });
+    observerKind: "agent", result: "used", evidence: "Reviewed current fixture", reason: "Independent use", conditionResults: allPassed });
   assert.equal(use.status, "applied");
   const firstClose = await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(),
     taskId: taskA, expectedVersion: 3, deliveryId: delivery.status === "applied" ? delivery.revisionId! : "",
@@ -507,7 +599,7 @@ test("new Task defaults to independent use; a registrar cannot make the submitte
   const deliveryId=saved.status==="applied"?saved.revisionId!:"";
   const use=(actor:Principal,kind:"agent"|"human",result:"used"|"failed"="used")=>f.service.execute(actor,{
     type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,deliveryId,
-    observer:actor.actorId,observerKind:kind,result,evidence:"Read current artifact",reason:"Checked"});
+    observer:actor.actorId,observerKind:kind,result,evidence:"Read current artifact",reason:"Checked",...(result==="used"?{conditionResults:allPassed}:{})});
   // A Run delivery without its signed submitter cannot claim independent acceptance.
   f.uow.state.deliveries[0]={...f.uow.state.deliveries[0]!,submittedByActorId:null};
   const unproven=await use(reviewer,"agent");
@@ -532,7 +624,7 @@ test("new Task defaults to independent use; a registrar cannot make the submitte
   assert.equal(noNewUse.status==="rejected"?noNewUse.code:null,"USE_NOT_OBSERVED");
   f.uow.state.deliveries[1]={...f.uow.state.deliveries[1]!,submittedByActorId:executor.actorId};
   assert.equal((await f.service.execute(reviewer,{type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,
-    deliveryId:laterId,observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Used r2",reason:"Current review"})).status,"applied");
+    deliveryId:laterId,observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Used r2",reason:"Current review",conditionResults:allPassed})).status,"applied");
   const closed=await f.service.execute(principal,{type:"task.close",projectId,operationId:f.operation(),taskId:taskA,
     expectedVersion:4,deliveryId:laterId,acceptanceResult:"met",acceptanceEvidence:"Independent review passed",reason:"Close"});
   assert.equal(closed.status,"applied");
@@ -555,7 +647,7 @@ test("closure uses the latest persisted observation and enforces the declared co
   const deliveryId=delivered.status==="applied"?delivered.revisionId!:"";
   const recordUse=()=>f.service.execute(reviewer,{
     type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,deliveryId,
-    observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Read current artifact",reason:"Checked"});
+    observer:reviewer.actorId,observerKind:"agent",result:"used",evidence:"Read current artifact",reason:"Checked",conditionResults:allPassed});
   assert.equal((await recordUse()).status,"applied");
   f.uow.state.observations.at(-1)!.createdAt="2026-10-20T00:02:00.000Z";
   const rejected=await f.service.execute(unauthorizedObserver,{type:"observation.record",projectId,operationId:f.operation(),taskId:taskA,
@@ -596,7 +688,7 @@ test("human-required use needs the configured human principal; a reviewer can cl
     technicalResult:"passed",technicalEvidence:"Checks passed",reason:"Ready"});
   const deliveryId=saved.status==="applied"?saved.revisionId!:"";
   const observation=(actor:Principal)=>f.service.execute(actor,{type:"observation.record",projectId,operationId:f.operation(),
-    taskId:taskA,deliveryId,observer:"real-user",observerKind:"human",result:"used",evidence:"Used result",reason:"Confirmed"});
+    taskId:taskA,deliveryId,observer:"real-user",observerKind:"human",result:"used",evidence:"Used result",reason:"Confirmed",conditionResults:allPassed});
   const fake=await observation({...principal,actorId:"real-user"});
   assert.equal(fake.status==="rejected"?fake.code:null,"TRUSTED_HUMAN_REQUIRED");
   const premature=await f.service.execute(principal,{type:"task.close",projectId,operationId:f.operation(),taskId:taskA,
@@ -1034,7 +1126,7 @@ async function deliveredTask(f: ReturnType<typeof fixture>, boundary: "delivered
   const deliveryId = saved.status === "applied" ? saved.revisionId! : "";
   f.uow.state.deliveries[0] = { ...f.uow.state.deliveries[0]!, submittedByActorId: executor.actorId };
   assert.equal((await f.service.execute(reviewer, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
-    observer: reviewer.actorId, observerKind: "agent", result: "used", evidence: "Used it", reason: "Checked" })).status, "applied");
+    observer: reviewer.actorId, observerKind: "agent", result: "used", evidence: "Used it", reason: "Checked", conditionResults: allPassed })).status, "applied");
   const close = (reason = "Close") => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3, deliveryId,
     acceptanceResult: "met", acceptanceEvidence: "Independent review passed", reason });
   return { close };
@@ -1285,7 +1377,7 @@ test("a merge Task accepts a new delivery for its bound PR without changing its 
   assert.equal(premature.status === "rejected" && premature.code, "USE_NOT_OBSERVED");
   const observer = { ...principal, actorId: "reviewer" };
   const observe = (id: string) => f.service.execute(observer, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA,
-    deliveryId: id, observer: observer.actorId, observerKind: "agent", result: "used", evidence: "Verified candidate", reason: "Passed" });
+    deliveryId: id, observer: observer.actorId, observerKind: "agent", result: "used", evidence: "Verified candidate", reason: "Passed", conditionResults: allPassed });
   const stale = await observe(before.deliveries![0]!.id);
   assert.equal(stale.status === "rejected" && stale.code, "STALE_DELIVERY");
   assert.equal((await observe(deliveryId)).status, "applied");

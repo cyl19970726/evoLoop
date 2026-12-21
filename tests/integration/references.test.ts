@@ -281,7 +281,7 @@ test("registered Git source becomes an explicit Task revision with replay and ac
   const consumer={actorId:"reference-consumer",projectIds:[projectId],permissions:["task", "document", "session"]};
   const observed=await workflow.execute(consumer as never,{type:"observation.record",projectId,
     operationId:randomUUID(),taskId:doneTaskId,deliveryId,observer:consumer.actorId,observerKind:"agent",
-    result:"used",evidence:"Independent reference check",reason:"Consumer used artifact"});
+    result:"used",evidence:"Independent reference check",reason:"Consumer used artifact", conditionResults: [{ number: 1, result: "passed" }]});
   assert.equal(observed.status,"applied");
   const completion = await workflow.execute(principal as never, { type:"task.close",projectId,
     operationId:randomUUID(),taskId:doneTaskId,expectedVersion:3,deliveryId,

@@ -138,7 +138,7 @@ test("real CLI and PostgreSQL share fixed inputs, observable changes, no replay 
     artifactRevision: r1, contentHash: sha(source), technicalResult: "passed", technicalEvidence: "Deterministic test verified exact fixed bytes", reason: "Synthetic delivery fixture" });
   const delivery = (await task()).deliveries[0]; assert.ok(delivery);
   await command("observation.record", { taskId, deliveryId: delivery.id, observer: "cli-test-consumer", observerKind: "agent", result: "used",
-    evidence: "Independent fixture consumer used the fixed source", reason: "Exercise record boundary" },0,randomUUID(),consumerToken);
+    evidence: "Independent fixture consumer used the fixed source", reason: "Exercise record boundary", conditionResults: [{ number: 1, result: "passed" }] },0,randomUUID(),consumerToken);
   await command("task.close", { taskId, expectedVersion: (await task()).task.version, deliveryId: delivery.id, acceptanceResult: "met",
     acceptanceEvidence: "Synthetic fixed-original test passed", reason: "Fixture complete" });
   const view = await fetch(`${apiUrl}/api/projects/${projectId}/tasks/${taskId}`, { headers: { Authorization: `Bearer ${readerToken}` } }).then(r => r.json());
