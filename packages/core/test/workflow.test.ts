@@ -1157,6 +1157,54 @@ test("a Task's method must be a readable method skill or `new`; it rides every l
   assert.equal((await plain.service.getTask(principal, projectId, taskA)).revision!.method, undefined, "a Task that names no method stores none");
 });
 
+test("a Task that changes what users see is created and revised only with method-prototype-ui; adding it never needs a reopen", async () => {
+  const known = { taskMethods: { describe: async (name: string) => ["method-prototype-ui", "method-approved"].includes(name)
+    ? { name, title: name, maturity: "approved" as const } : null, resultReviewer: () => null } };
+  const f = fixture({ ...known, requireInterfaceMethod: true });
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "document.create", projectId, operationId: f.operation(), documentId, title: "原型", body: "r1" });
+  const doc = await f.service.getDocument(principal, projectId, documentId);
+  const picture = (path: string) => ({ path, blobId: `00000000-0000-4000-8000-0000000009${path.length}`, contentHash: "c".repeat(64), size: 10, mediaType: "image/png" });
+  f.uow.state.documentRevisions[doc.current.id]!.assetsManifest = [picture("current/home.png"), picture("target/home.png")];
+  await f.service.execute(principal, { type: "document.adopt", projectId, operationId: f.operation(), documentId, expectedVersion: 1, revisionId: doc.current.id, reason: "Accepted" });
+  const create = (taskId: string, extra: Record<string, unknown>) => f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId,
+    title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], ...extra });
+  const code = (result: Awaited<ReturnType<typeof create>>) => result.status === "rejected" ? result.code : null;
+  const message = (result: Awaited<ReturnType<typeof create>>) => result.status === "rejected" ? result.message : "";
+  const none = await create(taskA, { affectsInterface: true });
+  assert.equal(code(none), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.match(message(none), /method: method-prototype-ui.*现在没有写方法/);
+  const other = await create(taskA, { affectsInterface: true, method: "method-approved" });
+  assert.match(message(other), /现在写的是 method-approved/);
+  assert.equal(code(await create(taskA, { affectsInterface: true, method: "new" })), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.equal((await create(taskA, { affectsInterface: true, method: "method-prototype-ui" })).status, "applied");
+  assert.equal((await create(taskB, { affectsInterface: false })).status, "applied", "a Task that does not change what users see needs no method");
+  const update = (taskId: string, version: number, extra: Record<string, unknown> = {}) => f.service.execute(principal, { type: "task.update", projectId,
+    operationId: f.operation(), taskId, expectedVersion: version, title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId,
+    consumer: null, reason: "Edit", ...extra });
+  assert.equal((await update(taskA, 1)).status, "applied", "an update that does not touch the method keeps it");
+  assert.equal(code(await update(taskA, 2, { method: "new" })), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.equal(code(await update(taskB, 1, { affectsInterface: true, documentIds: [documentId] })), "TASK_INTERFACE_METHOD_REQUIRED",
+    "turning a Task into an interface Task needs the method in the same revision");
+  assert.equal((await update(taskB, 1, { affectsInterface: true, documentIds: [documentId], method: "method-prototype-ui" })).status, "applied");
+  // An interface Task made before the rule and already started: any revision asks for the method, and adding it needs no reopen.
+  const old = fixture(known);
+  await old.service.execute(principal, { type: "project.create", projectId, operationId: old.operation(), title: "Project" });
+  await old.service.execute(principal, { type: "document.create", projectId, operationId: old.operation(), documentId, title: "原型", body: "r1" });
+  const oldDoc = await old.service.getDocument(principal, projectId, documentId);
+  old.uow.state.documentRevisions[oldDoc.current.id]!.assetsManifest = [picture("current/home.png"), picture("target/home.png")];
+  await old.service.execute(principal, { type: "document.adopt", projectId, operationId: old.operation(), documentId, expectedVersion: 1, revisionId: oldDoc.current.id, reason: "Accepted" });
+  assert.equal((await old.service.execute(principal, { type: "task.create", projectId, operationId: old.operation(), taskId: taskA, title: "旧任务", content: "照原型改",
+    acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], affectsInterface: true })).status, "applied", "off: the old rule");
+  assert.equal((await old.service.execute(principal, { type: "task.start", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" })).status, "applied");
+  (old.service as unknown as { deps: { requireInterfaceMethod?: boolean } }).deps.requireInterfaceMethod = true;
+  const oldUpdate = (extra: Record<string, unknown> = {}) => old.service.execute(principal, { type: "task.update", projectId, operationId: old.operation(), taskId: taskA,
+    expectedVersion: 2, title: "旧任务", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, reason: "Edit", ...extra });
+  assert.equal(code(await oldUpdate()), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.equal((await oldUpdate({ method: "method-prototype-ui" })).status, "applied", "in progress, and no reopen to add the method it must have");
+  assert.equal((await old.service.getTask(principal, projectId, taskA)).revision!.method, "method-prototype-ui");
+});
+
 test("closing a Task whose method is new or on trial asks the configured identity to look once; approved, no method, or the closer being that identity asks nobody", async () => {
   async function closeWith(method: string | undefined, reviewer: string | null = "user") {
     const f = fixture(methods(reviewer));
