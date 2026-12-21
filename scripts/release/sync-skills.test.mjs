@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { SKILLS_DIR, checkSkillSync, differences, hashTree, processesIn, sessionRunCheck, syncSkills, syncWorkspace } from "./sync-skills.mjs";
+import { SKILLS_DIR, checkSkillSync, differences, hashTree, processesIn, sessionRunCheck, syncSkills, syncWorkspace, verifySkills } from "./sync-skills.mjs";
 
 const git = (cwd, ...args) => {
   const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" });
@@ -268,17 +268,25 @@ test("stopped window permits a clean merged branch and protects main and detache
   for (const path of [scratchMain, scratchDetached]) assert.equal(readFileSync(join(path, ".qa-111/alldocs.json"), "utf8"), "{}", "the scratch file stays");
 });
 
-test("files only the workspace has under its skills are listed, never deleted, and do not count as a difference", async t => {
+test("files only the workspace has under its skills are never deleted, and leave it out of step until a person removes them", async t => {
   const { root, repo, c1, c2 } = origin();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const old = clone(root, repo, "old", c1), fresh = clone(root, repo, "fresh", c2);
   for (const path of [old, fresh]) write(path, `${SKILLS_DIR}/retired/SKILL.md`, "an old skill nobody tracks\n");
   const result = await syncSkills({ sourceDir: repo, sha: c2, workspaces: [old, fresh], lister: none,
     stoppedWindow: { waitIdleCompletedAt: "drained", stopCompletedAt: "stopped" } });
-  assert.deepEqual(result.workspaces.map(row => row.result), ["updated", "consistent"]);
-  assert.equal(result.failed, false);
+  assert.deepEqual(result.workspaces.map(row => row.result), ["unsynced", "unsynced"]);
+  assert.equal(result.failed, true);
+  assert.match(result.unsynced[0].reason, /发布里没有的文件（如 retired\/SKILL.md），席位会把它当技能读到/);
   assert.deepEqual(result.leftovers.map(row => [row.path, row.files]), [[old, ["retired/SKILL.md"]], [fresh, ["retired/SKILL.md"]]]);
   assert.match(result.summary, /2 个工作区有发布里没有的技能文件（已列出，未删除）/);
   for (const path of [old, fresh]) assert.equal(readFileSync(join(path, SKILLS_DIR, "retired/SKILL.md"), "utf8"), "an old skill nobody tracks\n");
+  assert.equal(readFileSync(join(old, SKILLS_DIR, "a/SKILL.md"), "utf8"), "a v2\n", "the release's own files are still brought up to date");
   assert.deepEqual(differences(await skillHashes(repo), await skillHashes(old)), []);
+  const verified = await verifySkills({ sourceDir: repo, sha: c2, workspaces: [old] });
+  assert.equal(verified.failed, true);
+  assert.deepEqual(verified.workspaces[0].extraFiles, ["retired/SKILL.md"]);
+  // Once a person removes it, the workspace is in step.
+  rmSync(join(old, SKILLS_DIR, "retired"), { recursive: true, force: true });
+  assert.equal((await verifySkills({ sourceDir: repo, sha: c2, workspaces: [old] })).failed, false);
 });

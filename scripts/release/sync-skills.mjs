@@ -29,7 +29,7 @@ export async function hashTree(dir) {
   return out;
 }
 
-/** The release's files a workspace lacks or has with other content. Files only the workspace has are leftovers (see `leftovers`), never a difference. */
+/** The release's files a workspace lacks or has with other content. Files only the workspace has are `leftovers`: also a difference, but never deleted. */
 export const differences = (want, have) => [...want.keys()].filter(name => want.get(name) !== have?.get(name)).sort();
 /** Files under the workspace's skills that the release does not have: listed for a person to look at, never deleted by a release. */
 export const leftovers = (want, have) => [...(have?.keys() ?? [])].filter(name => !want.has(name)).sort();
@@ -118,7 +118,7 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
     const before = await hashTree(skills);
     const diffBefore = differences(want, before);
     const extra = leftovers(want, before);
-    if (!diffBefore.length) return { path, result: "consistent", reason: "技能文件已一致", ...(extra.length ? { leftovers: extra } : {}) };
+    if (!diffBefore.length) return extra.length ? leftoverResult(path, extra) : { path, result: "consistent", reason: "技能文件已一致" };
     // Only edits to tracked files block; an untracked file is a leftover, listed and left where it is (git refuses a move that would overwrite one).
     const dirty = (await git(path, "status", "--porcelain", "--untracked-files=no", "--", SKILLS_DIR)).split("\n").filter(Boolean);
     if (dirty.length) return { path, result: "unsynced", reason: `技能目录有本地改动（${dirty.length} 项，如 ${dirty[0].trim()}），未动`, differing: diffBefore.length };
@@ -163,7 +163,8 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
     const after = await hashTree(skills);
     const diffAfter = differences(want, after), extraAfter = leftovers(want, after);
     if (diffAfter.length) return { path, result: "unsynced", reason: `更新后仍有 ${diffAfter.length} 个文件不一致（如 ${diffAfter[0]}）`, from: head.slice(0, 8), differing: diffAfter.length };
-    return { path, result: "updated", mode, from: head.slice(0, 8), changed: diffBefore.length, ...(fromBranch ? { fromBranch } : {}), ...(extraAfter.length ? { leftovers: extraAfter } : {}) };
+    if (extraAfter.length) return { ...leftoverResult(path, extraAfter), mode, from: head.slice(0, 8), ...(fromBranch ? { fromBranch } : {}) };
+    return { path, result: "updated", mode, from: head.slice(0, 8), changed: diffBefore.length, ...(fromBranch ? { fromBranch } : {}) };
   } catch (error) { return { path, result: "unsynced", reason: `核对时出错：${error.message.slice(0, 160)}` }; }
 }
 
@@ -194,10 +195,18 @@ export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remot
   return { checkedAt: new Date().toISOString(), commit: sha, files: want.size, consistent: total, updated: updated.map(({ path, mode, from, changed, fromBranch }) => ({ path, mode, from, changedFiles: changed, ...(fromBranch ? { fromBranch } : {}) })), unsynced,
     leftovers: extra, workspaces: results, failed: unsynced.length > 0,
     summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，没同步的要人处理" : ""}` +
-      (extra.length ? `；${extra.length} 个工作区有发布里没有的技能文件（已列出，未删除）` : "") };
+      (extra.length ? `；其中 ${extra.length} 个工作区有发布里没有的技能文件（已列出，未删除）` : "") };
 }
 
 /** Report missing, extra and changed files, including drift introduced after start. */
+/**
+ * A workspace whose skills hold files the release does not have: Agents there would read them as skills, so it is not in step, but a release
+ * never deletes what it did not put there. A person looks and removes them.
+ */
+function leftoverResult(path, files) {
+  return { path, result: "unsynced", reason: `技能目录里有 ${files.length} 个发布里没有的文件（如 ${files[0]}），席位会把它当技能读到；没删，要人看过后清掉`, leftovers: files, differing: files.length };
+}
+
 export async function verifySkills({ workspaces, sourceDir, sha }) {
   const want = await hashTree(join(sourceDir, SKILLS_DIR));
   if (!want?.size) throw new Error(`发布的源码目录里没有 ${SKILLS_DIR}，没有核对`);
@@ -206,7 +215,7 @@ export async function verifySkills({ workspaces, sourceDir, sha }) {
     try {
       const have = await hashTree(join(path, SKILLS_DIR));
       const differentFiles = differences(want, have), extraFiles = leftovers(want, have);
-      results.push({ path, result: differentFiles.length ? "different" : "consistent", differentFiles, ...(extraFiles.length ? { extraFiles } : {}) });
+      results.push({ path, result: differentFiles.length || extraFiles.length ? "different" : "consistent", differentFiles, ...(extraFiles.length ? { extraFiles } : {}) });
     } catch (error) {
       results.push({ path, result: "unreadable", reason: error.message });
     }
