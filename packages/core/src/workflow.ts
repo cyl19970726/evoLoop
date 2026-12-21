@@ -26,7 +26,7 @@ import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmis
 import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
-import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
+import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
   Command,
@@ -655,6 +655,20 @@ export async function applyWorkflow({
         if (!c.verdict && !c.outsideConditions && !proposal?.flowName && c.result === "failed" && onlyUnchecked(c.conditionResults))
           throw new DomainError("CONDITION_RESULT_CONTRADICTS",
             "整体记了 failed，逐条里却没有一条是 failed，只有没核到的。要作者改：把没做到的那一条记 failed 并写原因，系统会自动交回作者返工。要改的问题不在这些条件里：加 outsideConditions: true，问题写进 reason，同样交回作者返工。只是还没核到（等架构审核、合并或别的证据）：整体记 notUsed，不返工，证据到了再对同一份交付登记。");
+      }
+      // A pass is a pass of every condition. `used` names each condition of the Delivery's Task revision and none is left unchecked, except one
+      // a Flow's review step answers (its verdict is not the acceptor's). An opinion has no checklist; a review step's verdict is its own record.
+      if (c.result === "used" && !c.verdict && !opinionRequested && !c.opinionBaseline) {
+        const reviewed = found(await tx.getTaskRevision(task.id, delivery.taskRevisionId), "delivery task revision");
+        if (acceptanceConditions(reviewed.acceptance).length) {
+          if (!c.conditionResults)
+            throw new DomainError("CONDITION_RESULTS_REQUIRED", "记 used（用过、通过）要逐条写出每一条验收条件的结果：conditionResults，按交付对应的任务修订里的顺序，每条 passed、failed 或 notChecked。");
+          const answeredByReview = new Set(proposal?.flowReviewConditions?.length ? reviewStepConditions(reviewed.acceptance) : []);
+          const unchecked = c.conditionResults.filter(item => item.result === "notChecked" && !answeredByReview.has(item.number)).map(item => item.number);
+          if (unchecked.length)
+            throw new DomainError("CONDITION_NOT_CHECKED", `第 ${unchecked.join("、")} 条还没核，不能记 used。核过了就记 passed；没做到就记 failed 并写原因（交回作者返工）；` +
+              "一时核不了（等合并、审核或别的证据）就整体记 notUsed，不返工，证据到了再对同一份交付登记。");
+        }
       }
       const observation: ConsumerObservation = { projectId: c.projectId, id: nextId(), taskId: task.id,
         deliveryId: delivery.id, observer: c.observer, observerKind: c.observerKind, result: c.result,

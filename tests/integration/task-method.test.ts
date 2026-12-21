@@ -46,7 +46,7 @@ test("a Task's method is stored per revision, survives start, delivery and closu
   const detail = await f.task(taskId);
   await applied({ type: "observation.record", taskId, deliveryId: delivery.id,
     acceptanceBaseline: { taskRevisionId: detail.revision!.id, expectedVersion: detail.task.version },
-    observer: f.human.actorId, observerKind: "human", result: "used", evidence: "打开今天页，读到了昨天做成的三件事。", reason: "照做了一遍" }, f.human);
+    observer: f.human.actorId, observerKind: "human", result: "used", evidence: "打开今天页，读到了昨天做成的三件事。", reason: "照做了一遍", conditionResults: [{ number: 1, result: "passed" }] }, f.human);
   await applied({ type: "task.close", taskId, expectedVersion: (await f.task(taskId)).task.version, deliveryId: delivery.id,
     acceptanceResult: "met", acceptanceEvidence: "使用者本人读过并通过", reason: "完成条件满足" });
   assert.equal((await methods()).at(-1), "method-prototype-ui", "the closing revision keeps the method");
@@ -91,7 +91,7 @@ test("method review waits for a verified recipient without blocking or replaying
     const detail = await f.task(taskId);
     assert.equal((await send({ type: "observation.record", taskId, deliveryId: delivery.id,
       acceptanceBaseline: { taskRevisionId: detail.revision.id, expectedVersion: detail.task.version },
-      observer: f.human.actorId, observerKind: "human", result: "used", evidence: "Read and used", reason: "Checked result" }, f.human)).status, "applied");
+      observer: f.human.actorId, observerKind: "human", result: "used", evidence: "Read and used", reason: "Checked result", conditionResults: [{ number: 1, result: "passed" }] }, f.human)).status, "applied");
     const close = { type: "task.close", taskId, deliveryId: delivery.id, expectedVersion: (await f.task(taskId)).task.version,
       operationId: randomUUID(), acceptanceResult: "met", acceptanceEvidence: "Reviewed result", reason: "Done" };
     const before = lookups;

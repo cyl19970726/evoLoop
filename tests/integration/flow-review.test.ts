@@ -174,7 +174,7 @@ test("the review step's message says how to give the verdict, and plain use with
     acceptance_dispatch_content($1,$2,'dev-check',flow_check_accepts_verdict($3,$2,'check')) AS c`, [taskId, first.deliveryId, p.projectId])).rows[0];
   assert.deepEqual([toArchitecture.content, toCheck.content], [expected.a, expected.c]);
   const plain = { type: "observation.record", taskId, deliveryId: first.deliveryId, observerKind: "agent", result: "used",
-    evidence: "Read it", reason: "fine" };
+    evidence: "Read it", reason: "fine", conditionResults: [{ number: 1, result: "passed" }] };
   const refused = await p.refuse({ ...plain, observer: "architect" }, p.actors["architecture"]);
   assert.equal(refused.code, "VERDICT_REQUIRED");
   assert.match(refused.message, /pass 配 result used/);
@@ -239,7 +239,7 @@ test("one identity on both a check step and the review step cannot leave the ver
   [p.projectId, randomUUID(), randomUUID(), p.sessions["architecture"], taskId, (await p.task(taskId)).currentRevisionId]);
   const first = await p.firstDelivery(taskId, "impl");
   assert.deepEqual((await p.queue(first.deliveryId)).map(i => [i.check_id, i.recipient]), [["check", "architect"], ["review", "architect"]]);
-  const plain = { type: "observation.record", taskId, observer: "architect", observerKind: "agent", result: "used", evidence: "Read it", reason: "fine" };
+  const plain = { type: "observation.record", taskId, observer: "architect", observerKind: "agent", result: "used", evidence: "Read it", reason: "fine", conditionResults: [{ number: 1, result: "passed" }] };
   assert.equal((await p.refuse({ ...plain, deliveryId: first.deliveryId }, p.actors["architecture"])).code, "VERDICT_REQUIRED");
   // One observation with the verdict answers both items.
   await p.apply({ ...plain, deliveryId: first.deliveryId, verdict: "pass" }, p.actors["architecture"]);

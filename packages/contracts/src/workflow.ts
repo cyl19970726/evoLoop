@@ -133,7 +133,8 @@ export const workflowCommands = [
       .describe("Only for formal acceptance by the declared human (human_required) on a technically passed Delivery. Omit for independent agent acceptance and opinion requests."),
     opinionBaseline: z.strictObject({ taskRevisionId: id, expectedVersion: version }).optional()
       .describe("Only for the declared human's response (result: used) to a Task that requests an opinion with a question. Omit for formal acceptance and independent agent acceptance."),
-    conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional(),
+    conditionResults: z.array(conditionResultSchema).min(1).max(1000).optional()
+      .describe("Every condition of the Delivery's Task revision, in order from 1. Required with result used (except an opinion or a verdict), and then none may be notChecked: one that cannot be checked yet means result notUsed."),
     outsideConditions: z.literal(true).optional()
       .describe("Only with conditionResults and result failed or notUsed: the author must change something that is not one of the conditions; say what in reason. The Delivery goes back for rework even when no condition failed and some are notChecked."),
     observer: text,

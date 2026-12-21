@@ -122,7 +122,7 @@ test("queue claim reaches the same current-acceptance dependency gate as static 
     technicalEvidence: "Fixed result checked", reason: "Deliver prerequisite" }, worker);
   await apply({ type: "observation.record", projectId, operationId: randomUUID(), taskId: prerequisiteTaskId,
     deliveryId: delivered.revisionId!, observer: consumer.actorId, observerKind: "agent",
-    result: "used", evidence: "Consumer used the fixed prerequisite", reason: "Independent use" }, consumer);
+    result: "used", evidence: "Consumer used the fixed prerequisite", reason: "Independent use", conditionResults: [{ number: 1, result: "passed" }] }, consumer);
   const currentPrerequisite = (await workflow.getTask(lead, projectId, prerequisiteTaskId)).task;
   await apply({ type: "task.close", projectId, operationId: randomUUID(), taskId: prerequisiteTaskId,
     expectedVersion: currentPrerequisite.version, deliveryId: delivered.revisionId!,

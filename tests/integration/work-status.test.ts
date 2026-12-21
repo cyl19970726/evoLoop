@@ -78,7 +78,7 @@ test("paged work status uses exact project facts and separates formal cognition 
   const consumer={actorId:"声明消费者",projectIds:[projectId],permissions:["task", "document", "session"]};
   const use=await workflow.execute(consumer,{type:"observation.record",projectId,operationId:randomUUID(),taskId:researchId,
     deliveryId:delivery.revisionId,observer:consumer.actorId,observerKind:"agent",result:"used",
-    evidence:"Actual fixture use",reason:"Observed use"});
+    evidence:"Actual fixture use",reason:"Observed use", conditionResults: [{ number: 1, result: "passed" }]});
   assert.equal(use.status,"applied",JSON.stringify(use));
   const endpoint=`/api/projects/${projectId}/orchestration/work-status?taskIds=${cognitionId},${researchId}`;
   const request=(auth:string,path=endpoint)=>app.inject({method:"GET",url:path,headers:{authorization:`Bearer ${auth}`}});

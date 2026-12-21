@@ -134,7 +134,7 @@ test("real Task lifecycle and scheduled todo events enter the Task projection wi
   const consumer={actorId:"report-consumer",projectIds:[projectId],permissions:["task", "document", "session"]};
   await yes(workflow.execute(consumer,{type:"observation.record",projectId,operationId:randomUUID(),taskId,
     deliveryId:delivered.revisionId,observer:consumer.actorId,observerKind:"agent",result:"used",
-    evidence:"Consumer completed report",reason:"Observed"} as never));
+    evidence:"Consumer completed report",reason:"Observed", conditionResults: [{ number: 1, result: "passed" }]} as never));
   await yes(issue("task.close",{taskId,expectedVersion:delivered.version,deliveryId:delivered.revisionId,acceptanceResult:"met",acceptanceEvidence:"Owner completed report",reason:"Close"}));
   const scheduleId=randomUUID(),revisionId=randomUUID();
   const schedules=new SchedulingService(new PgSchedulingStore(pool));

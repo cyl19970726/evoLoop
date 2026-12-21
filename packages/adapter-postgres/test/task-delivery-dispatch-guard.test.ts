@@ -426,7 +426,7 @@ test("failed and interrupted Runs stay retryable, while an active or completed R
     observerKind: "agent",
     result: "used",
     evidence: "The consumer read the fixed result",
-    reason: "Accept the fixed result",
+    reason: "Accept the fixed result", conditionResults: [{ number: 1, result: "passed" }]
   }, consumer);
   await apply({
     type: "task.close",
@@ -471,7 +471,7 @@ async function exerciseInternalRework(t: TestContext, result: "failed" | "notUse
     observerKind: "agent" as const,
     result,
     evidence: `The fixed result was returned as ${result}`,
-    reason: "Send the same Task back to its original Session once",
+    reason: "Send the same Task back to its original Session once", ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {})
   };
   await apply(observationCommand, consumer);
   const afterFirstObservation = await workflow.listSessionLineEntries(lead, projectId, reworkSession, true);
@@ -603,7 +603,9 @@ const observe = (taskId: string, deliveryId: string, result: "used" | "failed" |
   condition?: { result: "passed" | "failed" | "notChecked"; reason?: string }, outsideConditions?: true) => ({
   type: "observation.record" as const, projectId, operationId: randomUUID(), taskId, deliveryId,
   observer: consumer.actorId, observerKind: "agent" as const, result, evidence: "Read the fixed result", reason: `Recorded ${result}`,
-  ...(condition ? { conditionResults: [{ number: 1, ...condition }] } : {}), ...(outsideConditions ? { outsideConditions } : {}),
+  // A pass names every condition (these Tasks have one): `used` with no condition given means it passed.
+  ...(condition ? { conditionResults: [{ number: 1, ...condition }] } : result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}),
+  ...(outsideConditions ? { outsideConditions } : {}),
 });
 const closeWith = async (taskId: string, deliveryId: string) => ({
   type: "task.close" as const, projectId, operationId: randomUUID(), taskId, deliveryId,

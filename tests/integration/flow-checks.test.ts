@@ -164,14 +164,14 @@ test("a dev-team Flow queues both checks at once, sends a not-used back to the a
     { kind: "check_not_started", level: "immediate", source_actor_id: "dev-check" }]);
 
   const observe = (as: Principal, result: "used" | "notUsed") => apply({ type: "observation.record", taskId, deliveryId,
-    observer: as.actorId, observerKind: "agent", result, evidence: `${as.actorId} checked the fixed Delivery`, reason: result }, as);
+    observer: as.actorId, observerKind: "agent", result, evidence: `${as.actorId} checked the fixed Delivery`, reason: result, ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {}) }, as);
   const close = () => ({ type: "task.close", taskId, deliveryId, expectedVersion: 0, acceptanceResult: "met",
     acceptanceEvidence: "both checks used", reason: "done" });
   const tryClose = async () => refuse({ ...close(), expectedVersion: (await task()).version });
 
   // Someone the Flow did not queue cannot check this Task.
   assert.equal((await refuse({ type: "observation.record", taskId, deliveryId, observer: "dev-check-2", observerKind: "agent",
-    result: "used", evidence: "x", reason: "x" }, checker2)).code, "CONSUMER_MISMATCH");
+    result: "used", evidence: "x", reason: "x", conditionResults: [{ number: 1, result: "passed" }] }, checker2)).code, "CONSUMER_MISMATCH");
   await observe(checker, "used");
   assert.equal((await tryClose()).code, "FLOW_CHECKS_INCOMPLETE");
 

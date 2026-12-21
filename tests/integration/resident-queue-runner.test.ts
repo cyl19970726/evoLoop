@@ -502,7 +502,7 @@ for(const scenario of ['normal','lost','rework-completed','rework-failed','rewor
         assert.equal(replay.json().submissionId,signed.id);
         const used=await workflow.execute(controller,{type:'observation.record',projectId,operationId:randomUUID(),
           taskId,deliveryId:delivery.id,observer:controller.actorId,observerKind:'agent',result:'used',
-          evidence:'Independent consumer inspected the fixed artifact',reason:'Use confirmed'});
+          evidence:'Independent consumer inspected the fixed artifact',reason:'Use confirmed', conditionResults: [{ number: 1, result: "passed" }]});
         assert.equal(used.status,'applied',JSON.stringify(used));
         const current=(await workflow.getTask(controller,projectId,taskId)).task;
         const closed=await workflow.execute(controller,{type:'task.close',projectId,operationId:randomUUID(),taskId,

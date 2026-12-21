@@ -1420,7 +1420,7 @@ test("a legacy consumer can find the exact delivery that needs use recorded agai
   const other = { ...consumer, actorId: "other-reviewer" };
   const record = (observer: typeof consumer, result: "used" | "failed") => workflow.execute(observer, {
     type: "observation.record", projectId: project.id, operationId: randomUUID(), taskId, deliveryId,
-    observer: observer.actorId, observerKind: "agent", result, evidence: "Checked the fixed artifact", reason: "Looked again",
+    observer: observer.actorId, observerKind: "agent", result, evidence: "Checked the fixed artifact", reason: "Looked again", ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed" as const }] } : {})
   });
   const close = () => workflow.execute(closer, { type: "task.close", projectId: project.id, operationId: randomUUID(),
     taskId, deliveryId, expectedVersion: 1, acceptanceResult: "met", acceptanceEvidence: "Observed use", reason: "Close" });

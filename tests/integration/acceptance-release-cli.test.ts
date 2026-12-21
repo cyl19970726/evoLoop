@@ -78,7 +78,7 @@ test("real CLI: a Delivery whose only arrangement is stuck is closed by a new ar
     mode,recipient_actor_id,state,blocked_reason,arranged_by,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,'candidate','candidate-a','scope',NULL,'fixture','human','named-human','blocked','MESSAGE_BINDING_CHANGED','leader-reviewer',now(),now())`,
     [projectId, stuckId, randomUUID(), "b".repeat(64), taskId, task.currentRevisionId, deliveryId]);
   // The recipient's earlier used observation, recorded before any new arrangement exists.
-  const early = (await command("human", { type: "observation.record", taskId, deliveryId, observer: "named-human", observerKind: "human", result: "used", evidence: "checked before the new arrangement", reason: "used" })) as Record<string, any>;
+  const early = (await command("human", { type: "observation.record", taskId, deliveryId, observer: "named-human", observerKind: "human", result: "used", evidence: "checked before the new arrangement", reason: "used", conditionResults: [{ number: 1, result: "passed" }] })) as Record<string, any>;
   assert.equal(early.status, "applied");
   const observationIds = async () => ((await cli("reviewer", ["task", taskId])).observations as Array<{ id: string }>).map(o => o.id);
   const [earlyId] = await observationIds();
@@ -110,7 +110,7 @@ test("real CLI: a Delivery whose only arrangement is stuck is closed by a new ar
   assert.equal(tooEarly.error?.code, "OBSERVATION_MISMATCH", `an earlier observation is refused: ${JSON.stringify(tooEarly)}`);
 
   // 4. A use recorded after the new arrangement links, and the stuck one can then be released.
-  const later = (await command("human", { type: "observation.record", taskId, deliveryId, observer: "named-human", observerKind: "human", result: "used", evidence: "checked again for the new arrangement", reason: "used" })) as Record<string, any>;
+  const later = (await command("human", { type: "observation.record", taskId, deliveryId, observer: "named-human", observerKind: "human", result: "used", evidence: "checked again for the new arrangement", reason: "used", conditionResults: [{ number: 1, result: "passed" }] })) as Record<string, any>;
   await request("human", "acceptance.observe", newId, { taskId, relayId: newId, operationId: randomUUID(), expectedVersion: fresh.version, observationId: (await observationIds()).find(id => id !== earlyId) });
   fresh = (await relays(taskId)).find(r => r.relayId === newId)!;
   assert.equal(fresh.observationResult, "used"); assert.ok(fresh.observationId, "the use is linked to the new arrangement");
