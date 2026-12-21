@@ -434,7 +434,7 @@ Task 或 Document 列表使用不可伪造业务含义的 base64url 位置；它
 
 ### 读取和回复原生提问
 
-`read session SESSION_ID --inputs --project PROJECT_ID` 读取最多 20 条原生提问，待答优先；`read native-input INPUT_ID --project PROJECT_ID` 读取单条。Session snapshot 的 `nativeInputRequests` 使用相同观察，原生 RPC ID 和连接代号不对调用者开放。它不同于 Task 沟通通道，也不创建新的 Task。
+`read session SESSION_ID --inputs --project PROJECT_ID` 读取最多 20 条原生提问，待答优先；`read native-input INPUT_ID --project PROJECT_ID` 读取单条。Session snapshot 的 `nativeInputRequests` 使用相同观察，原生 RPC ID 和连接代号不对调用者开放。智能体身份读到的题只有编号、状态和时间，题干、选项和回答都不返回（`withheld` 写明原因）；题是给使用者答的。它不同于 Task 沟通通道，也不创建新的 Task。
 
 回复前核对 `canReply`、精确来源、问题与版本，再用 `command schema session.input.reply` 和普通 `command run FILE` 提交 `inputRequestId`、`expectedVersion` 与 `answers`（问题 ID 对应字符串数组）。每题必须作答，未开放其他答案的选项须使用原标签；身份来自认证，不能替别人署名。仅原发起者或本项目复核者在当前授权与原连接仍有效时可答。命令 `applied` 只证明回复保存；继续回读 `response.outcome` 区分 pending、attempted、submitted 和 unknown。submitted 不证明原生采用，resolved 也可能是中断或清理。发送未知不重发旧请求，不以新 ID 换连接作答。首期没有原生提问取消命令；不支持的表单／认证／secret 问题显示原因。原生工具是否在当前运行模式可用须另核，不能用 fixture 接线成功代替真实可达性。
 

@@ -496,6 +496,8 @@ const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWri
   session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
   executionAuthorized: async (session, actorId) => await currentProjectWriter(session.projectId, actorId) &&
     await currentSessionExecutionAuthority(session),
+  mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId),
+  answerWithinMs: (runtimeConfig?.nativeUserInputAnswerHours ?? 6) * 3600_000,
 });
 const verifyRuntimeBinding = async (binding: RuntimeBinding) => {
   try { await trustedRuntime.verifyBinding(binding.projectId, binding); return true; } catch { return false; }

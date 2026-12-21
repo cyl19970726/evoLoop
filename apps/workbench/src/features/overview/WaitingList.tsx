@@ -5,7 +5,7 @@
 import * as React from "react";
 import type { AcceptanceHumanItem } from "@evoloop/contracts/acceptance-relay";
 import type { Impact } from "@evoloop/contracts";
-import type { DecisionItem } from "@evoloop/contracts/decision-requests";
+import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { AgentAvatar, Button, Chip, Icon, IconButton, IconTile, PersonAvatar, cn, type IconName, type Tone } from "@evoloop/ui";
 import type { MutationContext } from "../../shared/ActionForm";
 import { agentNameKey, readAgent } from "../../shared/agentRead";
@@ -27,7 +27,7 @@ import { originText, receiptOrigin, useOriginRead, type ReceiptFacts } from "../
 import { agentLook } from "../sessions";
 import type { StalledTask } from "./overviewFirstScreen";
 import {
-  decisionLook, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
+  decisionLook, sessionQuestionText, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingRowLimit, waitingPhoneRowLimit as phoneRowLimit, waitingTotal, type WaitingKind,
 } from "./todayPresentation";
 
 const muted = "text-caption text-muted-foreground";
@@ -181,6 +181,17 @@ function DecisionRow({ context, item, first }: { context: MutationContext; item:
   </Row>;
 }
 
+/** An agent's Turn waiting on the reader's answer: the row opens that agent, whose page holds the answer card (only it answers the live question). */
+function QuestionRow({ projectId, item, first }: { projectId: string; item: SessionQuestion; first: boolean }) {
+  const look = decisionLook("task_question");
+  const text = sessionQuestionText(item);
+  return <Row kind="decision" first={first} icon={look.icon} tone={look.tone} to={sessionHref(projectId, item.sessionId)}
+    title={text.title} caption="智能体在问你" note={text.choices}
+    meta={<><AgentWho projectId={projectId} sessionId={item.sessionId} /><span data-question-when=""><When label="问于" at={item.at} /></span></>}>
+    <FullIdentifiers rows={[{ label: "提问", value: item.id }, { label: "会话", value: item.sessionId }, ...(item.turnId ? [{ label: "回合", value: item.turnId }] : [])]} />
+  </Row>;
+}
+
 function AcceptanceRow({ projectId, actorId, item, first }: { projectId: string; actorId: string; item: AcceptanceHumanItem; first: boolean }) {
   const task = nameOnly("任务", useTaskName(projectId, item.taskId));
   return <Row kind="acceptance" first={first} to={inboxTaskLink(projectId, item.taskId, actorId, "delivery")} title={task}
@@ -256,12 +267,13 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
   const sessionAttention = decisions.data?.sessionAttention ?? [];
   const held = holdSummary(holds.data);
   const otherDecisions = decisions.data?.items.filter(item => item.kind !== "decision_request");
+  const questions = decisions.data?.sessionQuestions ?? [];
   const requestsAbove = decisions.data?.items.some(item => item.kind === "decision_request");
   const pending = impacts.data?.filter(item => item.state === "pending");
   const total = waitingTotal([
     { kind: "runtime", count: holds.data ? (held?.holds.length ?? 0) + sessionAttention.length : undefined,
       failed: holds.isError, incomplete: !decisions.data || decisions.isError },
-    { kind: "decision", count: otherDecisions?.length, failed: decisions.isError },
+    { kind: "decision", count: otherDecisions && otherDecisions.length + questions.length, failed: decisions.isError },
     { kind: "acceptance", count: acceptance.data?.items.length, failed: acceptance.isError },
     { kind: "delivery", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { kind: "impact", count: pending?.length, failed: impacts.isError },
@@ -283,6 +295,7 @@ export function WaitingList({ context, enabled, receipts }: WaitingListProps) {
       ...(item.causeQueueEntryId ? [{ label: "队伍项", value: item.causeQueueEntryId }] : []),
     ]} />
   </Row>);
+  for (const item of questions) rows.push(<QuestionRow key={`question:${item.id}`} projectId={projectId} item={item} first={first("decision")} />);
   for (const item of otherDecisions ?? []) rows.push(<DecisionRow key={`decision:${item.kind}:${item.id}`} context={context} item={item} first={first("decision")} />);
   for (const item of acceptance.data?.items ?? []) rows.push(<AcceptanceRow key={`acceptance:${item.relayId}`} projectId={projectId} actorId={actorId} item={item} first={first("acceptance")} />);
   for (const item of deliveries.data?.items ?? []) rows.push(<DeliveryRow key={`delivery:${item.deliveryId}`} projectId={projectId} actorId={actorId} item={item} first={first("delivery")} />);

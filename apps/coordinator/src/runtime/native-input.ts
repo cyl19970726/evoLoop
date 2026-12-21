@@ -5,7 +5,20 @@ import type { SessionQuestion } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { NativeInputService } from "@evoloop/core/native-input";
+import { nobodyAnsweredText, nobodyAnswers, type NativeInputService } from "@evoloop/core/native-input";
+
+/** Why a question can no longer be answered, for the person who tries. */
+const closedReason: Record<string, string> = {
+  native_resolved: "这个问题已经有了回答，席位接着做了。要补充，请直接给这个会话发消息。",
+  disconnected: "提问的那次运行已经断开，这个问题不能再回答了。要补充，请直接给这个会话发消息。",
+  request_unavailable: "提问的那次运行已经结束，这个问题不能再回答了。要补充，请直接给这个会话发消息。",
+};
+const notReplyable = (record: NativeInputRecord) => nobodyAnsweredText(record)
+  ?? (record.state === "response_saved" ? "这个问题已经有人回答了，答案正在交给席位。" : closedReason[record.reason ?? ""] ?? record.reason ?? "原生请求当前不可回复。");
+/** What a reader who is not a person sees of a seat's question. */
+const WITHHELD = "有一个等使用者回答的问题";
+const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
+const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
 
 /** Lives inside the existing runner cycle. It does not start Turns or own another work queue. */
 export class NativeInputBridge {
@@ -20,6 +33,10 @@ export class NativeInputBridge {
     session(projectId: string, sessionId: string): Promise<RuntimeSessionRecord | null>;
     executionAuthorized(session: RuntimeSessionRecord, sourceActorId: string): Promise<boolean>;
     now(): string;
+    /** Whether this Session's Role may put questions to the owner (`runtime.nativeUserInputRoles`); others are answered at once. Absent: any Role. */
+    mayAsk?(session: RuntimeSessionRecord): boolean;
+    /** How long a question waits for the owner before it is answered "not answered, go on" (`runtime.nativeUserInputAnswerHours`). */
+    answerWithinMs?: number;
   }) {}
 
   attach(runtime: RuntimePort): void {
@@ -46,8 +63,53 @@ export class NativeInputBridge {
     }
     const request = await this.deps.service.capture(event.request);
     // A resolved/disconnect notification can overtake the database insert. Never leave a dead RPC answerable.
-    if (request.supported && !runtime.hasPendingInput?.(request.id, request.connectionId))
+    if (request.supported && !runtime.hasPendingInput?.(request.id, request.connectionId)) {
       await this.deps.service.closed(request.projectId, request.id, request.connectionId, "request_unavailable", this.deps.now());
+      return;
+    }
+    // The switch reaches every Session of the shared App Server; a Role not on the list (an assistant facing customers) must not stop and wait.
+    if (request.state === "pending" && request.supported && request.method === "item/tool/requestUserInput") {
+      const session = await this.deps.session(request.projectId, request.sessionId);
+      if (session && this.deps.mayAsk && !this.deps.mayAsk(session)) await this.answerForNobody(runtime, request, ROLE_MAY_NOT_ASK, "role_not_allowed");
+    }
+  }
+  /**
+   * Releases a question nobody answered, so its Turn goes on instead of waiting: when the Session's Role may not ask, and when the owner
+   * has not answered within the time allowed. The reply is saved first, only while the question is still pending (an answer the owner
+   * saved a moment earlier wins and goes out as theirs), then sent like an owner's answer: a send that fails or whose outcome is unknown
+   * stays recorded as such, never quietly closed.
+   */
+  private async answerForNobody(runtime: RuntimePort, record: NativeInputRecord, text: string, by: "role_not_allowed" | "answer_timeout") {
+    const connectionId = runtime.nativeInputConnectionId?.();
+    if (!runtime.respondToInput || !connectionId || !runtime.hasPendingInput?.(record.id, record.connectionId)) return;
+    const saved = await this.deps.service.answerForNobody(record.projectId, record.id, record.connectionId, by, nobodyAnswers(record.questions, text));
+    if (saved) await this.deliver(runtime, connectionId, saved);
+  }
+  /** The one send attempt of a saved reply: durable intent first, then the wire, then what came of it (`submitted` or `unknown`). */
+  private async deliver(runtime: RuntimePort, connectionId: string, record: NativeInputRecord): Promise<void> {
+    const projectId = record.projectId;
+    if (!record.response || !runtime.respondToInput) return;
+    if (!runtime.hasPendingInput?.(record.id, record.connectionId)) {
+      await this.deps.service.closed(projectId, record.id, record.connectionId, "request_unavailable", this.deps.now());
+      return;
+    }
+    // An owner's answer: revalidate the signed respondent and current source grant before the one allowed send attempt.
+    if (!record.response.by) {
+      const principal = await this.deps.principal(projectId, record.response.actorId);
+      if (!principal || await this.replyReason(principal, { ...record, state: "pending" })) {
+        await this.deps.service.closed(projectId, record.id, record.connectionId, "authorization_revoked", this.deps.now());
+        return;
+      }
+    }
+    const claimed = await this.deps.service.claimResponse(projectId, record.id, connectionId);
+    if (!claimed?.response) return;
+    try {
+      await runtime.respondToInput(claimed.id, connectionId, claimed.response.answers);
+    } catch {
+      await this.deps.service.finishResponse(projectId, claimed.id, connectionId, "unknown", this.deps.now());
+      return;
+    }
+    await this.deps.service.finishResponse(projectId, claimed.id, connectionId, "submitted", this.deps.now());
   }
   async drain(): Promise<void> { await Promise.all([...this.pending]); }
   detach(): void { this.unsubscribe?.(); this.unsubscribe = null; this.runtime = null; }
@@ -55,14 +117,17 @@ export class NativeInputBridge {
   private async replyReason(principal: Principal, record: NativeInputRecord): Promise<string | null> {
     if (!hasPermission(principal, record.projectId, "session") ||
         !mayAccessSession(principal, record.projectId, record.sessionId)) return "当前身份没有本会话的回复权限。";
-    if (record.state !== "pending" || !record.supported) return record.reason ?? "原生请求当前不可回复。";
+    if (record.state !== "pending" || !record.supported) return notReplyable(record);
     if (!record.source) return "原生请求的运行或消息归属仍在核对。";
+    // A seat's question is put to the people of the project: the answer reaches the seat as theirs, without a name, so no agent identity
+    // (the Leader that sent the work, an assistant with decision rights) may answer it in their place.
+    if (principal.identityKind !== "human") return "席位的提问只能由使用者本人回答，智能体身份不能代答。";
     if (record.source.actorId !== principal.actorId && !hasDecisionAuthority(principal, record.projectId, "session"))
       return "需要原请求发起者或本项目复核者回复。";
     if (!this.deps.canWrite() || !this.runtime?.hasPendingInput?.(record.id, record.connectionId))
       return "原生请求已清理、连接已断开或协调者当前不可写。";
     const current = await this.deps.principal(record.projectId, principal.actorId);
-    if (!current || !hasPermission(current, record.projectId, "session") ||
+    if (!current || current.identityKind !== "human" || !hasPermission(current, record.projectId, "session") ||
         !mayAccessSession(current, record.projectId, record.sessionId) ||
         (record.source.actorId !== current.actorId && !hasDecisionAuthority(current, record.projectId, "session")))
       return "当前回复身份的授权已失效。";
@@ -100,38 +165,28 @@ export class NativeInputBridge {
   }
   private async view(principal: Principal, record: NativeInputRecord): Promise<NativeInputView> {
       const reason = await this.replyReason(principal, record);
+      // The same rule as answering: a seat's question is the people's to read, not an agent's, whatever else it may read in the Session.
+      const person = principal.identityKind === "human";
       return { id: record.id, sessionId: record.sessionId, version: record.version, turnId: record.turnId,
-        itemId: record.itemId, questions: record.questions, isBlocking: record.isBlocking, state: record.state,
-        source: record.source, canReply: reason === null, reason, response: record.response,
-        createdAt: record.createdAt, updatedAt: record.updatedAt };
+        itemId: record.itemId, isBlocking: record.isBlocking, state: record.state,
+        questions: person ? record.questions : record.questions.map(q => ({ id: q.id, header: "等使用者回答", question: WITHHELD, isOther: false, options: null })),
+        source: record.source, canReply: reason === null, reason,
+        response: person || !record.response ? record.response : { ...record.response, answers: {} },
+        createdAt: record.createdAt, updatedAt: record.updatedAt, ...(person ? {} : { withheld: WITHHELD }) };
   }
   async pump(projectId: string, sessions: RuntimeSessionRecord[]): Promise<void> {
     const runtime = this.runtime;
     const connectionId = runtime?.nativeInputConnectionId?.();
     if (!runtime?.respondToInput || !connectionId || !this.deps.canWrite()) return;
     for (const session of sessions) await this.deps.service.refreshSources(projectId, session.id);
-    for (const record of await this.deps.service.pendingResponses(projectId, 20)) {
-      if (!record.response) continue;
-      if (!runtime.hasPendingInput?.(record.id, record.connectionId)) {
-        await this.deps.service.closed(projectId, record.id, record.connectionId, "request_unavailable", this.deps.now());
-        continue;
-      }
-      // Revalidate the signed respondent and current source grant before the one allowed send attempt.
-      const principal = await this.deps.principal(projectId, record.response.actorId);
-      const pending = { ...record, state: "pending" as const };
-      if (!principal || await this.replyReason(principal, pending)) {
-        await this.deps.service.closed(projectId, record.id, record.connectionId, "authorization_revoked", this.deps.now());
-        continue;
-      }
-      const claimed = await this.deps.service.claimResponse(projectId, record.id, connectionId);
-      if (!claimed?.response) continue;
-      try {
-        await runtime.respondToInput(claimed.id, connectionId, claimed.response.answers);
-      } catch {
-        await this.deps.service.finishResponse(projectId, claimed.id, connectionId, "unknown", this.deps.now());
-        continue;
-      }
-      await this.deps.service.finishResponse(projectId, claimed.id, connectionId, "submitted", this.deps.now());
+    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed the seat goes on by itself.
+    const within = this.deps.answerWithinMs;
+    if (within && within > 0) {
+      const now = Date.parse(this.deps.now());
+      for (const record of await this.deps.service.pendingQuestions(projectId, 50))
+        if (record.connectionId === connectionId && now - Date.parse(record.createdAt) >= within)
+          await this.answerForNobody(runtime, record, notAnsweredInTime(within), "answer_timeout");
     }
+    for (const record of await this.deps.service.pendingResponses(projectId, 20)) await this.deliver(runtime, connectionId, record);
   }
 }

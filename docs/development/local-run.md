@@ -467,7 +467,7 @@ git diff --check
 
 ## 原生文字与选项提问
 
-现代固定协议的 `runtime.nativeUserInput` 默认 `false`。仅在独立运行环境验证后，配置为 `true` 可让本 coordinator 拥有的 App Server 子进程以 `-c features.default_mode_request_user_input=true` 启动；该开关不写用户全局配置、不将任务切到 Plan，也不改变 full/never 或业务授权。0.154 不支持且启动前拒绝该组合。当前 0.164、0.166 alpha.5.1／alpha.6、0.167 alpha.3.2 与 0.170.0 共用已核协议分支；每次升级仍须重新核 schema 和可达性。
+现代固定协议的 `runtime.nativeUserInput` 默认 `false`。仅在独立运行环境验证后，配置为 `true` 可让本 coordinator 拥有的 App Server 子进程以 `-c features.default_mode_request_user_input=true` 启动；该开关不写用户全局配置、不将任务切到 Plan，也不改变 full/never 或业务授权。0.154 不支持且启动前拒绝该组合。打开后，只有 `runtime.nativeUserInputRoles`（`[{projectId, roleId}]`，默认空）列出的职责能真的停下来问使用者，别的职责一问就被当场回“没有人会回答，请按判断继续”；`runtime.nativeUserInputAnswerHours`（默认 6，0.5～72）是一个问题最多等多久，到时同样回一句“使用者没有回答”让回合接着走。只许选预设项的题回空答案，不替人挑选项；使用者先存的答案优先，之后再答会被拒并说明原因。当前 0.164、0.166 alpha.5.1／alpha.6、0.167 alpha.3.2 与 0.170.0 共用已核协议分支；每次升级仍须重新核 schema 和可达性。
 
 Default 下请求为非阻塞且仅 root Agent 可调用；子 Agent 与通用 MCP／认证／secret 表单不在本片支持范围。回复使用真实认证者的 `session.input.reply`，原连接失效不重播。原生工具实际发起、回复进入同一 Turn、CLI 接线与工作台亲用应分别留证；仅假进程测试通过不能证明当前业务环境可用。持久记录需要迁移 `037_native_user_input`，迁移不从历史 Session 推断问题或答复。
 

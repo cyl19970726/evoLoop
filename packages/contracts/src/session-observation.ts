@@ -144,6 +144,12 @@ export interface NativeInputView {
   isBlocking: boolean; state: import("./native-input.js").NativeInputRecord["state"];
   source: import("./native-input.js").NativeInputSource | null; canReply: boolean; reason: string | null;
   response: import("./native-input.js").NativeInputResponse | null; createdAt: string; updatedAt: string;
+  /**
+   * Set for a reader who is not a person: a seat's question is put to the people of the project, so what it asks and what was answered
+   * stay with them. Each question then keeps only its id, headed "等使用者回答" with this sentence as its text and no options; the response keeps its
+   * state and times with no answers.
+   */
+  withheld?: string;
 }
 export interface SessionSnapshot {
   nativeObservation?: Omit<import("./native-observation.js").NativeObservationRecord, "connectionId"> | null;

@@ -69,7 +69,7 @@ export function useInboxCount(projectId: string, principal: Principal | undefine
   const { acceptance, impacts, deliveries, decisions, alerts, holds } = useInboxReads(projectId, principal, enabled);
   return inboxBadge([
     { label: "待我验收", count: acceptance.data?.items.length, failed: acceptance.isError },
-    { label: "待我决定", count: decisions.data && decisions.data.items.length + (decisions.data.sessionAttention?.length ?? 0), failed: decisions.isError },
+    { label: "待我决定", count: decisions.data && decisions.data.items.length + (decisions.data.sessionAttention?.length ?? 0) + (decisions.data.sessionQuestions?.length ?? 0), failed: decisions.isError },
     { label: "依据变化", count: impacts.data?.filter(item => item.state === "pending").length, failed: impacts.isError },
     { label: "等我使用的交付", count: deliveries.data?.items.length, failed: deliveries.isError, incomplete: deliveries.data ? !deliveries.data.complete : false },
     { label: "用量与上下文告警", count: alerts.data?.length, failed: alerts.isError },

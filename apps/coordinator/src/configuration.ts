@@ -224,6 +224,13 @@ const integrationSchema = z.strictObject({
         "Role skill sources must be unique per project and Role").default([]),
     /** Fixed modern experimental Default-mode input, scoped to this owned child only. */
     nativeUserInput: z.boolean().default(false),
+    /**
+     * Roles whose Sessions may stop and ask the owner. The switch reaches every Session of the owned App Server, so a question from any
+     * other Role is answered at once ("nobody will answer, go on"). Empty: no Role asks.
+     */
+    nativeUserInputRoles: z.array(z.strictObject({ projectId: z.uuid(), roleId: z.uuid() })).max(200).default([]),
+    /** Hours a question waits for the owner before the seat is told it was not answered and goes on by itself. */
+    nativeUserInputAnswerHours: z.number().min(0.5).max(72).default(6),
     reasoningSummary: z.enum(["auto", "concise", "detailed", "none"]).default("auto"),
     /** Exact locally reviewed App Server protocol; new configurations keep the reviewed 0.166 default. */
     protocolVersion: z.enum(["0.154.0", "0.164.0-alpha.11.1", "0.166.0-alpha.5.1", "0.166.0-alpha.6", "0.167.0-alpha.3.2", "0.170.0"]).default("0.166.0-alpha.5.1"),

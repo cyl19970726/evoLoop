@@ -458,6 +458,20 @@ test("a message waiting behind work in progress is no alarm for the Leader until
   assert.equal((await f.received()).length, 1);
 });
 
+test("a Session waiting on its question to the owner is no alarm for the Leader, however long the owner takes", async t => {
+  const f = await withoutRequirementsSession(t);
+  await f.work(f.source);
+  await f.pool.query(`INSERT INTO session_native_input_request(project_id,input_request_id,session_id,connection_id,native_request_id,thread_id,turn_id,item_id,
+      method,questions,is_blocking,supported,observed_at,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'"q1"','thread','turn','item','item/tool/requestUserInput',$5,false,true,$6,'pending',1,$6,$6)`,
+    [f.projectId, randomUUID(), f.source, randomUUID(), JSON.stringify([{ id: "q", header: "选择", question: "用哪个？", options: null, isOther: false }]), "2026-12-13T03:50:00Z"]);
+  await f.queue("2026-12-13T03:52:00Z");
+  for (const time of ["2026-12-13T04:02:01Z", "2026-12-13T05:52:01Z", "2026-12-14T03:00:00Z"]) {
+    await f.round(time);
+    assert.equal((await f.received()).length, 0, time); assert.deepEqual([...new Set(await f.skipped())], ["SESSION_ASKING"]);
+  }
+});
+
 test("a stuck Leader is not written to; its stall stays on the owner's page with the reason on record", async t => {
   const f = await withoutRequirementsSession(t);
   await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)

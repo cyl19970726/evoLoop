@@ -242,11 +242,21 @@ test('invalid answer shapes leave request pending for a valid explicit answer',a
   const {adapter,binding,events}=await opened('options');t.after(()=>adapter.close());
   const [capture]=await trigger(adapter,binding,events);
   await assert.rejects(()=>adapter.respondToInput(capture.id,capture.connectionId,{wrong:['x']}),RuntimeProtocolError);
-  await assert.rejects(()=>adapter.respondToInput(capture.id,capture.connectionId,{choice:[]}),RuntimeProtocolError);
+  await assert.rejects(()=>adapter.respondToInput(capture.id,capture.connectionId,{choice:['x'.repeat(4001)]}),RuntimeProtocolError);
+  await assert.rejects(()=>adapter.respondToInput(capture.id,capture.connectionId,{choice:Array.from({length:9},()=>'Beta')}),RuntimeProtocolError);
   assert.equal(adapter.hasPendingInput(capture.id,capture.connectionId),true);
   const replies=nativeReply(adapter);
   await adapter.respondToInput(capture.id,capture.connectionId,{choice:['Beta']});
   await replies;
+});
+
+test('an empty answer list goes out as is: nobody answered, and no option is chosen for anyone',async t=>{
+  const {adapter,binding,events}=await opened('options');t.after(()=>adapter.close());
+  const [capture]=await trigger(adapter,binding,events);
+  const replies=nativeReply(adapter);
+  await adapter.respondToInput(capture.id,capture.connectionId,{choice:[]});
+  const [reply]=await replies;
+  assert.deepEqual((reply!.params as {result:unknown}).result,{answers:{choice:{answers:[]}}});
 });
 
 test('input observer chooses pinned 0.166 experimental schema during fake version probe',async t=>{
