@@ -100,3 +100,93 @@ test("recovery evidence survives a cross-window read, uses the correct Session a
   assert.equal(onlyMissing.unionSeconds, null);
   assert.equal(onlyMissing.peakSessions, null);
 });
+
+test("closed Sessions stop contributing at confirmed closure, including historical and missing endpoints", async () => {
+  const closedBefore = await session(projectId);
+  const closedWithin = await session(projectId);
+  const legacyClosed = await session(projectId);
+  const unknownClose = await session(projectId);
+  const recovered = await session(projectId);
+  const closing = await session(projectId);
+  const cases = [closedBefore, closedWithin, legacyClosed, unknownClose, recovered, closing];
+  async function blocked(id: string, at: number) {
+    const cause = randomUUID();
+    const seq = await failure(projectId, id, cause, at);
+    await pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',cause_id=$3,
+      blocked_since=$4,version=version+1,updated_at=$4 WHERE project_id=$1 AND session_id=$2`, [projectId, id, cause, time(at)]);
+    return { cause, seq };
+  }
+  async function close(id: string, at: number, proven: boolean) {
+    const operationId = randomUUID();
+    await pool.query(`UPDATE runtime_session SET state='closed',version=version+1,
+      close_operation_id=$3,close_verified_at=$4,updated_at=$5 WHERE project_id=$1 AND session_id=$2`,
+      [projectId, id, proven ? operationId : null, proven ? time(at) : null, time(at)]);
+    return operationId;
+  }
+  await blocked(closedBefore, 3);
+  await close(closedBefore, 8, true);
+  const within = await blocked(closedWithin, 6);
+  const operationId = await close(closedWithin, 18, true);
+  const verifiedEventId = randomUUID();
+  await pool.query(`INSERT INTO runtime_record_event(project_id,event_id,session_id,kind,detail,actor_id,created_at)
+    VALUES($1,$2,$3,'session.closed','confirmed','runtime-coordinator',$4)`, [projectId, verifiedEventId, closedWithin, time(19)]);
+  // A legacy row can have a confirmed close event even if the dedicated timestamp was not saved.
+  await blocked(legacyClosed, 8);
+  await close(legacyClosed, 20, false);
+  const eventId = randomUUID();
+  await pool.query(`INSERT INTO runtime_record_event(project_id,event_id,session_id,kind,detail,actor_id,created_at)
+    VALUES($1,$2,$3,'session.closed','private close detail','runtime-coordinator',$4)`, [projectId, eventId, legacyClosed, time(21)]);
+  await blocked(unknownClose, 7);
+  await close(unknownClose, 16, false);
+  // Neither a close request nor an event for a same-ID Session in another project supplies a confirmed endpoint.
+  await session(otherProjectId, unknownClose);
+  await pool.query(`INSERT INTO runtime_record_event(project_id,event_id,session_id,kind,detail,actor_id,created_at)
+    VALUES($1,$2,$3,'session.closeRequested','request only','reviewer',$4),
+      ($5,$6,$3,'session.closed','other project','runtime-coordinator',$4)`,
+    [projectId, randomUUID(), unknownClose, time(15), otherProjectId, randomUUID()]);
+  // A recovered episode must remain readable after this Session closes.
+  const recoveredCause = randomUUID();
+  await failure(projectId, recovered, recoveredCause, 9);
+  const recoveryId = await recovery(recovered, recoveredCause, 12, 2);
+  await close(recovered, 16, true);
+  await blocked(closing, 29);
+  await pool.query(`UPDATE runtime_session SET state='closing',version=version+1,close_operation_id=$3,updated_at=$4
+    WHERE project_id=$1 AND session_id=$2`, [projectId, closing, randomUUID(), time(29)]);
+
+  async function read(from: number, to: number, sessionIds = cases) {
+    const result = await readWorkBoardRecovery(pool, projectId, time(from), time(to));
+    return computeRecoveryBlocking(result.episodes.filter(row => sessionIds.includes(row.sessionId)), time(from), time(to), result.truncated);
+  }
+  const result = await read(10, 30);
+  const ended = result.intervals.find(row => row.sessionId === closedWithin)!;
+  assert.deepEqual(ended.start, { kind: "event", at: time(6), seq: within.seq });
+  assert.equal(ended.to, time(18));
+  assert.equal(ended.seconds, 8);
+  assert.equal(ended.waitingAtEnd, false);
+  assert.equal(ended.closure?.operationId, operationId);
+  assert.equal(ended.closure?.eventId, verifiedEventId);
+  assert.equal(ended.closure?.at, time(18));
+  assert.equal(ended.recovery, null);
+  const legacy = result.intervals.find(row => row.sessionId === legacyClosed)!;
+  assert.equal(legacy.to, time(21));
+  assert.equal(legacy.closure?.eventId, eventId);
+  assert.equal(result.intervals.find(row => row.sessionId === recovered)?.recovery?.id, recoveryId);
+  assert.equal(result.intervals.find(row => row.sessionId === recovered)?.to, time(12));
+  assert.equal(result.intervals.find(row => row.sessionId === closing)?.waitingAtEnd, true);
+  assert.ok(!result.intervals.some(row => row.sessionId === closedBefore || row.sessionId === unknownClose));
+  assert.equal(result.missingEnds.length, 1);
+  assert.equal(result.missingEnds[0]?.sessionId, unknownClose);
+  assert.equal(result.missingEnds[0]?.closure?.at, null);
+  assert.deepEqual([result.sessionSeconds, result.unionSeconds, result.peakSessions], [22, 12, 3]);
+  assert.doesNotMatch(JSON.stringify(result), /private close detail/);
+  const beforeClosure = await read(7, 10, [closedWithin]);
+  assert.equal(beforeClosure.intervals[0]?.waitingAtEnd, true);
+  assert.equal(beforeClosure.sessionSeconds, 3);
+  const afterClosure = await read(18, 30, [closedWithin]);
+  assert.equal(afterClosure.intervals.length, 0);
+  assert.equal(afterClosure.sessionSeconds, 0);
+  const unknown = await read(10, 30, [unknownClose]);
+  assert.equal(unknown.sessionSeconds, null);
+  assert.equal(unknown.unionSeconds, null);
+  assert.equal(unknown.peakSessions, null);
+});
