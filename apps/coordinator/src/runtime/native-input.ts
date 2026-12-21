@@ -7,6 +7,11 @@ import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { NativeInputService } from "@evoloop/core/native-input";
 
+/** Why a question can no longer be answered, for the person who tries. */
+const closedReason: Record<string, string> = {
+  answer_timeout: "这个问题等了太久没人答，席位已经按自己的判断接着做了。要补充，请直接给这个会话发消息。",
+  role_not_allowed: "这个席位不能停下来问使用者，已经让它按自己的判断接着做了。要补充，请直接给这个会话发消息。",
+};
 const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
 const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
 
@@ -69,10 +74,12 @@ export class NativeInputBridge {
    */
   private async answerInstead(runtime: RuntimePort, record: NativeInputRecord, text: string, reason: "role_not_allowed" | "answer_timeout") {
     if (!runtime.respondToInput || !runtime.hasPendingInput?.(record.id, record.connectionId)) return;
+    // Closed first, and only while nobody has answered: an answer the owner saved a moment ago wins and goes out as theirs. An answer
+    // saved after this is refused with a sentence saying why (`replyReason`).
+    if (!await this.deps.service.closed(record.projectId, record.id, record.connectionId, reason, this.deps.now(), true)) return;
     const answers = Object.fromEntries(record.questions.map(question => [question.id, [text]]));
     try { await runtime.respondToInput(record.id, record.connectionId, answers); }
-    catch { /* the Turn ended or the connection went; the record is closed below either way */ }
-    await this.deps.service.closed(record.projectId, record.id, record.connectionId, reason, this.deps.now());
+    catch { /* the Turn ended or the connection went; a Turn still waiting shows as a stuck Session */ }
   }
   async drain(): Promise<void> { await Promise.all([...this.pending]); }
   detach(): void { this.unsubscribe?.(); this.unsubscribe = null; this.runtime = null; }
@@ -80,7 +87,7 @@ export class NativeInputBridge {
   private async replyReason(principal: Principal, record: NativeInputRecord): Promise<string | null> {
     if (!hasPermission(principal, record.projectId, "session") ||
         !mayAccessSession(principal, record.projectId, record.sessionId)) return "当前身份没有本会话的回复权限。";
-    if (record.state !== "pending" || !record.supported) return record.reason ?? "原生请求当前不可回复。";
+    if (record.state !== "pending" || !record.supported) return (record.reason && closedReason[record.reason]) ?? record.reason ?? "原生请求当前不可回复。";
     if (!record.source) return "原生请求的运行或消息归属仍在核对。";
     // A seat's question is put to the people of the project: the answer reaches the seat as theirs, without a name, so no agent identity
     // (the Leader that sent the work, an assistant with decision rights) may answer it in their place.

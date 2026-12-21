@@ -99,9 +99,11 @@ export class NativeInputService {
       }return count;
     });
   }
-  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked'|'role_not_allowed'|'answer_timeout',at:string):Promise<NativeInputRecord|null>{
+  /** `onlyPending`: close only a request nobody has answered yet; null when it was answered (or closed) first. */
+  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked'|'role_not_allowed'|'answer_timeout',at:string,onlyPending=false):Promise<NativeInputRecord|null>{
     return this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.nativeInputs;if(!store)return null;const value=await store.get(projectId,id);
+      if(onlyPending&&value?.state!=='pending')return null;
       if(!value||value.connectionId!==connectionId||['resolved','unavailable'].includes(value.state))return value;
       const next:NativeInputRecord={...value,state:reason==='native_resolved'?'resolved':'unavailable',reason,
         version:value.version+1,updatedAt:latestUtc(value.updatedAt,at,this.deps.clock.now())};await store.update(next,value.version);return next;

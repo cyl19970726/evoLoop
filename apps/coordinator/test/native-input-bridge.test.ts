@@ -28,7 +28,8 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
         actorId: "worker", taskId: randomUUID(), taskRevisionId: randomUUID() }, response: null, reason: null, createdAt: now, updatedAt: now };
       return record;
     },
-    async closed(_project: string, id: string, connection: string, reason: string) {
+    async closed(_project: string, id: string, connection: string, reason: string, _at?: string, onlyPending = false) {
+      if (onlyPending && record?.state !== "pending") return null;
       if (record?.id === id && record.connectionId === connection && !["resolved", "unavailable"].includes(record.state))
         record = { ...record, state: reason === "native_resolved" ? "resolved" : "unavailable", reason, version: record.version + 1 };
       return record;
@@ -53,7 +54,8 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
     hasPendingInput: (id: string, connection: string) => live && id === capture.id && connection === connectionId,
     async respondToInput(id: string, connection: string, answers: Record<string, string[]>) {
       // Answered for nobody (the Role may not ask, or the owner took too long): no saved response, the words say so.
-      if (!record?.response) { assert.equal(record?.state, "pending"); instead.push(answers); live = false; return; }
+      // Closed before the words go out, so nobody can save an answer that would be lost.
+      if (!record?.response) { assert.equal(record?.state, "unavailable"); instead.push(answers); live = false; return; }
       assert.equal(record?.response?.outcome, "attempted", "intent must be durable before the wire attempt");
       assert.equal(id, capture.id); assert.equal(connection, connectionId); assert.deepEqual(answers, { q: ["B"] });
       sends++; live = false;
@@ -167,4 +169,21 @@ test("a question nobody answers in time is answered 'not answered, go on', so th
   assert.equal(f.record?.state, "unavailable"); assert.equal(f.record?.reason, "answer_timeout");
   await f.bridge.pump(f.projectId, [f.session]);
   assert.equal(f.instead.length, 1, "answered once");
+});
+
+test("an answer saved just before the time runs out goes out as the owner's; one saved after is refused with a sentence", async () => {
+  let clock = now;
+  const f = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock });
+  await f.emit({ type: "requested", request: f.capture });
+  f.saveResponse();
+  clock = "2026-10-27T12:00:00.000Z";
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.equal(f.instead.length, 0, "the time limit does not replace a saved answer");
+  assert.equal(f.sends, 1); assert.equal(f.record?.response?.outcome, "submitted");
+  const late = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock });
+  await late.emit({ type: "requested", request: late.capture });
+  clock = "2026-10-28T00:00:00.000Z";
+  await late.bridge.pump(late.projectId, [late.session]);
+  assert.equal(late.instead.length, 1);
+  await assert.rejects(() => late.bridge.requireReply(late.principal, late.projectId, late.capture.id), /等了太久没人答，席位已经按自己的判断接着做了/);
 });
