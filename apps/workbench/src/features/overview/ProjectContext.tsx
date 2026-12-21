@@ -9,6 +9,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { ApiError } from "../../shared/api";
 import { permissionText } from "../../shared/command";
 import { actorText } from "../../shared/actorPresentation";
+import { SessionName } from "../../shared/ui/RecordName";
 import { appHistory, onAddressChange } from "../../shared/navigation";
 import { decisionRequestAnchor } from "../../shared/decisionRequestLink";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
@@ -72,8 +73,6 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const members = useProjectMembers(projectId, { enabled: active });
   const sessionOf = new Map(members.data?.status === "available" ? members.data.items.flatMap(member =>
     member.displayBinding?.kind === "session" ? [[member.actorId, member.displayBinding.id] as const] : []) : []);
-  const agentNameOf = new Map(members.data?.status === "available" ? members.data.items.flatMap(member =>
-    member.displayBinding?.kind === "session" && member.displayName ? [[member.displayBinding.id, member.displayName] as const] : []) : []);
   const work = useProjectQuery(projectId, ["today", "daily-work"], signal => readDailyWork(projectId, signal), { enabled: active, retry: false });
   const goals = useGoals(projectId, active);
   const milestones = useStageProjection(projectId, active);
@@ -122,7 +121,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     ...(decisionReadDenied ? [] : decisions.data?.sessionQuestions ?? []).map(item => {
       const text = sessionQuestionText(item);
       return { request: undefined, id: `question:${item.id}`, question: text.title, facts: [text.choices],
-        why: `${agentNameOf.get(item.sessionId) ?? "智能体"} 在等你回答。`,
+        why: <><SessionName projectId={projectId} sessionKey={`owned:${item.sessionId}`} /> 在等你回答。</>,
         to: `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${item.sessionId}`)}`, linkText: "去回答" };
     }),
     ...opinions.map(({ item }, index) => {
