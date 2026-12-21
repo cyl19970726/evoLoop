@@ -21,7 +21,7 @@ import { briefHref, useBriefShelf } from "./briefReads";
 import { goalDigest, reportText } from "./dailyReport";
 import { readReportTaskFacts } from "../../shared/taskFacts";
 import { readDailyWork, readDiscussionQuestion, readOpinion } from "./dailyReportReads";
-import { dayKeyOf } from "./todayPresentation";
+import { dayKeyOf, sessionQuestionText } from "./todayPresentation";
 import { milestonesForGoal, otherGoalReviews, reviewCards, reviewGroups, inLastDay, lastDayFacts, returnedObservations, splitAdvice, todayActor, todayFactsKey, todayFactsOptions, todayMilestones, todayWorkGroups } from "./todayWork";
 import { AdvanceSection, LastDaySection, MilestoneSection, SummaryTiles, todayHeading } from "./TodayWorkReport";
 import { useMinuteNow } from "../../shared/useMinuteNow";
@@ -72,10 +72,13 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
   const members = useProjectMembers(projectId, { enabled: active });
   const sessionOf = new Map(members.data?.status === "available" ? members.data.items.flatMap(member =>
     member.displayBinding?.kind === "session" ? [[member.actorId, member.displayBinding.id] as const] : []) : []);
+  const agentNameOf = new Map(members.data?.status === "available" ? members.data.items.flatMap(member =>
+    member.displayBinding?.kind === "session" && member.displayName ? [[member.displayBinding.id, member.displayName] as const] : []) : []);
   const work = useProjectQuery(projectId, ["today", "daily-work"], signal => readDailyWork(projectId, signal), { enabled: active, retry: false });
   const goals = useGoals(projectId, active);
   const milestones = useStageProjection(projectId, active);
-  const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: active && !!actorId, retry: false });
+  // Reread every 30 s, as the count beside 今天 does: an agent's question waits on the reader while its Turn is held.
+  const decisions = useProjectQuery(projectId, inboxKeys.decisions(actorId), () => readDecisions(projectId), { enabled: active && !!actorId, retry: false, refetchInterval: 30_000 });
   const rows = work.data?.open ?? [];
   const workReadable = !!work.data && !work.isError;
   const waiting = new Set(rows.filter(row => !row.verified || row.wait || row.item.reader?.kind === "followed").map(row => row.item.taskId));
@@ -114,6 +117,13 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
         why: todayActor(actorText(item.proposedBy)) ? `${todayActor(actorText(item.proposedBy))} 请你决定。` : "",
         to: decisionLink(projectId, item, actorId) ?? `${href(projectId, "overview")}#waiting-decision`,
         linkText: item.kind === "stage_proposal" ? "打开里程碑" : linkedTask(item) ? "打开任务" : item.kind === "role_proposal" ? "打开职责" : "打开待处理事项" };
+    }),
+    // A question an agent's Turn is waiting on: answered on that agent's page, where the answer card is (decisions-for-me `sessionQuestions`).
+    ...(decisionReadDenied ? [] : decisions.data?.sessionQuestions ?? []).map(item => {
+      const text = sessionQuestionText(item);
+      return { request: undefined, id: `question:${item.id}`, question: text.title, facts: [text.choices],
+        why: `${agentNameOf.get(item.sessionId) ?? "智能体"} 在等你回答。`,
+        to: `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${item.sessionId}`)}`, linkText: "去回答" };
     }),
     ...opinions.map(({ item }, index) => {
       const prompt = prompts[index]?.data;
