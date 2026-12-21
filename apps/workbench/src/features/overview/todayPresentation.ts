@@ -1,6 +1,7 @@
 // What the 今天 page says about dates, briefs and the kinds of things waiting for the person (docs/frontend/pages/overview.md,
 // step 5 of the implementation order in docs/frontend/core-layout-design.md). Pure, tested without React (today-presentation.test.ts).
 // A brief is a document of the kind `brief` whose title carries its day ("每日简报 2026-11-23"); nothing here writes or invents one.
+import type { SessionQuestion } from "@evoloop/contracts/decision-requests";
 import type { IconName, Tone } from "@evoloop/ui";
 import { dayKeyOf, dayNumberOf, shortDate } from "../../shared/dayTime";
 import { readerName } from "../../shared/readerNames";
@@ -212,6 +213,19 @@ export const waitingKindLook: Record<WaitingKind, { icon: IconName; tone: Tone }
 /** A decision that is a question put to the person reads as a question; a proposal keeps the branch. */
 export function decisionLook(kind: "role_proposal" | "stage_proposal" | "task_question" | "decision_request"): { icon: IconName; tone: Tone } {
   return kind === "task_question" || kind === "decision_request" ? { icon: "message-question", tone: "amber" } : waitingKindLook.decision;
+}
+
+/**
+ * A question an agent's Turn is waiting on (decisions-for-me `sessionQuestions`), as one row of 待我决定: the sentence it asks is the title, its
+ * choices are the detail. It is answered on the agent's own page, where the answer card is; the row only leads there.
+ */
+export function sessionQuestionText(item: Pick<SessionQuestion, "title" | "detail" | "questions">): { title: string; choices: string } {
+  const first = item.questions[0];
+  const title = (first?.question || item.detail || item.title).trim() || "智能体在等你回答";
+  const more = item.questions.length > 1 ? `；共 ${item.questions.length} 个问题` : "";
+  const labels = first?.options?.map(option => option.label) ?? [];
+  const choices = labels.length ? `可选：${[...labels, ...(first?.isOther ? ["其他"] : [])].join("、")}` : "直接写答案";
+  return { title, choices: `${choices}${more}` };
 }
 
 /** The anchor of the list, and of the first row of a kind (`/inbox#inbox-runtime` and `#inbox-usage` open these now: shared/routes.ts, legacyInboxAddress). */

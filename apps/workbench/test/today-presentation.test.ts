@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { iconNames } from "@evoloop/ui";
 import {
   briefDayKey, briefDigest, briefRestText, briefRowLimit, briefRows, briefShelf, dayKeyOf, dayLabel, dayNumberOf, daysAgoText, decisionLook, dotDate, plainLine, railBriefLimit,
-  shortDate, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingKinds, waitingRowLimit, waitingTotal, weekdayOf,
+  sessionQuestionText, shortDate, shortWhen, waitingAnchor, waitingCountText, waitingKindAnchor, waitingKindLabel, waitingKindLook, waitingKinds, waitingRowLimit, waitingTotal, weekdayOf,
 } from "../src/features/overview/todayPresentation.ts";
 import { legacyInboxAddress } from "../src/shared/routes.ts";
 
@@ -199,4 +199,15 @@ test("rows drawn from the answer before a failed reread are named as such", () =
   assert.deepEqual(total.stale, ["待我决定"], "only the kind that still has rows on the page");
   assert.equal(waitingCountText(total), "至少 4");
   assert.deepEqual(waitingTotal([{ kind: "decision", count: 2, failed: false }]).stale, []);
+});
+
+test("an agent's live question is a 待我决定 row: the sentence it asks, then its choices", () => {
+  const color = { id: "color", header: "颜色", question: "这次检查用哪种颜色做标记？", isOther: true,
+    options: [{ label: "红", description: "" }, { label: "绿", description: "" }, { label: "蓝", description: "" }] };
+  assert.deepEqual(sessionQuestionText({ title: "颜色", detail: color.question, questions: [color] }),
+    { title: "这次检查用哪种颜色做标记？", choices: "可选：红、绿、蓝、其他" });
+  const free = { id: "why", header: "原因", question: "为什么这样改？", isOther: false, options: null };
+  assert.deepEqual(sessionQuestionText({ title: "原因", detail: free.question, questions: [free, color] }),
+    { title: "为什么这样改？", choices: "直接写答案；共 2 个问题" });
+  assert.equal(sessionQuestionText({ title: "", detail: "", questions: [] }).title, "智能体在等你回答");
 });
