@@ -100,7 +100,26 @@ test("work metrics clips recovery evidence and counts distinct Sessions at each 
     ...c, from: time(25), to: time(35), seconds: 10, waitingAtEnd: true,
   });
   assert.deepEqual(result.missingStarts, [missing]);
+  assert.deepEqual(result.missingEnds, []);
   assert.deepEqual(await (await fetch(new URL(a.recovery!.link, base))).json(), a.recovery);
+});
+
+test("work metrics exposes the confirmed close endpoint and an unknown close time separately", async t => {
+  const time = (s: number) => new Date(Date.UTC(2026, 10, 12, 0, 0, s)).toISOString();
+  const closed = (sessionId: string, at: string | null): WorkBoardRecoveryEpisode => ({
+    sessionId, roleTitle: null, causeId: randomUUID(), start: { kind: "event", at: time(5), seq: 1 }, recovery: null,
+    closure: { at, operationId: at ? randomUUID() : null, eventId: null,
+      link: `/api/projects/${projectId}/runtime/sessions/${sessionId}`,
+      eventsLink: `/api/projects/${projectId}/runtime/sessions/${sessionId}/events` },
+  });
+  const prior = closed("prior", time(8)), ended = closed("ended", time(18)), unknown = closed("unknown", null);
+  const f = fixture({ head: 0, recovery: [prior, ended, unknown] });
+  const { app, base } = await build(f);
+  t.after(() => app.close());
+  const { recoveryBlocking } = await (await fetch(`${base}/metrics?from=${time(10)}&to=${time(30)}`)).json() as WorkBoardMetrics;
+  assert.deepEqual(recoveryBlocking.intervals, [{ ...ended, from: time(10), to: time(18), seconds: 8, waitingAtEnd: false }]);
+  assert.deepEqual(recoveryBlocking.missingEnds, [unknown]);
+  assert.deepEqual([recoveryBlocking.sessionSeconds, recoveryBlocking.unionSeconds, recoveryBlocking.peakSessions], [8, 8, 1]);
 });
 
 test("work metrics follows event pages and its message references open the original events", async t => {
