@@ -29,6 +29,18 @@ evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESS
 
 页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
 
+## 打开正在做的页面（席位浏览器）
+
+`page preview` 只画一页静态 HTML。要打开正在做的应用本身（本机工作台、隔离测试实例、本地原型）、点一点、看截图、读控制台报错，用项目技能 `seat-browser`（`.agents/skills/seat-browser/SKILL.md`）：
+
+```bash
+node .agents/skills/seat-browser/seat-browser.mjs guide   # 先读用法
+node .agents/skills/seat-browser/seat-browser.mjs open http://127.0.0.1:4318/
+node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，再用看图工具（Codex 的 view_image）看它
+```
+
+它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录；只开本机地址，页面往外发的请求也会失败；闲置 30 分钟自己关。登录工作台用 `login --token-file`，令牌只输进页面，不打印。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
