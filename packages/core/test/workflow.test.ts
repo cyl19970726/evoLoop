@@ -1202,7 +1202,9 @@ test("a Task that changes what users see is created, or made one, only with meth
   const oldUpdate = (version: number, extra: Record<string, unknown> = {}) => old.service.execute(principal, { type: "task.update", projectId, operationId: old.operation(), taskId: taskA,
     expectedVersion: version, title: "旧任务", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, reason: "Edit", ...extra });
   assert.equal((await oldUpdate(2)).status, "applied", "a revision that sets neither is not refused, so the workbench forms keep working");
-  assert.equal(code(await oldUpdate(3, { method: "method-prototype-ui" })), "REOPEN_REQUIRED", "a Run under the old input could no longer be delivered");
+  const started = await oldUpdate(3, { method: "method-prototype-ui" });
+  assert.equal(code(started), "REOPEN_REQUIRED", "a Run under the old input could no longer be delivered");
+  assert.match(message(started), /先 task\.reopen，再用 task\.update 写 method: method-prototype-ui/);
   assert.equal(code(await oldUpdate(3, { method: "method-approved" })), "TASK_INTERFACE_METHOD_REQUIRED");
   assert.equal((await old.service.execute(principal, { type: "task.reopen", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 3, reason: "补方法" })).status, "applied");
   assert.equal((await oldUpdate(4, { method: "method-prototype-ui" })).status, "applied", "back in todo it takes the method");

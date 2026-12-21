@@ -239,6 +239,7 @@ function interfaceMethodProblem(affectsInterface: boolean | undefined, method: s
   if (affectsInterface !== true || method === INTERFACE_TASK_METHOD) return null;
   return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
     `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
+    `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。` +
     "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
@@ -810,7 +811,9 @@ export class WorkflowService {
         // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
         // already made under the old input could no longer be delivered.
         if (method !== (prior.method ?? null) && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its method");
+          throw new DomainError("REOPEN_REQUIRED", method === INTERFACE_TASK_METHOD && affectsInterface === true
+            ? `任务已开工，补方法要先退回待办：先 task.reopen，再用 task.update 写 method: ${INTERFACE_TASK_METHOD}。方法属于任务输入，开工后换了它，这一轮的 Run 就交不上。`
+            : "Return the Task to todo before changing its method");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
           asked.consumer !== undefined && asked.consumer !== priorProposal?.consumer ||
