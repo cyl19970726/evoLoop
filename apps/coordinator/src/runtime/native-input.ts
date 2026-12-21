@@ -5,7 +5,7 @@ import type { SessionQuestion } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
-import { NOBODY_ANSWERED_TEXT, nobodyAnswers, type NativeInputService } from "@evoloop/core/native-input";
+import { nobodyAnsweredText, nobodyAnswers, type NativeInputService } from "@evoloop/core/native-input";
 
 /** Why a question can no longer be answered, for the person who tries. */
 const closedReason: Record<string, string> = {
@@ -13,8 +13,10 @@ const closedReason: Record<string, string> = {
   disconnected: "提问的那次运行已经断开，这个问题不能再回答了。要补充，请直接给这个会话发消息。",
   request_unavailable: "提问的那次运行已经结束，这个问题不能再回答了。要补充，请直接给这个会话发消息。",
 };
-const notReplyable = (record: NativeInputRecord) => record.response?.by ? NOBODY_ANSWERED_TEXT[record.response.by]
-  : record.state === "response_saved" ? "这个问题已经有人回答了，答案正在交给席位。" : closedReason[record.reason ?? ""] ?? record.reason ?? "原生请求当前不可回复。";
+const notReplyable = (record: NativeInputRecord) => nobodyAnsweredText(record)
+  ?? (record.state === "response_saved" ? "这个问题已经有人回答了，答案正在交给席位。" : closedReason[record.reason ?? ""] ?? record.reason ?? "原生请求当前不可回复。");
+/** What a reader who is not a person sees of a seat's question. */
+const WITHHELD = "有一个等使用者回答的问题";
 const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
 const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
 
@@ -163,10 +165,14 @@ export class NativeInputBridge {
   }
   private async view(principal: Principal, record: NativeInputRecord): Promise<NativeInputView> {
       const reason = await this.replyReason(principal, record);
+      // The same rule as answering: a seat's question is the people's to read, not an agent's, whatever else it may read in the Session.
+      const person = principal.identityKind === "human";
       return { id: record.id, sessionId: record.sessionId, version: record.version, turnId: record.turnId,
-        itemId: record.itemId, questions: record.questions, isBlocking: record.isBlocking, state: record.state,
-        source: record.source, canReply: reason === null, reason, response: record.response,
-        createdAt: record.createdAt, updatedAt: record.updatedAt };
+        itemId: record.itemId, isBlocking: record.isBlocking, state: record.state,
+        questions: person ? record.questions : record.questions.map(q => ({ id: q.id, header: "等使用者回答", question: WITHHELD, isOther: false, options: null })),
+        source: record.source, canReply: reason === null, reason,
+        response: person || !record.response ? record.response : { ...record.response, answers: {} },
+        createdAt: record.createdAt, updatedAt: record.updatedAt, ...(person ? {} : { withheld: WITHHELD }) };
   }
   async pump(projectId: string, sessions: RuntimeSessionRecord[]): Promise<void> {
     const runtime = this.runtime;
