@@ -1,8 +1,19 @@
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type AppliedResult, type Command, type Principal } from "@evoloop/contracts";
-import type { NativeInputCapture, NativeInputRecord } from "@evoloop/contracts/native-input";
+import type { NativeInputCapture, NativeInputQuestion, NativeInputRecord, NobodyAnswered } from "@evoloop/contracts/native-input";
 import type { Clock, IdFactory, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 export type NativeInputReplyCommand = Extract<Command,{type:'session.input.reply'}>;
+/** What a person who tries to answer is told once evoLoop has released the Turn because nobody answered. */
+export const NOBODY_ANSWERED_TEXT:Record<NobodyAnswered,string>={
+  answer_timeout:'这个问题等了太久没人答，席位已经按自己的判断接着做了。要补充，请直接给这个会话发消息。',
+  role_not_allowed:'这个席位不能停下来问使用者，已经让它按自己的判断接着做了。要补充，请直接给这个会话发消息。',
+};
+/**
+ * The reply that releases a Turn nobody answered: the words for a question that takes free text, an empty list for an option-only one.
+ * Codex passes an empty list through to the model as that question's (absent) answer and goes on; picking an option would answer for the person.
+ */
+export const nobodyAnswers=(questions:readonly NativeInputQuestion[],text:string):Record<string,string[]>=>
+  Object.fromEntries(questions.map(q=>[q.id,q.options?.length&&!q.isOther?[]:[text]]));
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const validText = (value:string,max:number) => value.length>0 && value.trim().length>0 && value.length<=max;
 const latestUtc=(...values:string[]):string=>new Date(Math.max(...values.map(value=>Date.parse(value)))).toISOString();
@@ -33,6 +44,8 @@ function validateCapture(c:NativeInputCapture):void {
 export async function applyNativeInputReply(tx:Transaction,principal:Principal,c:NativeInputReplyCommand,now:string):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.nativeInputs;if(!store)throw new DomainError('NATIVE_INPUT_UNAVAILABLE','Native input persistence is unavailable');
   const value=required(await store.get(c.projectId,c.inputRequestId),'native input');
+  // Checked before the version: an answer that arrives after the Turn was released for nobody is told so, not "changed".
+  if(value.response?.by)throw new DomainError('INPUT_NOT_REPLYABLE',NOBODY_ANSWERED_TEXT[value.response.by]);
   if(value.version!==c.expectedVersion)throw new DomainError('VERSION_CONFLICT','Native input changed',value.version);
   if(value.state!=='pending'||!value.supported||!value.source)throw new DomainError('INPUT_NOT_REPLYABLE','Native input is not awaiting a supported reply');
   if(!hasPermission(principal,c.projectId,'session')||!mayAccessSession(principal,c.projectId,value.sessionId)||
@@ -53,7 +66,13 @@ export async function applyNativeInputReply(tx:Transaction,principal:Principal,c
     throw new DomainError('INPUT_TOO_LARGE','Answers exceed 16 KiB');
   const next:NativeInputRecord={...value,state:'response_saved',version:value.version+1,
     response:{operationId:c.operationId,actorId:principal.actorId,answers:c.answers,savedAt:now,attemptedAt:null,submittedAt:null,outcome:'pending'},updatedAt:now};
-  await store.update(next,value.version);
+  try{await store.update(next,value.version);}
+  catch(error){
+    // Released for nobody between the read and this write: say so rather than "changed".
+    const by=error instanceof DomainError&&error.code==='VERSION_CONFLICT'?(await store.get(c.projectId,c.inputRequestId))?.response?.by:undefined;
+    if(by)throw new DomainError('INPUT_NOT_REPLYABLE',NOBODY_ANSWERED_TEXT[by]);
+    throw error;
+  }
   return{result:{status:'applied',operationId:c.operationId,entityId:value.id,version:next.version},
     effects:[{kind:'session.input',entityId:value.id,version:next.version}]};
 }
@@ -99,15 +118,30 @@ export class NativeInputService {
       }return count;
     });
   }
-  /** `onlyPending`: close only a request nobody has answered yet; null when it was answered (or closed) first. */
-  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked'|'role_not_allowed'|'answer_timeout',at:string,onlyPending=false):Promise<NativeInputRecord|null>{
+  async closed(projectId:string,id:string,connectionId:string,reason:'native_resolved'|'disconnected'|'unsupported'|'request_unavailable'|'authorization_revoked',at:string):Promise<NativeInputRecord|null>{
     return this.deps.uow.transaction(projectId,async tx=>{
       const store=tx.nativeInputs;if(!store)return null;const value=await store.get(projectId,id);
-      if(onlyPending&&value?.state!=='pending')return null;
       if(!value||value.connectionId!==connectionId||['resolved','unavailable'].includes(value.state))return value;
       const next:NativeInputRecord={...value,state:reason==='native_resolved'?'resolved':'unavailable',reason,
         version:value.version+1,updatedAt:latestUtc(value.updatedAt,at,this.deps.clock.now())};await store.update(next,value.version);return next;
     });
+  }
+  /**
+   * Saves the reply that releases a question nobody answered, as a response like a person's, so it is sent, and its send recorded, the
+   * same way. Taken only while the question is still pending: the write is conditional on the version read, so an answer a person saved
+   * first wins (null here) and one saved after is refused with `NOBODY_ANSWERED_TEXT`.
+   */
+  async answerForNobody(projectId:string,id:string,connectionId:string,by:NobodyAnswered,answers:Record<string,string[]>):Promise<NativeInputRecord|null>{
+    try{
+      return await this.deps.uow.transaction(projectId,async tx=>{
+        const store=tx.nativeInputs;if(!store)return null;const v=await store.get(projectId,id);
+        if(!v||v.connectionId!==connectionId||v.state!=='pending'||!v.supported)return null;
+        const at=this.deps.clock.now();
+        const next:NativeInputRecord={...v,state:'response_saved',reason:by,version:v.version+1,updatedAt:at,
+          response:{operationId:this.deps.ids.next(),actorId:'evoloop',answers,savedAt:at,attemptedAt:null,submittedAt:null,outcome:'pending',by}};
+        await store.update(next,v.version);return next;
+      });
+    }catch(error){if(error instanceof DomainError&&error.code==='VERSION_CONFLICT')return null;throw error;}
   }
   async invalidateConnections(projectId:string,currentConnectionId:string):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{await tx.nativeInputs?.invalidateConnections(projectId,currentConnectionId,this.deps.clock.now());});

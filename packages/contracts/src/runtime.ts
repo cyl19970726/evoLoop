@@ -468,6 +468,7 @@ export interface RuntimePort {
   nativeInputConnectionId?(): string | null;
   onNativeInput?(listener: (event: NativeInputEvent) => void | Promise<void>): () => void;
   hasPendingInput?(id: string, connectionId: string): boolean;
+  /** One entry per question. An empty list answers that question with nothing (nobody answered); it is never filled in with an option. */
   respondToInput?(id: string, connectionId: string, answers: Record<string, string[]>): Promise<void>;
   create(spec: RuntimeSessionSpec): Promise<RuntimeBinding>;
   /** Resume the owned Thread with the current versioned execution profile. */

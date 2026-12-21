@@ -476,7 +476,8 @@ export class CodexAppServerAdapter implements RuntimePort {
     const response:Record<string,{answers:string[]}>=Object.create(null) as Record<string,{answers:string[]}>;
     for(const question of questions){
       const values=answers[question.id];
-      if(!Array.isArray(values)||values.length<1||values.length>8||
+      // An empty list is "nobody answered" (allowed by the protocol, passed to the model as is), never a chosen option.
+      if(!Array.isArray(values)||values.length>8||
         values.some(value=>!boundedText(value,4000))||
         (question.options?.length&&!question.isOther&&values.some(value=>
           !question.options!.some(option=>option.label===value))))

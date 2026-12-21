@@ -37,7 +37,11 @@ export interface NativeInputResponse {
   attemptedAt: string | null;
   submittedAt: string | null;
   outcome: "pending" | "attempted" | "submitted" | "unknown";
+  /** Set when nobody answered and evoLoop released the Turn instead: the seat's Role may not ask, or the time allowed ran out. Such a
+   * reply says so in words where the question takes free text, and leaves an option-only question's list empty: it never picks an option. */
+  by?: NobodyAnswered;
 }
+export type NobodyAnswered = "role_not_allowed" | "answer_timeout";
 
 export interface NativeInputRecord extends NativeInputCapture {
   version: number;
