@@ -1171,22 +1171,34 @@ test("a Task that changes what users see is created, or made one, only with meth
     title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], ...extra });
   const code = (result: Awaited<ReturnType<typeof create>>) => result.status === "rejected" ? result.code : null;
   const message = (result: Awaited<ReturnType<typeof create>>) => result.status === "rejected" ? result.message : "";
-  const none = await create(taskA, { affectsInterface: true });
+  const noneOperation = f.operation();
+  const none = await f.service.execute(principal, { type: "task.create", projectId, operationId: noneOperation, taskId: taskA,
+    title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], affectsInterface: true });
   assert.equal(code(none), "TASK_INTERFACE_METHOD_REQUIRED");
   assert.match(message(none), /method: method-prototype-ui.*现在没有写方法/);
+  // Refused at create there is no Task to update: the hint is the same create with the method, and following it works.
+  assert.match(message(none), /任务没有建出来。补法：在原 task\.create 里补上 method: method-prototype-ui，换一个新的 operationId 重新提交/);
+  assert.doesNotMatch(message(none), /task\.update/);
+  assert.equal(f.uow.state.tasks[taskA], undefined, "nothing was made");
   const other = await create(taskA, { affectsInterface: true, method: "method-approved" });
   assert.match(message(other), /现在写的是 method-approved/);
   assert.equal(code(await create(taskA, { affectsInterface: true, method: "new" })), "TASK_INTERFACE_METHOD_REQUIRED");
-  assert.equal((await create(taskA, { affectsInterface: true, method: "method-prototype-ui" })).status, "applied");
+  const followed = await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: taskA,
+    title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], affectsInterface: true, method: "method-prototype-ui" });
+  assert.equal(followed.status, "applied", `the same create with the method and a new operation id: ${JSON.stringify(followed)}`);
   assert.equal((await create(taskB, { affectsInterface: false })).status, "applied", "a Task that does not change what users see needs no method");
   const update = (taskId: string, version: number, extra: Record<string, unknown> = {}) => f.service.execute(principal, { type: "task.update", projectId,
     operationId: f.operation(), taskId, expectedVersion: version, title: "今天页改成日报", content: "照原型改", acceptance: "像原型", owner: ownerRoleId,
     consumer: null, reason: "Edit", ...extra });
   assert.equal((await update(taskA, 1)).status, "applied", "an update that does not touch the method keeps it");
-  assert.equal(code(await update(taskA, 2, { method: "new" })), "TASK_INTERFACE_METHOD_REQUIRED");
-  assert.equal(code(await update(taskB, 1, { affectsInterface: true, documentIds: [documentId] })), "TASK_INTERFACE_METHOD_REQUIRED",
-    "turning a Task into an interface Task needs the method in the same revision");
-  assert.equal((await update(taskB, 1, { affectsInterface: true, documentIds: [documentId], method: "method-prototype-ui" })).status, "applied");
+  const switched = await update(taskA, 2, { method: "new" });
+  assert.equal(code(switched), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.match(message(switched), /补法：task\.update 写上 method: method-prototype-ui（已开工的任务先 task\.reopen 退回待办）/);
+  assert.doesNotMatch(message(switched), /task\.create/);
+  const turned = await update(taskB, 1, { affectsInterface: true, documentIds: [documentId] });
+  assert.equal(code(turned), "TASK_INTERFACE_METHOD_REQUIRED", "turning a Task into an interface Task needs the method in the same revision");
+  assert.match(message(turned), /补法：task\.update 写上 method: method-prototype-ui/);
+  assert.equal((await update(taskB, 1, { affectsInterface: true, documentIds: [documentId], method: "method-prototype-ui" })).status, "applied", "following the hint works");
   // An interface Task made before the rule and already started: revisions that touch neither the method nor the interface flag go on as
   // before; adding the method changes the Task's input, so like any method change it needs the Task back in todo.
   const old = fixture(known);
@@ -1197,17 +1209,26 @@ test("a Task that changes what users see is created, or made one, only with meth
   await old.service.execute(principal, { type: "document.adopt", projectId, operationId: old.operation(), documentId, expectedVersion: 1, revisionId: oldDoc.current.id, reason: "Accepted" });
   assert.equal((await old.service.execute(principal, { type: "task.create", projectId, operationId: old.operation(), taskId: taskA, title: "旧任务", content: "照原型改",
     acceptance: "像原型", owner: ownerRoleId, documentIds: [documentId], affectsInterface: true })).status, "applied", "off: the old rule");
-  assert.equal((await old.service.execute(principal, { type: "task.start", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" })).status, "applied");
   (old.service as unknown as { deps: { requireInterfaceMethod?: boolean } }).deps.requireInterfaceMethod = true;
   const oldUpdate = (version: number, extra: Record<string, unknown> = {}) => old.service.execute(principal, { type: "task.update", projectId, operationId: old.operation(), taskId: taskA,
-    expectedVersion: version, title: "旧任务", content: "照原型改", acceptance: "像原型", owner: ownerRoleId, reason: "Edit", ...extra });
-  assert.equal((await oldUpdate(2)).status, "applied", "a revision that sets neither is not refused, so the workbench forms keep working");
-  const started = await oldUpdate(3, { method: "method-prototype-ui" });
+    expectedVersion: version, title: "旧任务改了标题", content: "照原型改", acceptance: "像原型，日报在最上面", owner: ownerRoleId, reason: "Edit", ...extra });
+  // In todo, the workbench edits title and acceptance: saved, the method still empty, the pinned pictures unchanged.
+  const before = (await old.service.getTask(principal, projectId, taskA)).revision!;
+  const edited = await oldUpdate(1);
+  assert.equal(edited.status, "applied", `a revision that sets neither is not refused, so the workbench forms keep working: ${JSON.stringify(edited)}`);
+  const after = (await old.service.getTask(principal, projectId, taskA)).revision!;
+  assert.deepEqual([after.title, after.acceptance, after.method ?? null], ["旧任务改了标题", "像原型，日报在最上面", null]);
+  assert.deepEqual(after.visualEvidence, before.visualEvidence, "the pinned pictures are unchanged");
+  assert.equal((await old.service.execute(principal, { type: "task.start", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 2, reason: "Start" })).status, "applied");
+  assert.equal((await oldUpdate(3)).status, "applied", "started, a revision that sets neither still goes through");
+  const started = await oldUpdate(4, { method: "method-prototype-ui" });
   assert.equal(code(started), "REOPEN_REQUIRED", "a Run under the old input could no longer be delivered");
   assert.match(message(started), /先 task\.reopen，再用 task\.update 写 method: method-prototype-ui/);
-  assert.equal(code(await oldUpdate(3, { method: "method-approved" })), "TASK_INTERFACE_METHOD_REQUIRED");
-  assert.equal((await old.service.execute(principal, { type: "task.reopen", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 3, reason: "补方法" })).status, "applied");
-  assert.equal((await oldUpdate(4, { method: "method-prototype-ui" })).status, "applied", "back in todo it takes the method");
+  const wrong = await oldUpdate(4, { method: "method-approved" });
+  assert.equal(code(wrong), "TASK_INTERFACE_METHOD_REQUIRED");
+  assert.match(message(wrong), /已开工的任务先 task\.reopen 退回待办/);
+  assert.equal((await old.service.execute(principal, { type: "task.reopen", projectId, operationId: old.operation(), taskId: taskA, expectedVersion: 4, reason: "补方法" })).status, "applied");
+  assert.equal((await oldUpdate(5, { method: "method-prototype-ui" })).status, "applied", "back in todo it takes the method, as the hint says");
   assert.equal((await old.service.getTask(principal, projectId, taskA)).revision!.method, "method-prototype-ui");
 });
 

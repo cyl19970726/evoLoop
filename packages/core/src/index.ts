@@ -235,11 +235,13 @@ function checkAcceptanceSequence(boundary: string | null | undefined, preconditi
 
 /** The method every Task that changes what users see follows: compare with the prototype each round, and accept as a user reads the page. */
 export const INTERFACE_TASK_METHOD = "method-prototype-ui";
-function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null): DomainError | null {
+/** `creating`: a refused task.create made no Task, so the way out is the same create with the method, not a task.update of it. */
+function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean): DomainError | null {
   if (affectsInterface !== true || method === INTERFACE_TASK_METHOD) return null;
   return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
     `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
-    `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。` +
+    (creating ? `任务没有建出来。补法：在原 task.create 里补上 method: ${INTERFACE_TASK_METHOD}，换一个新的 operationId 重新提交。`
+      : `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。`) +
     "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
@@ -623,7 +625,7 @@ export class WorkflowService {
         await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
         let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
-        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null); if (problem) problems.push(problem); }
+        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true); if (problem) problems.push(problem); }
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
         const ownerRole = await tx.getRole(command.owner);
@@ -806,7 +808,7 @@ export class WorkflowService {
         // Checked when a revision makes the Task an interface Task or changes its method: an interface Task made before the rule keeps
         // working (titles, acceptance, owner handoffs, the workbench forms that never send a method) until someone sets either.
         if (this.deps.requireInterfaceMethod && (method !== (prior.method ?? null) || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
-          const problem = interfaceMethodProblem(affectsInterface, method); if (problem) throw problem;
+          const problem = interfaceMethodProblem(affectsInterface, method, false); if (problem) throw problem;
         }
         // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
         // already made under the old input could no longer be delivered.
