@@ -26,9 +26,9 @@ const requestedRun = (session: RuntimeSessionRecord): RuntimeRunRecord => ({
 
 class ProviderRuntime {
   ready = false; starts = 0; resumed: RuntimeBinding[] = [];
-  startFailures = 0;
+  startFailures = 0; imageInput = false; startExtras: unknown[] = [];
   constructor(private readonly id: RuntimeProvider | undefined) {}
-  capabilities() { return this.id ? { provider: this.id } as never : undefined as never; }
+  capabilities() { return this.id ? { provider: this.id, delivery: { imageInput: this.imageInput } } as never : undefined as never; }
   async open() { this.ready = true; }
   async close() { this.ready = false; }
   isReady() { return this.ready; }
@@ -40,14 +40,14 @@ class ProviderRuntime {
   async inspect(): Promise<unknown> { return {}; }
   async listTurns(): Promise<RuntimePage<RuntimeTurn>> { return { data: [], nextCursor: null }; }
   async listItems(): Promise<RuntimePage<unknown>> { return { data: [], nextCursor: null }; }
-  async startTurn(): Promise<RuntimeTurn> {
-    this.starts++;
+  async startTurn(...args: unknown[]): Promise<RuntimeTurn> {
+    this.starts++; this.startExtras.push(args[4]);
     if (this.startFailures-- > 0) throw new RuntimeNotSentError("turn/start", "transport closed before write");
     return { id: "native-turn", status: "inProgress" };
   }
 }
 
-function harness(native: ProviderRuntime, session: RuntimeSessionRecord, run: RuntimeRunRecord, steerLock?: SessionSteerLock) {
+function harness(native: ProviderRuntime, session: RuntimeSessionRecord, run: RuntimeRunRecord, steerLock?: SessionSteerLock, images: string[] = []) {
   const calls = { permits: 0, withdrawn: [] as string[], unknown: 0, bound: 0 };
   const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [session],
     listRuntimeRuns: async () => [run], getRuntimeSession: async () => session } as unknown as WorkflowService;
@@ -66,7 +66,7 @@ function harness(native: ProviderRuntime, session: RuntimeSessionRecord, run: Ru
     canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true,
     ...(steerLock ? { steerLock } : {}) });
   (runner as unknown as { lightweightInput: () => Promise<unknown> }).lightweightInput = async () =>
-    ({ input: "fixed Task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16 });
+    ({ input: "fixed Task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16, images });
   return { runner, calls };
 }
 
@@ -133,4 +133,22 @@ test("a claude runner drives its own Session with the claude owner binding", asy
     assert.ok(native.resumed.length >= 1);
     assert.ok(native.resumed.every(binding => binding.owner === "evoloop-claude-agent-sdk"));
   } finally { await runner.stop(); }
+});
+
+test("a Task Run's pictures go with its Turn only where the runtime declares image input", async () => {
+  for (const imageInput of [true, false]) {
+    const session = { ...baseSession }, run = requestedRun(session), native = new ProviderRuntime("codex");
+    native.imageInput = imageInput;
+    const { runner, calls } = harness(native, session, run, undefined, ["/data/task-images/p/r/1-current-home.png"]);
+    try {
+      await runner.start();
+      assert.deepEqual([calls.permits, native.starts, calls.bound], [1, 1, 1]);
+      assert.deepEqual(native.startExtras, [imageInput ? { images: ["/data/task-images/p/r/1-current-home.png"] } : undefined]);
+    } finally { await runner.stop(); }
+  }
+  const session = { ...baseSession }, run = requestedRun(session), native = new ProviderRuntime("codex");
+  native.imageInput = true;
+  const { runner } = harness(native, session, run);
+  try { await runner.start(); assert.deepEqual(native.startExtras, [undefined], "a Run without pictures sends text only"); }
+  finally { await runner.stop(); }
 });

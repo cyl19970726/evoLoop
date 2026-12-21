@@ -494,8 +494,9 @@ export interface RuntimePort {
   readWorkspaceHistory?(binding: RuntimeBinding, options?: NativeWorkspaceReadOptions): Promise<NativeWorkspacePage>;
   /** Public display updates from this same native owner connection, not a replay log. */
   onWorkspaceUpdate?(listener: (event: WorkspaceRuntimeUpdate) => void): () => void;
+  /** `extra.images`: absolute paths of local pictures sent with the text; a runtime without image input sends the text alone. */
   startTurn(binding: RuntimeBinding, input: string, operationId: string,
-    executionProfile?: ExecutionProfileSnapshot | null): Promise<RuntimeTurn>;
+    executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn>;
   interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void>;
   /** Optional native archive; an acknowledgement alone never proves archival. */
   archiveThread?(binding: RuntimeBinding): Promise<void>;

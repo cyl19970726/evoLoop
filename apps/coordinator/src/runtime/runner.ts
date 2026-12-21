@@ -17,6 +17,9 @@ import type { RuntimeGrant } from "../configuration.js";
 import type { WorkerIdentity } from "../workers/types.js";
 import { fixedDocumentMaterial, fixedDocumentSummary } from "./materials.js";
 import { buildLightweightInput, type CliBootstrap, type RoleContextReference } from "./lightweight-input.js";
+import { materializeTaskImages, selectTaskImages, type TaskImages } from "./task-images.js";
+import type { DocumentPayloadRevision } from "@evoloop/contracts/process-documents";
+import type { RuntimeCapabilities } from "@evoloop/contracts/runtime";
 import type { SessionSteerLock } from "./session-steer-lock.js";
 import { errorCode, redact } from "../session-messages/error-line.js";
 import { PreflightError, safePreflightReport } from "./preflight-report.js";
@@ -207,6 +210,8 @@ export class RuntimeRunner {
     profileForSession?(principal: Principal, session: RuntimeSessionRecord): Promise<SessionProfileRecord | null>;
     readEvaluationMaterial?: ReadEvaluationMaterial;
     blobsForPrincipal?: (principal: Principal) => BlobStore | Promise<BlobStore>;
+    /** Absolute folder for the pictures a Task Run's first message carries (`<root>/<project>/<run>/`); absent: Task Runs carry text only. */
+    taskImageRoot?: string;
     /** Shared with direct input and the ordinary-message pump; a busy Session defers this Run to its next poll. */
     steerLock?: SessionSteerLock;
     /** Automatic recovery of a lost Codex child (defect 5766e9e3); off unless enabled here, limits in `defaultAutoRecoverPolicy`. */
@@ -1098,6 +1103,7 @@ export class RuntimeRunner {
       ...fixed.basis.members.filter(member => member.documentId !== fixed.revision.contentDocumentId ||
         member.revisionId !== fixed.revision.contentRevisionId)];
     const documents = [];
+    const fixedRevisions: DocumentPayloadRevision[] = [];
     for (const ref of refs) {
       const source = { kind: "document" as const, id: ref.documentId, revisionId: ref.revisionId };
       let revision;
@@ -1112,12 +1118,40 @@ export class RuntimeRunner {
         throw new PreflightError("FIXED_SOURCE_INVALID", source);
       try { documents.push(fixedDocumentSummary(revision)); }
       catch { throw new PreflightError("FIXED_SOURCE_INVALID", source); }
+      fixedRevisions.push(revision);
     }
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
     const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
-    return buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
+    const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
       current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null, taskMethod);
+    const images = await this.taskImages(principal, run, fixed.revision, fixed.basis, fixedRevisions);
+    if (!images.paths.length) return { ...built, images: [] as string[] };
+    // The pictures are named in the text, so the recorded input hash covers which ones were sent.
+    const input = built.input + images.section;
+    return { protocol: built.protocol, input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8"), images: images.paths };
+  }
+
+  private takesImages(binding: RuntimeBinding): boolean {
+    try {
+      const runtime = this.runtime as ManagedRuntime & { capabilitiesFor?(binding: RuntimeBinding): RuntimeCapabilities };
+      return (runtime.capabilitiesFor?.(binding) ?? runtime.capabilities?.())?.delivery.imageInput === true;
+    } catch { return false; }
+  }
+
+  /** The Task revision's pictures as local files for the Run's first message; nothing when no folder or Blob store is configured. */
+  private async taskImages(principal: Principal, run: RuntimeRunRecord, revision: TaskRevision, basis: BasisSet,
+    fixedRevisions: DocumentPayloadRevision[]): Promise<TaskImages> {
+    if (!this.deps.taskImageRoot || !this.deps.blobsForPrincipal) return { paths: [], section: "" };
+    const all = [...fixedRevisions];
+    for (const ref of revision.visualEvidence?.documents ?? []) {
+      if (all.some(item => item.documentId === ref.documentId && item.id === ref.revisionId)) continue;
+      try { all.push(await this.deps.workflow.getDocumentPayloadRevision(principal, run.projectId, ref.documentId, ref.revisionId)); }
+      catch { /* A picture that cannot be read is left out; the handoff still lists its document. */ }
+    }
+    const selected = selectTaskImages(revision, basis, all);
+    if (!selected.length) return { paths: [], section: "" };
+    return materializeTaskImages(this.deps.taskImageRoot, run.projectId, run.id, selected, await this.deps.blobsForPrincipal(principal));
   }
 
   private async evaluationSources(principal: Principal, session: RuntimeSessionRecord, run: RuntimeRunRecord,
@@ -1279,6 +1313,7 @@ export class RuntimeRunner {
     let run = original;
     if ((run.state === "requested" || continuation) && !run.nativeTurnId) {
       let input: string;
+      let images: string[] = [];
       let inputReceipt: { protocol: string; contentHash: string; byteLength: number } | undefined;
       try {
         if (run.evaluationBinding) {
@@ -1287,7 +1322,7 @@ export class RuntimeRunner {
           inputReceipt = { protocol: run.evaluationPacket?.builderVersion ?? "evaluation-packet", contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8") };
         } else {
           const prepared = await this.lightweightInput(principal, run, session);
-          input = prepared.input;
+          input = prepared.input; images = prepared.images ?? [];
           inputReceipt = { protocol: prepared.protocol, contentHash: prepared.contentHash, byteLength: prepared.byteLength };
         }
       }
@@ -1347,7 +1382,9 @@ export class RuntimeRunner {
         }
         let turn: RuntimeTurn;
         try {
-          turn = await this.runtime.startTurn(startBinding, input, run.operationId,run.executionProfile);
+          // Pictures ride along only where the runtime declares image input; the text names their files either way.
+          turn = await this.runtime.startTurn(startBinding, input, run.operationId,run.executionProfile,
+            images.length && this.takesImages(startBinding) ? { images } : undefined);
         } catch (error) {
           // Only an adapter-proven unsent start may return to requested. A reviewed continuation has
           // already consumed its one attempt grant, so it stays on the unknown path.

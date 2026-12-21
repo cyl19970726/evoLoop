@@ -6,7 +6,7 @@ import { createReferenceDependencies } from "./references/routes.js";
 import { GitDocumentSource, repositoryRegistrationProblem } from "@evoloop/adapter-git-documents";
 import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { resolve, isAbsolute, join, sep } from "node:path";
+import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
 import { taskMethodSource } from "./task-methods/index.js";
@@ -653,6 +653,8 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
     readDocumentOriginal: (reader, revision) => readDocumentOriginal({ uow, blobsForPrincipal }, reader, revision),
   }),
   blobsForPrincipal,
+  // Beside the Blob root (outside the checkout): the pictures a Task Run's first message carries, one folder per Run.
+  taskImageRoot: join(dirname(blobRoot), "task-images"),
   principals: credentials, canWrite: lease.canWrite, allowedCwd: integrations.allowedRuntimeCwd,
   mayCreateSession: async session => {
     if(!await mayStartManaged(session.projectId,"session",session.id))return false;
