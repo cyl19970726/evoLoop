@@ -86,6 +86,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   /** True once the release that carries the completion boundary is running: a new delivery-type Task must then declare one. Off (the default) only in tests and old hosts. */
   requireCompletionBoundary?: boolean;
   requireInterfaceDeclaration?: boolean;
+  /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`. */
+  requireInterfaceMethod?: boolean;
   /** Reads the project's method skills. Absent (unit fixtures): a Task's method is stored unchecked and closing asks nobody to look. */
   taskMethods?: {
     describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
@@ -229,6 +231,18 @@ function checkAcceptanceSequence(boundary: string | null | undefined, preconditi
   if (boundary === "merged" && precondition === "release")
     throw new DomainError("ACCEPTANCE_PRECONDITION_CONFLICT",
       "合并前需要验收，验收前置 release 却要求先发布。开发任务请按候选验收，发布后的核验另登记为 delivered 任务。");
+}
+
+/** The method every Task that changes what users see follows: compare with the prototype each round, and accept as a user reads the page. */
+export const INTERFACE_TASK_METHOD = "method-prototype-ui";
+/** `creating`: a refused task.create made no Task, so the way out is the same create with the method, not a task.update of it. */
+function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean): DomainError | null {
+  if (affectsInterface !== true || method === INTERFACE_TASK_METHOD) return null;
+  return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
+    `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
+    (creating ? `任务没有建出来。补法：在原 task.create 里补上 method: ${INTERFACE_TASK_METHOD}，换一个新的 operationId 重新提交。`
+      : `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。`) +
+    "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
 export class WorkflowService {
@@ -611,6 +625,7 @@ export class WorkflowService {
         await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
         let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
+        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true); if (problem) problems.push(problem); }
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
         const ownerRole = await tx.getRole(command.owner);
@@ -790,8 +805,17 @@ export class WorkflowService {
         const contentChanged = task.content !== command.content;
         const kind = command.kind === undefined ? task.kind : command.kind;
         const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
+        // Checked when a revision makes the Task an interface Task or changes its method: an interface Task made before the rule keeps
+        // working (titles, acceptance, owner handoffs, the workbench forms that never send a method) until someone sets either.
+        if (this.deps.requireInterfaceMethod && (method !== (prior.method ?? null) || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
+          const problem = interfaceMethodProblem(affectsInterface, method, false); if (problem) throw problem;
+        }
+        // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
+        // already made under the old input could no longer be delivered.
         if (method !== (prior.method ?? null) && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its method");
+          throw new DomainError("REOPEN_REQUIRED", method === INTERFACE_TASK_METHOD && affectsInterface === true
+            ? `任务已开工，补方法要先退回待办：先 task.reopen，再用 task.update 写 method: ${INTERFACE_TASK_METHOD}。方法属于任务输入，开工后换了它，这一轮的 Run 就交不上。`
+            : "Return the Task to todo before changing its method");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== command.acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
           asked.consumer !== undefined && asked.consumer !== priorProposal?.consumer ||

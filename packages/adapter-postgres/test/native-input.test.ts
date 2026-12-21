@@ -238,3 +238,13 @@ test('Run source links only the exact project Session and Turn, including after 
   assert.equal(await service.get(projectId,ambiguous.id),null,'ambiguous linkage cannot persist a guessed source');
   assert.equal((await service.get(projectId,exact.id))?.source?.kind,'run','an existing fixed source is not rewritten');
 });
+
+// Codex asks in Default mode (features.default_mode_request_user_input) with isBlocking=false, yet the Turn waits on the answer all the same.
+test('a pending question is offered to the owner whether or not the runtime marks it blocking',async()=>{
+  const nonBlocking={...capture(91,'native-turn-q'),isBlocking:false};
+  const unsupported={...capture(92,'native-turn-q'),supported:false,questions:[],unavailableReason:'SECRET_INPUT_UNSUPPORTED'};
+  await service.capture(nonBlocking);await service.capture(unsupported);
+  const listed=(await service.pendingQuestions(projectId,50)).map(item=>item.id);
+  assert.ok(listed.includes(nonBlocking.id),'a non-blocking question still waits for its answer');
+  assert.ok(!listed.includes(unsupported.id),'a question it cannot answer is not offered');
+});

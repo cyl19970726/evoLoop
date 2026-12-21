@@ -145,6 +145,15 @@ export type WorkBoardRecoveryStart =
   | { kind: "event"; seq: number; at: string }
   | { kind: "gate"; version: number; at: string; link: string };
 
+/** A closed Session's verified end, or an explicitly unknown close time for older records. */
+export interface WorkBoardSessionClosure {
+  at: string | null;
+  operationId: string | null;
+  eventId: string | null;
+  link: string;
+  eventsLink: string;
+}
+
 /** Evidence paired by Session and cause. Missing starts carry no duration. */
 export interface WorkBoardRecoveryEpisode {
   sessionId: string;
@@ -152,6 +161,7 @@ export interface WorkBoardRecoveryEpisode {
   causeId: string | null;
   start: WorkBoardRecoveryStart | null;
   recovery: WorkBoardRecoveryDecision | null;
+  closure?: WorkBoardSessionClosure;
 }
 
 export interface WorkBoardRecoveryBlocking {
@@ -166,6 +176,8 @@ export interface WorkBoardRecoveryBlocking {
     waitingAtEnd: boolean;
   }>;
   missingStarts: WorkBoardRecoveryEpisode[];
+  /** A closed Session with no evidenced close time or recovery end. */
+  missingEnds: WorkBoardRecoveryEpisode[];
   sessions: Array<{ sessionId: string; roleTitle: string | null; blockedSeconds: number }>;
   /** Sum of per-Session time, after merging overlaps within each Session. */
   sessionSeconds: number | null;

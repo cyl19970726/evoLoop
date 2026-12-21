@@ -1,8 +1,31 @@
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type AppliedResult, type Command, type Principal } from "@evoloop/contracts";
-import type { NativeInputCapture, NativeInputRecord } from "@evoloop/contracts/native-input";
+import type { NativeInputCapture, NativeInputQuestion, NativeInputRecord, NobodyAnswered } from "@evoloop/contracts/native-input";
 import type { Clock, IdFactory, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 export type NativeInputReplyCommand = Extract<Command,{type:'session.input.reply'}>;
+/** What a person who tries to answer is told once evoLoop has released the Turn because nobody answered, and the seat received it. */
+export const NOBODY_ANSWERED_TEXT:Record<NobodyAnswered,string>={
+  answer_timeout:'这个问题等了太久没人答，席位已经按自己的判断接着做了。要补充，请直接给这个会话发消息。',
+  role_not_allowed:'这个席位不能停下来问使用者，已经让它按自己的判断接着做了。要补充，请直接给这个会话发消息。',
+};
+const nobodyAnsweredWhy:Record<NobodyAnswered,string>={answer_timeout:'这个问题等了太久没人答',role_not_allowed:'这个席位不能停下来问使用者'};
+/**
+ * What a late answer is told, from what is known about the release reaching the seat. Sent and acknowledged (`submitted`): the seat went on.
+ * Codex reported the request resolved, the acknowledgement aside: it no longer waits for an answer, which is all that says. Neither: the
+ * release is saved but may not have reached the seat, and its Turn may still be waiting; answering again would not help.
+ */
+export function nobodyAnsweredText(record:Pick<NativeInputRecord,'state'|'response'>):string|null{
+  const by=record.response?.by;if(!by)return null;
+  if(record.response!.outcome==='submitted')return NOBODY_ANSWERED_TEXT[by];
+  if(record.state==='resolved')return `${nobodyAnsweredWhy[by]}，已按无人回答处理；席位那边已确认这个问题结束，不再等回答。要补充，请直接给这个会话发消息。`;
+  return `${nobodyAnsweredWhy[by]}，已按无人回答处理，但答复有没有送到席位还没确认，回合可能还停着。不要再答一次；要补充，请直接给这个会话发消息。`;
+}
+/**
+ * The reply that releases a Turn nobody answered: the words for a question that takes free text, an empty list for an option-only one.
+ * Codex passes an empty list through to the model as that question's (absent) answer and goes on; picking an option would answer for the person.
+ */
+export const nobodyAnswers=(questions:readonly NativeInputQuestion[],text:string):Record<string,string[]>=>
+  Object.fromEntries(questions.map(q=>[q.id,q.options?.length&&!q.isOther?[]:[text]]));
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const validText = (value:string,max:number) => value.length>0 && value.trim().length>0 && value.length<=max;
 const latestUtc=(...values:string[]):string=>new Date(Math.max(...values.map(value=>Date.parse(value)))).toISOString();
@@ -33,6 +56,8 @@ function validateCapture(c:NativeInputCapture):void {
 export async function applyNativeInputReply(tx:Transaction,principal:Principal,c:NativeInputReplyCommand,now:string):Promise<{result:AppliedResult;effects:{kind:string;entityId:string;version:number}[]}>{
   const store=tx.nativeInputs;if(!store)throw new DomainError('NATIVE_INPUT_UNAVAILABLE','Native input persistence is unavailable');
   const value=required(await store.get(c.projectId,c.inputRequestId),'native input');
+  // Checked before the version: an answer that arrives after the Turn was released for nobody is told so, not "changed".
+  const released=nobodyAnsweredText(value);if(released)throw new DomainError('INPUT_NOT_REPLYABLE',released);
   if(value.version!==c.expectedVersion)throw new DomainError('VERSION_CONFLICT','Native input changed',value.version);
   if(value.state!=='pending'||!value.supported||!value.source)throw new DomainError('INPUT_NOT_REPLYABLE','Native input is not awaiting a supported reply');
   if(!hasPermission(principal,c.projectId,'session')||!mayAccessSession(principal,c.projectId,value.sessionId)||
@@ -53,7 +78,14 @@ export async function applyNativeInputReply(tx:Transaction,principal:Principal,c
     throw new DomainError('INPUT_TOO_LARGE','Answers exceed 16 KiB');
   const next:NativeInputRecord={...value,state:'response_saved',version:value.version+1,
     response:{operationId:c.operationId,actorId:principal.actorId,answers:c.answers,savedAt:now,attemptedAt:null,submittedAt:null,outcome:'pending'},updatedAt:now};
-  await store.update(next,value.version);
+  try{await store.update(next,value.version);}
+  catch(error){
+    // Released for nobody between the read and this write: say so rather than "changed".
+    const now=error instanceof DomainError&&error.code==='VERSION_CONFLICT'?await store.get(c.projectId,c.inputRequestId):null;
+    const released=now?nobodyAnsweredText(now):null;
+    if(released)throw new DomainError('INPUT_NOT_REPLYABLE',released);
+    throw error;
+  }
   return{result:{status:'applied',operationId:c.operationId,entityId:value.id,version:next.version},
     effects:[{kind:'session.input',entityId:value.id,version:next.version}]};
 }
@@ -106,6 +138,23 @@ export class NativeInputService {
       const next:NativeInputRecord={...value,state:reason==='native_resolved'?'resolved':'unavailable',reason,
         version:value.version+1,updatedAt:latestUtc(value.updatedAt,at,this.deps.clock.now())};await store.update(next,value.version);return next;
     });
+  }
+  /**
+   * Saves the reply that releases a question nobody answered, as a response like a person's, so it is sent, and its send recorded, the
+   * same way. Taken only while the question is still pending: the write is conditional on the version read, so an answer a person saved
+   * first wins (null here) and one saved after is refused with `NOBODY_ANSWERED_TEXT`.
+   */
+  async answerForNobody(projectId:string,id:string,connectionId:string,by:NobodyAnswered,answers:Record<string,string[]>):Promise<NativeInputRecord|null>{
+    try{
+      return await this.deps.uow.transaction(projectId,async tx=>{
+        const store=tx.nativeInputs;if(!store)return null;const v=await store.get(projectId,id);
+        if(!v||v.connectionId!==connectionId||v.state!=='pending'||!v.supported)return null;
+        const at=this.deps.clock.now();
+        const next:NativeInputRecord={...v,state:'response_saved',reason:by,version:v.version+1,updatedAt:at,
+          response:{operationId:this.deps.ids.next(),actorId:'evoloop',answers,savedAt:at,attemptedAt:null,submittedAt:null,outcome:'pending',by}};
+        await store.update(next,v.version);return next;
+      });
+    }catch(error){if(error instanceof DomainError&&error.code==='VERSION_CONFLICT')return null;throw error;}
   }
   async invalidateConnections(projectId:string,currentConnectionId:string):Promise<void>{
     await this.deps.uow.transaction(projectId,async tx=>{await tx.nativeInputs?.invalidateConnections(projectId,currentConnectionId,this.deps.clock.now());});

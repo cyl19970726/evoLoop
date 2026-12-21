@@ -318,10 +318,11 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **停服时同步受管工作区的技能。** 私有发布配置的 `skillSync.workspaces` 列出仓库外工作区的绝对路径，可用 `baseBranch`、`remote` 指定主干和远端。本次 `wait-idle` 排空成功且 `stop` 已完成后，脚本在启动前更新工作区。这两个钩子的完成时间是会话空闲的依据。旧配置中的 `skillSync.sessions` 仍能读取，停服时无需查询协调服务。分步执行如果只跑 `stop`，记录会注明缺少本次排空依据。
 
-- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。技能目录或工作树内有本地改动（含未跟踪文件），或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因。进程目录按真实路径比较，读不到进程清单也会跳过。
-- 干净且空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交时才能切到游离提交，原分支保留。
+- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。
+- 工作区技能目录里有、发布里没有的文件算**多出的文件**：席位会把它当技能读到，所以这个工作区记为未同步（核对记为不一致），但发布从不删除它，逐个列在 `skillSync.leftovers` 和核对结果的 `extraFiles` 里，人看过后清掉。发布里有的文件照常更新。
+- 空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交、且工作树完全干净（含未跟踪文件，那可能是没提交的活）时才能切到游离提交，原分支保留。
 - 在发布记录的 `acceptance.skillSync.workspaces` 中，每个工作区都有同步前后的提交 `from`、`to`，无法读到的提交记为 `null`。移动方式在 `mode`，跳过原因在 `reason`，本轮的排空和停服依据在 `skillSync.stoppedWindow`。
-- `post-check` 通过后只读核对各工作区。查看 `acceptance.skillVerification.workspaces` 的 `differentFiles` 可定位缺少、多出或内容不同的文件。读文件出错时记录原因。同步或核对失败会写入记录，发布继续。
+- `post-check` 通过后只读核对各工作区。查看 `acceptance.skillVerification.workspaces` 的 `differentFiles` 可定位缺少或内容不同的文件，`extraFiles` 是多出的文件。读文件出错时记录原因。**任何一个工作区没同步上，或核对仍有差异，发布照常走完每一步（实例已在新版本上运行），最后以退出码 3 结束**：这不是发布失败，不要回滚。日志 `FAILED skills: …` 首句写明新版本已在运行，记录的 `skillSyncFailed` 写明原因，未同步的工作区逐个列出。按每行原因处理后运行 `release.mjs skills --id 发布号 --execute`：不停服，经 `skillSync.sessions` 向协调服务确认每个工作区的会话空闲后才同步，有进行中 Run 的留到下次并写明；随后只读核对，全部一致才清掉 `skillSyncFailed`。不带 `--execute` 只核对。手工同步后单跑 `--only post-check` 也会在全部一致时清掉标记。
 - 回滚以**上一个发布目录**为目标。在排空、停服后按相同规则同步，重启和核对后在 `rollbacks` 对应记录中查看上述两组结果。若主干正好指向被回滚的发布提交，工作区以游离方式检出旧版，主干引用保留。故障自动恢复时，同步与核对结果随 `recovery` 记录。
 
 **钩子必须做到什么**（都不得回显密钥，失败时以非零退出；每个都要能重复执行而不出错）：
@@ -466,7 +467,7 @@ git diff --check
 
 ## 原生文字与选项提问
 
-现代固定协议的 `runtime.nativeUserInput` 默认 `false`。仅在独立运行环境验证后，配置为 `true` 可让本 coordinator 拥有的 App Server 子进程以 `-c features.default_mode_request_user_input=true` 启动；该开关不写用户全局配置、不将任务切到 Plan，也不改变 full/never 或业务授权。0.154 不支持且启动前拒绝该组合。当前 0.164、0.166 alpha.5.1／alpha.6、0.167 alpha.3.2 与 0.170.0 共用已核协议分支；每次升级仍须重新核 schema 和可达性。
+现代固定协议的 `runtime.nativeUserInput` 默认 `false`。仅在独立运行环境验证后，配置为 `true` 可让本 coordinator 拥有的 App Server 子进程以 `-c features.default_mode_request_user_input=true` 启动；该开关不写用户全局配置、不将任务切到 Plan，也不改变 full/never 或业务授权。0.154 不支持且启动前拒绝该组合。打开后，只有 `runtime.nativeUserInputRoles`（`[{projectId, roleId}]`，默认空）列出的职责能真的停下来问使用者，别的职责一问就被当场回“没有人会回答，请按判断继续”；`runtime.nativeUserInputAnswerHours`（默认 6，0.5～72）是一个问题最多等多久，到时同样回一句“使用者没有回答”让回合接着走。只许选预设项的题回空答案，不替人挑选项；使用者先存的答案优先，之后再答会被拒并说明原因。当前 0.164、0.166 alpha.5.1／alpha.6、0.167 alpha.3.2 与 0.170.0 共用已核协议分支；每次升级仍须重新核 schema 和可达性。
 
 Default 下请求为非阻塞且仅 root Agent 可调用；子 Agent 与通用 MCP／认证／secret 表单不在本片支持范围。回复使用真实认证者的 `session.input.reply`，原连接失效不重播。原生工具实际发起、回复进入同一 Turn、CLI 接线与工作台亲用应分别留证；仅假进程测试通过不能证明当前业务环境可用。持久记录需要迁移 `037_native_user_input`，迁移不从历史 Session 推断问题或答复。
 

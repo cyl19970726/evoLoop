@@ -1,5 +1,5 @@
 import { hasDecisionAuthority, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord } from "@evoloop/contracts";
-import { bindingMatchesSession, sessionProvider, type RuntimeProvider, nativeChildDiagnosticSchema, preTurnProofSchema, type PreTurnProof, type EvaluationPacketBinding, type NativeChildDiagnosticRecord,
+import { bindingMatchesSession, sessionProvider, type RuntimeProvider, nativeChildDiagnosticSchema, preTurnProofSchema, type PreTurnProof, type ContinuationInputChange, type EvaluationPacketBinding, type NativeChildDiagnosticRecord,
   type NativeResumeRejection, type RunActual, type RuntimeBinding, type RuntimeSessionSpec, type RuntimeTurn, type RuntimeUsage } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileRevision } from "@evoloop/contracts/session-recovery";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -437,7 +437,7 @@ export class RuntimeWorkflowService {
   }
 
   async markRunUnknown(projectId: string, runId: string, reason: string,
-    writerProof?: Pick<PreTurnProof,"threadId"|"operationId"|"requestId"|"code"|"inputHash">): Promise<RuntimeRunRecord> {
+    writerProof?: Pick<PreTurnProof,"threadId"|"operationId"|"requestId"|"code"|"inputHash"|"inputParts">): Promise<RuntimeRunRecord> {
     return this.deps.uow.transaction(projectId, async tx => {
       const current = required(await tx.getRuntimeRun(runId), "runtime run");
       if (writerProof) {
@@ -532,8 +532,9 @@ export class RuntimeWorkflowService {
       reviewIntentJson(principal.actorId,'run',runId,command)));
   }
 
-  /** Consumed before native I/O. A crash or lost reply cannot acquire another permit. */
-  async claimPreTurnContinuation(projectId:string,runId:string):Promise<RuntimeRunRecord|null>{
+  /** Consumed before native I/O. A crash or lost reply cannot acquire another permit. `change`: the approved Task text goes out with a
+   * different pictures part than was approved; recorded with the claim, before the start, so whoever checks the Run need not guess. */
+  async claimPreTurnContinuation(projectId:string,runId:string,change?:ContinuationInputChange):Promise<RuntimeRunRecord|null>{
     return this.deps.uow.transaction(projectId,async tx=>{
       const run=required(await tx.getRuntimeRun(runId),"runtime run");
       if(run.state!=="unknown"||run.preTurnProof?.status!=="approved"||run.nativeTurnId)return null;
@@ -555,6 +556,12 @@ export class RuntimeWorkflowService {
       const next={...run,version:run.version+1,updatedAt:this.deps.clock.now(),
         preTurnProof:preTurnProofSchema.parse({...run.preTurnProof,status:"attempting"})};
       await tx.updateRuntimeRun(next,run.version);
+      if(change){
+        if(change.approvedInputHash!==run.preTurnProof.inputHash)throw new DomainError("PRE_TURN_PROOF_INVALID","continuation input change names another approval");
+        await this.emit(tx,runId,run.sessionId,"run.continuationInput",
+          `续办按批准的任务正文发出，只有图那一段与批准时不同。批准的输入散列 ${change.approvedInputHash}；实际发出的输入散列 ${change.inputHash}`+
+          `（图那一段散列 ${change.pictures.hash}，${change.pictures.kind}，${change.pictures.count} 张）。${change.reason}`,null,projectId);
+      }
       return next;
     });
   }

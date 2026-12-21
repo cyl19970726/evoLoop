@@ -442,8 +442,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   }
 
   async startTurn(binding: RuntimeBinding, input: string, operationId: string,
-    executionProfile?: ExecutionProfileSnapshot | null): Promise<RuntimeTurn> {
+    executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn> {
     this.owned(binding);
+    // No image input (capabilities): pictures are refused as not sent, before any process, Turn or send attempt, never dropped.
+    if (extra?.images?.length) throw new RuntimeNotSentError("turn/start", "Claude runtime has no image input");
     return this.begin(binding, input, operationId, this.checkProfile(binding, executionProfile));
   }
 

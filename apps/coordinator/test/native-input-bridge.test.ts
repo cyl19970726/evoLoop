@@ -8,16 +8,17 @@ import type { NativeInputService } from "@evoloop/core/native-input";
 import { NativeInputBridge } from "../src/runtime/native-input.js";
 
 const now = "2026-10-27T06:00:00.000Z";
-function setup() {
+function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; answerWithinMs?: number; clock?: () => string; isOther?: boolean } = {}) {
   const projectId = randomUUID(), sessionId = randomUUID(), connectionId = randomUUID();
-  const principal: Principal = { actorId: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
+  const principal: Principal = { actorId: "human", identityKind: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
   const session = { projectId, id: sessionId, state: "ready", nativeThreadId: "thread" } as RuntimeSessionRecord;
   const capture: NativeInputCapture = { projectId, sessionId, id: randomUUID(), connectionId, nativeRequestId: "rpc-1",
     threadId: "thread", turnId: "turn", itemId: "item", method: "item/tool/requestUserInput",
-    questions: [{ id: "q", header: "选择", question: "使用哪一个？", isOther: false,
+    questions: [{ id: "q", header: "选择", question: "使用哪一个？", isOther: options.isOther ?? false,
       options: [{ label: "A", description: "第一项" }, { label: "B", description: "第二项" }] }],
     isBlocking: true, supported: true, unavailableReason: null, observedAt: now };
   let record: NativeInputRecord | null = null, live = true, authority = true, writable = true, sends = 0, failSend = false;
+  const instead: Array<Record<string, string[]>> = [];
   let beforeCapture: (() => void) | null = null;
   let listener: ((event: NativeInputEvent) => void | Promise<void>) | null = null;
   const service = {
@@ -27,13 +28,19 @@ function setup() {
         actorId: "worker", taskId: randomUUID(), taskRevisionId: randomUUID() }, response: null, reason: null, createdAt: now, updatedAt: now };
       return record;
     },
+    async answerForNobody(_project: string, id: string, connection: string, by: "role_not_allowed" | "answer_timeout", answers: Record<string, string[]>) {
+      if (record?.id !== id || record.connectionId !== connection || record.state !== "pending") return null;
+      record = { ...record, state: "response_saved", reason: by, version: record.version + 1, response: { operationId: randomUUID(), actorId: "evoloop",
+        answers, savedAt: now, attemptedAt: null, submittedAt: null, outcome: "pending", by } };
+      return record;
+    },
     async closed(_project: string, id: string, connection: string, reason: string) {
       if (record?.id === id && record.connectionId === connection && !["resolved", "unavailable"].includes(record.state))
         record = { ...record, state: reason === "native_resolved" ? "resolved" : "unavailable", reason, version: record.version + 1 };
       return record;
     },
     async get() { return record; }, async list() { return record ? [record] : []; },
-    async pendingQuestions() { return record?.state === "pending" && record.isBlocking && record.supported ? [record] : []; },
+    async pendingQuestions() { return record?.state === "pending" && record.supported ? [record] : []; },
     async refreshSources() {}, async invalidateConnections(_project: string, connection: string) {
       if (record && record.connectionId !== connection) await service.closed(projectId, record.id, record.connectionId, "disconnected");
     },
@@ -52,6 +59,8 @@ function setup() {
     hasPendingInput: (id: string, connection: string) => live && id === capture.id && connection === connectionId,
     async respondToInput(id: string, connection: string, answers: Record<string, string[]>) {
       assert.equal(record?.response?.outcome, "attempted", "intent must be durable before the wire attempt");
+      // Released for nobody (the Role may not ask, or the owner took too long): saved like an answer first, so none can be lost.
+      if (record.response.by) { instead.push(answers); live = false; if (failSend) throw Error("unknown pipe write"); return; }
       assert.equal(id, capture.id); assert.equal(connection, connectionId); assert.deepEqual(answers, { q: ["B"] });
       sends++; live = false;
       if (failSend) throw Error("unknown pipe write");
@@ -59,11 +68,12 @@ function setup() {
   } as unknown as RuntimePort;
   const bridge = new NativeInputBridge({ service: service as unknown as NativeInputService,
     canWrite: () => writable, projects: async () => [projectId], principal: async () => principal,
-    session: async () => session, executionAuthorized: async () => authority, now: () => now });
+    session: async () => session, executionAuthorized: async () => authority, now: options.clock ?? (() => now),
+    ...(options.mayAsk ? { mayAsk: options.mayAsk } : {}), ...(options.answerWithinMs ? { answerWithinMs: options.answerWithinMs } : {}) });
   bridge.attach(runtime);
   return { bridge, projectId, principal, session, capture, runtime, service,
     emit: async (event: NativeInputEvent) => { await listener?.(event); },
-    get record() { return record; }, get sends() { return sends; },
+    get record() { return record; }, get sends() { return sends; }, get instead() { return instead; },
     saveResponse() {
       assert.ok(record); record = { ...record, state: "response_saved", response: { operationId: randomUUID(), actorId: principal.actorId,
         answers: { q: ["B"] }, savedAt: now, attemptedAt: null, submittedAt: null, outcome: "pending" } };
@@ -124,6 +134,81 @@ test("a question a Turn is blocked on is listed for whoever may answer it, and l
   assert.deepEqual(question.questions[0]?.options?.map(option => option.label), ["A", "B"]);
   const stranger: Principal = { ...f.principal, actorId: "stranger", decisions: false, permissions: ["task"] };
   assert.deepEqual(await f.bridge.sessionQuestions(stranger, f.projectId), [], "someone who may not reply is not shown it");
+  // Agent identities never answer for the owner: not the one that sent the work (the source), not one with decision rights.
+  for (const agent of [{ ...f.principal, actorId: "worker", identityKind: "agent" as const, decisions: false },
+                       { ...f.principal, actorId: "leader", identityKind: "agent" as const, decisions: true },
+                       { ...f.principal, actorId: "leader", identityKind: undefined }]) {
+    assert.deepEqual(await f.bridge.sessionQuestions(agent, f.projectId), [], `${agent.actorId} is not shown it`);
+    await assert.rejects(() => f.bridge.requireReply(agent, f.projectId, f.capture.id), /只能由使用者本人回答/);
+  }
   f.stopLive();
   assert.deepEqual(await f.bridge.sessionQuestions(f.principal, f.projectId), [], "a request the runtime no longer holds cannot be answered, so it is not offered");
+});
+
+test("a question from a Role that may not ask is released at once, saying nobody will, and never reaches the owner's list", async () => {
+  for (const isOther of [true, false]) {
+    const f = setup({ mayAsk: session => session.roleId === "development", isOther });
+    await f.emit({ type: "requested", request: f.capture });
+    assert.equal(f.instead.length, 1);
+    // Free text: the words. Options only: an empty list, so no option is picked for anyone.
+    if (isOther) assert.match(f.instead[0]!.q![0]!, /不能停下来问使用者，没有人会回答。请按你的判断继续/);
+    else assert.deepEqual(f.instead[0], { q: [] });
+    assert.equal(f.record?.state, "response_saved"); assert.equal(f.record?.response?.by, "role_not_allowed");
+    assert.equal(f.record?.response?.outcome, "submitted");
+    assert.deepEqual(await f.bridge.sessionQuestions(f.principal, f.projectId), []);
+  }
+  const allowed = setup({ mayAsk: () => true });
+  await allowed.emit({ type: "requested", request: allowed.capture });
+  assert.equal(allowed.instead.length, 0); assert.equal(allowed.record?.state, "pending");
+  assert.equal((await allowed.bridge.sessionQuestions(allowed.principal, allowed.projectId)).length, 1);
+});
+
+test("a question nobody answers in time is released 'not answered, go on', so the Turn, its queue and a restart are not held", async () => {
+  for (const isOther of [true, false]) {
+    let clock = now;
+    const f = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock, isOther });
+    await f.emit({ type: "requested", request: f.capture });
+    clock = "2026-10-27T11:59:00.000Z";
+    await f.bridge.pump(f.projectId, [f.session]);
+    assert.equal(f.instead.length, 0, "still within the time");
+    assert.equal(f.record?.state, "pending");
+    clock = "2026-10-27T12:00:00.000Z";
+    await f.bridge.pump(f.projectId, [f.session]);
+    assert.equal(f.instead.length, 1);
+    if (isOther) assert.match(f.instead[0]!.q![0]!, /使用者 6 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明/);
+    else assert.deepEqual(f.instead[0], { q: [] });
+    assert.equal(f.record?.response?.by, "answer_timeout"); assert.equal(f.record?.response?.outcome, "submitted");
+    await f.bridge.pump(f.projectId, [f.session]);
+    assert.equal(f.instead.length, 1, "released once");
+  }
+});
+
+test("a release whose send fails stays recorded as unknown, not closed, and is not sent twice", async () => {
+  let clock = now;
+  const f = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock });
+  await f.emit({ type: "requested", request: f.capture });
+  f.failSend();
+  clock = "2026-10-27T12:00:00.000Z";
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.equal(f.instead.length, 1);
+  assert.equal(f.record?.state, "response_saved"); assert.equal(f.record?.response?.outcome, "unknown");
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.equal(f.instead.length, 1);
+});
+
+test("an answer saved just before the time runs out goes out as the owner's; one saved after is refused with a sentence", async () => {
+  let clock = now;
+  const f = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock });
+  await f.emit({ type: "requested", request: f.capture });
+  f.saveResponse();
+  clock = "2026-10-27T12:00:00.000Z";
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.equal(f.instead.length, 0, "the time limit does not replace a saved answer");
+  assert.equal(f.sends, 1); assert.equal(f.record?.response?.outcome, "submitted");
+  const late = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock });
+  await late.emit({ type: "requested", request: late.capture });
+  clock = "2026-10-28T00:00:00.000Z";
+  await late.bridge.pump(late.projectId, [late.session]);
+  assert.equal(late.instead.length, 1);
+  await assert.rejects(() => late.bridge.requireReply(late.principal, late.projectId, late.capture.id), /等了太久没人答，席位已经按自己的判断接着做了/);
 });

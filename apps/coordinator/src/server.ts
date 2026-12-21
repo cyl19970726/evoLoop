@@ -799,6 +799,10 @@ export async function buildServer(options: {
     const sessions = await options.service.listRuntimeSessions(who(request.principal), projectId);
     return withSessionDispatch(options.sessionUsability, projectId, sessions, session => session.id, (session, judged) => ({ ...session, ...judged }));
   });
+  app.get("/api/projects/:projectId/runtime/sessions/:id", async request => {
+    const p = params(request.params);
+    return options.service.getRuntimeSession(who(request.principal), p.projectId!, p.id!);
+  });
   app.get("/api/projects/:projectId/runtime/usage", async request => {
     const p = params(request.params);
     const query = z.strictObject({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

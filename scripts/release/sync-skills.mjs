@@ -29,11 +29,10 @@ export async function hashTree(dir) {
   return out;
 }
 
-/** The names that differ between two hash maps: missing on either side or a different hash. */
-export const differences = (want, have) => {
-  const names = new Set([...want.keys(), ...(have?.keys() ?? [])]);
-  return [...names].filter(name => want.get(name) !== have?.get(name)).sort();
-};
+/** The release's files a workspace lacks or has with other content. Files only the workspace has are `leftovers`: also a difference, but never deleted. */
+export const differences = (want, have) => [...want.keys()].filter(name => want.get(name) !== have?.get(name)).sort();
+/** Files under the workspace's skills that the release does not have: listed for a person to look at, never deleted by a release. */
+export const leftovers = (want, have) => [...(have?.keys() ?? [])].filter(name => !want.has(name)).sort();
 
 /**
  * Processes whose working directory is inside `dir` (a Session or a Run that works there): [{ pid, command }]. null when the list cannot be read.
@@ -118,8 +117,10 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
     try { await git(path, "rev-parse", "--is-inside-work-tree"); } catch { return { path, result: "unsynced", reason: "不是 git 工作区" }; }
     const before = await hashTree(skills);
     const diffBefore = differences(want, before);
-    if (!diffBefore.length) return { path, result: "consistent", reason: "技能文件已一致" };
-    const dirty = (await git(path, "status", "--porcelain", "--untracked-files=all", "--", SKILLS_DIR)).split("\n").filter(Boolean);
+    const extra = leftovers(want, before);
+    if (!diffBefore.length) return extra.length ? leftoverResult(path, extra) : { path, result: "consistent", reason: "技能文件已一致" };
+    // Only edits to tracked files block; an untracked file is a leftover, listed and left where it is (git refuses a move that would overwrite one).
+    const dirty = (await git(path, "status", "--porcelain", "--untracked-files=no", "--", SKILLS_DIR)).split("\n").filter(Boolean);
     if (dirty.length) return { path, result: "unsynced", reason: `技能目录有本地改动（${dirty.length} 项，如 ${dirty[0].trim()}），未动`, differing: diffBefore.length };
     const using = await processesIn(path, { lister });
     if (using === null) return { path, result: "unsynced", reason: "无法列出进程工作目录，不能确认没有在使用，未动", differing: diffBefore.length };
@@ -130,15 +131,18 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
     }
     const branch = (await git(path, "branch", "--show-current")).trim();
     const head = await readHead(git, path);
-    const changes = (await git(path, "status", "--porcelain", "--untracked-files=all")).split("\n").filter(Boolean);
-    if (changes.length && (!branch || branch === baseBranch)) return { path, result: "unsynced", reason: `工作树有改动（${changes.length} 项，如 ${changes[0].trim()}），未动`, differing: diffBefore.length };
+    // Agents leave scratch files (untracked) in their workspace; those never block. Only edits to tracked files do: a move could carry them along.
+    const changes = (await git(path, "status", "--porcelain", "--untracked-files=no")).split("\n").filter(Boolean);
+    if (changes.length && (!branch || branch === baseBranch)) return { path, result: "unsynced", reason: `工作树里已跟踪的文件有改动（${changes.length} 项，如 ${changes[0].trim()}），未动`, differing: diffBefore.length };
     try { await git(path, "cat-file", "-e", `${sha}^{commit}`); } catch {
       try { await git(path, "fetch", "--quiet", remote, sha); } catch (error) { return { path, result: "unsynced", reason: `取不到发布提交 ${sha.slice(0, 8)}（${error.message.slice(0, 120)}）`, differing: diffBefore.length }; }
     }
     let mode, fromBranch;
-    if (branch === "") { await git(path, "checkout", "--quiet", "--detach", sha); mode = "游离提交，改到发布提交"; }
+    const detach = async () => { try { await git(path, "checkout", "--quiet", "--detach", sha); return null; } catch (error) {
+      return { path, result: "unsynced", reason: `切到发布提交被 git 拒绝（${error.message.slice(0, 160)}），未动`, differing: diffBefore.length }; } };
+    if (branch === "") { const refused = await detach(); if (refused) return refused; mode = "游离提交，改到发布提交"; }
     else if (branch === baseBranch && stoppedWindow && head === rollbackFrom && head !== sha) {
-      await git(path, "checkout", "--quiet", "--detach", sha);
+      const refused = await detach(); if (refused) return refused;
       mode = `从 ${branch} 的被回滚提交切到上一发布提交（游离，分支保留）`;
       fromBranch = branch;
     } else if (branch === baseBranch) {
@@ -148,13 +152,18 @@ export async function syncWorkspace({ path, sha, want, baseBranch = "main", remo
       // only one already merged into the release (nothing ahead of it) with a clean work tree is left; the branch stays as it is
       const ahead = Number((await git(path, "rev-list", "--count", `${sha}..HEAD`)).trim());
       if (ahead > 0) return { path, result: "unsynced", reason: `在业务分支 ${branch} 上，有 ${ahead} 个提交不在发布提交里（未合并），不切换分支也不移动它`, differing: diffBefore.length };
-      if (changes.length) return { path, result: "unsynced", reason: `分支 ${branch} 已合并，但工作树有改动（${changes.length} 项，如 ${changes[0].trim()}），未动`, differing: diffBefore.length };
+      // On a business branch an untracked file may be the agent's unfinished work, and a switch would leave it off its branch: any change blocks here.
+      const all = (await git(path, "status", "--porcelain", "--untracked-files=all")).split("\n").filter(Boolean);
+      if (all.length) return { path, result: "unsynced", reason: `分支 ${branch} 已合并，但工作树有改动（${all.length} 项，如 ${all[0].trim()}），未动`, differing: diffBefore.length };
       // a business branch: a switch moves HEAD under whoever works here, so it needs a real answer to "is a Run in progress": without a source, nothing moves
       if (!stoppedWindow && !runActive) return { path, result: "unsynced", reason: `在业务分支 ${branch} 上，没有配置能读出 Session 进行中 Run 的来源（skillSync.sessions），不能确认没有在使用，未切换`, differing: diffBefore.length };
-      await git(path, "checkout", "--quiet", "--detach", sha); mode = `从已合并分支 ${branch} 切到发布提交（游离，分支保留）`; fromBranch = branch;
+      const refused = await detach(); if (refused) return refused;
+      mode = `从已合并分支 ${branch} 切到发布提交（游离，分支保留）`; fromBranch = branch;
     }
-    const diffAfter = differences(want, await hashTree(skills));
+    const after = await hashTree(skills);
+    const diffAfter = differences(want, after), extraAfter = leftovers(want, after);
     if (diffAfter.length) return { path, result: "unsynced", reason: `更新后仍有 ${diffAfter.length} 个文件不一致（如 ${diffAfter[0]}）`, from: head.slice(0, 8), differing: diffAfter.length };
+    if (extraAfter.length) return { ...leftoverResult(path, extraAfter), mode, from: head.slice(0, 8), ...(fromBranch ? { fromBranch } : {}) };
     return { path, result: "updated", mode, from: head.slice(0, 8), changed: diffBefore.length, ...(fromBranch ? { fromBranch } : {}) };
   } catch (error) { return { path, result: "unsynced", reason: `核对时出错：${error.message.slice(0, 160)}` }; }
 }
@@ -182,24 +191,36 @@ export async function syncSkills({ workspaces, sourceDir, sha, baseBranch, remot
   const consistent = results.filter(item => item.result === "consistent").length, updated = results.filter(item => item.result === "updated");
   const unsynced = results.filter(item => item.result === "unsynced").map(({ path, reason, differing }) => ({ path, reason, ...(differing ? { differingFiles: differing } : {}) }));
   const total = consistent + updated.length;
+  const extra = results.filter(item => item.leftovers?.length).map(({ path, leftovers: files }) => ({ path, files }));
   return { checkedAt: new Date().toISOString(), commit: sha, files: want.size, consistent: total, updated: updated.map(({ path, mode, from, changed, fromBranch }) => ({ path, mode, from, changedFiles: changed, ...(fromBranch ? { fromBranch } : {}) })), unsynced,
-    workspaces: results,
-    summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，下次发布再试" : ""}` };
+    leftovers: extra, workspaces: results, failed: unsynced.length > 0,
+    summary: `技能同步：${workspaces.length} 个工作区，${total} 个一致（其中本次更新 ${updated.length} 个），${unsynced.length} 个未同步${unsynced.length ? "，没同步的要人处理" : ""}` +
+      (extra.length ? `；其中 ${extra.length} 个工作区有发布里没有的技能文件（已列出，未删除）` : "") };
 }
 
 /** Report missing, extra and changed files, including drift introduced after start. */
+/**
+ * A workspace whose skills hold files the release does not have: Agents there would read them as skills, so it is not in step, but a release
+ * never deletes what it did not put there. A person looks and removes them.
+ */
+function leftoverResult(path, files) {
+  return { path, result: "unsynced", reason: `技能目录里有 ${files.length} 个发布里没有的文件（如 ${files[0]}），席位会把它当技能读到；没删，要人看过后清掉`, leftovers: files, differing: files.length };
+}
+
 export async function verifySkills({ workspaces, sourceDir, sha }) {
   const want = await hashTree(join(sourceDir, SKILLS_DIR));
   if (!want?.size) throw new Error(`发布的源码目录里没有 ${SKILLS_DIR}，没有核对`);
   const results = [];
   for (const path of workspaces) {
     try {
-      const differentFiles = differences(want, await hashTree(join(path, SKILLS_DIR)));
-      results.push({ path, result: differentFiles.length ? "different" : "consistent", differentFiles });
+      const have = await hashTree(join(path, SKILLS_DIR));
+      const differentFiles = differences(want, have), extraFiles = leftovers(want, have);
+      results.push({ path, result: differentFiles.length || extraFiles.length ? "different" : "consistent", differentFiles, ...(extraFiles.length ? { extraFiles } : {}) });
     } catch (error) {
       results.push({ path, result: "unreadable", reason: error.message });
     }
   }
-  const differing = results.filter(row => row.result !== "consistent").length;
-  return { commit: sha, checkedAt: new Date().toISOString(), workspaces: results, summary: `技能只读核对：${workspaces.length} 个工作区，${differing} 个存在差异或无法核对` };
+  const differing = results.filter(row => row.result !== "consistent").length, extra = results.filter(row => row.extraFiles?.length).length;
+  return { commit: sha, checkedAt: new Date().toISOString(), workspaces: results, failed: differing > 0,
+    summary: `技能只读核对：${workspaces.length} 个工作区，${differing} 个存在差异或无法核对${extra ? `，${extra} 个有发布里没有的技能文件（未删除）` : ""}` };
 }

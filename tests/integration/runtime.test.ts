@@ -369,10 +369,14 @@ test("runtime reservations freeze task basis and recover uncertain native starts
   await runtime.beginDispatch(projectId,continuationRunId);
   const beforeRefusal=await workflow.getRuntimeRun(principal,projectId,continuationRunId);
   const fixedInputHash=createHash('sha256').update('controlled original input').digest('hex');
+  const bodyHash=createHash('sha256').update('controlled original').digest('hex');
+  const approvedPictures={hash:createHash('sha256').update(' input').digest('hex'),kind:'attached' as const,count:2};
   const refused=await runtime.markRunUnknown(projectId,continuationRunId,'Exact native thread/resume writer refusal',{
     threadId:continuationThreadId,operationId:beforeRefusal.operationId,requestId:41,code:-32600,inputHash:fixedInputHash,
+    inputParts:{bodyHash,pictures:approvedPictures},
   });
   assert.equal(refused.preTurnProof?.status,'observed');
+  assert.deepEqual(refused.preTurnProof?.inputParts,{bodyHash,pictures:approvedPictures},'what the approved input is made of is kept with it');
   await assert.rejects(pool.query(`UPDATE runtime_run SET pre_turn_proof=jsonb_set(pre_turn_proof,'{status}','"approved"'),
     version=version+1 WHERE project_id=$1 AND run_id=$2`,[projectId,continuationRunId]),
     /blocked gate|durable review/,'direct proof mutation cannot bypass reviewed continuation');
@@ -415,11 +419,18 @@ test("runtime reservations freeze task basis and recover uncertain native starts
       headers:{authorization:`Bearer ${ownerToken}`},payload:{...reviewBody,reason:'changed old review'}});
     assert.equal(changedFirstIntent.statusCode,409);
     assert.equal(changedFirstIntent.json().code,'PRE_TURN_DECISION_REUSED');
+    // The pictures were lost after the approval: the same Task text goes out with a different pictures part, recorded once with the claim.
+    const change={approvedInputHash:fixedInputHash,inputHash:createHash('sha256').update('controlled original failed').digest('hex'),
+      pictures:{hash:createHash('sha256').update(' failed').digest('hex'),kind:'failed' as const,count:0},reason:'批准时附上 2 张，这次取图出错。'};
     const [firstClaim,duplicateClaim]=await Promise.all([
-      runtime.claimPreTurnContinuation(projectId,continuationRunId),
-      runtime.claimPreTurnContinuation(projectId,continuationRunId),
+      runtime.claimPreTurnContinuation(projectId,continuationRunId,change),
+      runtime.claimPreTurnContinuation(projectId,continuationRunId,change),
     ]);
     assert.equal([firstClaim,duplicateClaim].filter(Boolean).length,1);
+    assert.deepEqual((firstClaim??duplicateClaim)?.preTurnProof?.inputParts,{bodyHash,pictures:approvedPictures});
+    const changes=(await workflow.listRuntimeEvents(principal,projectId,continuationRunId)).filter(event=>event.kind==='run.continuationInput');
+    assert.equal(changes.length,1,'recorded once, with the one claim that won');
+    assert.ok(changes[0]!.detail.includes(fixedInputHash)&&changes[0]!.detail.includes(change.inputHash)&&changes[0]!.detail.includes(change.reason));
     const refusedAgain=await runtime.markRunUnknown(projectId,continuationRunId,
       'Second exact writer refusal',{threadId:continuationThreadId,operationId:beforeRefusal.operationId,
         requestId:42,code:-32600,inputHash:fixedInputHash});

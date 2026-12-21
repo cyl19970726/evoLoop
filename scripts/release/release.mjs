@@ -3,7 +3,7 @@
 // identity file comes from a private config file outside the repository (EVOLOOP_RELEASE_CONFIG).
 // Default is a dry run that prints the plan. Nothing is executed without --execute.
 import { carryAssets, DEFAULT_KEEP, DEFAULT_KEEP_DAYS } from "./carry-assets.mjs";
-import { checkSkillSync, skippedWorkspaces, syncSkills, verifySkills } from "./sync-skills.mjs";
+import { checkSkillSync, sessionRunCheck, skippedWorkspaces, syncSkills, verifySkills } from "./sync-skills.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rmdir, stat, symlink, readlink, rm, writeFile } from "node:fs/promises";
@@ -190,26 +190,76 @@ async function gitFacts({ runner, env, releaseDir, ref, remote, branch }) {
 }
 
 // Hook completion is the authority for a stopped window; never infer it from an old release record.
-async function recordSkills({ config, sourceDir, env, runner, log, stoppedWindow, rollbackFrom, verify = false }) {
+// `runActive` instead of a stopped window: the live sync of `release skills`, where each workspace's Sessions are asked first.
+async function recordSkills({ config, sourceDir, env, runner, log, stoppedWindow, rollbackFrom, runActive, verify = false }) {
   const label = verify ? "技能只读核对" : "技能同步";
   try {
-    if (!verify && !(stoppedWindow?.waitIdleCompletedAt && stoppedWindow.stopCompletedAt)) throw new Error("缺少本次 wait-idle 和 stop 均已完成的依据，未动");
+    if (!verify && !runActive && !(stoppedWindow?.waitIdleCompletedAt && stoppedWindow.stopCompletedAt)) throw new Error("缺少本次 wait-idle 和 stop 均已完成的依据，未动");
     const sha = String(await runner(["git", "-C", sourceDir, "rev-parse", "HEAD"], { cwd: sourceDir, env, capture: true })).trim();
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("无法读取目标发布提交");
     const settings = config.skillSync;
     const result = verify
       ? await verifySkills({ workspaces: settings.workspaces, sourceDir, sha })
-      : await syncSkills({ workspaces: settings.workspaces, sourceDir, sha, stoppedWindow, rollbackFrom,
+      : await syncSkills({ workspaces: settings.workspaces, sourceDir, sha, stoppedWindow: runActive ? undefined : stoppedWindow, rollbackFrom, runActive,
         baseBranch: settings.baseBranch ?? config.baseBranch ?? "main", remote: settings.remote ?? config.remote ?? "origin", lister: settings.lister });
-    log(result.summary);
+    log(result.failed ? `FAILED ${result.summary}` : result.summary);
     for (const item of result.updated ?? []) if (item.fromBranch) log(`  已切换 ${item.path}：${item.mode}`);
     for (const item of result.unsynced ?? []) log(`  未同步 ${item.path}：${item.reason}`);
+    for (const item of verify ? result.workspaces.filter(row => row.result !== "consistent") : [])
+      log(`  不一致 ${item.path}：${item.reason ?? item.differentFiles.slice(0, 5).join("、")}`);
+    // Leftovers are listed, never deleted: a person decides whether a file the release does not have should go.
+    for (const item of verify ? result.workspaces.filter(row => row.extraFiles?.length).map(row => ({ path: row.path, files: row.extraFiles })) : result.leftovers ?? [])
+      log(`  多出的技能文件（未删除）${item.path}：${item.files.slice(0, 8).join("、")}${item.files.length > 8 ? ` 等 ${item.files.length} 个` : ""}`);
     return verify ? result : { ...result, stoppedWindow };
   } catch (error) {
     const summary = `${label}：没有完成（${error.message}）`;
-    log(`WARN ${summary} (the release continues)`);
-    return { error: error.message, summary, workspaces: await skippedWorkspaces(config.skillSync.workspaces, error.message) };
+    log(`FAILED ${summary}`);
+    return { error: error.message, summary, failed: true, workspaces: await skippedWorkspaces(config.skillSync.workspaces, error.message) };
   }
+}
+
+/**
+ * The skills verdict of this invocation only: a check that found every workspace consistent clears an earlier failure; a failed sync or
+ * check (re)marks it; an invocation that did neither leaves the record as it was.
+ */
+function markSkills(state, synced, verified, log) {
+  if (verified && !verified.failed) { delete state.skillSyncFailed; return; }
+  const failures = [synced, verified].filter(item => item?.failed).map(item => item.summary);
+  if (!failures.length) return;
+  state.skillSyncFailed = failures.join("；");
+  log(`FAILED skills: the new release is running; only the seat workspaces below did not get its skills. ${state.skillSyncFailed}`);
+  log(`  Fix what each line names, then: release.mjs skills --id ${state.id} --execute (syncs while the service runs; a seat with work in progress is left for later)`);
+}
+
+/**
+ * Sync the seat workspaces to the running release's skills without stopping anything: each workspace whose Session has a Run or message
+ * Turn in progress (read through the coordinator, `skillSync.sessions`) is left alone and named, so run it again later. Then the read-only
+ * check, whose result alone decides the record's `skillSyncFailed`. Without `execute` only the check runs.
+ */
+export async function syncRunningSkills({ config, id, execute = false, log = console.log, runner = exec, env = process.env, runActive }) {
+  if (!validReleaseId(id)) throw new Error("Invalid release ID");
+  if (!config.skillSync) throw new Error("This release config has no skillSync");
+  const operation = async () => {
+    const state = await readState(config, id);
+    if (!state) throw new Error(`No release record for ${id}`);
+    const current = await currentTarget(config.currentLink);
+    if (!current || resolve(current) !== resolve(state.releaseDir)) throw new Error(`${id} is not the running release (the current link points at ${current ?? "nothing"}); sync only the running one`);
+    const sourceDir = state.sourceDir ?? (config.sourceSubdir ? join(state.releaseDir, config.sourceSubdir) : state.releaseDir);
+    const acceptance = state.acceptance ??= {};
+    let synced = null;
+    if (execute) {
+      const busy = runActive ?? (config.skillSync.sessions ? sessionRunCheck(config.skillSync.sessions) : null);
+      if (!busy) throw new Error("skillSync.sessions is needed: without stopping the service, only the coordinator can say which seats have work in progress");
+      acceptance.skillSync = synced = { ...await recordSkills({ config, sourceDir, env, runner, log, runActive: busy }), live: true };
+    }
+    const verified = await recordSkills({ config, sourceDir, env, runner, log, verify: true });
+    if (!execute) return { ...state, plan: verified };
+    acceptance.skillVerification = verified;
+    markSkills(state, synced, verified, log);
+    await writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2));
+    return state;
+  };
+  return execute ? withReleaseLock(config, operation) : operation();
 }
 
 async function drainForRollback({ config, cwd, env, runner, log }) {
@@ -283,7 +333,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
     catch (error) { acceptance[`${label}Error`] = error.message; log(`WARN ${label} could not be recorded: ${error.message} (the release continues)`); return null; }
   };
   const counts = async label => { if (config.hooks?.["data-counts"]) { const text = await record(label, config.hooks["data-counts"]); if (text !== null) acceptance[label] = text; } };
-  let stopAt = null, waitIdleCompletedAt = null;
+  let stopAt = null, waitIdleCompletedAt = null, syncedNow = null, verifiedNow = null;
   for (const step of steps) {
     const argv = commandFor(step, config, ctx);
     const action = step === "prepare" ? `git worktree add --detach ${sourceDir} ${ref}` : step === "switch" ? `link ${config.currentLink} -> ${releaseDir}` : argv ? argv.join(" ") : "(skipped)";
@@ -358,7 +408,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
       if (step === "wait-idle" && argv) waitIdleCompletedAt = new Date().toISOString();
       if (step === "stop" && argv) { stopAt = Date.now(); acceptance.stopCompletedAt = new Date().toISOString(); }
       if (step === "stop" && config.skillSync) {
-        acceptance.skillSync = await recordSkills({ config, sourceDir, runner, env, log,
+        acceptance.skillSync = syncedNow = await recordSkills({ config, sourceDir, runner, env, log,
           stoppedWindow: { waitIdleCompletedAt, stopCompletedAt: argv ? acceptance.stopCompletedAt : null } });
       }
       if (step === "migrate") {
@@ -409,12 +459,15 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
   if (execute && stopAt) { acceptance.downtimeSeconds = Math.round((Date.now() - stopAt) / 1000); log(`downtime (stop to last step): ${acceptance.downtimeSeconds}s`); }
   if (execute && typeof acceptance.countsBefore === "string" && typeof acceptance.countsAfter === "string") acceptance.countsEqual = acceptance.countsBefore === acceptance.countsAfter;
   if (execute && steps.includes("post-check") && config.skillSync) {
-    acceptance.skillVerification = await recordSkills({ config, sourceDir, env, runner, log, verify: true });
+    acceptance.skillVerification = verifiedNow = await recordSkills({ config, sourceDir, env, runner, log, verify: true });
   }
   if (execute && steps.includes("post-check")) {
     // A successful run clears the failure that was being resumed; the history stays in `failures`.
     delete state.failedAt; delete state.recovery; acceptance.postCheck = "passed"; delete acceptance.dataMayBeChanged;
   }
+  // Every seat workspace must carry the release's skills. The instance is already back up here; a workspace left behind ends the release with
+  // its own exit code (3), the record saying which and why, instead of waiting quietly for the next release.
+  if (execute && config.skillSync) markSkills(state, syncedNow, verifiedNow, log);
   state.endedAt = new Date().toISOString(); await save();
   if (execute && steps.includes("post-check") && STEPS.every(step => state.steps.some(entry => entry.step === step && ["ok", "skipped"].includes(entry.result)))) {
     try {
@@ -513,13 +566,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   } });
   const command = positionals[0] ?? "plan";
   const path = values.config ?? process.env.EVOLOOP_RELEASE_CONFIG;
-  if (!["plan", "run", "rollback"].includes(command) || !path || !validReleaseId(values.id)) {
-    console.error("usage: release.mjs [plan|run|rollback] --id RELEASE_ID [--ref GIT_REF] [--from STEP] [--only A,B] [--allow-no-previous] [--allow-off-main] [--acknowledge-manual-recovery] [--execute]\nconfig: --config PATH or EVOLOOP_RELEASE_CONFIG (outside the repository)");
+  if (!["plan", "run", "rollback", "skills"].includes(command) || !path || !validReleaseId(values.id)) {
+    console.error("usage: release.mjs [plan|run|rollback|skills] --id RELEASE_ID [--ref GIT_REF] [--from STEP] [--only A,B] [--allow-no-previous] [--allow-off-main] [--acknowledge-manual-recovery] [--execute]\nconfig: --config PATH or EVOLOOP_RELEASE_CONFIG (outside the repository)");
     process.exit(2);
   }
   try {
     const config = loadConfig(await readFile(path, "utf8"), resolve(path));
+    // 3: the release itself is in place and running; only seat workspaces lack its skills (never a reason to roll back).
     if (command === "rollback") await rollback({ config, id: values.id, execute: values.execute });
-    else await run({ config, id: values.id, ref: values.ref, execute: values.execute && command === "run", from: values.from, only: values.only?.split(","), allowNoPrevious: values["allow-no-previous"], allowOffMain: values["allow-off-main"], acknowledgeManualRecovery: values["acknowledge-manual-recovery"] });
+    else if (command === "skills") { if ((await syncRunningSkills({ config, id: values.id, execute: values.execute }))?.skillSyncFailed) process.exitCode = 3; }
+    else if ((await run({ config, id: values.id, ref: values.ref, execute: values.execute && command === "run", from: values.from, only: values.only?.split(","), allowNoPrevious: values["allow-no-previous"], allowOffMain: values["allow-off-main"], acknowledgeManualRecovery: values["acknowledge-manual-recovery"] }))?.skillSyncFailed) process.exitCode = 3;
   } catch (error) { console.error(error.message); process.exit(1); }
 }

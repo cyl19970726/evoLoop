@@ -438,6 +438,8 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 沙箱和审批来自项目授权配置，而不是用户本机设置：普通 Session 为完全访问＋不需审批；连接器接收方的受限配置为只读、无网络，仅在固定 `0.166.0-alpha.6` 下可建，且首版不启用 | `nativeProfile()`、`connectorReceiver()` |
 | MCP 服务发起的表单请求（elicitation）一律拒绝 | `mcpServer/elicitation/request` 固定回 `decline` |
 | 原生提问 `request_user_input` 默认关闭；打开后只对本服务的子进程生效，不改用户全局配置 | `runtime.nativeUserInput`，默认 `false` |
+| 哪些职责能停下来问使用者；别的职责一问就被当场回“没有人会回答” | `runtime.nativeUserInputRoles`，默认空 |
+| 一个提问最多等多久，到时回“使用者没有回答，按判断继续”（只许选预设项的题回空答案）；使用者先存的答案优先 | `runtime.nativeUserInputAnswerHours`，默认 6；见 [Codex 接入](codex-integration.md#原生提问与业务问答) |
 | 未配置 `codexHome` 时，与用户共用 Codex 状态目录（登录、模型设置、历史），evoLoop 创建的 Thread 会出现在用户自己的历史里；Codex 还可能为该 Session 的每个新工作目录在共用 `config.toml` 中追加信任条目，因此试用新目录会改动使用者自己的 Codex 配置；配置专用绝对路径后独立 | `runtime.codexHome`；条目格式与清理由 Codex 自己拥有 |
 | 浏览器只有实验性的只读桥，限定精确的项目、Run 和路由 | `runtime.browserRead` |
 | 受管 Thread 由 evoLoop 排他派发，不能同时从桌面客户端向同一 Thread 输入；桌面里的既有聊天只能人工转交 | 见 [Codex 接入](codex-integration.md#普通消息与业务执行共用原会话) |
