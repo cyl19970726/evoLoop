@@ -29,6 +29,18 @@ evoloop page publish week.html --project "$EVOLOOP_PROJECT" --session OWNED_SESS
 
 页面在不同于工作台的来源里、不透明沙箱中运行，脚本能执行，但读不到工作台的任何数据，也不能调用工作台接口。
 
+## 打开正在做的页面（席位浏览器）
+
+`page preview` 只画一页静态 HTML。要打开正在做的应用本身（本机工作台、隔离测试实例、本地原型）、点一点、看截图、读控制台报错，用项目技能 `seat-browser`（`.agents/skills/seat-browser/SKILL.md`）：
+
+```bash
+node .agents/skills/seat-browser/seat-browser.mjs guide   # 先读用法
+node .agents/skills/seat-browser/seat-browser.mjs open http://127.0.0.1:4318/
+node .agents/skills/seat-browser/seat-browser.mjs shot    # 打印 PNG 路径，再用看图工具（Codex 的 view_image）看它
+```
+
+它不加依赖：用本机的 Chrome（`SEAT_BROWSER_CHROME` 或 `EVOLOOP_CHROME` 可指定），经 DevTools 协议驱动无头浏览器。每个工作区一份自己的浏览器档案（`<工作区>/.local/seat-browser/`），从不用使用者的浏览器和登录：档案不能放在 `~/Library/Application Support`、`~/Library/Containers`、`~/.config` 下，也不能是链接（大小写、链接绕不过去）。只开本机地址，页面往外发的请求也会失败（本机地址以外一律走一个不通的代理，Chrome 默认对链路本地地址的直连也关掉了）。闲置 30 分钟自己关，状态文件丢了也会关；关的时候先核对进程的命令行确是这份档案的 Chrome，进程号已被别的程序用了就只清记录、不动它。登录工作台用 `login --token-file`，令牌只输进页面，不打印。这是防走偏的围栏，不是安全沙箱：席位自己的 shell 仍能联网。职责要不要带它，在职责设置的 `skills` 里写 `seat-browser`。
+
 ## 先发现能力，再读任务
 
 ### 排空模式（发布前）
@@ -107,7 +119,7 @@ npm run --silent cli -- command schema task.create
 
 当前 todo Task 尚无 basis 时，`context` 另列 `observedPlanningCandidates`：关联过程文档当时已发布、已采纳的修订、hash、来源 Task 修订与固定原件路径。`planningObservedAtUtc` 记录观察时间；这些指针尚未封存，也不表示本次命令读过候选正文。按指针读取精确 `original`；采纳版改变后旧候选可能失效，应重新观察并说明变化。未发布、归档、超限或不可发现的关联材料会明确列为 partial。历史 `--revision` 与已封存 context 沿用自己的依据，不混入当前候选。此只读发现不启动 Task，也不要求启用自动执行；受管 worker 中仅认知职责可在已授权 Goal/Stage 范围查询。
 
-创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。
+创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 只能写 `method-prototype-ui`：创建时、把任务改成界面任务时、改方法时都会检查，没写或写别的返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
 
 ## 用 YAML 定义职责并点名派单
 
@@ -667,7 +679,9 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 恢复闸门在 `recoveryBlocking`。看 `longest` 可读最长的连续受阻时段和涉及的会话，`peakSessions` 是同一时刻最多受阻的席数。`sessions` 和 `sessionSeconds` 给各席时长与累计，`unionSeconds` 给至少一席受阻的实际经过时间。同一席重叠只计一次，跨窗只计交集，最多计到 `observedThrough`。
 
-`intervals` 给出原起点和恢复决定，以及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 可核对恢复决定；`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。只有恢复决定或当前闸门、缺可证起点的记录列在 `missingStarts`，时长未知。汇总基于仍保留的原事件、恢复决定和仍受阻的闸门。超过 10,000 段时，本组单独标明 `truncated`。
+`intervals` 给出原起点、恢复决定、已关闭会话的 `closure` 及裁剪后的起止。起点带事件序号时，用 `work events --project P --after $((SEQ - 1)) --limit 1` 读回原件。持续受阻的闸门可提供原有受阻时间和版本。用 `get` 读取 `recovery.link` 核对恢复决定，读取 `closure.link` 核对确认关闭时刻（`closeVerifiedAt`），或沿 `closure.eventsLink` 与 `eventId` 核对已确认关闭的原事件。受阻计时在确认恢复或关闭的较早时刻结束，窗前已关闭的席不贡献本窗时长。关闭请求仍待确认时沿原闸门计时。`waitingAtEnd` 为真时，时长是截至统计截止点已等的时间。
+
+缺可证起点的记录列在 `missingStarts`。已关闭但缺可证关闭时间和恢复决定的记录列在 `missingEnds`，时长未知。汇总只累加可证时段，存在缺项时应一起阅读，没有任何可证时段且有缺项时汇总为 `null`。超过 10,000 段时，本组单独标明 `truncated`。
 
 ## Leader 通知包
 

@@ -161,6 +161,8 @@ export function taskCreateCommand(draft: TaskDraft, taskId: string): Record<stri
   return {
     type: "task.create", taskId, title: draft.title, kind: draft.kind || null,
     ...(draft.interfaceChoice ? { affectsInterface: draft.interfaceChoice === "yes" } : {}),
+    // A Task that changes what users see has exactly one method (the service refuses any other), so the form names it instead of asking.
+    ...(draft.interfaceChoice === "yes" ? { method: "method-prototype-ui" } : {}),
     content: taskContent(draft), acceptance: draft.acceptance, owner: draft.owner,
     // Who accepts is one field: decision for a decision-only task, human when the person must use the result themselves, and nothing
     // for an independent Agent (what the service takes an unnamed target to mean).

@@ -17,6 +17,9 @@ import type { RuntimeGrant } from "../configuration.js";
 import type { WorkerIdentity } from "../workers/types.js";
 import { fixedDocumentMaterial, fixedDocumentSummary } from "./materials.js";
 import { buildLightweightInput, type CliBootstrap, type RoleContextReference } from "./lightweight-input.js";
+import { TASK_IMAGES_FAILED, materializeTaskImages, selectTaskImages, taskImagePath, taskImagesSection } from "./task-images.js";
+import type { DocumentPayloadRevision } from "@evoloop/contracts/process-documents";
+import type { ContinuationInputChange, PreTurnProof, RuntimeCapabilities, TaskInputPictures } from "@evoloop/contracts/runtime";
 import type { SessionSteerLock } from "./session-steer-lock.js";
 import { errorCode, redact } from "../session-messages/error-line.js";
 import { PreflightError, safePreflightReport } from "./preflight-report.js";
@@ -28,7 +31,7 @@ import { buildEvaluationPacket, canonicalEvaluationJson, evaluationPacketBlobId,
   uniqueEvaluationSources, verifyEvaluationPacket, type ReadEvaluationMaterial } from "./evaluation-materials.js";
 
 interface TaskInputMaterial { input: string; sources: EvaluationFixedRef[]; revision: TaskRevision; basis: BasisSet }
-type RuntimeFaultPhase = "project_scan" | "session_create" | "session_name_sync" | "session_close" | "profile_activation" | "run_preflight" | "business_profile_restore" | "run_start" | "run_bind" | "run_reconcile" | "approval_receipt";
+type RuntimeFaultPhase = "project_scan" | "session_create" | "session_name_sync" | "session_close" | "profile_activation" | "run_preflight" | "business_profile_restore" | "run_start" | "run_bind" | "run_reconcile" | "approval_receipt" | "task_images";
 /** Limits of automatic recovery of a lost Codex child. `delaysMs` is the wait before each attempt, so its length is the attempts allowed inside `windowMs`. */
 export interface AutoRecoverPolicy { enabled: boolean; delaysMs: number[]; windowMs: number; exitEvidenceWaitMs: number }
 /** Off unless the service turns it on (the coordinator does, apps/coordinator/src/main.ts): a runner built by a test or a tool never starts a child by itself. */
@@ -54,6 +57,7 @@ const faultMessage: Record<RuntimeFaultPhase, string> = {
   run_bind: "原生已返回 Turn，但运行绑定尚未保存；保留原 Run ID，只读核对原操作。",
   run_reconcile: "运行暂不可对账；保留原 Run ID 与未知状态。",
   approval_receipt: "审批拒绝回执尚未保存；请核对原会话或运行。",
+  task_images: "任务的界面对照图没能准备好，这个 Run 只发了文字并写明了图没带上；请核对附件存储和磁盘空间。",
 };
 const faultCategory = (error: unknown): RuntimeFaultCategory => error instanceof RuntimeServerError ?
   error.category === "permission_denied" ? "authorization" : "native_rejected" :
@@ -207,6 +211,8 @@ export class RuntimeRunner {
     profileForSession?(principal: Principal, session: RuntimeSessionRecord): Promise<SessionProfileRecord | null>;
     readEvaluationMaterial?: ReadEvaluationMaterial;
     blobsForPrincipal?: (principal: Principal) => BlobStore | Promise<BlobStore>;
+    /** Absolute folder for the pictures a Task Run's first message carries (`<root>/<project>/<run>/`); absent: Task Runs carry text only. */
+    taskImageRoot?: string;
     /** Shared with direct input and the ordinary-message pump; a busy Session defers this Run to its next poll. */
     steerLock?: SessionSteerLock;
     /** Automatic recovery of a lost Codex child (defect 5766e9e3); off unless enabled here, limits in `defaultAutoRecoverPolicy`. */
@@ -1087,7 +1093,8 @@ export class RuntimeRunner {
     return { input, sources: uniqueEvaluationSources(sources), revision: fixed.revision, basis: fixed.basis };
   }
 
-  private async lightweightInput(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null = null) {
+  /** The Task's own text for this Run, from its fixed revision and sources: everything the first message says except its pictures. */
+  private async taskBody(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null) {
     const fixed = await this.deps.workflow.getTaskRevision(principal, run.projectId, run.taskId, run.taskRevisionId);
     const current = await this.deps.workflow.getTask(principal, run.projectId, run.taskId);
     if (!fixed.basis || fixed.basis.id !== run.basisSetId || current.impacts.some(i => i.state === "pending"))
@@ -1098,6 +1105,7 @@ export class RuntimeRunner {
       ...fixed.basis.members.filter(member => member.documentId !== fixed.revision.contentDocumentId ||
         member.revisionId !== fixed.revision.contentRevisionId)];
     const documents = [];
+    const fixedRevisions: DocumentPayloadRevision[] = [];
     for (const ref of refs) {
       const source = { kind: "document" as const, id: ref.documentId, revisionId: ref.revisionId };
       let revision;
@@ -1112,12 +1120,59 @@ export class RuntimeRunner {
         throw new PreflightError("FIXED_SOURCE_INVALID", source);
       try { documents.push(fixedDocumentSummary(revision)); }
       catch { throw new PreflightError("FIXED_SOURCE_INVALID", source); }
+      fixedRevisions.push(revision);
     }
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
     const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
-    return buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
+    const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext,
       current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null, taskMethod);
+    return { protocol: built.protocol, body: built.input, revision: fixed.revision, fixedRevisions };
+  }
+
+  private async lightweightInput(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null = null, takesImages = false) {
+    const task = await this.taskBody(principal, run, session);
+    const pictures = await this.taskImages(principal, run, task.revision, task.fixedRevisions, takesImages);
+    // The Task's own text, then the pictures part, which always says what this message really carries: the pictures attached, their files
+    // named for a runtime that takes no images, or that they could not be prepared. The hash of the whole is the input's identity; its two
+    // parts are kept apart so a reviewed continuation can repeat the approved Task text exactly while saying truly what its pictures are now.
+    const input = task.body + pictures.section;
+    return { protocol: task.protocol, input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8"), images: pictures.paths,
+      parts: { bodyHash: digest(task.body), pictures: { hash: digest(pictures.section), kind: pictures.kind, count: pictures.count } } };
+  }
+
+  private takesImages(binding: RuntimeBinding): boolean {
+    try {
+      const runtime = this.runtime as ManagedRuntime & { capabilitiesFor?(binding: RuntimeBinding): RuntimeCapabilities };
+      return (runtime.capabilitiesFor?.(binding) ?? runtime.capabilities?.())?.delivery.imageInput === true;
+    } catch { return false; }
+  }
+
+  /**
+   * The current and target pictures of an interface Task's fixed visual evidence, kept as local files: attached to the Run's first message
+   * where the runtime takes images, named by path either way. Optional: any failure here sends the Run as text with a fixed note and records
+   * a `task_images` fault; it never refuses the dispatch.
+   */
+  private async taskImages(principal: Principal, run: RuntimeRunRecord, revision: TaskRevision, fixedRevisions: DocumentPayloadRevision[],
+    takesImages: boolean): Promise<{ paths: string[]; section: string; kind: TaskInputPictures["kind"]; count: number }> {
+    const root = this.deps.taskImageRoot;
+    if (!root || !this.deps.blobsForPrincipal || revision.visualEvidence?.affectsInterface !== true || !revision.visualEvidence.documents.length)
+      return { paths: [], section: "", kind: "none", count: 0 };
+    try {
+      const visual: DocumentPayloadRevision[] = [];
+      for (const ref of revision.visualEvidence.documents)
+        visual.push(fixedRevisions.find(item => item.documentId === ref.documentId && item.id === ref.revisionId) ??
+          await this.deps.workflow.getDocumentPayloadRevision(principal, run.projectId, ref.documentId, ref.revisionId));
+      const selected = selectTaskImages(revision, visual);
+      if (!selected.length) return { paths: [], section: "", kind: "none", count: 0 };
+      const named = selected.map(image => taskImagePath(root, run.projectId, image.asset));
+      const paths = await materializeTaskImages(root, run.projectId, selected, await this.deps.blobsForPrincipal(principal));
+      return { paths: takesImages ? paths : [], section: taskImagesSection(selected, named, takesImages),
+        kind: takesImages ? "attached" : "named", count: paths.length };
+    } catch (error) {
+      this.recordFault(run.projectId, "task_images", error, run.sessionId, run.id);
+      return { paths: [], section: TASK_IMAGES_FAILED, kind: "failed", count: 0 };
+    }
   }
 
   private async evaluationSources(principal: Principal, session: RuntimeSessionRecord, run: RuntimeRunRecord,
@@ -1279,21 +1334,36 @@ export class RuntimeRunner {
     let run = original;
     if ((run.state === "requested" || continuation) && !run.nativeTurnId) {
       let input: string;
+      let images: string[] = [];
       let inputReceipt: { protocol: string; contentHash: string; byteLength: number } | undefined;
+      let inputParts: PreTurnProof["inputParts"];
+      let sentInput: ContinuationInputChange | undefined;
+      let sameTask = true;
       try {
         if (run.evaluationBinding) {
           const prepared = await this.prepareEvaluationInput(principal, session, run);
           run = prepared.run; input = prepared.input;
           inputReceipt = { protocol: run.evaluationPacket?.builderVersion ?? "evaluation-packet", contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8") };
+          sameTask = !continuation || inputReceipt.contentHash === run.preTurnProof?.inputHash;
         } else {
-          const prepared = await this.lightweightInput(principal, run, session);
-          input = prepared.input;
+          const prepared = await this.lightweightInput(principal, run, session, this.takesImages(binding));
+          input = prepared.input; images = prepared.images ?? []; inputParts = prepared.parts;
           inputReceipt = { protocol: prepared.protocol, contentHash: prepared.contentHash, byteLength: prepared.byteLength };
+          const proof = run.preTurnProof;
+          if (continuation && proof) {
+            // The Task's own text must be the approved one; a proof from before pictures were sent had no pictures part, so its whole
+            // input was that text. The pictures part is prepared afresh and says what this message carries; if that changed since the
+            // approval, the input sent differs from the approved one only there, and the claim records both hashes and why.
+            sameTask = (prepared.parts?.bodyHash ?? prepared.contentHash) === (proof.inputParts?.bodyHash ?? proof.inputHash);
+            if (sameTask && prepared.contentHash !== proof.inputHash && prepared.parts)
+              sentInput = { approvedInputHash: proof.inputHash!, inputHash: prepared.contentHash, pictures: prepared.parts.pictures,
+                reason: `批准时图那一段是“${picturesInWords(proof.inputParts?.pictures)}”，这次是“${picturesInWords(prepared.parts.pictures)}”；任务正文与批准时相同，只有图那一段不同。` };
+          }
         }
       }
       catch (error) { if(unstarted)await this.deps.trusted.rejectDispatch(run.projectId, run.id, safePreflightReport(error).summary);
         this.recordFault(run.projectId,"run_preflight",error,run.sessionId,run.id);return false; }
-      if(continuation&&inputReceipt?.contentHash!==run.preTurnProof?.inputHash){
+      if(continuation&&!sameTask){
         this.recordFault(run.projectId,"run_preflight",null,run.sessionId,run.id,"verification");return false;
       }
       // Recheck after preflight, immediately before recording the external-start intent.
@@ -1304,7 +1374,7 @@ export class RuntimeRunner {
       if(this.deps.steerLock&&!release)return false;
       try{
         if(continuation){
-          const claimed=await this.deps.trusted.claimPreTurnContinuation(run.projectId,run.id);
+          const claimed=await this.deps.trusted.claimPreTurnContinuation(run.projectId,run.id,sentInput);
           if(!claimed)return false;
           run=claimed;
         }else{
@@ -1326,7 +1396,7 @@ export class RuntimeRunner {
               await this.deps.trusted.markRunUnknown(run.projectId, run.id,
                 `Original Task turn/start was not called: native writer conflict on thread/resume; preserve operation ${run.operationId} for exact reconciliation and authorized handoff`,
                 {threadId:error.rejectedThreadId!,operationId:run.operationId,requestId:error.requestId,
-                  code:-32600,inputHash:inputReceipt?.contentHash??null});
+                  code:-32600,inputHash:inputReceipt?.contentHash??null,...(inputParts?{inputParts}:{})});
               this.recordFault(run.projectId,"business_profile_restore",error,run.sessionId,run.id,"unavailable");
             } else {
               if(continuation)await this.deps.trusted.markRunUnknown(run.projectId,run.id,
@@ -1347,7 +1417,10 @@ export class RuntimeRunner {
         }
         let turn: RuntimeTurn;
         try {
-          turn = await this.runtime.startTurn(startBinding, input, run.operationId,run.executionProfile);
+          // Pictures are prepared only for a runtime that declares image input, and the text says so; one that refuses them anyway
+          // reports not sent rather than dropping them.
+          turn = await this.runtime.startTurn(startBinding, input, run.operationId,run.executionProfile,
+            images.length ? { images } : undefined);
         } catch (error) {
           // Only an adapter-proven unsent start may return to requested. A reviewed continuation has
           // already consumed its one attempt grant, so it stays on the unknown path.
@@ -1605,4 +1678,11 @@ export class RuntimeRunner {
     await this.deps.nativeObservation?.drain();
     this.deps.nativeObservation?.detach();
   }
+}
+
+/** The pictures part of a first message, in words, for the record of how a continuation differed from its approval. */
+function picturesInWords(pictures: TaskInputPictures | undefined): string {
+  if (!pictures) return "没有单独记录（批准的是全文）";
+  return pictures.kind === "attached" ? `随消息附上 ${pictures.count} 张图` : pictures.kind === "named" ? `运行时不收图，只列了 ${pictures.count} 张图的本地路径`
+    : pictures.kind === "failed" ? "取图出错，没带上图" : "没有图";
 }

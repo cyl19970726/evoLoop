@@ -20,19 +20,29 @@ export function computeRecoveryBlocking(
 ): WorkBoardRecoveryBlocking {
   const windowStart = Date.parse(from), windowEnd = Date.parse(observedThrough);
   const missingStarts: WorkBoardRecoveryBlocking["missingStarts"] = [];
+  const missingEnds: WorkBoardRecoveryBlocking["missingEnds"] = [];
   const intervals: WorkBoardRecoveryBlocking["intervals"] = [];
   const bySession = new Map<string, { roleTitle: string | null; spans: Span[] }>();
   for (const episode of episodes) {
+    const recoveryAt = episode.recovery ? Date.parse(episode.recovery.at) : Infinity;
+    const closedAt = episode.closure?.at ? Date.parse(episode.closure.at) : Infinity;
+    const endpoint = Math.min(recoveryAt, closedAt);
+    if (closedAt <= windowStart) continue;
+    // A closed Session without an end we can prove must not appear to be waiting now.
+    if (episode.closure && endpoint === Infinity) {
+      missingEnds.push(episode);
+      if (!episode.start) missingStarts.push(episode);
+      continue;
+    }
     if (!episode.start) {
       missingStarts.push(episode);
       continue;
     }
-    const recoveryAt = episode.recovery ? Date.parse(episode.recovery.at) : Infinity;
     const start = Math.max(windowStart, Date.parse(episode.start.at));
-    const end = Math.min(windowEnd, recoveryAt);
+    const end = Math.min(windowEnd, endpoint);
     if (start >= end) continue;
     intervals.push({ ...episode, start: episode.start, from: iso(start), to: iso(end), seconds: (end - start) / 1000,
-      waitingAtEnd: recoveryAt > windowEnd });
+      waitingAtEnd: endpoint > windowEnd });
     const session = bySession.get(episode.sessionId) ?? { roleTitle: episode.roleTitle, spans: [] };
     session.spans.push({ start, end });
     bySession.set(episode.sessionId, session);
@@ -75,8 +85,8 @@ export function computeRecoveryBlocking(
     if (!longest || ms / 1000 > longest.seconds)
       longest = { from: iso(incident.start), to: iso(incident.end), seconds: ms / 1000, sessionIds: [...incident.sessionIds].sort() };
   }
-  const noSupportedTime = !intervals.length && (missingStarts.length > 0 || truncated);
-  return { observedThrough, truncated, intervals, missingStarts, sessions, longest,
+  const noSupportedTime = !intervals.length && (missingStarts.length > 0 || missingEnds.length > 0 || truncated);
+  return { observedThrough, truncated, intervals, missingStarts, missingEnds, sessions, longest,
     sessionSeconds: noSupportedTime ? null : sessionMs / 1000,
     unionSeconds: noSupportedTime ? null : unionMs / 1000,
     peakSessions: noSupportedTime ? null : peakSessions };

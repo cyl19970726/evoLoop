@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import test from 'node:test';
 import type {RuntimeBinding,RuntimeSessionSpec} from '@evoloop/contracts/runtime';
-import {CodexAppServerAdapter,RuntimeLocalBusyError,RuntimeProtocolError,RuntimeServerError,RuntimeUnknownError} from '../src/index.js';
+import {CodexAppServerAdapter,RuntimeLocalBusyError,RuntimeNotSentError,RuntimeProtocolError,RuntimeServerError,RuntimeUnknownError} from '../src/index.js';
 
 const fixture=resolve(import.meta.dirname,'direct-input-fixture.mjs');
 const spec:RuntimeSessionSpec={actorId:'actor',sessionId:'session-1',roleId:'role-1',projectId:'project-1',
@@ -155,4 +155,17 @@ test('a protocol version that was not reviewed for image input refuses images in
   const {adapter,binding}=await open('image',500,'codex-cli 0.166.0-alpha.6');t.after(()=>adapter.close());
   assert.equal(adapter.capabilities().delivery.imageInput,false);
   await assert.rejects(()=>adapter.steerTurn(binding,'turn-1','look','steer-id',{images:['/data/media/shot.png']}),RuntimeProtocolError);
+});
+
+test('a Task Turn carries its pictures as localImage items after the text, and refuses them where image input is not reviewed',async t=>{
+  const {adapter,binding}=await open('image',500,'codex-cli 0.170.0');t.after(()=>adapter.close());
+  const full={...binding,resumeProfile:{actorId:'actor',model:'gpt-6-sol',sandbox:'danger-full-access' as const,approvalPolicy:'never' as const}};
+  (adapter as unknown as {bindings:Map<string,RuntimeBinding>}).bindings.set(full.nativeThreadId,full);
+  await adapter.startTurn(full,'task text','task-op',null,{images:['/data/task-images/1-current-home.png']});
+  const status=async()=>(await (adapter as unknown as {request(method:string,params:object):Promise<Record<string,unknown>>}).request('fixture/status',{})).lastInput;
+  assert.deepEqual(await status(),[{type:'text',text:'task text'},{type:'localImage',path:'/data/task-images/1-current-home.png'}]);
+  const old=await open('image',500,'codex-cli 0.166.0-alpha.6');t.after(()=>old.adapter.close());
+  const oldFull={...old.binding,resumeProfile:full.resumeProfile};
+  (old.adapter as unknown as {bindings:Map<string,RuntimeBinding>}).bindings.set(oldFull.nativeThreadId,oldFull);
+  await assert.rejects(()=>old.adapter.startTurn(oldFull,'task text','task-op-2',null,{images:['/x.png']}),RuntimeNotSentError);
 });

@@ -23,6 +23,9 @@ export const messagePreTurnContinueSchema = preTurnContinueSchema.extend({
 // Only the coordinator and persistence adapters parse native refusal proofs.
 export const preTurnProofSchema = /* @__PURE__ */ createPreTurnProofSchema();
 function createPreTurnProofSchema() {
+  const hash = z.string().regex(/^[a-f0-9]{64}$/);
+  // The pictures part of a Task Run's first message: none, attached, named by path (runtime takes no images), or failed to prepare.
+  const pictures = z.strictObject({ hash, kind: z.enum(["none", "attached", "named", "failed"]), count: z.number().int().min(0).max(64) });
   return z.strictObject({
     threadId: z.uuid(), operationId: z.uuid(), requestId: z.number().int().positive(),
     code: z.literal(-32600), inputHash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
@@ -32,9 +35,16 @@ function createPreTurnProofSchema() {
     evidenceRef: z.string().min(1).max(4000).nullable(),
     decisionReason: z.string().min(1).max(4000).nullable().optional(),
     gateVersionAtApproval: z.number().int().positive().optional(),
+    /** What `inputHash` is made of: the Task's own text, which a continuation must repeat exactly, and the pictures part. Absent on proofs
+     * recorded before pictures were sent, whose whole input was the Task's text. */
+    inputParts: z.strictObject({ bodyHash: hash, pictures }).optional(),
   });
 }
 export type PreTurnProof = z.infer<typeof preTurnProofSchema>;
+export type TaskInputPictures = NonNullable<PreTurnProof["inputParts"]>["pictures"];
+/** An approved continuation that went out with the approved Task text but a different pictures part (the pictures were lost, came back, or
+ * the runtime no longer takes images): recorded as a `run.continuationInput` event when its one attempt is claimed. */
+export interface ContinuationInputChange { approvedInputHash: string; inputHash: string; pictures: TaskInputPictures; reason: string }
 
 const id = z.uuid();
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
@@ -127,7 +137,7 @@ export interface EvaluationPacketBinding {
 export interface RuntimeRecordEvent {
   projectId: string; id: string; runId: string | null; sessionId: string | null;
   kind: "session.reserved" | "session.creating" | "session.bound" | "session.unknown" | "session.closeRequested" | "session.archiveAttempted" | "session.closed" |
-    "run.requested" | "run.dispatching" | "run.dispatchWithdrawn" | "run.preflightRejected" | "run.dispatchRejected" | "run.bound" | "run.status" | "run.unknown" |
+    "run.requested" | "run.continuationInput" | "run.dispatching" | "run.dispatchWithdrawn" | "run.preflightRejected" | "run.dispatchRejected" | "run.bound" | "run.status" | "run.unknown" |
     "turn.effortObserved" | "usage.staleReadingIgnored" | "run.reviewed" | "message.preTurnReviewed" | "run.reconciled" | "run.interruptRequested" | "run.interruptResult" | "run.stopRequested" |
     "session.executionProfile.activationStarted" | "session.executionProfile.active" |
     "session.executionProfile.unknown" | "session.executionProfile.rejected" |
@@ -495,8 +505,9 @@ export interface RuntimePort {
   readWorkspaceHistory?(binding: RuntimeBinding, options?: NativeWorkspaceReadOptions): Promise<NativeWorkspacePage>;
   /** Public display updates from this same native owner connection, not a replay log. */
   onWorkspaceUpdate?(listener: (event: WorkspaceRuntimeUpdate) => void): () => void;
+  /** `extra.images`: absolute paths of local pictures sent with the text. Only for a runtime that declares `delivery.imageInput`; an adapter without it refuses images as not sent rather than dropping them. */
   startTurn(binding: RuntimeBinding, input: string, operationId: string,
-    executionProfile?: ExecutionProfileSnapshot | null): Promise<RuntimeTurn>;
+    executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn>;
   interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void>;
   /** Optional native archive; an acknowledgement alone never proves archival. */
   archiveThread?(binding: RuntimeBinding): Promise<void>;

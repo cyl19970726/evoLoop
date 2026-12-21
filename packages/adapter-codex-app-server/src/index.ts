@@ -2012,7 +2012,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   async startTurn(binding: RuntimeBinding, input: string, operationId: string,
-    executionProfile?: ExecutionProfileSnapshot | null): Promise<RuntimeTurn> {
+    executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn> {
     this.owned(binding);
     if(this.profileTransitionThreads.has(binding.nativeThreadId))
       throw new RuntimeProtocolError('execution profile activation has not been confirmed');
@@ -2027,6 +2027,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     if(!binding.resumeProfile||!fullProfile(binding.resumeProfile))
       throw new RuntimeProtocolError('business Turn requires an active full execution profile');
     if (!nonempty(input) || !nonempty(operationId)) throw new RuntimeProtocolError("input and durable operation ID required");
+    if (extra?.images?.length && !this.features.imageInput) throw new RuntimeNotSentError("turn/start", "the pinned Codex protocol has no image input");
     const fullAttempts=this.fullTurnAttempts.get(binding.nativeThreadId)??new Set<string>();
     if(fullAttempts.has(operationId))
       throw new RuntimeProtocolError('this full Turn operation was already attempted; reconcile its original result');
@@ -2034,7 +2035,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     fullAttempts.add(operationId);this.fullTurnAttempts.set(binding.nativeThreadId,fullAttempts);
     let result: Record<string, unknown> | null;
     try {
-      result = object(await this.request("turn/start", { threadId: binding.nativeThreadId, input: [{ type: "text", text: input }], clientUserMessageId: operationId,
+      result = object(await this.request("turn/start", { threadId: binding.nativeThreadId, input: userInput(input, extra?.images), clientUserMessageId: operationId,
         ...(binding.resumeProfile?.model?{model:binding.resumeProfile.model}:{}),
         ...(executionProfile?.reasoningEffort?{effort:executionProfile.reasoningEffort}:{}),
         summary:this.options.reasoningSummary??'auto',cwd:binding.cwd,sandboxPolicy:FULL_POLICY,approvalPolicy:'never' }));
