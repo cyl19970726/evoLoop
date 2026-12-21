@@ -33,7 +33,7 @@ function setup() {
       return record;
     },
     async get() { return record; }, async list() { return record ? [record] : []; },
-    async pendingQuestions() { return record?.state === "pending" && record.isBlocking && record.supported ? [record] : []; },
+    async pendingQuestions() { return record?.state === "pending" && record.supported ? [record] : []; },
     async refreshSources() {}, async invalidateConnections(_project: string, connection: string) {
       if (record && record.connectionId !== connection) await service.closed(projectId, record.id, record.connectionId, "disconnected");
     },
