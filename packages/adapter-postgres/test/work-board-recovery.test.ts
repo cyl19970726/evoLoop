@@ -1,10 +1,14 @@
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import { migrate } from "../src/index.ts";
-import { readSchedEvents, readWorkBoardRecovery, readWorkBoardRecoveryDecision } from "../src/work-board.ts";
+import { WorkflowService } from "@evoloop/core";
+import type { WorkBoardMetrics } from "@evoloop/contracts/work-board";
+import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { headSeq, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "../src/work-board.ts";
+import { buildServer } from "../../../apps/coordinator/src/server.ts";
+import { SchedEventHub } from "../../../apps/coordinator/src/work-board/hub.ts";
 import { computeRecoveryBlocking } from "../../../apps/coordinator/src/work-board/recovery-metrics.ts";
 
 const url = process.env.TEST_DATABASE_URL!;
@@ -189,4 +193,85 @@ test("closed Sessions stop contributing at confirmed closure, including historic
   assert.equal(unknown.sessionSeconds, null);
   assert.equal(unknown.unionSeconds, null);
   assert.equal(unknown.peakSessions, null);
+});
+
+test("metrics closure links read the exact confirmation row under project read permission", async t => {
+  const project = randomUUID();
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Closure links',$2)", [project, time(0)]);
+  const blockedAt = "2026-11-12T00:00:05.606Z";
+  const closedAt = "2026-11-12T00:00:19.520Z";
+  const eventAt = "2026-11-12T00:00:19.521Z";
+  const samples = [];
+  for (const hasEvent of [true, false]) {
+    const sessionId = await session(project);
+    const operationId = randomUUID(), causeId = randomUUID();
+    const { rows: [failureRow] } = await pool.query(`INSERT INTO sched_event(project_id,session_id,at,category,kind,subject_kind,subject_id,prior_state,new_state)
+      VALUES($1,$2,$3,'message','message.failed','message',$4,'processing','failed') RETURNING seq`,
+      [project, sessionId, blockedAt, causeId]);
+    await pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',cause_id=$3,
+      blocked_since=$4,version=version+1,updated_at=$4 WHERE project_id=$1 AND session_id=$2`, [project, sessionId, causeId, blockedAt]);
+    await pool.query(`UPDATE runtime_session SET state='closed',version=version+1,close_operation_id=$3,
+      close_verified_at=$4,updated_at=$4 WHERE project_id=$1 AND session_id=$2`, [project, sessionId, operationId, closedAt]);
+    const eventId = hasEvent ? randomUUID() : null;
+    if (eventId) await pool.query(`INSERT INTO runtime_record_event(project_id,event_id,session_id,kind,detail,actor_id,created_at)
+      VALUES($1,$2,$3,'session.closed','confirmation','runtime-coordinator',$4)`, [project, eventId, sessionId, eventAt]);
+    samples.push({ sessionId, operationId, eventId, seq: Number(failureRow.seq) });
+  }
+  const token = randomUUID() + randomUUID();
+  const otherToken = randomUUID() + randomUUID();
+  const service = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() },
+    ids: { next: randomUUID }, hasher: { hash: text => createHash("sha256").update(text).digest("hex") } });
+  const reads = {
+    board: (p: string) => readWorkBoard(pool, p),
+    events: (p: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, p, query),
+    waitingMessages: (p: string, cutoff: string) => readWorkBoardWaitingMessages(pool, p, cutoff),
+    firstProcessedMessages: (p: string, from: string, to: string) => readWorkBoardFirstProcessedMessages(pool, p, from, to),
+    recovery: (p: string, from: string, to: string) => readWorkBoardRecovery(pool, p, from, to),
+    recoveryDecision: (p: string, id: string) => readWorkBoardRecoveryDecision(pool, p, id),
+  };
+  const hub = new SchedEventHub({ head: p => headSeq(pool, p), read: (p, after, limit) => readSchedEvents(pool, p, { after, limit }) });
+  const app = await buildServer({ service, credentials: [
+    { token, actorId: "reader", projectIds: [project], permissions: [] },
+    { token: otherToken, actorId: "other-reader", projectIds: [otherProjectId], permissions: [] },
+  ], workBoard: { reads, hub } });
+  t.after(() => app.close());
+  const base = await app.listen({ port: 0, host: "127.0.0.1" });
+  const headers = { authorization: `Bearer ${token}` };
+  const response = await fetch(`${base}/api/projects/${project}/work-board/metrics?from=${time(0)}&to=${time(30)}`, { headers });
+  assert.equal(response.status, 200);
+  const { recoveryBlocking } = await response.json() as WorkBoardMetrics;
+  assert.equal(recoveryBlocking.intervals.length, 2);
+  assert.deepEqual([recoveryBlocking.unionSeconds, recoveryBlocking.sessionSeconds, recoveryBlocking.peakSessions], [13.914, 27.828, 2]);
+  const sessions = await (await fetch(`${base}/api/projects/${project}/runtime/sessions`, { headers })).json();
+  for (const sample of samples) {
+    const interval = recoveryBlocking.intervals.find(row => row.sessionId === sample.sessionId)!;
+    assert.deepEqual(interval.start, { kind: "event", seq: sample.seq, at: blockedAt });
+    assert.equal(interval.to, closedAt);
+    assert.equal(interval.waitingAtEnd, false);
+    const closure = interval.closure!;
+    assert.equal(closure.at, closedAt);
+    assert.equal(closure.operationId, sample.operationId);
+    assert.equal(closure.eventId, sample.eventId);
+    // Follow the actual response's link through the full server, as a read-only member.
+    const linked = await fetch(new URL(closure.link, base), { headers });
+    assert.equal(linked.status, 200, `closure.link for ${sample.sessionId}`);
+    const row = await linked.json();
+    assert.equal(row.id, interval.sessionId);
+    assert.equal(row.projectId, project);
+    assert.equal(row.state, "closed");
+    assert.equal(row.closeVerifiedAt, closure.at);
+    assert.equal(row.closeOperationId, closure.operationId);
+    assert.deepEqual(row, sessions.find((item: { id: string }) => item.id === sample.sessionId));
+    const events = await fetch(new URL(closure.eventsLink, base), { headers });
+    assert.equal(events.status, 200);
+    const records = await events.json();
+    if (sample.eventId) assert.equal(records.find((event: { id: string }) => event.id === sample.eventId)?.createdAt, eventAt);
+    else assert.deepEqual(records, []);
+    assert.equal((await fetch(new URL(closure.link, base))).status, 401);
+    assert.equal((await fetch(new URL(closure.link, base), { headers: { authorization: `Bearer ${otherToken}` } })).status, 403);
+    assert.equal((await fetch(`${base}/api/projects/${otherProjectId}/runtime/sessions/${sample.sessionId}`,
+      { headers: { authorization: `Bearer ${otherToken}` } })).status, 404);
+  }
+  assert.equal((await fetch(`${base}/api/projects/${project}/runtime/sessions/${randomUUID()}`, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/api/projects/${project}/runtime/sessions/bad`, { headers })).status, 400);
 });
