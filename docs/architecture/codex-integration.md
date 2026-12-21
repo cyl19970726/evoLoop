@@ -156,7 +156,7 @@ App Server 发来的服务端请求由适配器按方法分流，不能被默认
 - **只桥接文字和选项。** 每次 1 到 3 个问题，每题至多 8 个选项，问题和答复都有字节上限（整个请求不超过 32 KiB）；超限、secret 问题或形状不符时以原因码（`SECRET_INPUT_UNSUPPORTED`、`NATIVE_INPUT_TOO_LARGE` 等）明确显示不支持，不保存敏感载荷，也不默认同意。MCP URL、设备认证和通用表单同样不支持。
 - **回答。** `session.input.reply` 经现行身份、Session 类别与范围、发起者或复核者、Session 执行授权和活连接校验；先提交署名回复意图，再由 runner 周期在同一连接尝试**一次**发送。`response_saved` 表示已保存，`submitted` 只表示已写入本地原生连接，没有原生采用的证明。JSON-RPC 回答没有回执，发送结果未知不重发，重启不向新连接重放旧 RPC。
 - **关闭。** `serverRequest/resolved` 可由回复或原生清理触发，`resolved` 不能解释为采用、任务完成或验收。断线、旧连接和授权撤销使请求不可答，不另设宿主倒计时或默认选项。原生 response 没有通用的取消枚举，不提供伪造的取消答复；原生清理和已有的运行中断沿原流程记录。
-- **工具什么时候可达。** 桥接只能处理原生已发出的请求。已固定的现代协议默认只在 Plan 模式开放该工具，且只允许 root Agent；Default 模式需要开发中的 `default_mode_request_user_input` 特性。`runtime.nativeUserInput` 默认关闭，只能配在现代协议上；打开后只给本服务拥有的 App Server 子进程加 `-c features.default_mode_request_user_input=true`，不改用户全局文件，也不把业务切到 Plan。Default 下的提问 `isBlocking=false`，必须原样显示，不能包装成执行审批闸。工具可达条件、部署版本、真实原生试验与使用者验收分别核对（[官方说明](https://learn.chatgpt.com/docs/app-server)）。
+- **工具什么时候可达。** 桥接只能处理原生已发出的请求。已固定的现代协议默认只在 Plan 模式开放该工具，且只允许 root Agent；Default 模式需要开发中的 `default_mode_request_user_input` 特性。`runtime.nativeUserInput` 默认关闭，只能配在现代协议上；打开后只给本服务拥有的 App Server 子进程加 `-c features.default_mode_request_user_input=true`，不改用户全局文件，也不把业务切到 Plan。Default 下的提问 `isBlocking=false`，必须原样显示，不能包装成执行审批闸。它仍然是一个等答复的 RPC：Turn 停在这一步，直到有人回答、原生清理或连接断开；所以给使用者的“要你决定”列表收所有能答的待答提问，不按 `isBlocking` 过滤。协调服务重启时待答提问记为不可答（`disconnected`），所在的 Turn 随子进程结束，消息记失败、恢复门关上，要有权者 resume；重启前先答掉或等它结束。工具可达条件、部署版本、真实原生试验与使用者验收分别核对（[官方说明](https://learn.chatgpt.com/docs/app-server)）。
 
 | 能力 | 原生负责 | evoLoop 负责 | 边界 |
 | --- | --- | --- | --- |

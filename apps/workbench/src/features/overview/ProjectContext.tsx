@@ -9,7 +9,8 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { ApiError } from "../../shared/api";
 import { permissionText } from "../../shared/command";
 import { actorText } from "../../shared/actorPresentation";
-import { SessionName } from "../../shared/ui/RecordName";
+import { useSessionName } from "../../shared/ui/RecordName";
+import { nameOnly } from "../../shared/workPresentation";
 import { appHistory, onAddressChange } from "../../shared/navigation";
 import { decisionRequestAnchor } from "../../shared/decisionRequestLink";
 import { projectQueryOptions, useProjectQuery } from "../../shared/query";
@@ -121,7 +122,7 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     ...(decisionReadDenied ? [] : decisions.data?.sessionQuestions ?? []).map(item => {
       const text = sessionQuestionText(item);
       return { request: undefined, id: `question:${item.id}`, question: text.title, facts: [text.choices],
-        why: <><SessionName projectId={projectId} sessionKey={`owned:${item.sessionId}`} /> 在等你回答。</>,
+        why: <><AskingAgent projectId={projectId} sessionId={item.sessionId} /> 在等你回答。</>,
         to: `/p/${projectId}/sessions?session=${encodeURIComponent(`owned:${item.sessionId}`)}`, linkText: "去回答" };
     }),
     ...opinions.map(({ item }, index) => {
@@ -256,4 +257,9 @@ export function ProjectContext({ context, receipts, active, flowGlance, footer }
     {flowGlance && <OrganisationLine projectId={projectId} parts={work.data ? organisationParts(work.data.counts, longest) : null}
       text={work.data ? organisationText(work.data.counts, longest) : "调度动态"}>{flowGlance}</OrganisationLine>}
   </div>;
+}
+
+/** The agent whose Turn waits on a question, by its name alone (as the team rail says it); unread is said as unread. */
+function AskingAgent({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+  return <>{nameOnly("智能体", useSessionName(projectId, `owned:${sessionId}`))}</>;
 }
