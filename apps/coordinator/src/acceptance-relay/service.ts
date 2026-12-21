@@ -334,11 +334,13 @@ export class AcceptanceRelayService {
     if (!rowCount) return null;
     const fixed = await this.deps.workflow.getTaskRevision(principal, projectId, taskId, delivery.taskRevisionId);
     if (fixed.acceptancePurpose !== undefined) return null; // Includes legacy human policies without an explicit target.
+    const count = acceptanceConditions(fixed.revision.acceptance).length;
     return { type: "observation.record", observer: principal.actorId, observerKind: "agent",
-      // A Flow's review step is settled by a verdict, and each one goes with one result.
+      // A Flow's review step is settled by a verdict, and each one goes with one result; the verdict is its record, so a checklist is optional.
       ...(verdict ? { verdict: { required: true, result: flowVerdictResult } } : {}),
-      // `used` must name every condition (notChecked only for what the merge or a release has to show); a list is never wrong with the other results.
-      conditionResults: { required: true, count: acceptanceConditions(fixed.revision.acceptance).length },
+      // A check's `used` must name every condition (notChecked only for what the merge or a release has to show); a list is never wrong with the other results.
+      conditionResults: verdict ? { required: false, count, note: `判词步可以不写逐条结果；要写就按编号写全 ${count} 条，每条 passed、failed 或 notChecked。` }
+        : { required: true, count },
       omit: ["acceptanceBaseline", "opinionBaseline"] };
   }
 

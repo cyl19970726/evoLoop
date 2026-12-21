@@ -283,7 +283,7 @@ test("acceptance conditions that ask for the architecture verdict: the review st
   const taskId = randomUUID();
   const created = await p.apply({ type: "task.create", taskId, title: "Change", content: "Make the fixed change.", acceptance: withReviewCondition,
     owner: p.roleId, kind: "implementation" }) as { notices?: string[] };
-  assert.match(created.notices!.join(), /第 2、3 条要架构结论：由流转 \S+ 的 review 步保证/);
+  assert.match(created.notices!.join(), /第 2、3 条要架构结论：由流转 \S+ 的 review 步给/);
   // Nobody nominated it: the Task's own acceptance asks for the verdict, so the step is there from the first Delivery.
   const first = await p.firstDelivery(taskId, "impl");
   assert.deepEqual(await p.checks(first.deliveryId), ["check", "review"]);
@@ -336,4 +336,88 @@ test("a real failure inside such a condition still goes back, and a revision tha
   assert.equal(await conditions(), undefined);
   const delivered = await p.firstDelivery(changing, "impl");
   assert.deepEqual(await p.checks(delivered.deliveryId), ["check"]);
+});
+
+// Architecture review of 70d65812 (12-21): condition 2 asks the check seat and the reviewer both, and closing excused it whole, so the check
+// seat's half could stay notChecked. Only a condition that asks for the verdict alone (3) is the review step's to answer.
+test("a condition that asks both the check seat and the reviewer still needs the check seat's result to close; one that asks the reviewer alone does not", async t => {
+  const p = await reviewProject(t);
+  const taskId = randomUUID();
+  const created = await p.apply({ type: "task.create", taskId, title: "Change", content: "Make the fixed change.", acceptance: withReviewCondition,
+    owner: p.roleId, kind: "implementation" }) as { notices?: string[] };
+  // The creator is told which number the review step answers whole, and that the check seat still answers for the other.
+  assert.match(created.notices!.join(), /第 3 条只要架构结论/);
+  assert.match(created.notices!.join(), /第 2 条除了架构结论还有别的要核/);
+  const first = await p.firstDelivery(taskId, "impl");
+  const plain = { type: "observation.record", taskId, deliveryId: first.deliveryId, observer: "dev-check", observerKind: "agent", evidence: "Ran it", reason: "checked" };
+  // a. The check seat leaves 2 notChecked, the reviewer passes: the close is refused and names 2, not 3.
+  await p.apply({ ...plain, result: "used", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }, { number: 3, result: "notChecked" }] }, p.actors["check"]);
+  await p.verdict(taskId, first.deliveryId, "pass");
+  const refused = await p.close(taskId, first.deliveryId) as { status: string; code: string; message: string };
+  assert.deepEqual([refused.status, refused.code], ["rejected", "TASK_CONDITIONS_UNCHECKED"]);
+  assert.match(refused.message, /第 2 条还没核/);
+  assert.match(refused.message, /第 3 条由架构审核步给结论，不在此列/);
+  assert.equal((await p.task(taskId)).state, "in_progress");
+  // b. On the same Delivery the check seat signs 2 passed, 3 still notChecked: it closes.
+  await p.apply({ ...plain, result: "used", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "passed" }, { number: 3, result: "notChecked" }] }, p.actors["check"]);
+  const closed = await p.close(taskId, first.deliveryId) as { status: string };
+  assert.equal(closed.status, "applied", JSON.stringify(closed));
+  assert.equal((await p.task(taskId)).state, "done");
+});
+
+test("c. with every check-seat condition passed and only the verdict missing, the Task still does not close", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask({ acceptance: withReviewCondition });
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.apply({ type: "observation.record", taskId, deliveryId: first.deliveryId, observer: "dev-check", observerKind: "agent", evidence: "Ran it",
+    reason: "checked", result: "used", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "passed" }, { number: 3, result: "notChecked" }] }, p.actors["check"]);
+  const refused = await p.close(taskId, first.deliveryId) as { status: string; message: string };
+  assert.equal(refused.status, "rejected");
+  assert.match(refused.message, /review \(还没有结论/);
+  assert.equal((await p.task(taskId)).state, "in_progress");
+});
+
+test("an old proposal that stored a mixed condition among the review's numbers gets no pass for it: closing reads the wording again", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask({ acceptance: withReviewCondition });
+  // Proposals store every condition that asks for the verdict, 2 and 3 both, as 70d65812 did; the stored numbers never excuse more than the
+  // current wording rule does.
+  assert.deepEqual((await p.uow.read(p.projectId, r => r.getTaskProposal(taskId)))?.flowReviewConditions, [2, 3]);
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.apply({ type: "observation.record", taskId, deliveryId: first.deliveryId, observer: "dev-check", observerKind: "agent", evidence: "Ran it",
+    reason: "checked", result: "used", conditionResults: [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }, { number: 3, result: "notChecked" }] }, p.actors["check"]);
+  await p.verdict(taskId, first.deliveryId, "pass");
+  const refused = await p.close(taskId, first.deliveryId) as { code: string; message: string };
+  assert.equal(refused.code, "TASK_CONDITIONS_UNCHECKED");
+  assert.match(refused.message, /第 2 条还没核/);
+});
+
+test("each step's guide says what the core asks: the review step's verdict is required and its checklist is optional; the check step's checklist is required", async t => {
+  const p = await reviewProject(t);
+  const taskId = await p.createTask({ acceptance: withReviewCondition });
+  const first = await p.firstDelivery(taskId, "impl");
+  await p.settleMessages(p.sessions["architecture"]!);
+  await p.tickChecks();
+  type Guide = { type: string; observer: string; observerKind: string; verdict?: { required: boolean; result: Record<string, string> };
+    conditionResults: { required: boolean; count: number; note?: string } };
+  const guideOf = async (seat: string) => ((await p.mine(seat)).find(item => item["taskId"] === taskId)!["observation"]) as Guide;
+  const base = (guide: Guide) => ({ type: guide.type, taskId, deliveryId: first.deliveryId, observer: guide.observer, observerKind: guide.observerKind,
+    evidence: "Read it at its commit", reason: "as the guide says" });
+
+  const review = await guideOf("architecture");
+  assert.deepEqual([review.verdict?.required, review.conditionResults.required, review.conditionResults.count], [true, false, 3]);
+  assert.match(review.conditionResults.note!, /可以不写.*要写就/);
+  // Leaving out what the guide calls required is refused; the guide's least is accepted.
+  assert.equal((await p.refuse({ ...base(review), result: "used" }, p.actors["architecture"])).code, "VERDICT_REQUIRED");
+  await p.apply({ ...base(review), verdict: "pass", result: review.verdict!.result["pass"] }, p.actors["architecture"]);
+  const stored = (await p.pool.query("SELECT review_verdict, condition_review FROM consumer_observation WHERE project_id=$1 AND delivery_id=$2 AND observer='architect'",
+    [p.projectId, first.deliveryId])).rows[0];
+  assert.deepEqual([stored.review_verdict, stored.condition_review], ["pass", null]);
+
+  const check = await guideOf("check");
+  assert.equal(check.verdict, undefined);
+  assert.deepEqual([check.conditionResults.required, check.conditionResults.count], [true, 3]);
+  assert.equal((await p.refuse({ ...base(check), result: "used" }, p.actors["check"])).code, "CONDITION_RESULTS_REQUIRED");
+  await p.apply({ ...base(check), result: "used",
+    conditionResults: Array.from({ length: check.conditionResults.count }, (_, i) => ({ number: i + 1, result: "passed" })) }, p.actors["check"]);
 });

@@ -26,7 +26,7 @@ import { assertNotRejectedResubmission, assertTaskPullRequest } from "./resubmis
 import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
-import { flowVerdictResult, flowVerdictWords } from "@evoloop/contracts/flow";
+import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
 
 type WorkflowCommand = Extract<
   Command,
@@ -721,7 +721,12 @@ export async function applyWorkflow({
           // Flow's review step answers excepted) keeps the Task open, as it does for a Task with a single consumer.
           const steps = await tx.flows!.deliverySteps(latest.id);
           const all = await tx.listObservations(task.id);
-          const answeredByReview = new Set(proposal.flowReviewConditions ?? []);
+          // Only a condition that asks for the verdict alone is the review step's to answer whole. The stored numbers (every condition that
+          // asks for the verdict; on proposals before 12-22 the same) are narrowed by the current wording rule, so an old proposal gets
+          // no pass for a condition that also asks the check seat for something.
+          const acceptance = found(await tx.getTaskRevision(task.id, latest.taskRevisionId), "delivery task revision").acceptance;
+          const alone = new Set(reviewStepConditions(acceptance));
+          const answeredByReview = new Set((proposal.flowReviewConditions ?? []).filter(n => alone.has(n)));
           const unchecked = [...new Set(steps.filter(step => step.required && !step.verdict)
             .flatMap(step => uncheckedConditions(all.find(item => item.id === step.observationId), answeredByReview)))].sort((a, b) => a - b);
           if (unchecked.length) throw new DomainError("TASK_CONDITIONS_UNCHECKED", `检查步的验收记录里第 ${unchecked.join("、")} 条还没核，任务不能据此关闭。` +
