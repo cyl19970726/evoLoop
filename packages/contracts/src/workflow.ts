@@ -25,6 +25,11 @@ export interface ConditionReview {
   /** The author must change something that is not one of the conditions (see `observation.record`). */
   outsideConditions?: true;
   results: (ConditionResult & { condition: string })[];
+  /**
+   * The kind of credential that recorded it (not the declared `observerKind`): only a person's own record of their use closes a Task
+   * with conditions left unchecked. Older records omit this and fall back to `observerKind`.
+   */
+  recordedBy?: "human" | "agent";
 }
 
 export const workflowCommands = [

@@ -465,6 +465,39 @@ test("a person's own acceptance closes the Task whatever its checklist shows", a
   assert.equal(closed.status, "applied", JSON.stringify(closed));
 });
 
+test("on a Task without an acceptance mode, the owner's own record closes it whatever the form's user-kind field said", async () => {
+  const f = fixture();
+  await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });
+  await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: taskA, title: "Validate",
+    content: "Check", acceptance: "1. 能打开\n2. 数字对", owner: ownerRoleId });
+  await f.service.execute(principal, { type: "task.start", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 1, reason: "Start" });
+  const delivery = await f.service.execute(principal, { type: "delivery.record", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 2,
+    artifactRef: "repo/check", artifactRevision: "abc123", contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "ok", reason: "Ready" });
+  const deliveryId = delivery.status === "applied" ? delivery.revisionId! : "";
+  // A Task from before acceptance modes: use is required, nobody in particular is named.
+  f.uow.state.proposals = f.uow.state.proposals.map(item => item.taskId === taskA ? { ...item, acceptanceMode: null, useRequired: true, consumer: null } : item) as typeof f.uow.state.proposals;
+  type Row = { number: number; result: "passed" | "failed" | "notChecked"; reason?: string };
+  const record = (as: Principal, kind: "human" | "agent", conditionResults: Row[]) => f.service.execute(as, { type: "observation.record", projectId,
+    operationId: f.operation(), taskId: taskA, deliveryId, observer: as.actorId, observerKind: kind, result: "used", evidence: "Opened it", reason: "Checked", conditionResults });
+  const close = (version: number) => f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: version,
+    deliveryId, acceptanceResult: "met", acceptanceEvidence: "本人用过", reason: "Close" });
+  const code = (outcome: Awaited<ReturnType<typeof close>>) => outcome.status === "rejected" ? outcome.code : outcome.status;
+  // An agent cannot pass for a person: one with decision rights recording "human use" is still held to its checklist.
+  assert.equal(code(await record(principal, "human", [{ number: 1, result: "passed" }, { number: 2, result: "failed", reason: "没合并" }])), "CONDITION_RESULT_CONTRADICTS");
+  assert.equal(code(await record(principal, "human", [{ number: 1, result: "passed" }, { number: 2, result: "notChecked" }])), "applied");
+  assert.equal(f.uow.state.observations.at(-1)?.conditionReview?.recordedBy, "agent");
+  assert.equal(code(await close(3)), "TASK_CONDITIONS_UNCHECKED", "a decision-holding agent's \"human\" use does not close it");
+  // The older form starts on 智能体使用 with every condition 这次没核; the owner just picks 用过.
+  const owner: Principal = { actorId: "real-user", projectIds: [projectId], permissions: ["task", "document", "session"], identityKind: "human", decisions: true };
+  const used = await f.service.execute(owner, { type: "observation.record", projectId, operationId: f.operation(), taskId: taskA, deliveryId,
+    observer: "real-user", observerKind: "agent", result: "used", evidence: "用过了", reason: "本人验收",
+    conditionResults: [{ number: 1, result: "notChecked" }, { number: 2, result: "notChecked" }] });
+  assert.equal(used.status, "applied", JSON.stringify(used));
+  assert.equal(f.uow.state.observations.at(-1)?.conditionReview?.recordedBy, "human");
+  const closed = await close(3);
+  assert.equal(closed.status, "applied", JSON.stringify(closed));
+});
+
 test("reopen invalidates an earlier delivery before the same Task can close again", async () => {
   const f = fixture();
   await f.service.execute(principal, { type: "project.create", projectId, operationId: f.operation(), title: "Project" });

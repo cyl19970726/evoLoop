@@ -651,7 +651,8 @@ export async function applyWorkflow({
         if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           ...(c.outsideConditions ? { outsideConditions: true as const } : {}),
-          results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })) };
+          results: c.conditionResults.map((item, i) => ({ ...item, condition: conditions[i]! })),
+          recordedBy: principal.identityKind === "human" ? "human" : "agent" };
         if (!c.verdict && !c.outsideConditions && !proposal?.flowName && c.result === "failed" && onlyUnchecked(c.conditionResults))
           throw new DomainError("CONDITION_RESULT_CONTRADICTS",
             "整体记了 failed，逐条里却没有一条是 failed，只有没核到的。要作者改：把没做到的那一条记 failed 并写原因，系统会自动交回作者返工。要改的问题不在这些条件里：加 outsideConditions: true，问题写进 reason，同样交回作者返工。只是还没核到（等架构审核、合并或别的证据）：整体记 notUsed，不返工，证据到了再对同一份交付登记。");
@@ -659,7 +660,8 @@ export async function applyWorkflow({
       // `used` says which conditions were looked at: it names each condition of the Delivery's Task revision. One that can only be checked
       // after the merge (or another later fact) may stay notChecked here, so the merge gate can still merge on this use; the Task then
       // does not close on it (`task.close`). An agent's `used` with a failed condition contradicts itself and is refused; a
-      // person's word stands as given. An opinion has no checklist; a review step's verdict is its own record.
+      // person's word (a human credential, whatever `observerKind` says) stands as given. An opinion has no checklist; a review step's
+      // verdict is its own record.
       if (c.result === "used" && !c.verdict && !opinionRequested && !c.opinionBaseline) {
         const reviewed = found(await tx.getTaskRevision(task.id, delivery.taskRevisionId), "delivery task revision");
         if (acceptanceConditions(reviewed.acceptance).length) {
@@ -667,7 +669,7 @@ export async function applyWorkflow({
             throw new DomainError("CONDITION_RESULTS_REQUIRED", "记 used（用过、通过）要逐条写出每一条验收条件的结果：conditionResults，按交付对应的任务修订里的顺序，每条 passed、failed 或 notChecked。" +
               "合并后才能核的条目这次记 notChecked；任务要等这些条目核过、再记一次全部通过的 used 才能关闭。");
           const failed = c.conditionResults.filter(item => item.result === "failed").map(item => item.number);
-          if (failed.length && c.observerKind === "agent")
+          if (failed.length && principal.identityKind !== "human")
             throw new DomainError("CONDITION_RESULT_CONTRADICTS", `整体记了 used，第 ${failed.join("、")} 条却记了 failed。没做到就整体记 failed，作者会收到返工；` +
               "那一条其实做到了就改记 passed。");
         }
@@ -715,6 +717,16 @@ export async function applyWorkflow({
         if (proposal?.flowName) {
           // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
           await requireFlowChecksUsed(tx, proposal, latest);
+          // Each required check that passed on plain use passed on its member's latest `used`; a condition left unchecked there (one the
+          // Flow's review step answers excepted) keeps the Task open, as it does for a Task with a single consumer.
+          const steps = await tx.flows!.deliverySteps(latest.id);
+          const all = await tx.listObservations(task.id);
+          const answeredByReview = new Set(proposal.flowReviewConditions ?? []);
+          const unchecked = [...new Set(steps.filter(step => step.required && !step.verdict)
+            .flatMap(step => uncheckedConditions(all.find(item => item.id === step.observationId), answeredByReview)))].sort((a, b) => a - b);
+          if (unchecked.length) throw new DomainError("TASK_CONDITIONS_UNCHECKED", `检查步的验收记录里第 ${unchecked.join("、")} 条还没核，任务不能据此关闭。` +
+            `等这些条目能核了（比如合并、发布之后），由那一步的成员对同一份交付再记一次 used，每一条都记 passed，再关闭。` +
+            (answeredByReview.size ? `第 ${[...answeredByReview].join("、")} 条由架构审核步给结论，不在此列。` : ""));
           if (queueAcceptance) {
             const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
             if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
@@ -736,8 +748,8 @@ export async function applyWorkflow({
             (observed.observerKind !== "human" || observed.actorId !== proposal.consumer || observed.observer !== proposal.consumer))
             throw new DomainError("TRUSTED_HUMAN_REQUIRED", "current Delivery lacks the declared human's use");
           // A use that left conditions unchecked (the merge, a release) let the gate merge; the Task closes only on a use that checked them all.
-          // A person's own acceptance is their word, whatever its checklist shows.
-          const unchecked = observed.observerKind === "agent" ? observed.conditionReview?.results.filter(item => item.result === "notChecked").map(item => item.number) ?? [] : [];
+          // A person's own acceptance (recorded with a human credential) is their word, whatever its checklist shows.
+          const unchecked = uncheckedConditions(observed, new Set());
           if (unchecked.length)
             throw new DomainError("TASK_CONDITIONS_UNCHECKED", `验收记录里第 ${unchecked.join("、")} 条还没核，任务不能据此关闭。` +
               "等这些条目能核了（比如合并、发布之后），由验收者对同一份交付再记一次 used，每一条都记 passed，再关闭。");
@@ -798,4 +810,15 @@ export async function applyWorkflow({
       return result(c.operationId, task.id, revision.id, revision.version);
     }
   }
+}
+
+/**
+ * Conditions a `used` left unchecked, which keep its Task open. None for a person's own record (a human credential recorded it; records
+ * from before `recordedBy` go by the declared kind) or a record without a checklist (no rule reaches back).
+ */
+function uncheckedConditions(observation: ConsumerObservation | undefined, except: ReadonlySet<number>): number[] {
+  const review = observation?.conditionReview;
+  if (!observation || !review) return [];
+  if ((review.recordedBy ?? observation.observerKind) === "human") return [];
+  return review.results.filter(item => item.result === "notChecked" && !except.has(item.number)).map(item => item.number);
 }

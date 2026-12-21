@@ -210,6 +210,8 @@ test("a review saves each fixed condition without changing the overall decision 
     format: "perCondition",
     taskRevisionId: original.deliveries?.at(-1)?.taskRevisionId,
     results: results.map((item, index) => ({ ...item, condition: conditions[index] })),
+    // The kind of credential that recorded it, kept with the checklist (an agent here).
+    recordedBy: "agent",
   });
   assert.deepEqual(detail.observations?.slice(0, -1), original.observations);
   assert.equal(detail.observations?.[0]?.conditionReview, undefined);
