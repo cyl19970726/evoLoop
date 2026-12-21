@@ -4,12 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { chromeArgs, findChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
+import { chromeArgs, findChrome, isOurChrome, localAddress, loopbackHost, parseArgs, parseKey, parseViewport, refuseOwnerProfile, statePaths, GUIDE } from "../../.agents/skills/seat-browser/seat-browser.mjs";
 
 const cli = resolve(fileURLToPath(import.meta.url), "../../../.agents/skills/seat-browser/seat-browser.mjs");
 const run = promisify(execFile);
@@ -28,7 +28,8 @@ test("the browser itself sends every non-loopback request to a dead proxy", () =
   assert.ok(args.includes("--proxy-server=http://127.0.0.1:9"));
   assert.ok(args.includes("--user-data-dir=/x/profile"));
   assert.ok(args.includes("--headless=new"));
-  assert.ok(!args.some(arg => arg.startsWith("--proxy-bypass-list")), "no extra hosts bypass the proxy");
+  // Chrome's implicit bypass also lets link-local addresses go direct; `<-loopback>` drops it and only loopback is named again.
+  assert.deepEqual(args.filter(arg => arg.startsWith("--proxy-bypass-list")), ["--proxy-bypass-list=<-loopback>;localhost;*.localhost;127.0.0.1;[::1]"]);
   assert.ok(!args.includes("--no-sandbox"));
   assert.ok(chromeArgs({ profile: "/x" }, undefined, { SEAT_BROWSER_NO_SANDBOX: "1" }).includes("--no-sandbox"));
 });
@@ -39,6 +40,34 @@ test("the owner's own browser profiles are refused", () => {
     assert.throws(() => refuseOwnerProfile(join(home, dir), home), /owner's own browser/);
   assert.equal(refuseOwnerProfile(join(home, "ws/dev-impl/.local/seat-browser/profile"), home), join(home, "ws/dev-impl/.local/seat-browser/profile"));
   assert.throws(() => statePaths({ SEAT_BROWSER_HOME: join(process.env.HOME ?? "/", "Library/Application Support/Google/Chrome") }), /owner's own browser/);
+  // Any browser's folder, whatever its name, and macOS paths in another case.
+  for (const dir of ["Library/Application Support/Arc/User Data", "library/application support/google/chrome", "Library/Containers/com.example/Data"])
+    assert.throws(() => refuseOwnerProfile(join(home, dir), home), /owner's own browser/);
+});
+
+test("a link cannot lead the profile into the owner's browser", async () => {
+  const home = await mkdtemp(join(tmpdir(), "seat-home-"));
+  try {
+    const chromeDir = join(home, "Library", "Application Support", "Google", "Chrome");
+    await mkdir(chromeDir, { recursive: true });
+    await mkdir(join(home, "ws"), { recursive: true });
+    await symlink(chromeDir, join(home, "ws", "profile"));
+    assert.throws(() => refuseOwnerProfile(join(home, "ws", "profile"), home), /is a link/);
+    await symlink(join(home, "Library", "Application Support"), join(home, "ws", "apps"));
+    assert.throws(() => refuseOwnerProfile(join(home, "ws", "apps", "Google", "Chrome", "Default"), home), /owner's own browser/);
+    assert.throws(() => refuseOwnerProfile(join(home, "ws", "apps", "NotYet", "profile"), home), /owner's own browser/, "a folder not made yet is judged by where it would land");
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test("a pid is signalled only while it is still this profile's Chrome", () => {
+  const profile = "/w/.local/seat-browser/profile";
+  const ps = command => () => command;
+  assert.equal(isOurChrome(4242, profile, ps(`/Applications/Chrome --headless=new --user-data-dir=${profile} --remote-debugging-port=0`)), true);
+  assert.equal(isOurChrome(4242, profile, ps("node apps/coordinator/dist/main.js")), false, "a reused pid belongs to someone else");
+  assert.equal(isOurChrome(4242, profile, ps(`/Applications/Chrome --user-data-dir=/other/profile`)), false);
+  assert.equal(isOurChrome(4242, profile, () => { throw new Error("no such process"); }), false);
+  assert.equal(isOurChrome(1, profile, ps(`--user-data-dir=${profile}`)), false);
+  assert.equal(isOurChrome(undefined, profile, ps(`--user-data-dir=${profile}`)), false);
 });
 
 test("each workspace gets its own profile under .local/seat-browser", async () => {

@@ -10,7 +10,7 @@
 // No dependencies: Node 22+ (global WebSocket) and an installed Chrome, Chromium or Edge, driven over the DevTools protocol.
 // `node seat-browser.mjs guide` prints how to use it.
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile, rename } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -21,6 +21,7 @@ const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const IDLE_MINUTES = Number(process.env.SEAT_BROWSER_IDLE_MINUTES) > 0 ? Number(process.env.SEAT_BROWSER_IDLE_MINUTES) : 30;
 const COMMAND_TIMEOUT_MS = 30_000;
 const DEAD_PROXY = "http://127.0.0.1:9";
+const PROXY_BYPASS = "<-loopback>;localhost;*.localhost;127.0.0.1;[::1]";
 const MIN_WINDOW_WIDTH = 500;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -43,23 +44,34 @@ export function loopbackHost(hostname) {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 
-/** Owner browser profiles a seat must never use. */
+/**
+ * Where browsers keep their profiles on this machine: every Chrome, Edge, Brave, Arc, Vivaldi, Opera, Ego... lives under one of these, under
+ * whatever name. A seat's profile is never there.
+ */
 export function ownerProfileRoots(home = homedir()) {
-  return [
-    join(home, "Library", "Application Support", "Google", "Chrome"),
-    join(home, "Library", "Application Support", "Chromium"),
-    join(home, "Library", "Application Support", "Microsoft Edge"),
-    join(home, "Library", "Application Support", "ego"),
-    join(home, ".config", "google-chrome"),
-    join(home, ".config", "chromium"),
-    join(home, ".config", "microsoft-edge"),
-  ];
+  return [join(home, "Library", "Application Support"), join(home, "Library", "Containers"), join(home, ".config")];
+}
+
+/** The real path, following links, of `path` or of the nearest part of it that exists, lower-cased: macOS paths ignore case. */
+function realish(path) {
+  let head = resolve(path), tail = "";
+  for (;;) {
+    try { return join(realpathSync(head), tail).toLowerCase(); } catch { /* not there yet */ }
+    const up = dirname(head);
+    if (up === head) return resolve(path).toLowerCase();
+    tail = join(head.slice(up.length + (up.endsWith(sep) ? 0 : 1)), tail); head = up;
+  }
 }
 
 export function refuseOwnerProfile(dir, home = homedir()) {
   const target = resolve(dir);
-  for (const root of ownerProfileRoots(home)) if (target === root || target.startsWith(root + sep))
-    throw new UsageError(`refusing to use ${target}: it belongs to the owner's own browser`);
+  try { if (lstatSync(target).isSymbolicLink()) throw new UsageError(`refusing to use ${target}: the profile folder is a link, and could lead to the owner's own browser`); }
+  catch (error) { if (error instanceof UsageError) throw error; }
+  const real = realish(target);
+  for (const root of ownerProfileRoots(home)) {
+    const base = realish(root);
+    if (real === base || real.startsWith(base + sep)) throw new UsageError(`refusing to use ${target}: it is under ${root}, where the owner's own browsers keep their profiles`);
+  }
   return target;
 }
 
@@ -208,6 +220,16 @@ class Cdp {
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+/**
+ * Whether `pid` is still this profile's Chrome: its command line names our --user-data-dir. After Chrome dies its pid can go to any other
+ * program of the same user (the coordinator, a Codex app-server, PostgreSQL); such a pid is never signalled, only forgotten.
+ */
+export function isOurChrome(pid, profile, ps = id => execFileSync("ps", ["-p", String(id), "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try { return ps(pid).includes(`--user-data-dir=${profile}`); } catch { return false; }
+}
+const stopOurs = (pid, profile, signal) => { if (alive(pid) && isOurChrome(pid, profile)) { try { process.kill(pid, signal); } catch { /* gone */ } } };
+
 async function devtoolsEndpoint(paths) {
   let text;
   try { text = await readFile(join(paths.profile, "DevToolsActivePort"), "utf8"); } catch { return null; }
@@ -228,7 +250,9 @@ export function chromeArgs(paths, viewport = DEFAULT_VIEWPORT, env = process.env
     "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CertificateTransparencyComponentUpdater",
     "--password-store=basic", "--use-mock-keychain", "--mute-audio", "--hide-scrollbars", "--force-device-scale-factor=1",
     // Every request that is not to a loopback address goes to a proxy that is not there; Chrome sends loopback directly.
-    `--proxy-server=${DEAD_PROXY}`, "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    // `<-loopback>` drops Chrome's implicit bypass list, which also lets link-local addresses (169.254/16, fe80::/10) go direct; loopback
+    // is then named again, and nothing else.
+    `--proxy-server=${DEAD_PROXY}`, `--proxy-bypass-list=${PROXY_BYPASS}`, "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     `--window-size=${viewport.width},${viewport.height}`,
     ...(env.SEAT_BROWSER_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
     "about:blank",
@@ -252,7 +276,13 @@ async function withLaunchLock(paths, work) {
 
 async function ensureBrowser(paths) {
   const existing = await devtoolsEndpoint(paths);
-  if (existing) return { ...existing, started: false };
+  if (existing) {
+    // A watchdog that was killed is started again, so an idle browser still closes.
+    const state = await readState(paths);
+    if (state.pid && alive(state.pid) && isOurChrome(state.pid, paths.profile) && !(state.watchdog && alive(state.watchdog)))
+      await writeState(paths, { ...state, watchdog: startWatchdog(paths, state.pid) });
+    return { ...existing, started: false };
+  }
   return withLaunchLock(paths, async () => {
     const again = await devtoolsEndpoint(paths);
     if (again) return { ...again, started: false };
@@ -271,17 +301,18 @@ async function ensureBrowser(paths) {
       await sleep(150);
     }
     if (!endpoint) { try { process.kill(child.pid); } catch { /* gone */ } throw new Error("Chrome did not start within 20 s"); }
-    await writeState(paths, { ...state, pid: child.pid, chrome, startedAt: new Date().toISOString(), lastUsed: Date.now(), viewport, target: null });
-    startWatchdog(paths, child.pid);
+    const watcher = startWatchdog(paths, child.pid);
+    await writeState(paths, { ...state, pid: child.pid, watchdog: watcher, chrome, startedAt: new Date().toISOString(), lastUsed: Date.now(), viewport, target: null });
     return { ...endpoint, started: true };
   });
 }
 
-/** A detached helper that closes this seat's browser after IDLE_MINUTES without a command. */
+/** A detached helper that closes this seat's browser after IDLE_MINUTES without a command. Returns its pid, kept in the state. */
 function startWatchdog(paths, pid) {
   const helper = spawn(process.execPath, [fileURLToPath(import.meta.url), "__watchdog", paths.base, String(pid)],
     { detached: true, stdio: "ignore", env: { ...process.env } });
   helper.unref();
+  return helper.pid ?? null;
 }
 
 async function watchdog(base, pidText) {
@@ -289,11 +320,14 @@ async function watchdog(base, pidText) {
   const paths = { ...statePaths({ SEAT_BROWSER_HOME: base }), base };
   for (;;) {
     await sleep(30_000);
-    if (!alive(pid)) return;
-    const state = await readState(paths);
+    if (!alive(pid) || !isOurChrome(pid, paths.profile)) return;
+    let state;
+    try { state = JSON.parse(await readFile(paths.state, "utf8")); } catch { state = null; }
+    // The state is gone (the workspace was removed or reset by hand): nothing else would ever close this browser.
+    if (!state) { stopOurs(pid, paths.profile, "SIGTERM"); return; }
     if (state.pid !== pid) return;
     if (Date.now() - (state.lastUsed ?? 0) > IDLE_MINUTES * 60_000) {
-      await closeBrowser(paths).catch(() => { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } });
+      await closeBrowser(paths).catch(() => stopOurs(pid, paths.profile, "SIGTERM"));
       return;
     }
   }
@@ -307,8 +341,8 @@ async function closeBrowser(paths) {
     await cdp.send("Browser.close").catch(() => undefined);
     cdp.close();
   }
-  for (let index = 0; index < 50 && state.pid && alive(state.pid); index++) await sleep(100);
-  if (state.pid && alive(state.pid)) { try { process.kill(state.pid, "SIGKILL"); } catch { /* gone */ } }
+  for (let index = 0; index < 50 && state.pid && alive(state.pid) && isOurChrome(state.pid, paths.profile); index++) await sleep(100);
+  if (state.pid) stopOurs(state.pid, paths.profile, "SIGKILL");
   await writeState(paths, { ...state, pid: null, target: null });
   return !!endpoint;
 }
