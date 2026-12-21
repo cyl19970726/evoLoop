@@ -82,15 +82,15 @@ test("the Run goes out as text with a fixed note when its pictures fail, and the
       runtimeFactory: () => ({}) as never, workflow: { getDocumentPayloadRevision: readDoc } as unknown as WorkflowService,
       trusted: {} as never, principals: [], canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true,
       taskImageRoot: root, blobsForPrincipal: async () => typeof store === "function" ? store() : store,
-    } as never) as unknown as { taskImages(...args: unknown[]): Promise<{ paths: string[]; section: string; selected: boolean }>; faults: Map<string, { phase: string }> };
+    } as never) as unknown as { taskImages(...args: unknown[]): Promise<{ paths: string[]; section: string; texts: string[] }>; faults: Map<string, { phase: string }> };
     const call = (runner: ReturnType<typeof make>, takes: boolean) => runner.taskImages({ actorId: "a" }, run, revision, [], takes);
     // Disk or database trouble: the attachment store throws.
     const broken = make(() => { throw new Error("connection terminated"); }, async () => visual);
     const failed = await call(broken, true);
-    assert.deepEqual(failed, { paths: [], section: TASK_IMAGES_FAILED, selected: true });
+    assert.deepEqual([failed.paths, failed.section], [[], TASK_IMAGES_FAILED]);
     assert.deepEqual([...broken.faults.values()].map(fault => fault.phase), ["task_images"]);
     // A visual document that cannot be read fails the same way, with the same text.
-    assert.deepEqual(await call(make(blobs(), async () => { throw new Error("read failed"); }), true), failed);
+    assert.deepEqual(await call(make(blobs(), async () => { throw new Error("read failed"); }), true), { ...failed, texts: [TASK_IMAGES_FAILED, ""] });
     // Working: attached for a runtime that takes images; for one that does not, the same files are named but none attached.
     const working = make(blobs(), async () => visual);
     const sent = await call(working, true), named = await call(working, false);
@@ -100,5 +100,10 @@ test("the Run goes out as text with a fixed note when its pictures fail, and the
     assert.match(named.section, /请按下面的本地路径打开/);
     for (const path of sent.paths) assert.ok(named.section.includes(path), "the paths it names exist");
     assert.equal((await call(working, true)).section, sent.section, "prepared again: the same text, so the same input hash");
+    // A continuation recorded with any of these texts finds its own among them, however the pictures fare now.
+    assert.deepEqual(sent.texts, [TASK_IMAGES_FAILED, "", sent.section, named.section]);
+    const brokenNow = await call(make(() => { throw new Error("connection terminated"); }, async () => visual), true);
+    assert.equal(brokenNow.section, TASK_IMAGES_FAILED);
+    assert.ok(brokenNow.texts.includes(sent.section) && brokenNow.texts.includes(named.section), "the texts a first attempt may have had are still offered");
   } finally { await rm(root, { recursive: true, force: true }); }
 });

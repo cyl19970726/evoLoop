@@ -1129,9 +1129,10 @@ export class RuntimeRunner {
     const pictures = await this.taskImages(principal, run, fixed.revision, fixedRevisions, takesImages);
     const variant = (section: string) => { const input = built.input + section; return { input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8") }; };
     // The pictures are named in the text, so the recorded input hash covers which ones were sent. A reviewed continuation must match the hash
-    // recorded before its first attempt, which may have gone out as text only (its pictures failed, or it was prepared before pictures
-    // were sent): those texts are offered as alternatives, never with pictures.
-    const alternatives = pictures.selected ? [TASK_IMAGES_FAILED, ""].filter(section => section !== pictures.section).map(variant) : [];
+    // recorded before its first attempt, which may have been prepared another way: with the pictures attached or named, after they failed,
+    // or before pictures were sent at all. Each of those texts is offered as an alternative (sent as text, never with pictures), so a
+    // continuation whose pictures fail now, or whose runtime changed, does not wait on its old hash for ever.
+    const alternatives = pictures.texts.filter(section => section !== pictures.section).map(variant);
     return { protocol: built.protocol, ...variant(pictures.section), images: pictures.paths, alternatives };
   }
 
@@ -1148,22 +1149,25 @@ export class RuntimeRunner {
    * a `task_images` fault; it never refuses the dispatch.
    */
   private async taskImages(principal: Principal, run: RuntimeRunRecord, revision: TaskRevision, fixedRevisions: DocumentPayloadRevision[],
-    takesImages: boolean): Promise<{ paths: string[]; section: string; selected: boolean }> {
+    takesImages: boolean): Promise<{ paths: string[]; section: string; texts: string[] }> {
     const root = this.deps.taskImageRoot;
     if (!root || !this.deps.blobsForPrincipal || revision.visualEvidence?.affectsInterface !== true || !revision.visualEvidence.documents.length)
-      return { paths: [], section: "", selected: false };
+      return { paths: [], section: "", texts: [] };
+    const texts = [TASK_IMAGES_FAILED, ""];
     try {
       const visual: DocumentPayloadRevision[] = [];
       for (const ref of revision.visualEvidence.documents)
         visual.push(fixedRevisions.find(item => item.documentId === ref.documentId && item.id === ref.revisionId) ??
           await this.deps.workflow.getDocumentPayloadRevision(principal, run.projectId, ref.documentId, ref.revisionId));
       const selected = selectTaskImages(revision, visual);
-      if (!selected.length) return { paths: [], section: "", selected: false };
+      if (!selected.length) return { paths: [], section: "", texts: [] };
+      const named = selected.map(image => taskImagePath(root, run.projectId, image.asset));
+      texts.push(taskImagesSection(selected, named, true), taskImagesSection(selected, named, false));
       const paths = await materializeTaskImages(root, run.projectId, selected, await this.deps.blobsForPrincipal(principal));
-      return { paths: takesImages ? paths : [], section: taskImagesSection(selected, selected.map(image => taskImagePath(root, run.projectId, image.asset)), takesImages), selected: true };
+      return { paths: takesImages ? paths : [], section: taskImagesSection(selected, named, takesImages), texts };
     } catch (error) {
       this.recordFault(run.projectId, "task_images", error, run.sessionId, run.id);
-      return { paths: [], section: TASK_IMAGES_FAILED, selected: true };
+      return { paths: [], section: TASK_IMAGES_FAILED, texts };
     }
   }
 
