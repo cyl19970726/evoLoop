@@ -106,6 +106,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     // 1. Closed: the conversation as it was; the reply's document is a card that says 在旁边打开, its page says 在旁边打开 instead of 放大.
     const card = page.locator(`[data-given-card='${documentId}']`);
     await card.waitFor();
+    await card.getByText("实例里的文档 · 第 3 版", { exact: true }).waitFor({ timeout: 10000 });
     assert.match(await card.innerText(), /Chell 群下单规则[\s\S]*实例里的文档 · 第 3 版[\s\S]*在旁边打开/);
     assert.equal(await page.locator("[data-reader-column]").count(), 0, "nothing opens by itself");
     await page.locator("[data-html-page] [data-page-open]").waitFor();   // the reply's page is a card where a reply has one
