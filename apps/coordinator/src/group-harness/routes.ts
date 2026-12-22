@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, submitOutbound, type SendGateMode } from "./outbound.js";
+import { DEFAULT_GATE_SETTINGS, OutboundRefusal, submitOutbound, type GateSettings, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -32,8 +32,10 @@ const orderRef = z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/);
 const keywords = z.array(z.string().trim().min(1).max(30)).max(5).default([]);
 /** The send gate's mode for one project: enforce only when its enabled groupHarness entry says so. */
 export type SendGateModeOf = (projectId: string) => Promise<SendGateMode>;
+/** The gate's thresholds and the group's owners for one project and group (the defaults when the configuration cannot be read). */
+export type GateSettingsOf = (projectId: string, groupId: string) => Promise<GateSettings>;
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
-  sendGateMode: SendGateModeOf = async () => "observe"): void {
+  sendGateMode: SendGateModeOf = async () => "observe", gateSettings: GateSettingsOf = async () => DEFAULT_GATE_SETTINGS): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
@@ -161,7 +163,8 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), await sendGateMode(p.projectId));
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), await sendGateMode(p.projectId),
+        await gateSettings(p.projectId, body.groupId).catch(() => DEFAULT_GATE_SETTINGS));
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {

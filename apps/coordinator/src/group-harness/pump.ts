@@ -7,7 +7,7 @@
 // so a refusal is not replayed forever and a lost answer finds the same Task next round.
 import { randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
-import { dailyTodoMessageId, stableUuid, type DailyTodo, type DetectedTakeover, type DutyGroup, type GroupOrder, type OrderReminder, type OrderResult, type OrderState, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
+import { dailyTodoMessageId, stableUuid, type DailyTodo, type IncomingGroupMessage, type DetectedTakeover, type DutyGroup, type GroupOrder, type OrderReminder, type OrderResult, type OrderState, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
   type UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
 import type { GroupHarnessEntry } from "./configuration.js";
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
@@ -60,7 +60,7 @@ export interface GroupHarnessDeps {
   /** Post one ordinary message to a group assistant's Session as the harness identity, with fixed ids. */
   post?(entry: GroupHarnessEntry, sessionId: string, content: string, messageId: string, operationId: string): Promise<PostOutcome>;
   /** The send gate's record of the newest group message each group assistant read (§5.5); absent: not recorded. */
-  incoming?(projectId: string): { recordIncoming(groupId: string, cursors: readonly string[], at: string): Promise<void> };
+  incoming?(projectId: string): { recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string): Promise<void> };
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -153,7 +153,7 @@ export class GroupHarnessPump {
         }
       }
       if (saved && this.deps.incoming && facts.incoming.length) {
-        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming.map(event => event.cursor), turn.settledAt); }
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt); }
         catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
       }
       const results = orderResults(facts);

@@ -30,6 +30,7 @@ const group = z.strictObject({
 });
 const timeZone = z.string().min(1).max(64).refine(zone => { try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; } }, "Unknown time zone");
 const ORDER_DEFAULTS = { failuresBeforeReminder: 2, stallHours: 48, dailyTodoAt: "10:00", dailyTodoLimit: 8 } as const;
+const GATE_DEFAULTS = { repeatSimilarity: 0.8, questionSimilarity: 0.6, answerSimilarity: 0.3 } as const;
 
 export const groupHarnessEntrySchema = z.strictObject({
   projectId: z.uuid(),
@@ -71,6 +72,16 @@ export const groupHarnessEntrySchema = z.strictObject({
    * sent; enforce: a message that breaks a rule is not sent.
    */
   sendGate: z.enum(["observe", "enforce"]).default("observe"),
+  /**
+   * The send gate's thresholds (Dice similarity of character pairs, 0 to 1): a message this close to one of the last 3 sent is a repeat; a
+   * question this close to an earlier one, naming the same orders and numbers, is the same question; a reply from the asked side this close to a
+   * question that names nothing answers it.
+   */
+  gateRules: z.strictObject({
+    repeatSimilarity: z.number().min(0.3).max(1).default(GATE_DEFAULTS.repeatSimilarity),
+    questionSimilarity: z.number().min(0.3).max(1).default(GATE_DEFAULTS.questionSimilarity),
+    answerSimilarity: z.number().min(0.05).max(1).default(GATE_DEFAULTS.answerSimilarity),
+  }).default({ ...GATE_DEFAULTS }),
   groups: z.array(group).max(100).default([]),
 });
 export const groupHarnessConfigurationSchema = z.array(groupHarnessEntrySchema).max(50)

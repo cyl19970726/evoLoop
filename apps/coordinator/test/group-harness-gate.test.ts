@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errorCodes, isHollow, isQuestion, judge, similarity, type GateInput } from "../src/group-harness/gate.ts";
+import { answeredBy, DEFAULT_GATE_TUNING, errorCodes, identifiers, isHollow, isQuestion, judge, sameQuestion, similarity, type GateInput } from "../src/group-harness/gate.ts";
 import { GroupHarnessPump, type GroupHarnessDeps } from "../src/group-harness/pump.ts";
 import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
 
@@ -35,12 +35,37 @@ test("a message like one of the last 3 passed is stopped", () => {
 
 test("a question already answered in the group, or settled by a practice, is stopped", () => {
   assert.ok(isQuestion("这单扣款了吗") && isQuestion("扣款没有？") && !isQuestion("已扣款。"));
-  const questions = [{ text: "A-1 这个号扣款了吗？", answeredSince: true }, { text: "A-2 要不要换号？", answeredSince: false }];
+  const questions = [{ text: "A-1 这个号扣款了吗？", replies: [{ sender: "wxid_agent", text: "A-1 扣了 30" }] }, { text: "A-2 要不要换号？", replies: [] }];
   assert.deepEqual(rules("A-1 这个号扣款了没有？", { questions }), ["answered_question"]);
   assert.deepEqual(rules("A-2 要不要换号呢？", { questions }), [], "not answered yet: asking again is allowed");
   const practices = [{ text: "KYC 失败不问扣款：原单标失败，同代理同规格补单", keywords: ["KYC", "扣款"] }, { text: "没有关键词的做法", keywords: [] }];
   assert.deepEqual(rules("A-3 KYC 失败了，扣款了吗？", { practices }), ["answered_question"]);
   assert.deepEqual(rules("A-3 KYC 失败了，原单已标失败，已补单", { practices }), [], "a statement is not a question");
+});
+
+test("a question counts as answered only when the asked side wrote back about it (acceptance L3)", () => {
+  const owners = [{ senderId: "wxid_hhh", label: "HHH" }];
+  assert.deepEqual([...identifiers("A-1 和 a1、T_12 尾号 4421，邮箱 x@y.com，第 2 次")].sort(), ["4421", "a1", "t12", "x@y.com"].sort(), "a-1 and A1 are one order; 2 is no identifier");
+  assert.ok(!sameQuestion("A-1 这个号扣款了吗？", "A-2 这个号扣款了吗？"), "one order apart: two questions, however close the words");
+  assert.ok(sameQuestion("A-1 这个号扣款了吗？", "A-1 这个号扣款了没有？"));
+  assert.ok(!sameQuestion("A-1 这个号扣款了吗？", "A-1 这个号扣款了没有？", { ...DEFAULT_GATE_TUNING, questionSimilarity: 0.95 }), "the threshold is tunable");
+  const asked = "A-1 这个号扣款了吗？";
+  const on = (replies: Array<{ sender: string | null; text: string }>, ask = asked) => answeredBy(ask, replies, owners);
+  assert.equal(on([{ sender: "wxid_hhh", text: "A-1 我来看" }]), null, "an owner is our side: not the asked side");
+  assert.equal(on([{ sender: "wxid_agent", text: "好的收到" }]), null, "the asked side wrote, but not about A-1");
+  assert.equal(on([{ sender: null, text: "A-1 扣了" }]), null, "a sender the read did not show is nobody");
+  assert.deepEqual(on([{ sender: "wxid_agent", text: "好的" }, { sender: "wxid_agent", text: "a1 扣了 30" }]), { sender: "wxid_agent", text: "a1 扣了 30" });
+  assert.deepEqual(on([{ sender: "wxid_hhh", text: "A-1 没扣" }], "@HHH A-1 这个号扣款了吗？"), { sender: "wxid_hhh", text: "A-1 没扣" }, "a question to an owner by @label");
+  assert.equal(on([{ sender: "wxid_agent", text: "A-1 没扣" }], "@HHH A-1 这个号扣款了吗？"), null, "then only that owner answers it");
+  assert.ok(answeredBy("还要补资料吗？", [{ sender: "wxid_agent", text: "不用补资料了" }], owners), "no identifiers: close enough wording answers");
+  assert.equal(answeredBy("还要补资料吗？", [{ sender: "wxid_agent", text: "不用了" }], owners), null);
+  assert.ok(answeredBy("还要补资料吗？", [{ sender: "wxid_agent", text: "不用了" }], owners, { ...DEFAULT_GATE_TUNING, answerSimilarity: 0.05 }) === null, "no shared pair at all");
+  const questions = [{ text: asked, replies: [{ sender: "wxid_hhh", text: "A-1 我来" }] }];
+  assert.deepEqual(rules("A-1 这个号扣款了没有？", { questions, owners }), [], "only an owner spoke since: the other side did not answer");
+  assert.deepEqual(rules("A-1 这个号扣款了没有？", { questions: [{ text: asked, replies: [{ sender: "wxid_agent", text: "A-1 扣了" }] }], owners }), ["answered_question"]);
+  assert.deepEqual(rules("A-2 这个号扣款了吗？", { questions: [{ text: asked, replies: [{ sender: "wxid_agent", text: "A-1 扣了" }] }], owners }), [], "another order is another question");
+  assert.deepEqual(rules("A-1 还在等 KYC 审核，预计今晚 8 点出结果", { recent: ["A-1 还在等 KYC 审核，预计今晚出结果"], tuning: { ...DEFAULT_GATE_TUNING, repeatSimilarity: 0.95 } }), [],
+    "the repeat threshold is tunable too");
 });
 
 test("only 在查 or 请等 is stopped; a number, an order or a time makes it a result", () => {
@@ -67,10 +92,10 @@ test("the observer remembers the newest group message each group assistant read"
     items: async () => [{ type: "commandExecution", command: "python3 wechat.py read --id g", exitCode: 0,
       aggregatedOutput: JSON.stringify({ events: [{ cursor: 9, direction: "incoming", message: { sender: "a", text: "hi" } }, { cursor: 10, direction: "incoming", message: { sender: "b", text: "ok" } }] }) }],
     principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
-    incoming: () => ({ recordIncoming: async (g, cursors, at) => { seen.push([g, cursors, at]); } }),
+    incoming: () => ({ recordIncoming: async (g, messages, at) => { seen.push([g, messages, at]); } }),
   };
   await new GroupHarnessPump(deps).observe(entry);
-  assert.deepEqual(seen, [[groupId, ["9", "10"], "2026-12-21T01:00:00.000Z"]]);
+  assert.deepEqual(seen, [[groupId, [{ cursor: "9", sender: "a", text: "hi" }, { cursor: "10", sender: "b", text: "ok" }], "2026-12-21T01:00:00.000Z"]]);
 });
 
 test("enforce: a submitted message is judged with the group's own sent history, recorded once, and only one to send gets its conversation", async () => {
@@ -80,11 +105,13 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   const groupId = "50000000-0000-4000-8000-000000000001";
   const saved: Saved[] = [];
   let lastIncoming: string | null = "100";
+  let incoming: Array<{ cursor: string; sender: string | null; text: string }> = [];
   const store = {
     target: async (g: string) => g === groupId ? { groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" } : null,
     outbound: async (id: string) => saved.find(o => o.outboundId === id) ?? null,
     passed: async (_g: string, filter: { questions?: boolean; limit?: number } = {}) => saved.filter(o => o.verdict !== "blocked" && o.sendState === "sent" && (!filter.questions || o.isQuestion)).reverse().slice(0, filter.limit ?? 3),
     lastIncoming: async () => lastIncoming,
+    incomingSince: async () => incoming,
     hadDailyTodo: async () => false,
     save: async (o: Parameters<Parameters<typeof submitOutbound>[0]["save"]>[0]) => {
       // The fake sends at once: a message let through is "sent" unless its text asks to fail.
@@ -108,6 +135,7 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   await send("o-5", "A-4 已补单，新单号 B-7");
   assert.equal((await send("o-6", "A-1 那个号扣款了没有？")).outbound.verdict, "pass", "not answered yet and no longer among the last 3");
   lastIncoming = "101";
+  incoming = [{ cursor: "101", sender: "wxid_agent", text: "A-1 扣了" }];
   const again = await send("o-7", "A-1 这个号到底扣款了没？");
   assert.deepEqual([again.outbound.verdict, again.outbound.rules, again.conversationId], ["blocked", ["answered_question"], undefined]);
   await assert.rejects(send("o-8", "A-5 已出卡", { actorId: "other", mayWrite: () => false }), (e: InstanceType<typeof OutboundRefusal>) => e.code === "FORBIDDEN");
@@ -141,7 +169,7 @@ test("without an enabled groupHarness entry that says enforce, the gate only obs
   const groupId = "50000000-0000-4000-8000-000000000001";
   const store = {
     target: async () => ({ groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" }),
-    outbound: async () => null, passed: async () => [], lastIncoming: async () => null, hadDailyTodo: async () => false,
+    outbound: async () => null, passed: async () => [], lastIncoming: async () => null, incomingSince: async () => [], hadDailyTodo: async () => false,
     save: async (o: Parameters<Parameters<typeof submitOutbound>[0]["save"]>[0]) => ({ ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "blocked" ? null : "pending" as const,
       sendDetail: null, sentAt: null, version: 1 }),
   };
@@ -149,4 +177,18 @@ test("without an enabled groupHarness entry that says enforce, the gate only obs
     "2026-12-22T02:00:00.000Z", sendGateModeOf([], projectId));
   assert.deepEqual([reply.outbound.verdict, reply.outbound.rules, reply.outbound.sendState, reply.conversationId], ["would_block", ["hollow"], "pending", "123@chatroom"],
     "recorded with its rule, waiting for the send, and given the conversation to send to");
+});
+
+test("the gate's thresholds and owners come from the project's enabled entry; otherwise the defaults", async () => {
+  const { gateSettingsOf, DEFAULT_GATE_SETTINGS } = await import("../src/group-harness/outbound.ts");
+  const projectId = "10000000-0000-4000-8000-000000000401", groupId = "50000000-0000-4000-8000-000000000001";
+  const parsed = (more: Record<string, unknown>) => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" },
+    groups: [{ groupId, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }], ...more }]);
+  assert.deepEqual(parsed({})[0]!.gateRules, DEFAULT_GATE_TUNING);
+  assert.deepEqual(gateSettingsOf(parsed({ gateRules: { questionSimilarity: 0.8 } }), projectId, groupId),
+    { tuning: { ...DEFAULT_GATE_TUNING, questionSimilarity: 0.8 }, owners: [{ senderId: "wxid_hhh", label: "HHH" }] });
+  assert.deepEqual(gateSettingsOf(parsed({}), projectId, "50000000-0000-4000-8000-000000000009").owners, []);
+  assert.equal(gateSettingsOf(parsed({ enabled: false }), projectId, groupId), DEFAULT_GATE_SETTINGS);
+  assert.equal(gateSettingsOf([], projectId, groupId), DEFAULT_GATE_SETTINGS);
+  assert.throws(() => parsed({ gateRules: { answerSimilarity: 2 } }));
 });

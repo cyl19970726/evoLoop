@@ -105,7 +105,7 @@ import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupT
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { withHarnessContext } from "./group-harness/context.js";
-import { sendGateModeOf } from "./group-harness/outbound.js";
+import { gateSettingsOf, sendGateModeOf } from "./group-harness/outbound.js";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
@@ -1393,6 +1393,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   taskAttentionPool: pool,
   groupHarnessPool: pool,
   groupHarnessSendGate: async projectId => sendGateModeOf((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? [], projectId),
+  groupHarnessGateSettings: async (projectId, groupId) => gateSettingsOf((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? [], projectId, groupId),
   objectJumpPool: pool,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),

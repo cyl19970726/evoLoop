@@ -149,8 +149,8 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | --- | --- |
 | 超过 5 行 | 非空行多于 5。用 `--daily-todo` 发、且 harness 在 24 小时内给过本群带内容的待办单时，放宽到 10 行（标题加 8 项和一行说明） |
 | 含英文错误码 | 形如 `FORBIDDEN_X`、`TASK_ALREADY_DELIVERED` 的大写下划线词（至少两段是纯字母，所以 `TT_20261221_001` 这类单号不算），`XxxError`、`XxxException`，以及 `HTTP 403` 这类状态码 |
-| 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同，或字二元组的 Dice 相似度不低于 0.8 |
-| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群有相似度不低于 0.6 的已放行问句，且观察器在它放行之后又看到过本群更新的来信（按 wx-cli 事件游标比较，记在 `group_incoming_seen`）；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与） |
+| 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同，或字二元组的 Dice 相似度不低于 `repeatSimilarity`（默认 0.8） |
+| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群发出过同一个问题，并且被问的一方已经回答；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与）。“同一个问题”：两句点到的单号、账号、三位以上数字和邮箱完全一样（都没有也算一样），并且相似度不低于 `questionSimilarity`（默认 0.6）。“被问的一方”：问句用 `@名字` 点了某位负责人（`groups[].owners` 的 `label`）时，只算这位负责人；否则算本群负责人以外的任何发言人；读不出发言人的消息不算。“回答”：问句放行之后（按 wx-cli 事件游标比较）被问的一方发的消息，并且对得上问题：问句点到了单号或数字的，回答里要出现其中一个；问句什么都没点的，回答和问句的相似度不低于 `answerSimilarity`（默认 0.3）。来信由观察器从群助手自己的读群命令里记下（`group_incoming_message`，迁移 198，正文截到 1000 字） |
 | 只有“在查”“请等” | 去掉标点和空白后只由“在查、在核、请等、稍等、收到、正在处理、我看下、马上”之类组成，且不含数字、单号或邮箱 |
 
 拦下时返回每条命中的规则和说明，群助手改写或不发。判定是确定的规则，不调用模型。
@@ -182,6 +182,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
     "sendGate": "observe",
+    "gateRules": { "repeatSimilarity": 0.8, "questionSimilarity": 0.6, "answerSimilarity": 0.3 },
     "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }
@@ -208,6 +209,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
 | 196 | `group_outbound`、`group_incoming_seen` |
 | 197 | `group_turn_observation` 的记账列 `platform_writes`、`bypass_sends` 和读账用的索引 |
+| 198 | `group_incoming_message`：观察器看到的每条来信（游标、发言人、正文），供“问了对方已经答过的”判断谁答了什么 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
 

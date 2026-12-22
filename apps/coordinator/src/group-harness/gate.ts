@@ -7,16 +7,21 @@ export interface GateInput {
   text: string;
   /** A daily todo list may use up to 10 lines when the group had its list from the harness in the last 24 hours. */
   kind: "message" | "daily_todo"; dailyTodoAllowed: boolean;
-  /** The group's last passed messages, newest first (the rule reads 3). */
+  /** The group's last sent messages, newest first (the rule reads 3). */
   recent: readonly string[];
-  /** The group's passed questions of the last 7 days, and whether the other side has written since each. */
-  questions: ReadonlyArray<{ text: string; answeredSince: boolean }>;
+  /** The group's sent questions of the last 7 days, each with the incoming messages written after it was asked. */
+  questions: ReadonlyArray<{ text: string; replies: ReadonlyArray<{ sender: string | null; text: string }> }>;
   /** The practices that apply to the group. */
   practices: ReadonlyArray<{ text: string; keywords: readonly string[] }>;
+  /** The group's owners (our side): their messages do not answer a question put to the other side, unless the question names them with @. */
+  owners?: ReadonlyArray<{ senderId: string; label: string }>;
+  tuning?: GateTuning;
 }
+export interface GateTuning { repeatSimilarity: number; questionSimilarity: number; answerSimilarity: number }
 export interface GateVerdict { verdict: "pass" | "blocked"; findings: GateFinding[]; isQuestion: boolean; withResult: boolean }
 
-export const MAX_LINES = 5, DAILY_TODO_MAX_LINES = 10, REPEAT_SIMILARITY = 0.8, QUESTION_SIMILARITY = 0.6;
+export const MAX_LINES = 5, DAILY_TODO_MAX_LINES = 10;
+export const DEFAULT_GATE_TUNING: GateTuning = { repeatSimilarity: 0.8, questionSimilarity: 0.6, answerSimilarity: 0.3 };
 
 /** Without whitespace, punctuation and symbols, lower case: what two messages share once their wording noise is gone. */
 export const normalize = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
@@ -45,6 +50,40 @@ export function errorCodes(text: string): string[] {
   for (const match of text.matchAll(/\bHTTP[\s_-]?[1-5]\d\d\b/gi)) found.add(match[0]);
   return [...found];
 }
+/**
+ * What a message is about, in the words that must not be confused: order and account references (A-1, T12, acc-7), numbers of three digits or
+ * more (amounts, tail numbers), and email addresses; lower case.
+ */
+export function identifiers(text: string): Set<string> {
+  const found = new Set<string>(), source = text.normalize("NFKC");
+  for (const match of source.matchAll(/[^\s@，。,;；:：()（）]+@[^\s@，。,;；:：()（）]+\.[A-Za-z]{2,}/g)) found.add(match[0].toLowerCase());
+  const rest = source.replace(/[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/g, " ");
+  for (const match of rest.matchAll(/(?<![A-Za-z0-9])[A-Za-z]{1,8}[-_]?\d+(?![A-Za-z0-9])/g)) found.add(match[0].toLowerCase().replace(/[-_]/, ""));
+  for (const match of rest.matchAll(/(?<![A-Za-z0-9-])\d{3,}(?![A-Za-z0-9])/g)) found.add(match[0]);
+  return found;
+}
+const sameSet = (a: Set<string>, b: Set<string>): boolean => a.size === b.size && [...a].every(x => b.has(x));
+/** The same question: it names the same orders and numbers (or none), and the wording is this close. */
+export const sameQuestion = (a: string, b: string, tuning: GateTuning = DEFAULT_GATE_TUNING): boolean =>
+  sameSet(identifiers(a), identifiers(b)) && similarity(a, b) >= tuning.questionSimilarity;
+/**
+ * Whether a question was answered by the side it asked: an owner named with @ (by label) when it names one, otherwise anyone who is not one of
+ * the group's owners; and the reply must be about the question — it repeats one of the question's orders or numbers, or, when the question names
+ * none, its wording is close enough. A sender the read did not show is nobody.
+ */
+export function answeredBy(question: string, replies: ReadonlyArray<{ sender: string | null; text: string }>, owners: ReadonlyArray<{ senderId: string; label: string }> = [],
+  tuning: GateTuning = DEFAULT_GATE_TUNING): { sender: string; text: string } | null {
+  const named = owners.filter(owner => question.includes(`@${owner.label}`));
+  const ownerIds = new Set(owners.map(owner => owner.senderId));
+  const asked = (sender: string | null): sender is string => sender !== null && (named.length ? named.some(owner => owner.senderId === sender) : !ownerIds.has(sender));
+  const ids = identifiers(question);
+  for (const reply of replies) {
+    if (!asked(reply.sender)) continue;
+    const about = ids.size ? [...identifiers(reply.text)].some(id => ids.has(id)) : similarity(reply.text, question) >= tuning.answerSimilarity;
+    if (about) return { sender: reply.sender, text: reply.text };
+  }
+  return null;
+}
 export const isQuestion = (text: string): boolean => /[?？]/.test(text) || lines(text).some(line => /(吗|么)\s*$/.test(line.trim()));
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
 /** Phrases that say only "we are on it". Longer first, so 正在处理 goes before 处理. */
@@ -67,12 +106,13 @@ export function judge(input: GateInput): GateVerdict {
   const codes = errorCodes(input.text);
   if (codes.length) findings.push({ rule: "error_code", message: `含对方看不懂的英文错误码 ${codes.slice(0, 3).join("、")}：说成对方能做的事（例如“这个号不能用，请换一个”）。` });
   const own = normalize(input.text);
-  const repeated = input.recent.slice(0, 3).find(previous => normalize(previous) === own || similarity(previous, input.text) >= REPEAT_SIMILARITY);
+  const tuning = input.tuning ?? DEFAULT_GATE_TUNING;
+  const repeated = input.recent.slice(0, 3).find(previous => normalize(previous) === own || similarity(previous, input.text) >= tuning.repeatSimilarity);
   if (repeated !== undefined) findings.push({ rule: "repeat", message: `跟最近发过的一条几乎一样（「${Array.from(repeated).slice(0, 30).join("")}」）：没有新进展就不发，有进展就写进展。` });
   const question = isQuestion(input.text);
   if (question) {
-    const asked = input.questions.find(q => q.answeredSince && similarity(q.text, input.text) >= QUESTION_SIMILARITY);
-    if (asked) findings.push({ rule: "answered_question", message: `7 天内问过相近的问题（「${Array.from(asked.text).slice(0, 30).join("")}」），对方之后回过话：先读群里的回答，不再问。` });
+    const asked = input.questions.map(q => ({ q, answer: sameQuestion(q.text, input.text, tuning) ? answeredBy(q.text, q.replies, input.owners, tuning) : null })).find(x => x.answer);
+    if (asked) findings.push({ rule: "answered_question", message: `7 天内问过同一个问题（「${Array.from(asked.q.text).slice(0, 30).join("")}」），被问的一方已经回答（「${Array.from(asked.answer!.text).slice(0, 30).join("")}」）：先读这条回答，不再问。` });
     else {
       const text = input.text.toLowerCase();
       const known = input.practices.find(p => p.keywords.length > 0 && p.keywords.every(keyword => text.includes(keyword.toLowerCase())));
