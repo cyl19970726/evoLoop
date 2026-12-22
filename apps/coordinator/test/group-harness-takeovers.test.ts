@@ -71,7 +71,7 @@ test("the harness context is added after the Role context only for a group assis
   assert.equal(await withHarnessContext(base, { projectId, sessionId: "s-1" }, [entry()], store("human")), base, "a group under human takeover is left alone");
   assert.equal(await withHarnessContext(null, { projectId, sessionId: "s-1" }, [entry()], store(null)), null);
   assert.equal(await withHarnessContext(base, { projectId, sessionId: "s-1" }, [{ ...entry(), enabled: false }], store("active")), base);
-  assert.match((await withHarnessContext(null, { projectId, sessionId: "s-1" }, [entry()], store("trial")))!, /^【群助手 harness · JUN 群】/);
+  assert.match((await withHarnessContext(null, { projectId, sessionId: "s-1" }, [entry()], store("trial")))!, /^【群助手 harness · JUN 群 · 群 ID 50000000-0000-4000-8000-000000000001】/);
 });
 
 test("a saved takeover is noticed to the group assistant once, with fixed ids, until it is posted", async () => {

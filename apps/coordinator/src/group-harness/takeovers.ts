@@ -59,9 +59,9 @@ export function answerProblem(input: AnswerInput): { code: string; message: stri
  * The harness part of a group assistant's Turn context: its practice book and its unanswered takeovers, within `budget` characters (the stored
  * Turn context has a fixed limit shared with the Role context). Newest practices first; whatever does not fit is counted and pointed to.
  */
-export function groupContext(input: { groupLabel: string; practices: readonly Practice[]; openTakeovers: readonly Takeover[]; extra?: readonly string[]; budget: number }): string | null {
+export function groupContext(input: { groupLabel: string; groupId?: string | undefined; practices: readonly Practice[]; openTakeovers: readonly Takeover[]; extra?: readonly string[]; budget: number }): string | null {
   if (input.budget < 200) return null;
-  const head = `【群助手 harness · ${clip(oneLine(input.groupLabel), 40)}】`;
+  const head = `【群助手 harness · ${clip(oneLine(input.groupLabel), 40)}${input.groupId ? ` · 群 ID ${input.groupId}` : ""}】`;
   const takeoverLines = input.openTakeovers.map(t => `- ${t.takeoverId}：${t.senderLabel}${categoryText[t.category]}「${clip(t.excerpt, 60)}」→ 本轮回应：evoloop group takeover answer ${t.takeoverId} --cause … (--practice … | --no-practice …)`);
   const practiceLines = input.practices.map((p, i) => `${i + 1}. ${clip(oneLine(p.text), 200)}${p.groupId ? "" : "（全部群）"}`);
   const sections: string[] = [head];

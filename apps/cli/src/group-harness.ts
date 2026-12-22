@@ -14,9 +14,13 @@ export const groupHelp = [
   "group practices --project UUID [--group UUID (its own and the project-wide ones)] [--all (retired too)]",
   "group practice add --project UUID (--group UUID | --every-group) --text TEXT [--keywords a,b] [--source group_message|leader] [--source-ref TEXT] [--operation UUID]",
   "group practice retire PRACTICE_UUID --project UUID --reason TEXT",
+  "group orders --project UUID [--group UUID] [--state open|done|all (default open)] [--stuck-hours N] (orders, longest at their step first)",
+  "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
+  "group order done ORDER --project UUID --group UUID",
+  "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref"] as const;
+export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours"] as const;
 export const groupSwitches = ["all", "every-group"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
@@ -66,6 +70,24 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const reason = args.option("reason");
     if (!reason) throw new GroupUsageError("practice retire requires --reason TEXT.");
     return client.post(`${base}/practices/${uuid(target, "Practice")}/retire`, { reason });
+  }
+  if (noun === "orders")
+    return client.get(`${base}/orders${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), state: args.option("state") === "all" ? undefined : args.option("state") ?? "open",
+      stuckHours: args.option("stuck-hours") })}`);
+  if (noun === "reminders")
+    return client.get(`${base}/order-reminders${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), since: args.option("since") })}`);
+  if (noun === "order" && (verb === "set" || verb === "done")) {
+    if (!target) throw new GroupUsageError(`order ${verb} requires the order number.`);
+    const groupId = uuid(args.option("group"), "Group");
+    if (verb === "done") return client.post(`${base}/orders/done`, { groupId, orderRef: target });
+    const cleared = (key: string): string | null | undefined => { const value = args.option(key); return value === undefined ? undefined : value === "none" ? null : value; };
+    const waitingOn = cleared("waiting-on");
+    if (waitingOn !== undefined && waitingOn !== null && waitingOn !== "them" && waitingOn !== "us") throw new GroupUsageError("--waiting-on takes them, us or none.");
+    const remindAt = cleared("remind-at");
+    if (remindAt && Number.isNaN(Date.parse(remindAt))) throw new GroupUsageError("--remind-at takes an ISO time with its offset, such as 2026-12-22T15:00:00+08:00, or none.");
+    const body = Object.fromEntries(Object.entries({ step: cleared("step"), waitingOn, remindAt, remindNote: cleared("remind-note"), note: cleared("note") }).filter(([, value]) => value !== undefined));
+    if (!Object.keys(body).length) throw new GroupUsageError("order set needs at least one of --step, --waiting-on, --remind-at, --remind-note, --note.");
+    return client.post(`${base}/orders`, { groupId, orderRef: target, ...body });
   }
   throw new GroupUsageError(`Use one of: ${groupHelp.map(line => line.split(" --")[0]).join("; ")}.`);
 }

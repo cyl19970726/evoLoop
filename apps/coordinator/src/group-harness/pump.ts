@@ -1,16 +1,18 @@
 // The 群助手 harness pump (docs/architecture/group-assistant-harness.md §4–5). Each round, for every enabled project:
 //   1. observe: read the native items of each settled group assistant Turn that has no observation yet and record, once, what was recognised;
-//   2. hand over: for each problem card that reached its threshold, create the defect Task and hand it to the on-duty seat.
+//   2. hand over: for each problem card that reached its threshold, create the defect Task and hand it to the on-duty seat;
+//   3. tell the group assistant of new takeovers, agreed reminder times that came, and (once a local day) its todo list.
 // Nothing here asks a model. A Turn whose items cannot be read is tried again next round, and recorded as unreadable after a few tries so it
 // does not hold the queue. The defect Task's id is fixed by the card; every attempt carries a fresh operation id (as the staffing review does),
 // so a refusal is not replayed forever and a lost answer finds the same Task next round.
 import { randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
-import { stableUuid, type DetectedTakeover, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
+import { dailyTodoMessageId, stableUuid, type DailyTodo, type DetectedTakeover, type DutyGroup, type GroupOrder, type OrderReminder, type OrderResult, type OrderState, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
   type UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
 import type { GroupHarnessEntry } from "./configuration.js";
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
 import { detectTakeovers, takeoverNotice } from "./takeovers.js";
+import { dailyTodoMessage, localClock, minutesOf, orderResults, remindAtMessage, stalledText } from "./orders.js";
 
 export interface GroupHarnessStore {
   unobservedTurns(lookbackHours: number, limit?: number): Promise<UnobservedGroupTurn[]>;
@@ -24,6 +26,19 @@ export interface TakeoverStore {
   recordTakeovers(detected: readonly DetectedTakeover[]): Promise<Takeover[]>;
   takeoversAwaitingNotice(limit?: number): Promise<Takeover[]>;
   markNotice(id: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
+}
+export interface OrderStore {
+  applyResults(turn: { groupId: string; sessionId: string; turnId: string }, results: readonly OrderResult[], at: string, failuresBeforeReminder: number): Promise<OrderReminder[]>;
+  remindStalled(now: string, stallHours: number, text: (order: GroupOrder) => string): Promise<OrderReminder[]>;
+  remindDue(now: string, text: (order: GroupOrder) => string): Promise<OrderReminder[]>;
+  remindersAwaitingPost(limit?: number): Promise<OrderReminder[]>;
+  markReminderPost(id: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
+  dutyGroups(): Promise<DutyGroup[]>;
+  orders(filter: { groupId?: string | undefined; state?: OrderState | undefined; limit?: number | undefined }): Promise<GroupOrder[]>;
+  dailyTodo(groupId: string, day: string): Promise<DailyTodo | null>;
+  recordDailyTodo(todo: { groupId: string; day: string; sessionId: string; openOrders: number; listed: number; text: string | null; at: string }): Promise<DailyTodo>;
+  dailyTodosAwaitingPost(limit?: number): Promise<DailyTodo[]>;
+  markDailyTodoPost(groupId: string, day: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
 }
 /** As postAttentionMessage answers: posted, refused for good (these ids will not be accepted), or not now. */
 export interface PostOutcome { ok: boolean; definitelyRejected?: boolean | undefined; reason?: string | undefined }
@@ -44,6 +59,8 @@ export interface GroupHarnessDeps {
   takeovers?(projectId: string): TakeoverStore;
   /** Post one ordinary message to a group assistant's Session as the harness identity, with fixed ids. */
   post?(entry: GroupHarnessEntry, sessionId: string, content: string, messageId: string, operationId: string): Promise<PostOutcome>;
+  /** Orders (§5.4); absent: orders are not followed. */
+  orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
   afterObserved?(entry: GroupHarnessEntry, turn: UnobservedGroupTurn, facts: TurnFacts): Promise<void>;
   now(): string;
@@ -101,6 +118,8 @@ export class GroupHarnessPump {
       try { await this.observe(entry); } catch (error) { this.deps.onError(error, `observe ${entry.projectId}`); }
       try { await this.handOver(entry); } catch (error) { this.deps.onError(error, `defect tasks ${entry.projectId}`); }
       try { await this.noticeTakeovers(entry); } catch (error) { this.deps.onError(error, `takeover notices ${entry.projectId}`); }
+      try { await this.remindOrders(entry); } catch (error) { this.deps.onError(error, `order reminders ${entry.projectId}`); }
+      try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
     }
   }
 
@@ -130,6 +149,11 @@ export class GroupHarnessPump {
           try { await this.deps.takeovers(entry.projectId).recordTakeovers(detected); } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
         }
       }
+      const results = orderResults(facts);
+      if (saved && this.deps.orders && results.length) {
+        try { await this.deps.orders(entry.projectId).applyResults(turn, results, turn.settledAt, entry.orders.failuresBeforeReminder); }
+        catch (error) { this.deps.onError(error, `orders of Turn ${turn.turnId}`); }
+      }
       if (saved && this.deps.afterObserved) {
         try { await this.deps.afterObserved(entry, turn, facts); } catch (error) { this.deps.onError(error, `after Turn ${turn.turnId}`); }
       }
@@ -147,6 +171,45 @@ export class GroupHarnessPump {
         stableUuid("group-takeover-notice", entry.projectId, takeover.takeoverId, "operation"));
       if (posted.ok) await store.markNotice(takeover.takeoverId, { messageId, at: this.deps.now() });
       else if (posted.definitelyRejected) await store.markNotice(takeover.takeoverId, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
+    }
+  }
+
+  /** Stall and agreed-time reminders: the first wait for the next Turn's context, the second wake the group assistant now. */
+  async remindOrders(entry: GroupHarnessEntry): Promise<void> {
+    if (!this.deps.orders) return;
+    const store = this.deps.orders(entry.projectId), now = this.deps.now();
+    await store.remindStalled(now, entry.orders.stallHours, order => stalledText(order, now, entry.timeZone));
+    await store.remindDue(now, order => remindAtMessage(order, order.groupLabel ?? order.groupId, entry.timeZone));
+    if (!this.deps.post) return;
+    for (const reminder of await store.remindersAwaitingPost()) {
+      if (!this.deps.canWrite()) return;
+      const messageId = stableUuid("group-order-reminder-post", entry.projectId, reminder.reminderId, "message");
+      const posted = await this.deps.post(entry, reminder.sessionId, reminder.text, messageId, stableUuid("group-order-reminder-post", entry.projectId, reminder.reminderId, "operation"));
+      if (posted.ok) await store.markReminderPost(reminder.reminderId, { messageId, at: this.deps.now() });
+      else if (posted.definitelyRejected) await store.markReminderPost(reminder.reminderId, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
+    }
+  }
+
+  /** Once a local day, from the configured time on, give each group on duty its todo list; a day with nothing open is recorded without a message. */
+  async dailyTodos(entry: GroupHarnessEntry): Promise<void> {
+    if (!this.deps.orders || !this.deps.post || entry.orders.dailyTodoAt === null) return;
+    const store = this.deps.orders(entry.projectId), now = this.deps.now();
+    const clock = localClock(now, entry.timeZone);
+    if (clock.minutes >= minutesOf(entry.orders.dailyTodoAt)) {
+      const skipped = new Set(entry.groups.filter(group => !group.dailyTodo).map(group => group.groupId));
+      for (const group of await store.dutyGroups()) {
+        if (skipped.has(group.groupId) || await store.dailyTodo(group.groupId, clock.day)) continue;
+        const orders = await store.orders({ groupId: group.groupId, state: "open", limit: 500 });
+        const message = dailyTodoMessage({ groupLabel: group.label, groupId: group.groupId, day: clock.day, orders, now, timeZone: entry.timeZone, limit: entry.orders.dailyTodoLimit });
+        await store.recordDailyTodo({ groupId: group.groupId, day: clock.day, sessionId: group.sessionId, openOrders: orders.length, listed: message.listed, text: message.text, at: now });
+      }
+    }
+    for (const todo of await store.dailyTodosAwaitingPost()) {
+      if (!this.deps.canWrite()) return;
+      const messageId = dailyTodoMessageId(entry.projectId, todo.groupId, todo.day, "message");
+      const posted = await this.deps.post(entry, todo.sessionId, todo.text!, messageId, dailyTodoMessageId(entry.projectId, todo.groupId, todo.day, "operation"));
+      if (posted.ok) await store.markDailyTodoPost(todo.groupId, todo.day, { messageId, at: this.deps.now() });
+      else if (posted.definitelyRejected) await store.markDailyTodoPost(todo.groupId, todo.day, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
     }
   }
 

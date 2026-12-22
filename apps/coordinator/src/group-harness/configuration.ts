@@ -25,14 +25,19 @@ const signal = z.strictObject({ text: z.string().trim().min(1).max(50), category
 const group = z.strictObject({
   groupId: z.uuid(),
   owners: z.array(z.strictObject({ senderId: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/), label: z.string().trim().min(1).max(100) })).max(20).default([]),
+  /** Whether this group gets the daily todo list (§9 question 5: agency groups may be left out). */
+  dailyTodo: z.boolean().default(true),
 });
+const timeZone = z.string().min(1).max(64).refine(zone => { try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; } }, "Unknown time zone");
+const ORDER_DEFAULTS = { failuresBeforeReminder: 2, stallHours: 48, dailyTodoAt: "10:00", dailyTodoLimit: 8 } as const;
 
 export const groupHarnessEntrySchema = z.strictObject({
   projectId: z.uuid(),
   enabled: z.boolean(),
   /** The harness identity: creates the defect Task (`task` permission) and hands it over (`team.dispatch`). */
   actorId: z.string().min(1).max(100),
-  timeZone: z.string().min(1).max(64).default("Asia/Shanghai"),
+  /** The IANA zone of the daily todo list and of the times in messages. */
+  timeZone: timeZone.default("Asia/Shanghai"),
   pollIntervalMs: z.number().int().min(1000).max(600_000).default(15_000),
   /** Settled Turns older than this are not observed any more. */
   lookbackHours: z.number().int().min(1).max(168).default(72),
@@ -53,6 +58,14 @@ export const groupHarnessEntrySchema = z.strictObject({
     sendCommand: regex.default("wechat\\.py\\b[^\\n]*\\bsend\\b"),
   }).default({ readCommand: "wechat\\.py\\b[^\\n]*\\bread\\b", sendCommand: "wechat\\.py\\b[^\\n]*\\bsend\\b" }),
   takeover: z.strictObject({ signals: z.array(signal).min(1).max(50).default([...DEFAULT_TAKEOVER_SIGNALS]) }).default({ signals: [...DEFAULT_TAKEOVER_SIGNALS] }),
+  /** Orders (§5.4): failures on one account that ask for another, hours without progress that count as stalled, and the daily list. */
+  orders: z.strictObject({
+    failuresBeforeReminder: z.number().int().min(1).max(20).default(ORDER_DEFAULTS.failuresBeforeReminder),
+    stallHours: z.number().int().min(1).max(720).default(ORDER_DEFAULTS.stallHours),
+    /** Local time of the daily todo list in `timeZone`; null: no daily list. */
+    dailyTodoAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().default(ORDER_DEFAULTS.dailyTodoAt),
+    dailyTodoLimit: z.number().int().min(1).max(20).default(ORDER_DEFAULTS.dailyTodoLimit),
+  }).default({ ...ORDER_DEFAULTS }),
   groups: z.array(group).max(100).default([]),
 });
 export const groupHarnessConfigurationSchema = z.array(groupHarnessEntrySchema).max(50)

@@ -40,3 +40,24 @@ test("an answer without exactly one change, or a practice without its scope, is 
   assert.equal(code, 2);
   assert.match(err.join(""), /INVALID_INPUT/);
 });
+
+test("order commands: none clears a field, and a change needs something to change", async () => {
+  const c = client();
+  const group = "50000000-0000-4000-8000-000000000001";
+  await groupCommand(args(["orders"], { group, "stuck-hours": "24" }), c, projectId);
+  await groupCommand(args(["orders"], { state: "all" }), c, projectId);
+  await groupCommand(args(["order", "set", "A-1"], { group, "waiting-on": "them", "remind-at": "2026-12-22T15:00:00+08:00", "remind-note": "催 KYC" }), c, projectId);
+  await groupCommand(args(["order", "set", "A-1"], { group, "remind-at": "none", step: "等出卡" }), c, projectId);
+  await groupCommand(args(["order", "done", "A-1"], { group }), c, projectId);
+  const base = `/api/projects/${projectId}/group-harness`;
+  assert.deepEqual(c.calls.map(([method, path, body]) => [method, path, body]), [
+    ["GET", `${base}/orders?groupId=${group}&state=open&stuckHours=24`, undefined], ["GET", `${base}/orders`, undefined],
+    ["POST", `${base}/orders`, { groupId: group, orderRef: "A-1", waitingOn: "them", remindAt: "2026-12-22T15:00:00+08:00", remindNote: "催 KYC" }],
+    ["POST", `${base}/orders`, { groupId: group, orderRef: "A-1", step: "等出卡", remindAt: null }],
+    ["POST", `${base}/orders/done`, { groupId: group, orderRef: "A-1" }]]);
+  await assert.rejects(groupCommand(args(["order", "set", "A-1"], { group }), c, projectId), GroupUsageError);
+  await assert.rejects(groupCommand(args(["order", "set", "A-1"], { group, "waiting-on": "me" }), c, projectId), GroupUsageError);
+  await assert.rejects(groupCommand(args(["order", "set", "A-1"], { group, "remind-at": "tomorrow" }), c, projectId), GroupUsageError);
+  await assert.rejects(groupCommand(args(["order", "done", "A-1"], {}), c, projectId), GroupUsageError);
+  assert.equal(c.calls.length, 5);
+});

@@ -1,5 +1,5 @@
-// The harness part of every group assistant Turn (§5.3): the practice book and the unanswered takeovers, added after the Role context so
-// a practice written in one Turn applies from the next, whatever the model remembers.
+// The harness part of every group assistant Turn (§5.3–5.4): the unanswered takeovers, the order reminders and the practice book, added after
+// the Role context so a practice written in one Turn applies from the next, whatever the model remembers.
 import type { Practice, SessionGroup, Takeover } from "@evoloop/adapter-postgres/group-harness";
 import type { GroupHarnessEntry } from "./configuration.js";
 import { groupContext } from "./takeovers.js";
@@ -21,10 +21,12 @@ export async function withHarnessContext(base: string | null, target: { projectI
   if (!entry) return base;
   const group = await store.sessionGroup(target.sessionId);
   if (!group || (group.state !== "trial" && group.state !== "active")) return base;
+  const budget = TURN_CONTEXT_LIMIT - (base ? base.length + 1 : 0);
+  // No room: nothing is taken, so a reminder is not marked delivered without being shown.
+  if (budget < 200) return base;
   const [practices, openTakeovers, lines] = await Promise.all([store.practices({ forGroup: group.groupId, limit: 100 }),
     store.takeovers({ sessionId: target.sessionId, state: "open", limit: 50 }), extra ? extra(entry, group) : Promise.resolve([])]);
-  const budget = TURN_CONTEXT_LIMIT - (base ? base.length + 1 : 0);
-  const harness = groupContext({ groupLabel: group.label, practices, openTakeovers: [...openTakeovers].reverse(), extra: lines, budget });
+  const harness = groupContext({ groupLabel: group.label, groupId: group.groupId, practices, openTakeovers: [...openTakeovers].reverse(), extra: lines, budget });
   if (!harness) return base;
   return base ? `${base}\n${harness}` : harness;
 }
