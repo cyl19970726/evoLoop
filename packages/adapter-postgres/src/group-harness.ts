@@ -76,26 +76,33 @@ export class PgGroupHarness {
 
   /**
    * Settled Turns of group assistants in groups on trial or active duty, inside the look-back window, that have no observation yet: oldest first.
-   * Only Turns opened by an ordinary message are here; that is how the doorbell wakes a group assistant.
+   * Only Turns opened by an ordinary message are here; that is how the doorbell wakes a group assistant. `notBefore`: none settled earlier.
    */
-  async unobservedTurns(lookbackHours: number, limit = 20): Promise<UnobservedGroupTurn[]> {
+  async unobservedTurns(lookbackHours: number, limit = 20, notBefore: string | null = null): Promise<UnobservedGroupTurn[]> {
     const r = await this.pool.query(`SELECT g.group_id, p.session_id, p.native_turn_id, p.message_id, p.started_at, p.updated_at
       FROM session_message_processing p
       JOIN message_group g ON g.project_id=p.project_id AND g.session_id=p.session_id AND g.state IN ('trial','active')
       WHERE p.project_id=$1 AND p.state IN ('completed','failed') AND p.native_turn_id IS NOT NULL
-        AND p.updated_at > now() - make_interval(hours => $2::int)
+        AND p.updated_at > now() - make_interval(hours => $2::int) AND ($4::timestamptz IS NULL OR p.updated_at >= $4)
         AND NOT EXISTS (SELECT 1 FROM group_turn_observation o WHERE o.project_id=p.project_id AND o.session_id=p.session_id AND o.turn_id=p.native_turn_id)
-      ORDER BY p.updated_at, p.native_turn_id LIMIT $3`, [this.projectId, lookbackHours, limit]);
+      ORDER BY p.updated_at, p.native_turn_id LIMIT $3`, [this.projectId, lookbackHours, limit, notBefore]);
     return r.rows.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.native_turn_id, messageId: x.message_id,
       startedAt: iso(x.started_at)!, settledAt: iso(x.updated_at)! }));
+  }
+
+  /** When the harness first observed a Turn of this project (its start), or null when it never has. */
+  async startedAt(): Promise<string | null> {
+    const r = await this.pool.query(`SELECT min(observed_at) AS started FROM group_turn_observation WHERE project_id=$1`, [this.projectId]);
+    return iso(r.rows[0]?.started ?? null);
   }
 
   /**
    * Save one Turn's observation and its rejections in one transaction. Returns false when the Turn was already observed (nothing is written).
    * Each new occurrence counts on the current card of its code; the card reaching its threshold turns to `task_pending` with its Task id fixed.
    * A card whose Task is done or cancelled is superseded by the next generation, which starts counting from this occurrence.
+   * `quiet` (a Turn from before the harness started): its occurrences count, but do not move a card to `task_pending`; the next one that is not quiet does.
    */
-  async recordObservation(observation: TurnObservation, threshold: number): Promise<boolean> {
+  async recordObservation(observation: TurnObservation, threshold: number, options: { quiet?: boolean } = {}): Promise<boolean> {
     const { turn } = observation;
     return inTransaction(this.pool, async client => {
       const inserted = await client.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,
@@ -111,13 +118,13 @@ export class PgGroupHarness {
         const key = JSON.stringify([rejection.code, rejection.orderRef]);
         if (seen.has(key)) continue;
         seen.add(key);
-        await this.countOccurrence(client, turn, rejection, threshold, observation.observedAt);
+        await this.countOccurrence(client, turn, rejection, threshold, observation.observedAt, options.quiet === true);
       }
       return true;
     });
   }
 
-  private async countOccurrence(client: PoolClient, turn: UnobservedGroupTurn, rejection: PlatformRejection, threshold: number, at: string): Promise<void> {
+  private async countOccurrence(client: PoolClient, turn: UnobservedGroupTurn, rejection: PlatformRejection, threshold: number, at: string, quiet: boolean): Promise<void> {
     let card = (await client.query(`SELECT c.*, t.state AS task_state FROM group_problem_card c
         LEFT JOIN task t ON t.project_id=c.project_id AND t.task_id=c.task_id AND c.state='task_created'
         WHERE c.project_id=$1 AND c.error_code=$2 AND c.state<>'superseded' FOR UPDATE OF c`, [this.projectId, rejection.code])).rows[0];
@@ -143,10 +150,10 @@ export class PgGroupHarness {
     await client.query(`UPDATE group_problem_card c SET occurrences=c.occurrences+1,
         group_count=(SELECT count(DISTINCT o.group_id) FROM group_problem_occurrence o WHERE o.project_id=c.project_id AND o.error_code=c.error_code AND o.generation=c.generation),
         last_seen_at=GREATEST(c.last_seen_at,$4::timestamptz),
-        state=CASE WHEN c.state='counting' AND c.occurrences+1>=c.threshold THEN 'task_pending' ELSE c.state END,
-        task_id=CASE WHEN c.state='counting' AND c.occurrences+1>=c.threshold THEN $5::uuid ELSE c.task_id END,
+        state=CASE WHEN c.state='counting' AND c.occurrences+1>=c.threshold AND NOT $6 THEN 'task_pending' ELSE c.state END,
+        task_id=CASE WHEN c.state='counting' AND c.occurrences+1>=c.threshold AND NOT $6 THEN $5::uuid ELSE c.task_id END,
         version=c.version+1, updated_at=$4
-      WHERE c.project_id=$1 AND c.error_code=$2 AND c.generation=$3`, [this.projectId, rejection.code, generation, at, taskId]);
+      WHERE c.project_id=$1 AND c.error_code=$2 AND c.generation=$3`, [this.projectId, rejection.code, generation, at, taskId, quiet]);
   }
 
   /** Cards whose defect Task is still to be created, or created but not yet handed to the on-duty seat. */
