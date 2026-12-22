@@ -22,6 +22,10 @@ export interface TurnObservation {
   itemCount: number;
   platformResults: number;
   rejections: PlatformRejection[];
+  /** Calls that wrote to the platform, accepted or rejected (§5.6). */
+  platformWrites?: number | undefined;
+  /** Messages sent to the group directly, not through the send gate. */
+  bypassSends?: number | undefined;
   observedAt: string;
 }
 
@@ -95,10 +99,11 @@ export class PgGroupHarness {
     const { turn } = observation;
     return inTransaction(this.pool, async client => {
       const inserted = await client.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,
-          read_state,item_count,platform_results,platform_rejections,observed_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+          read_state,item_count,platform_results,platform_rejections,observed_at,platform_writes,bypass_sends)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
         [this.projectId, turn.sessionId, turn.turnId, turn.groupId, turn.messageId, turn.startedAt, turn.settledAt, observation.readState,
-          observation.itemCount, observation.platformResults, observation.rejections.length, observation.observedAt]);
+          observation.itemCount, observation.platformResults, observation.rejections.length, observation.observedAt,
+          observation.readState === "read" ? observation.platformWrites ?? 0 : 0, observation.readState === "read" ? observation.bypassSends ?? 0 : 0]);
       if (!inserted.rowCount) return false;
       const seen = new Set<string>();
       for (const rejection of observation.rejections) {
@@ -673,5 +678,85 @@ export class PgGroupOutbound {
       AND ($4::timestamptz IS NULL OR created_at>=$4) ORDER BY created_at DESC, outbound_id LIMIT $5`,
       [this.projectId, filter.groupId ?? null, filter.verdict ?? null, filter.since ?? null, filter.limit ?? 100]);
     return r.rows.map(outboundOf);
+  }
+}
+
+// ── Part 5: the per-turn ledger (§5.6) ──
+
+/** One observed Turn's ledger. Counts from the Turn's own items are null for Turns observed before the ledger existed. */
+export interface LedgerTurn {
+  groupId: string; groupLabel: string | null; sessionId: string; turnId: string; startedAt: string; settledAt: string; readState: "read" | "unreadable";
+  /**
+   * Gate messages judged while the Turn ran: sent (passed, or would_block while the gate only observes), of those carrying a result, blocked,
+   * would have been blocked (sent all the same while observing), and let through but not (yet) sent.
+   */
+  sentThroughGate: number; withResult: number; blocked: number; wouldBlock: number; notSent: number;
+  bypassSends: number | null; sent: number | null; takeovers: number; platformWrites: number | null; platformRejections: number;
+}
+/** One group's ledger for one local day. Gate messages count by the day they were judged, takeovers by the day they were seen. */
+export interface LedgerDay {
+  groupId: string; groupLabel: string | null; day: string; turns: number; unreadableTurns: number;
+  sentThroughGate: number; withResult: number; blocked: number; wouldBlock: number; notSent: number; bypassSends: number; sent: number;
+  takeovers: number; platformWrites: number; platformRejections: number;
+}
+const n = (value: unknown): number => Number(value ?? 0);
+const nullable = (value: unknown): number | null => value === null || value === undefined ? null : Number(value);
+
+export class PgGroupLedger {
+  constructor(private readonly pool: Pool, private readonly projectId: string) {}
+
+  /** Observed Turns, newest first, with what the gate and the takeovers add to each. */
+  async turns(filter: { groupId?: string | undefined; sessionId?: string | undefined; since: string; until: string; limit?: number | undefined }): Promise<LedgerTurn[]> {
+    const r = await this.pool.query(`SELECT o.*, g.label,
+        (SELECT count(*) FROM group_takeover k WHERE k.project_id=o.project_id AND k.session_id=o.session_id AND k.turn_id=o.turn_id) AS takeovers,
+        b.sent_through_gate, b.with_result, b.blocked, b.would_block, b.not_sent
+      FROM group_turn_observation o
+      LEFT JOIN message_group g ON g.project_id=o.project_id AND g.group_id=o.group_id
+      LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE verdict IN ('pass','would_block') AND send_state='sent') AS sent_through_gate,
+          count(*) FILTER (WHERE verdict IN ('pass','would_block') AND send_state='sent' AND with_result) AS with_result,
+          count(*) FILTER (WHERE verdict='blocked') AS blocked, count(*) FILTER (WHERE verdict='would_block') AS would_block,
+          count(*) FILTER (WHERE verdict IN ('pass','would_block') AND send_state<>'sent') AS not_sent
+        FROM group_outbound x WHERE x.project_id=o.project_id AND x.session_id=o.session_id AND x.created_at>=o.turn_started_at AND x.created_at<=o.turn_settled_at) b ON true
+      WHERE o.project_id=$1 AND ($2::uuid IS NULL OR o.group_id=$2) AND ($3::uuid IS NULL OR o.session_id=$3) AND o.turn_settled_at>=$4 AND o.turn_settled_at<$5
+      ORDER BY o.turn_settled_at DESC, o.turn_id LIMIT $6`,
+      [this.projectId, filter.groupId ?? null, filter.sessionId ?? null, filter.since, filter.until, filter.limit ?? 200]);
+    return r.rows.map(x => {
+      const bypass = nullable(x.bypass_sends);
+      return { groupId: x.group_id, groupLabel: x.label ?? null, sessionId: x.session_id, turnId: x.turn_id, startedAt: iso(x.turn_started_at)!, settledAt: iso(x.turn_settled_at)!,
+        readState: x.read_state, sentThroughGate: n(x.sent_through_gate), withResult: n(x.with_result), blocked: n(x.blocked), wouldBlock: n(x.would_block), notSent: n(x.not_sent),
+        bypassSends: bypass,
+        sent: bypass === null ? null : n(x.sent_through_gate) + bypass, takeovers: n(x.takeovers), platformWrites: nullable(x.platform_writes), platformRejections: n(x.platform_rejections) };
+    });
+  }
+
+  /** Per group and local day in `timeZone` (an IANA zone the caller has checked), oldest day first. */
+  async days(filter: { groupId?: string | undefined; since: string; until: string; timeZone: string }): Promise<LedgerDay[]> {
+    const r = await this.pool.query(`WITH facts AS (
+        SELECT group_id, (turn_settled_at AT TIME ZONE $5)::date AS day, 1 AS turns, (read_state='unreadable')::int AS unreadable, 0 AS sent_through_gate, 0 AS with_result,
+          0 AS blocked, 0 AS would_block, 0 AS not_sent, COALESCE(bypass_sends,0) AS bypass_sends, 0 AS takeovers, COALESCE(platform_writes,0) AS platform_writes, platform_rejections
+        FROM group_turn_observation WHERE project_id=$1 AND turn_settled_at>=$3 AND turn_settled_at<$4
+        UNION ALL
+        SELECT group_id, (created_at AT TIME ZONE $5)::date, 0, 0, (verdict IN ('pass','would_block') AND send_state='sent')::int, (verdict IN ('pass','would_block') AND send_state='sent' AND with_result)::int,
+          (verdict='blocked')::int, (verdict='would_block')::int, (verdict IN ('pass','would_block') AND send_state<>'sent')::int, 0, 0, 0, 0
+        FROM group_outbound WHERE project_id=$1 AND created_at>=$3 AND created_at<$4
+        UNION ALL
+        SELECT group_id, (observed_at AT TIME ZONE $5)::date, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0
+        FROM group_takeover WHERE project_id=$1 AND observed_at>=$3 AND observed_at<$4)
+      SELECT f.group_id, g.label, f.day::text AS day, sum(turns) AS turns, sum(unreadable) AS unreadable, sum(sent_through_gate) AS sent_through_gate, sum(with_result) AS with_result,
+        sum(blocked) AS blocked, sum(would_block) AS would_block, sum(not_sent) AS not_sent, sum(bypass_sends) AS bypass_sends, sum(takeovers) AS takeovers, sum(platform_writes) AS platform_writes,
+        sum(platform_rejections) AS platform_rejections
+      FROM facts f LEFT JOIN message_group g ON g.project_id=$1 AND g.group_id=f.group_id
+      WHERE ($2::uuid IS NULL OR f.group_id=$2) GROUP BY f.group_id, g.label, f.day ORDER BY f.day, g.label, f.group_id`,
+      [this.projectId, filter.groupId ?? null, filter.since, filter.until, filter.timeZone]);
+    return r.rows.map(x => ({ groupId: x.group_id, groupLabel: x.label ?? null, day: x.day, turns: n(x.turns), unreadableTurns: n(x.unreadable),
+      sentThroughGate: n(x.sent_through_gate), withResult: n(x.with_result), blocked: n(x.blocked), wouldBlock: n(x.would_block), notSent: n(x.not_sent), bypassSends: n(x.bypass_sends),
+      sent: n(x.sent_through_gate) + n(x.bypass_sends), takeovers: n(x.takeovers), platformWrites: n(x.platform_writes), platformRejections: n(x.platform_rejections) }));
+  }
+
+  /** The newest observed Turn of one Session that sent around the gate, if it is the newest observed Turn at all. */
+  async lastBypass(sessionId: string): Promise<{ turnId: string; bypassSends: number; settledAt: string } | null> {
+    const x = (await this.pool.query(`SELECT turn_id, bypass_sends, turn_settled_at FROM group_turn_observation WHERE project_id=$1 AND session_id=$2
+      ORDER BY turn_settled_at DESC, turn_id DESC LIMIT 1`, [this.projectId, sessionId])).rows[0];
+    return x && Number(x.bypass_sends) > 0 ? { turnId: x.turn_id, bypassSends: Number(x.bypass_sends), settledAt: iso(x.turn_settled_at)! } : null;
   }
 }

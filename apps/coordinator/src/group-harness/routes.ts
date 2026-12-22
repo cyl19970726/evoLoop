@@ -5,8 +5,9 @@ import { z } from "zod";
 import { hasPermission, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
-import { GroupHarnessConflict, PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { OutboundRefusal, submitOutbound, type SendGateMode } from "./outbound.js";
+import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
 const uuid = z.uuid();
@@ -180,5 +181,20 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const q = z.strictObject({ groupId: uuid.optional(), verdict: z.enum(["pass", "blocked", "would_block"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
       limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
+  });
+
+  // The per-turn ledger (§5.6): per group and local day, or per Turn. The review and the daily report read this instead of the chat.
+  app.get("/api/projects/:projectId/group-harness/ledger", async request => {
+    const p = project(request.params);
+    await groupHarnessReader(service, request.principal, p.projectId);
+    const q = z.strictObject({ groupId: uuid.optional(), sessionId: uuid.optional(), since: z.iso.datetime({ offset: true }).optional(), until: z.iso.datetime({ offset: true }).optional(),
+      by: z.enum(["day", "turn"]).default("day"), timeZone: z.string().min(1).max(64).refine(isTimeZone, "Unknown time zone").default("Asia/Shanghai"),
+      limit: z.coerce.number().int().min(1).max(500).default(200) }).parse(request.query);
+    const window = ledgerWindow(clock.now(), q.since, q.until);
+    if (!window) throw new DomainError("INVALID_INPUT", "since must be before until, at most 92 days apart");
+    const ledger = new PgGroupLedger(pool, p.projectId);
+    if (q.by === "turn") return { by: "turn", ...window, items: await ledger.turns({ ...window, groupId: q.groupId, sessionId: q.sessionId, limit: q.limit }) };
+    if (q.sessionId) throw new DomainError("INVALID_INPUT", "sessionId reads Turns: add by=turn");
+    return { by: "day", ...window, timeZone: q.timeZone, items: await ledger.days({ ...window, groupId: q.groupId, timeZone: q.timeZone }) };
   });
 }

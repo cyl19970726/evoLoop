@@ -29,9 +29,10 @@ export const groupHelp = [
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
   "group send --project UUID --group UUID (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--operation UUID] (the send gate judges it; only a passed message is sent, by EVOLOOP_GROUP_SEND_COMMAND)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
+  "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict"] as const;
+export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
 export const groupSwitches = ["all", "every-group", "daily-todo"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
@@ -99,6 +100,13 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const body = Object.fromEntries(Object.entries({ step: cleared("step"), waitingOn, remindAt, remindNote: cleared("remind-note"), note: cleared("note") }).filter(([, value]) => value !== undefined));
     if (!Object.keys(body).length) throw new GroupUsageError("order set needs at least one of --step, --waiting-on, --remind-at, --remind-note, --note.");
     return client.post(`${base}/orders`, { groupId, orderRef: target, ...body });
+  }
+  if (noun === "ledger") {
+    const by = args.option("by");
+    if (by !== undefined && by !== "day" && by !== "turn") throw new GroupUsageError("--by takes day or turn.");
+    if (args.option("session") && by !== "turn") throw new GroupUsageError("--session reads Turns: add --by turn.");
+    return client.get(`${base}/ledger${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), sessionId: args.option("session") && uuid(args.option("session"), "Session"),
+      since: args.option("since"), until: args.option("until"), by, timeZone: args.option("time-zone") })}`);
   }
   if (noun === "outbound")
     return client.get(`${base}/outbound${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), verdict: args.option("verdict"), since: args.option("since") })}`);
