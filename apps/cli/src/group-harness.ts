@@ -1,17 +1,45 @@
 // `evoloop group …`: the 群助手 harness from the group assistant's and the reviewer's side (docs/architecture/group-assistant-harness.md).
 // Reads are plain GETs; each write is one POST whose result is printed, never retried here.
 import { randomUUID } from "node:crypto";
+import { CliApiError } from "./client.js";
+import { GroupSendJournalError, groupSendOperationId, groupSendTextHash, type GroupGateMode, type GroupSendJournal, type GroupSendRecord, type GroupSendRun } from "./group-send.js";
 
 export class GroupUsageError extends Error { readonly code = "INVALID_INPUT"; }
-/** The gate stopped the message (SEND_BLOCKED), or the send command failed after the gate let it through (SEND_FAILED). */
-export class GroupSendError extends Error { constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED", message: string, readonly data?: unknown) { super(message); } }
-/** What `group send` needs from the machine it runs on: the text, and the private send command (the text on its standard input). */
+/**
+ * SEND_BLOCKED: the gate stopped the message. SEND_FAILED: the send command failed. SEND_UNCERTAIN: this operation may already have been sent (an
+ * earlier run started the command and was not seen to finish, or the coordinator has it pending and this machine has no journal of it).
+ * GATE_UNAVAILABLE: the gate gave no verdict and this message is not sent without one. OPERATION_REUSE: the operation already sent other words.
+ * JOURNAL_UNREADABLE: this operation's journal file is damaged. JOURNAL_UNWRITABLE: the journal could not be written before the command ran, so
+ * nothing was sent.
+ */
+export class GroupSendError extends Error {
+  constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED" | "SEND_UNCERTAIN" | "GATE_UNAVAILABLE" | "OPERATION_REUSE" | "JOURNAL_UNREADABLE" | "JOURNAL_UNWRITABLE", message: string, readonly data?: unknown) { super(message); }
+}
+/** What `group send` needs from the machine it runs on: the text, the private send command (the text on its standard input) and its journal. */
 export interface GroupSendIO {
   body(): Promise<string>;
   /** EVOLOOP_GROUP_SEND_COMMAND: a shell command that sends standard input to the conversation given as $1. */
   command: string | undefined;
-  run(command: string, target: { conversationId: string; groupId: string }, text: string): Promise<{ exitCode: number | null; detail: string | null }>;
+  run(command: string, target: { conversationId: string; groupId: string }, text: string): Promise<GroupSendRun>;
+  /** What each operation's send did on this machine, so that one operation never runs the command twice. */
+  journal: GroupSendJournal;
+  /**
+   * EVOLOOP_GROUP_SEND_ON_GATE_ERROR: when the gate cannot be reached (no connection, a server error), open (the default) sends anyway only if
+   * the gate's last verdict for this group on this machine, within GATE_MEMORY_MS, said the project only observes; closed never sends without a
+   * verdict. A timeout is never sent through (the gate may have judged), nor is a refusal the gate gives (blocked, forbidden, unknown group).
+   */
+  onGateError?: string | undefined;
+  now?: () => string;
 }
+type Judged = { outbound: { verdict: string; sendState: string | null; sendDetail?: string | null; findings: Array<{ rule: string; message: string }> }; conversationId?: string;
+  mode?: GroupGateMode; repeated?: boolean };
+/** How long the gate's last word on a project's mode is trusted for a send while it cannot be reached. */
+export const GATE_MEMORY_MS = 24 * 3_600_000;
+/** How long the journal keeps an operation whose result the coordinator has. */
+export const GROUP_SEND_JOURNAL_DAYS = 14;
+/** The gate gave no answer: no connection, or a server-side error. Its own refusals (4xx) are answers; a timeout is neither (it may have judged). */
+const gateUnreachable = (error: unknown): boolean => error instanceof CliApiError && (error.status === 0 ? error.code === "TRANSPORT_UNKNOWN" : error.status >= 500);
+const gateTimedOut = (error: unknown): boolean => error instanceof CliApiError && error.status === 0 && error.code === "TIMEOUT";
 export interface GroupClient { get(path: string): Promise<unknown>; post(path: string, body: unknown): Promise<unknown> }
 export interface GroupArgs { words: string[]; option(key: string): string | undefined; has(key: string): boolean }
 
@@ -27,7 +55,8 @@ export const groupHelp = [
   "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
-  "group send --project UUID --group UUID (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--operation UUID] (the send gate judges it; only a passed message is sent, by EVOLOOP_GROUP_SEND_COMMAND)",
+  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] (the send gate judges it; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
+  "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
 ];
@@ -44,6 +73,36 @@ const query = (entries: Record<string, string | undefined>): string => {
   const q = new URLSearchParams(Object.entries(entries).filter((entry): entry is [string, string] => entry[1] !== undefined));
   return q.size ? `?${q}` : "";
 };
+
+/** A refusal the coordinator will give again for the same result: retrying it would only block the entries behind it. */
+const refusedForGood = (error: unknown): error is CliApiError => error instanceof CliApiError && [400, 403, 404, 409, 422].includes(error.status);
+/**
+ * Give the coordinator a result it is missing: through /result for a judged message, through /late for one sent while the gate was away (it has
+ * no record of that one yet). An uncertain send is not written: it stays pending there rather than read as not sent. A failure the coordinator
+ * would repeat (a 4xx) is kept as gaveUp and not offered again; any other failure keeps the entry for a later run. Never sends again.
+ */
+async function recordSendResult(client: GroupClient, base: string, journal: GroupSendJournal, entry: GroupSendRecord): Promise<{ recorded: unknown } | { gaveUp: string } | null> {
+  if (entry.resultRecorded || entry.gaveUp !== undefined || (entry.state !== "sent" && entry.state !== "failed")) return null;
+  try {
+    const recorded = entry.gate === "unavailable"
+      ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "sent",
+        detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt })
+      : await client.post(`${base}/outbound/${entry.outboundId}/result`, { sent: entry.state === "sent", detail: entry.detail });
+    await journal.update(entry.outboundId, { resultRecorded: true });
+    return { recorded };
+  } catch (error) {
+    if (!refusedForGood(error)) return null;
+    const gaveUp = `${error.code} (HTTP ${error.status})`;
+    await journal.update(entry.outboundId, { gaveUp }).catch(() => {});
+    return { gaveUp };
+  }
+}
+/** This group's sends made while the gate was away and not yet recorded: offer each to the coordinator once more. */
+async function recordLateSends(client: GroupClient, base: string, journal: GroupSendJournal, projectId: string, groupId: string, skip?: string) {
+  const list = (await journal.unrecorded(projectId, groupId, 20)).filter(r => r.outboundId !== skip);
+  const results = await Promise.all(list.map(entry => recordSendResult(client, base, journal, entry)));
+  return { recorded: results.filter(r => r && "recorded" in r).length, gaveUp: results.filter(r => r && "gaveUp" in r).length, left: results.filter(r => r === null).length };
+}
 
 export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string, send?: GroupSendIO): Promise<unknown> {
   const [, noun, verb, target] = args.words;
@@ -110,27 +169,111 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
   }
   if (noun === "outbound")
     return client.get(`${base}/outbound${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), verdict: args.option("verdict"), since: args.option("since") })}`);
+  if (noun === "late") {
+    if (!send) throw new GroupUsageError("group late is not available here.");
+    const groupId = uuid(args.option("group"), "Group");
+    return { groupId, ...await recordLateSends(client, base, send.journal, projectId, groupId) };
+  }
   if (noun === "send") {
     if (!send) throw new GroupUsageError("group send is not available here.");
     const groupId = uuid(args.option("group"), "Group");
     if (!send.command?.trim()) throw new GroupUsageError("Set EVOLOOP_GROUP_SEND_COMMAND in the private environment: a command that sends its standard input to the conversation $1.");
-    const operation = args.option("operation");
-    const outboundId = operation ? uuid(operation, "Operation") : randomUUID();
+    const operation = args.option("operation")?.trim();
+    if (!operation || !/^[A-Za-z0-9._:-]{1,100}$/.test(operation))
+      throw new GroupUsageError("group send needs --operation KEY: a UUID, or 1-100 letters, digits and ._:- that name this one message; a retry of the same message reuses it unchanged.");
+    const outboundId = groupSendOperationId(projectId, groupId, operation);
+    const onGateError = send.onGateError?.trim() || "open";
+    if (onGateError !== "open" && onGateError !== "closed") throw new GroupUsageError("EVOLOOP_GROUP_SEND_ON_GATE_ERROR takes open or closed.");
     const text = (await send.body()).trim();
     if (!text || text.length > 2000) throw new GroupUsageError("The message must be 1..2000 characters.");
-    const judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind: args.has("daily-todo") ? "daily_todo" : "message" }) as
-      { outbound: { verdict: string; sendState: string | null; sendDetail?: string | null; findings: Array<{ rule: string; message: string }> }; conversationId?: string };
-    // would_block: the gate only observes in this project; the message is sent, and what it would have stopped is in the printed result.
-    if (judged.outbound.verdict === "blocked")
-      throw new GroupSendError("SEND_BLOCKED", `发送闸拦下（${outboundId}）：${judged.outbound.findings.map(f => `[${f.rule}] ${f.message}`).join(" ")}`, judged);
-    // The same operation again after a recorded send: a success is not sent twice; a failure stays a failure, and a new operation sends again.
-    if (judged.outbound.sendState === "sent") return judged;
-    if (judged.outbound.sendState === "failed")
-      throw new GroupSendError("SEND_FAILED", `这条（${outboundId}）上次发送失败：${judged.outbound.sendDetail ?? "没有输出"}。核对群里确实没发出后，换一个新的 --operation 重发。`, judged);
-    const ran = await send.run(send.command, { conversationId: judged.conversationId!, groupId }, text);
-    const recorded = await client.post(`${base}/outbound/${outboundId}/result`, { sent: ran.exitCode === 0, detail: ran.detail });
-    if (ran.exitCode !== 0) throw new GroupSendError("SEND_FAILED", `发送命令失败（退出码 ${ran.exitCode ?? "无"}）：${ran.detail ?? "没有输出"}`, recorded);
-    return recorded;
+    const kind = args.has("daily-todo") ? "daily_todo" as const : "message" as const;
+    const now = send.now ?? (() => new Date().toISOString());
+    const textHash = groupSendTextHash(text);
+    const journal = send.journal;
+    const readJournal = async <T>(work: () => Promise<T>): Promise<T> => {
+      try { return await work(); }
+      catch (error) { if (error instanceof GroupSendJournalError) throw new GroupSendError("JOURNAL_UNREADABLE", error.message, { outboundId }); throw error; }
+    };
+    const recordResult = async (entry: GroupSendRecord): Promise<{ recorded: unknown } | null> => {
+      const outcome = await recordSendResult(client, base, journal, entry);
+      return outcome && "recorded" in outcome ? outcome : null;
+    };
+    // This operation already started the command on this machine: report what it did, never run it again.
+    const settle = async (entry: GroupSendRecord): Promise<unknown> => {
+      const recorded = await recordResult(entry);
+      const latest = await journal.get(outboundId) ?? entry;
+      const result = { outboundId, sendState: latest.state, detail: latest.detail, gate: latest.gate, resultRecorded: latest.resultRecorded, ...(recorded ? { recorded: recorded.recorded } : {}) };
+      if (latest.state === "sent") return result;
+      if (latest.state === "failed")
+        throw new GroupSendError("SEND_FAILED", `这条（${outboundId}）上次发送失败：${latest.detail ?? "没有输出"}。核对群里确实没发出后，换一个新的 --operation 重发。`, result);
+      throw new GroupSendError("SEND_UNCERTAIN", `这条（${outboundId}）上次已经开始发送，没看到结束（${latest.detail ?? "进程中断，或另一次运行正在发送"}），可能已经发出。先核对群里，没发出再换一个新的 --operation 重发。`, result);
+    };
+    const prior = await readJournal(() => journal.get(outboundId));
+    if (prior && (prior.textHash !== textHash || prior.groupId !== groupId))
+      throw new GroupSendError("OPERATION_REUSE", `操作 ${operation} 已经用来发过${prior.groupId !== groupId ? "别的群" : "另一段话"}；换一个新的 --operation。`, { outboundId });
+    if (prior && prior.state !== "asked") return settle(prior);
+    await journal.prune(new Date(Date.parse(now()) - GROUP_SEND_JOURNAL_DAYS * 86_400_000).toISOString()).catch(() => 0);
+    // Written before the gate is asked: a later run that finds the coordinator holding this operation, pending, with no such entry here, cannot
+    // tell whether a run on another machine (or before this journal was cleared) sent it.
+    if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
+      resultRecorded: false, startedAt: now(), endedAt: null }));
+
+    let judged: Judged | null = null, gateError: string | null = null;
+    try { judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind }) as Judged; }
+    catch (error) {
+      if (gateTimedOut(error))
+        throw new GroupSendError("GATE_UNAVAILABLE", `发送闸 ${(error as CliApiError).message}：它可能已经判过这条（${outboundId}），所以没有发出。用同一个 --operation 重试，会拿到它的判定。`, { outboundId });
+      if (!gateUnreachable(error)) throw error;
+      gateError = (error as CliApiError).message;
+    }
+    let conversationId: string;
+    if (judged) {
+      if (judged.conversationId && judged.mode) await journal.rememberTarget(groupId, { conversationId: judged.conversationId, mode: judged.mode, at: now() }).catch(() => {});
+      // would_block: the gate only observes in this project; the message is sent, and what it would have stopped is in the printed result.
+      if (judged.outbound.verdict === "blocked")
+        throw new GroupSendError("SEND_BLOCKED", `发送闸拦下（${outboundId}）：${judged.outbound.findings.map(f => `[${f.rule}] ${f.message}`).join(" ")}`, judged);
+      // The coordinator already has a result for this operation, written from another machine or before this journal existed.
+      if (judged.outbound.sendState === "sent") return judged;
+      if (judged.outbound.sendState === "failed")
+        throw new GroupSendError("SEND_FAILED", `这条（${outboundId}）上次发送失败：${judged.outbound.sendDetail ?? "没有输出"}。核对群里确实没发出后，换一个新的 --operation 重发。`, judged);
+      // Judged before, still pending, and this machine never asked about it: another machine, or a run before this journal was cleared, may have sent it.
+      if (judged.repeated && !prior)
+        throw new GroupSendError("SEND_UNCERTAIN", `这条（${outboundId}）之前已经判过、还没有发送结果，本机的发送日志里却没有它（在别的机器上发过，或日志被清掉了），可能已经发出。先核对群里，没发出再换一个新的 --operation 重发。`, judged);
+      conversationId = judged.conversationId!;
+    } else {
+      // Without a verdict a message goes out only where it could not have been stopped: the gate's last word here, not older than a day, was observe.
+      const remembered = await journal.target(groupId).catch(() => null);
+      const fresh = remembered && Date.parse(now()) - Date.parse(remembered.at) <= GATE_MEMORY_MS;
+      const why = onGateError === "closed" ? "本机设成出错不发（EVOLOOP_GROUP_SEND_ON_GATE_ERROR=closed）"
+        : !remembered ? "本机没有这个群经发送闸发过的记录"
+        : !fresh ? "本机上次拿到这个群的判定已经超过 24 小时，不知道项目现在是不是只观察"
+        : remembered.mode !== "observe" ? "这个项目的发送闸是拦截（enforce）模式，没有判定不发" : null;
+      if (why) throw new GroupSendError("GATE_UNAVAILABLE", `发送闸连不上（${gateError}），${why}；这条（${outboundId}）没有发出。闸门恢复后用同一个 --operation 重试。`, { outboundId });
+      conversationId = remembered!.conversationId;
+    }
+
+    if (!await journal.start(outboundId)) return settle((await journal.get(outboundId))!);
+    try { await journal.update(outboundId, { state: "sending", conversationId, gate: judged ? "judged" : "unavailable", ...(gateError ? { gateError } : {}), startedAt: now() }); }
+    catch (error) {
+      throw new GroupSendError("JOURNAL_UNWRITABLE", `写本机发送日志失败（${error instanceof Error ? error.message.slice(0, 200) : "未知错误"}），发送命令没有运行，这条（${outboundId}）没有发出。同一个 --operation 再跑会报 SEND_UNCERTAIN：核对群里确实没有后，换一个新的 --operation。`, { outboundId });
+    }
+    const ran = await send.run(send.command, { conversationId, groupId }, text);
+    let ended: GroupSendRecord;
+    try { ended = await journal.update(outboundId, { state: ran.exitCode === 0 ? "sent" : ran.timedOut ? "uncertain" : "failed", detail: ran.detail, endedAt: now() }); }
+    catch (error) {
+      // The command ran; only its record was lost. Report it as possibly sent, never as an ordinary error a caller might answer with a new key.
+      throw new GroupSendError("SEND_UNCERTAIN", `发送命令已经运行（退出码 ${ran.exitCode ?? "无"}），但写本机发送日志失败（${error instanceof Error ? error.message.slice(0, 200) : "未知错误"}），可能已经发出。先核对群里，不要换新的 --operation 重发（${outboundId}）。`,
+        { outboundId, exitCode: ran.exitCode, detail: ran.detail });
+    }
+    const recorded = await recordResult(ended);
+    // Sends made earlier while the gate was away: now that it answers, record them there (a few each run).
+    // Only this group's own entries: the other groups' assistants may share this journal, and their sends are theirs to record.
+    const late = judged ? await recordLateSends(client, base, journal, projectId, groupId, outboundId).then(r => r.recorded).catch(() => 0) : 0;
+    const result = { outboundId, sendState: ended.state, detail: ended.detail, gate: ended.gate, ...(gateError ? { gateError } : {}), resultRecorded: recorded !== null,
+      ...(judged ? { findings: judged.outbound.findings, verdict: judged.outbound.verdict, mode: judged.mode } : {}), ...(late ? { lateRecorded: late } : {}), ...(recorded ? { recorded: recorded.recorded } : {}) };
+    if (ended.state === "failed") throw new GroupSendError("SEND_FAILED", `发送命令失败（退出码 ${ran.exitCode ?? "无"}）：${ran.detail ?? "没有输出"}`, result);
+    if (ended.state === "uncertain") throw new GroupSendError("SEND_UNCERTAIN", `${ran.detail ?? "发送命令没有结束"}。先核对群里，没发出再换一个新的 --operation 重发（${outboundId}）。`, result);
+    return result;
   }
   throw new GroupUsageError(`Use one of: ${groupHelp.map(line => line.split(" --")[0]).join("; ")}.`);
 }
