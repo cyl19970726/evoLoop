@@ -64,7 +64,7 @@ import type { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
-import { registerGroupHarnessRoutes } from "./group-harness/routes.js";
+import { registerGroupHarnessRoutes, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import type { Pool } from "pg";
 import { registerEvaluationRoutes, type ReadEvaluationPacket } from "./evaluation/routes.js";
@@ -248,6 +248,8 @@ export async function buildServer(options: {
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
+  /** The send gate's mode per project (observe unless the enabled groupHarness entry says enforce). */
+  groupHarnessSendGate?: SendGateModeOf;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   planningSources?: PlanningSourcesReader;
@@ -1120,7 +1122,7 @@ export async function buildServer(options: {
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
-  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool);
+  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   registerEvaluationRoutes(app, options.service, options.readEvaluationPacket);
   registerProjectConfigurationRoutes(app, options.service, options.projectConfiguration);

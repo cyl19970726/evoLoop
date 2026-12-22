@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupCommand, GroupUsageError, type GroupArgs } from "../src/group-harness.ts";
+import { groupCommand, GroupSendError, GroupUsageError, type GroupArgs, type GroupSendIO } from "../src/group-harness.ts";
+import { runGroupSendCommand } from "../src/group-send.ts";
 import { runCli } from "../src/application.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
@@ -60,4 +61,60 @@ test("order commands: none clears a field, and a change needs something to chang
   await assert.rejects(groupCommand(args(["order", "set", "A-1"], { group, "remind-at": "tomorrow" }), c, projectId), GroupUsageError);
   await assert.rejects(groupCommand(args(["order", "done", "A-1"], {}), c, projectId), GroupUsageError);
   assert.equal(c.calls.length, 5);
+});
+
+test("group send: the gate judges first; only a passed message runs the send command, and its result is recorded", async () => {
+  const group = "50000000-0000-4000-8000-000000000001", outboundId = "70000000-0000-4000-8000-000000000001";
+  const base = `/api/projects/${projectId}/group-harness`;
+  const runs: Array<{ conversationId: string; text: string }> = [];
+  const io = (exitCode: number | null, command: string | undefined = "wx-send \"$1\""): GroupSendIO => ({ body: async () => "  A-1 已出卡，尾号 4421\n", command,
+    run: async (_command, target, text) => { runs.push({ conversationId: target.conversationId, text }); return { exitCode, detail: exitCode === 0 ? "sent" : "wx-cli: not logged in" }; } });
+  const gate = (verdict: string, sendState: string | null = "pending") => {
+    const calls: Array<[string, string, unknown?]> = [];
+    return { calls, get: async () => ({}), post: async (path: string, body: unknown) => { calls.push(["POST", path, body]);
+      return path.endsWith("/result") ? { sendState: (body as { sent: boolean }).sent ? "sent" : "failed" }
+        : { outbound: { verdict, sendState: verdict === "blocked" ? null : sendState, sendDetail: sendState === "failed" ? "wx-cli: timeout" : null,
+          findings: verdict === "pass" ? [] : [{ rule: "hollow", message: "只有在查" }] }, ...(verdict === "blocked" ? {} : { conversationId: "123@chatroom" }) }; } };
+  };
+  const passed = gate("pass");
+  assert.deepEqual(await groupCommand(args(["send"], { group, operation: outboundId }), passed, projectId, io(0)), { sendState: "sent" });
+  assert.deepEqual(passed.calls, [["POST", `${base}/outbound`, { outboundId, groupId: group, text: "A-1 已出卡，尾号 4421", kind: "message" }],
+    ["POST", `${base}/outbound/${outboundId}/result`, { sent: true, detail: "sent" }]]);
+  assert.deepEqual(runs, [{ conversationId: "123@chatroom", text: "A-1 已出卡，尾号 4421" }]);
+
+  const blocked = gate("blocked");
+  await assert.rejects(groupCommand(args(["send"], { group, "daily-todo": true }), blocked, projectId, io(0)), (e: GroupSendError) => e.code === "SEND_BLOCKED" && /\[hollow\] 只有在查/.test(e.message));
+  assert.equal((blocked.calls[0]![2] as { kind: string }).kind, "daily_todo");
+  assert.equal(runs.length, 1, "a blocked message is not sent");
+
+  const failed = gate("pass");
+  await assert.rejects(groupCommand(args(["send"], { group }), failed, projectId, io(1)), (e: GroupSendError) => e.code === "SEND_FAILED" && /not logged in/.test(e.message));
+  assert.deepEqual(failed.calls[1]![2], { sent: false, detail: "wx-cli: not logged in" });
+
+  const done = gate("pass", "sent");
+  await groupCommand(args(["send"], { group, operation: outboundId }), done, projectId, io(0));
+  assert.equal(runs.length, 2, "a send already recorded is not run again");
+  assert.equal(done.calls.length, 1);
+
+  // A failed send retried with the same operation is still a failure, not a quiet success (review G1).
+  const retried = gate("pass", "failed");
+  await assert.rejects(groupCommand(args(["send"], { group, operation: outboundId }), retried, projectId, io(0)), (e: GroupSendError) => e.code === "SEND_FAILED" && /换一个新的 --operation/.test(e.message));
+  assert.equal(runs.length, 2);
+  // While the gate only observes, a would_block message is sent and its result recorded (review G2).
+  const watched = gate("would_block");
+  assert.deepEqual(await groupCommand(args(["send"], { group }), watched, projectId, io(0)), { sendState: "sent" });
+  assert.equal(runs.length, 3);
+
+  const none = gate("pass");
+  await assert.rejects(groupCommand(args(["send"], { group }), none, projectId, io(0, "")), GroupUsageError);
+  assert.equal(none.calls.length, 0, "no send command: not even judged, so nothing waits for a send that cannot happen");
+});
+
+test("the send command gets the conversation as $1 and the text on standard input, never in its command text", async () => {
+  const ok = await runGroupSendCommand(`printf '%s|' "$1" "$EVOLOOP_GROUP_CONVERSATION_ID"; cat`, { conversationId: "123@chatroom; rm -rf /", groupId: "g" }, "第一行\n第二行");
+  assert.deepEqual(ok, { exitCode: 0, detail: "第二行" });
+  assert.deepEqual(await runGroupSendCommand("echo nope >&2; exit 3", { conversationId: "c", groupId: "g" }, "x"), { exitCode: 3, detail: "nope" });
+  const slow = await runGroupSendCommand("sleep 5", { conversationId: "c", groupId: "g" }, "x", 100);
+  assert.equal(slow.exitCode, null);
+  assert.match(slow.detail!, /没有结束/);
 });

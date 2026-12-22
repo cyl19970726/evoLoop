@@ -7,7 +7,7 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { PgGroupHarness, PgGroupOrders, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
+import { cursorAfter, PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -269,4 +269,47 @@ test("daily list: one row per group and local day, the first wins; only a list w
   assert.ok((await orders.dailyTodo(groups[2]!, "2026-12-21"))?.postedAt);
   await assert.rejects(pool.query("INSERT INTO group_daily_todo(project_id,group_id,day,session_id,open_orders,listed,text,created_at) VALUES($1,$2,'2026-12-22',$3,1,1,NULL,now())",
     [p, groups[2], sessions[2]]), /check/, "a list with orders on it keeps its text");
+});
+
+// ── Part 4: the send gate's records ──
+const outbound = new PgGroupOutbound(pool, p);
+const message = (id: string, text: string, verdict: "pass" | "blocked", minutes: number, more: Partial<Parameters<PgGroupOutbound["save"]>[0]> = {}) => ({
+  outboundId: id, groupId: groups[2]!, sessionId: sessions[2]!, text, kind: "message" as const, verdict, rules: verdict === "blocked" ? ["hollow"] : [],
+  findings: verdict === "blocked" ? [{ rule: "hollow", message: "m" }] : [], isQuestion: text.includes("？"), withResult: false, seenCursor: null, actorId: "agent",
+  createdAt: new Date(Date.UTC(2026, 11, 21, 2, minutes)).toISOString(), ...more });
+
+test("send gate: the newest incoming cursor only moves forward, numerically", async () => {
+  assert.ok(cursorAfter("10", "9") && !cursorAfter("9", "10") && cursorAfter("1", null) && !cursorAfter("010", "10"));
+  await outbound.recordIncoming(groups[2]!, ["9", "10", "8"], at(1));
+  await outbound.recordIncoming(groups[2]!, ["7"], at(2));
+  assert.equal(await outbound.lastIncoming(groups[2]!), "10");
+  await outbound.recordIncoming(groups[2]!, ["11"], at(3));
+  assert.equal(await outbound.lastIncoming(groups[0]!), null, "another group has seen nothing");
+  assert.equal(await outbound.lastIncoming(groups[2]!), "11");
+  assert.deepEqual(await outbound.target(groups[2]!), { groupId: groups[2], sessionId: sessions[2], sessionActorId: "agent", conversationId: "group-2@chatroom", provider: "wechat", label: "群 2", state: "trial" });
+});
+
+test("send gate: a judged message is saved once, a passed one takes one send result, and nothing is edited or deleted", async () => {
+  const first = await outbound.save(message(randomUUID(), "A-1 已出卡", "pass", 0));
+  const blocked = await outbound.save(message(randomUUID(), "在查", "blocked", 1));
+  const question = await outbound.save(message(randomUUID(), "A-2 扣款了吗？", "pass", 2, { seenCursor: "11" }));
+  assert.deepEqual([first.sendState, blocked.sendState, blocked.rules], ["pending", null, ["hollow"]]);
+  assert.equal((await outbound.save({ ...message(first.outboundId, "different", "pass", 5) })).text, "A-1 已出卡", "the same id keeps the first");
+  assert.deepEqual(await outbound.passed(groups[2]!), [], "nothing is history until it was sent");
+  const sent = await outbound.markSent(first.outboundId, { sent: true, detail: "ok", at: at(4) });
+  assert.deepEqual([sent?.sendState, sent?.sendDetail], ["sent", "ok"]);
+  await outbound.markSent(question.outboundId, { sent: false, detail: "wx-cli: timeout", at: at(4) });
+  const watched = await outbound.save(message(randomUUID(), "收到在查", "would_block", 3, { rules: ["hollow"], findings: [{ rule: "hollow", message: "m" }] }));
+  assert.equal(watched.sendState, "pending", "a would_block message is sent all the same");
+  await outbound.markSent(watched.outboundId, { sent: true, detail: null, at: at(4) });
+  assert.deepEqual((await outbound.passed(groups[2]!)).map(o => o.text), ["收到在查", "A-1 已出卡"], "sent ones only, newest first; the failed question is not history");
+  assert.deepEqual(await outbound.passed(groups[2]!, { questions: true }), []);
+  await assert.rejects(outbound.save({ ...message(randomUUID(), "y", "would_block", 7), rules: [] }), /check/, "would_block names its rules");
+  assert.equal((await outbound.markSent(first.outboundId, { sent: false, detail: "late", at: at(5) }))?.sendState, "sent", "one result");
+  await assert.rejects(pool.query("UPDATE group_outbound SET text='x' WHERE project_id=$1 AND outbound_id=$2", [p, question.outboundId]), /immutable/);
+  await assert.rejects(pool.query("DELETE FROM group_outbound WHERE project_id=$1", [p]), /immutable/);
+  await assert.rejects(outbound.save({ ...message(randomUUID(), "x", "blocked", 6), rules: [] }), /check/, "a blocked message names its rules");
+  assert.deepEqual((await outbound.list({ groupId: groups[2], verdict: "blocked" })).map(o => o.text), ["在查"]);
+  assert.equal(await outbound.hadDailyTodo(groups[2]!, at(0)), true, "the list recorded in part 3");
+  assert.equal(await outbound.hadDailyTodo(groups[1]!, at(0)), false);
 });

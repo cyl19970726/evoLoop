@@ -139,27 +139,29 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ### 5.5 发送闸
 
-**位置。** 群助手发群一律用 `evoloop group send --session <群助手 Session> --file <正文>`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 再用本机私有配置里的发送命令（正文走标准输入），并把发送结果回写到同一条出站记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账并在下一轮上下文里提示。
+**位置。** 群助手发群一律用 `evoloop group send --group <群 ID> (--file <正文> | --stdin | --text <正文>) [--daily-todo] [--operation <ID>]`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 才运行本机私有环境变量 `EVOLOOP_GROUP_SEND_COMMAND` 里的发送命令：正文走标准输入，会话（群名册里的 `conversation_id`）作为 `$1` 和 `EVOLOOP_GROUP_CONVERSATION_ID` 传入，不拼进命令文本；发送结果（退出码、最后一行输出）回写到同一条出站记录（`POST .../outbound/<ID>/result`），每条只写一次。同一个 `--operation` 重试时，服务端返回第一次的判定；已经记过发送结果的不会再发一次。拦下时 CLI 以 `SEND_BLOCKED` 退出并列出命中的规则，发送命令失败时以 `SEND_FAILED` 退出；用同一个 `--operation` 重试一条失败的发送仍报 `SEND_FAILED`（带上次的输出），核对群里确实没发出后换新的 `--operation` 重发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
+
+**先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block` 逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
 
 **拦什么。**
 
 | 规则 | 判定 |
 | --- | --- |
-| 超过 5 行 | 非空行多于 5。每天 10:00 待办单在当天有待办触发时可放宽到 10 行（标题加 8 项和一行说明） |
-| 含英文错误码 | 形如 `FORBIDDEN_X`、`TASK_ALREADY_DELIVERED` 的大写下划线词，`XxxError`、`XxxException`，以及 `HTTP 403` 这类状态码 |
-| 跟最近 3 条重复 | 与本群最近 3 条已放行出站规范化后相同，或字二元组相似度不低于 0.8 |
-| 问了对方已经答过的 | 是问句，且（a）7 天内本群有相似度不低于 0.6 的已放行问句，其后观察到过来信；或（b）命中某条有效做法的全部关键词 |
+| 超过 5 行 | 非空行多于 5。用 `--daily-todo` 发、且 harness 在 24 小时内给过本群带内容的待办单时，放宽到 10 行（标题加 8 项和一行说明） |
+| 含英文错误码 | 形如 `FORBIDDEN_X`、`TASK_ALREADY_DELIVERED` 的大写下划线词（至少两段是纯字母，所以 `TT_20261221_001` 这类单号不算），`XxxError`、`XxxException`，以及 `HTTP 403` 这类状态码 |
+| 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同，或字二元组的 Dice 相似度不低于 0.8 |
+| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群有相似度不低于 0.6 的已放行问句，且观察器在它放行之后又看到过本群更新的来信（按 wx-cli 事件游标比较，记在 `group_incoming_seen`）；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与） |
 | 只有“在查”“请等” | 去掉标点和空白后只由“在查、在核、请等、稍等、收到、正在处理、我看下、马上”之类组成，且不含数字、单号或邮箱 |
 
 拦下时返回每条命中的规则和说明，群助手改写或不发。判定是确定的规则，不调用模型。
 
-**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行或拦下）、命中的规则、是否带结果、创建时间、发送结果和时间。
+**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
 
 ### 5.6 每轮记账
 
 **存储。** 账就写在 `group_turn_observation` 上：本轮发了几条（经闸门放行并发出的，加上绕过闸门的）、几条带结果、拦下几条、被补位几次、写了几次平台、平台拒绝几次、绕过闸门几次。出站按该轮的开始和结束时间归入轮次。
 
-“带结果”的判定是确定的：放行的出站里含单号、邮箱或数字结论，且不是只有“在查”的消息；待办单算带结果。这是近似，复盘时以原文为准。
+“带结果”的判定是确定的：出站里含单号、邮箱或数字结论，且不是只有“在查”的消息；待办单算带结果。每轮账只数真正发出的（放行或观察模式下的 `would_block`）。这是近似，复盘时以原文为准。
 
 **谁读。** `GET .../group-harness/ledger?groupId=&since=&until=` 按群按天汇总，也可列出每轮明细；CLI `evoloop group ledger`。复盘和日报直接读这个接口，不再人工翻聊天。
 
@@ -179,6 +181,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
+    "sendGate": "observe",
     "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }
@@ -203,7 +206,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 193 | `group_turn_observation`、`group_problem_card`、`group_problem_occurrence` |
 | 194 | `group_takeover`、`group_practice` |
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
-| 196 | `group_outbound` |
+| 196 | `group_outbound`、`group_incoming_seen` |
 | 197 | `group_turn_observation` 的记账列 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
@@ -233,7 +236,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 1 | 配置、回合观察器、问题卡与缺陷任务（已实现：`apps/coordinator/src/group-harness/`、迁移 193、读接口 `GET .../group-harness/problem-cards[/:code]`） | 条目识别的单元测试；真实 PostgreSQL 上核去重、跨群合并、第 2 次建任务且只建一次、复发开新代 |
 | 2 | 补位检测、回应、做法本与每轮上下文（已实现：迁移 194，`takeovers.ts`、`context.ts`，接口 `.../takeovers`、`.../practices`，CLI `evoloop group takeovers`、`takeover answer`、`practices`、`practice add`、`practice retire`） | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
 | 3 | 单子计时、提醒泵与 10:00 待办单（已实现：迁移 195，`orders.ts`，接口 `.../orders`、`.../orders/done`、`.../order-reminders`，CLI `evoloop group orders`、`order set`、`order done`、`reminders`） | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
-| 4 | 发送闸接口与 `evoloop group send` | 五条规则逐条正反例；放行后才执行发送命令 |
+| 4 | 发送闸接口与 `evoloop group send`（已实现：迁移 196，`gate.ts`、`outbound.ts`，CLI `group send`、`group outbound`） | 五条规则逐条正反例；放行后才执行发送命令 |
 | 5 | 每轮账与读接口 | 一轮内发送、补位、平台写入的计数与按天汇总 |
 
 各 PR 都以 `main` 为目标，按顺序叠在前一个之上；都不合并、不发布、不碰任何实例。实例上的启用需要先升级到包含这些 PR 的版本，再按第 6 节写私有配置。

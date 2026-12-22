@@ -584,3 +584,94 @@ export class PgGroupOrders {
         [this.projectId, groupId, day, result.refusal.slice(0, 500)]);
   }
 }
+
+// ── Part 4: the send gate (§5.5) ──
+
+export type OutboundKind = "message" | "daily_todo";
+/** pass: no rule broken; blocked: stopped; would_block: a rule broken while the gate only observes, sent all the same. */
+export type OutboundVerdict = "pass" | "blocked" | "would_block";
+export interface GroupOutbound {
+  outboundId: string; groupId: string; sessionId: string; text: string; textHash: string; kind: OutboundKind; verdict: OutboundVerdict; rules: string[];
+  findings: Array<{ rule: string; message: string }>; isQuestion: boolean; withResult: boolean; seenCursor: string | null; actorId: string; createdAt: string;
+  sendState: "pending" | "sent" | "failed" | null; sendDetail: string | null; sentAt: string | null; version: number;
+}
+export type NewOutbound = Omit<GroupOutbound, "textHash" | "sendState" | "sendDetail" | "sentAt" | "version">;
+/** Where a group assistant's message goes: its Session, its business actor and the provider's conversation. */
+export interface GroupTarget { groupId: string; sessionId: string; sessionActorId: string; conversationId: string; provider: string; label: string; state: string }
+
+export const outboundTextHash = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
+/** Cursor order as wx-cli gives it: decimal numbers by value, anything else by text. */
+export function cursorAfter(a: string, b: string | null): boolean {
+  if (b === null) return true;
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) { const x = a.replace(/^0+(?=\d)/, ""), y = b.replace(/^0+(?=\d)/, ""); return x.length !== y.length ? x.length > y.length : x > y; }
+  return a > b;
+}
+const outboundOf = (r: Record<string, any>): GroupOutbound => ({
+  outboundId: r.outbound_id, groupId: r.group_id, sessionId: r.session_id, text: r.text, textHash: r.text_hash, kind: r.kind, verdict: r.verdict, rules: r.rules ?? [],
+  findings: r.findings ?? [], isQuestion: r.is_question, withResult: r.with_result, seenCursor: r.seen_cursor ?? null, actorId: r.actor_id, createdAt: iso(r.created_at)!,
+  sendState: r.send_state ?? null, sendDetail: r.send_detail ?? null, sentAt: iso(r.sent_at), version: Number(r.version),
+});
+
+export class PgGroupOutbound {
+  constructor(private readonly pool: Pool, private readonly projectId: string) {}
+
+  async target(groupId: string): Promise<GroupTarget | null> {
+    const r = await this.pool.query(`SELECT g.group_id, g.session_id, g.conversation_id, g.provider, g.label, g.state, s.actor_id FROM message_group g
+      JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id WHERE g.project_id=$1 AND g.group_id=$2`, [this.projectId, groupId]);
+    const x = r.rows[0];
+    return x ? { groupId: x.group_id, sessionId: x.session_id, sessionActorId: x.actor_id, conversationId: x.conversation_id, provider: x.provider, label: x.label, state: x.state } : null;
+  }
+  /** Remember the newest incoming group message the observer has seen; an older cursor changes nothing. */
+  async recordIncoming(groupId: string, cursors: readonly string[], at: string): Promise<void> {
+    const newest = cursors.filter(cursor => cursor.length <= 200).reduce<string | null>((best, cursor) => cursorAfter(cursor, best) ? cursor : best, null);
+    if (newest === null) return;
+    await inTransaction(this.pool, async client => {
+      await client.query(`INSERT INTO group_incoming_seen(project_id,group_id,last_cursor,seen_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [this.projectId, groupId, newest, at]);
+      const row = (await client.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2 FOR UPDATE`, [this.projectId, groupId])).rows[0];
+      if (row && cursorAfter(newest, row.last_cursor))
+        await client.query(`UPDATE group_incoming_seen SET last_cursor=$3, seen_at=$4 WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId, newest, at]);
+    });
+  }
+  async lastIncoming(groupId: string): Promise<string | null> {
+    return (await this.pool.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId])).rows[0]?.last_cursor ?? null;
+  }
+  /**
+   * Messages of one group that were actually sent (passed or let through while observing, and the send command succeeded), newest first;
+   * `questions` keeps the questions only. A message whose send failed or is still pending is not history: sending it again is not a repeat.
+   */
+  async passed(groupId: string, filter: { since?: string | undefined; questions?: boolean | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
+    const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND verdict IN ('pass','would_block') AND send_state='sent'
+      AND ($3::timestamptz IS NULL OR created_at>=$3)
+      AND ($4::boolean IS NOT TRUE OR is_question) ORDER BY created_at DESC, outbound_id LIMIT $5`,
+      [this.projectId, groupId, filter.since ?? null, filter.questions ?? null, filter.limit ?? 3]);
+    return r.rows.map(outboundOf);
+  }
+  /** Whether the harness gave this group a todo list with text since `since`. */
+  async hadDailyTodo(groupId: string, since: string): Promise<boolean> {
+    return (await this.pool.query(`SELECT 1 FROM group_daily_todo WHERE project_id=$1 AND group_id=$2 AND text IS NOT NULL AND created_at>=$3 LIMIT 1`, [this.projectId, groupId, since])).rowCount! > 0;
+  }
+  /** Save one judged message; the same id again returns the saved one unchanged (the caller compares the text hash). */
+  async save(input: NewOutbound): Promise<GroupOutbound> {
+    await this.pool.query(`INSERT INTO group_outbound(project_id,outbound_id,group_id,session_id,text,text_hash,kind,verdict,rules,findings,is_question,with_result,seen_cursor,
+        actor_id,created_at,send_state,version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,1) ON CONFLICT DO NOTHING`,
+      [this.projectId, input.outboundId, input.groupId, input.sessionId, input.text, outboundTextHash(input.text), input.kind, input.verdict, input.rules, JSON.stringify(input.findings),
+        input.isQuestion, input.withResult, input.seenCursor, input.actorId, input.createdAt, input.verdict === "blocked" ? null : "pending"]);
+    return (await this.outbound(input.outboundId))!;
+  }
+  async outbound(id: string): Promise<GroupOutbound | null> {
+    const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND outbound_id=$2`, [this.projectId, id]);
+    return r.rows[0] ? outboundOf(r.rows[0]) : null;
+  }
+  /** Write the send result of a message let through, once; a later different result is ignored and the saved one returned. */
+  async markSent(id: string, result: { sent: boolean; detail: string | null; at: string }): Promise<GroupOutbound | null> {
+    await this.pool.query(`UPDATE group_outbound SET send_state=$3, send_detail=$4, sent_at=$5, version=version+1 WHERE project_id=$1 AND outbound_id=$2 AND send_state='pending'`,
+      [this.projectId, id, result.sent ? "sent" : "failed", result.detail?.slice(0, 500) ?? null, result.at]);
+    return this.outbound(id);
+  }
+  async list(filter: { groupId?: string | undefined; verdict?: OutboundVerdict | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
+    const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND ($2::uuid IS NULL OR group_id=$2) AND ($3::text IS NULL OR verdict=$3)
+      AND ($4::timestamptz IS NULL OR created_at>=$4) ORDER BY created_at DESC, outbound_id LIMIT $5`,
+      [this.projectId, filter.groupId ?? null, filter.verdict ?? null, filter.since ?? null, filter.limit ?? 100]);
+    return r.rows.map(outboundOf);
+  }
+}
