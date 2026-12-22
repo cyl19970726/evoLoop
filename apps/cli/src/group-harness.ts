@@ -3,6 +3,15 @@
 import { randomUUID } from "node:crypto";
 
 export class GroupUsageError extends Error { readonly code = "INVALID_INPUT"; }
+/** The gate stopped the message (SEND_BLOCKED), or the send command failed after the gate let it through (SEND_FAILED). */
+export class GroupSendError extends Error { constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED", message: string, readonly data?: unknown) { super(message); } }
+/** What `group send` needs from the machine it runs on: the text, and the private send command (the text on its standard input). */
+export interface GroupSendIO {
+  body(): Promise<string>;
+  /** EVOLOOP_GROUP_SEND_COMMAND: a shell command that sends standard input to the conversation given as $1. */
+  command: string | undefined;
+  run(command: string, target: { conversationId: string; groupId: string }, text: string): Promise<{ exitCode: number | null; detail: string | null }>;
+}
 export interface GroupClient { get(path: string): Promise<unknown>; post(path: string, body: unknown): Promise<unknown> }
 export interface GroupArgs { words: string[]; option(key: string): string | undefined; has(key: string): boolean }
 
@@ -18,10 +27,12 @@ export const groupHelp = [
   "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
+  "group send --project UUID --group UUID (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--operation UUID] (the send gate judges it; only a passed message is sent, by EVOLOOP_GROUP_SEND_COMMAND)",
+  "group outbound --project UUID [--group UUID] [--verdict pass|blocked] [--since ISO] (what the gate passed and stopped)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours"] as const;
-export const groupSwitches = ["all", "every-group"] as const;
+export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict"] as const;
+export const groupSwitches = ["all", "every-group", "daily-todo"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
   if (!value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new GroupUsageError(`${label} must be a UUID.`);
@@ -33,7 +44,7 @@ const query = (entries: Record<string, string | undefined>): string => {
   return q.size ? `?${q}` : "";
 };
 
-export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string): Promise<unknown> {
+export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string, send?: GroupSendIO): Promise<unknown> {
   const [, noun, verb, target] = args.words;
   const base = `/api/projects/${projectId}/group-harness`;
   if (noun === "cards") return client.get(`${base}/problem-cards${query({ includeSuperseded: args.has("all") ? "true" : undefined })}`);
@@ -88,6 +99,27 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const body = Object.fromEntries(Object.entries({ step: cleared("step"), waitingOn, remindAt, remindNote: cleared("remind-note"), note: cleared("note") }).filter(([, value]) => value !== undefined));
     if (!Object.keys(body).length) throw new GroupUsageError("order set needs at least one of --step, --waiting-on, --remind-at, --remind-note, --note.");
     return client.post(`${base}/orders`, { groupId, orderRef: target, ...body });
+  }
+  if (noun === "outbound")
+    return client.get(`${base}/outbound${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), verdict: args.option("verdict"), since: args.option("since") })}`);
+  if (noun === "send") {
+    if (!send) throw new GroupUsageError("group send is not available here.");
+    const groupId = uuid(args.option("group"), "Group");
+    if (!send.command?.trim()) throw new GroupUsageError("Set EVOLOOP_GROUP_SEND_COMMAND in the private environment: a command that sends its standard input to the conversation $1.");
+    const operation = args.option("operation");
+    const outboundId = operation ? uuid(operation, "Operation") : randomUUID();
+    const text = (await send.body()).trim();
+    if (!text || text.length > 2000) throw new GroupUsageError("The message must be 1..2000 characters.");
+    const judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind: args.has("daily-todo") ? "daily_todo" : "message" }) as
+      { outbound: { verdict: string; sendState: string | null; findings: Array<{ rule: string; message: string }> }; conversationId?: string };
+    if (judged.outbound.verdict !== "pass")
+      throw new GroupSendError("SEND_BLOCKED", `发送闸拦下（${outboundId}）：${judged.outbound.findings.map(f => `[${f.rule}] ${f.message}`).join(" ")}`, judged);
+    // The same operation again after a send whose result was recorded: nothing is sent twice.
+    if (judged.outbound.sendState !== "pending") return judged;
+    const ran = await send.run(send.command, { conversationId: judged.conversationId!, groupId }, text);
+    const recorded = await client.post(`${base}/outbound/${outboundId}/result`, { sent: ran.exitCode === 0, detail: ran.detail });
+    if (ran.exitCode !== 0) throw new GroupSendError("SEND_FAILED", `发送命令失败（退出码 ${ran.exitCode ?? "无"}）：${ran.detail ?? "没有输出"}`, recorded);
+    return recorded;
   }
   throw new GroupUsageError(`Use one of: ${groupHelp.map(line => line.split(" --")[0]).join("; ")}.`);
 }

@@ -59,6 +59,8 @@ export interface GroupHarnessDeps {
   takeovers?(projectId: string): TakeoverStore;
   /** Post one ordinary message to a group assistant's Session as the harness identity, with fixed ids. */
   post?(entry: GroupHarnessEntry, sessionId: string, content: string, messageId: string, operationId: string): Promise<PostOutcome>;
+  /** The send gate's record of the newest group message each group assistant read (§5.5); absent: not recorded. */
+  incoming?(projectId: string): { recordIncoming(groupId: string, cursors: readonly string[], at: string): Promise<void> };
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -148,6 +150,10 @@ export class GroupHarnessPump {
         if (detected.length) {
           try { await this.deps.takeovers(entry.projectId).recordTakeovers(detected); } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
         }
+      }
+      if (saved && this.deps.incoming && facts.incoming.length) {
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming.map(event => event.cursor), turn.settledAt); }
+        catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
       }
       const results = orderResults(facts);
       if (saved && this.deps.orders && results.length) {

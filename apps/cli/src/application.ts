@@ -27,7 +27,8 @@ import { prepareSession } from "./session-preparation.js";
 import { MachineCommandError, machineCommand } from "./machine.js";
 import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message-send.js";
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
-import { GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
+import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
+import { runGroupSendCommand } from "./group-send.js";
 
 type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
@@ -778,8 +779,21 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     return briefTaskWithRelays(read as Record<string, any>, relays as Record<string, any> | null);
   }
   if (action === "group") {
-    try { return await groupCommand({ words: args.words, option: key => option(args, key), has: key => args.options.has(key) }, client, projectId); }
-    catch (error) { if (error instanceof GroupUsageError) throw new UsageError(error.message); throw error; }
+    const sendIO = {
+      body: async () => {
+        const file = option(args, "file"), text = option(args, "text");
+        if ([file !== undefined, text !== undefined, args.options.has("stdin")].filter(Boolean).length !== 1) throw new UsageError("group send takes exactly one of --file BODY.txt, --stdin or --text TEXT.");
+        try { return text ?? await readMessageBody(file, io.stdin?.() ?? process.stdin); }
+        catch (error) { if (error instanceof MessageBodyError) throw new UsageError(error.message); throw error; }
+      },
+      command: env.EVOLOOP_GROUP_SEND_COMMAND, run: runGroupSendCommand,
+    };
+    try { return await groupCommand({ words: args.words, option: key => option(args, key), has: key => args.options.has(key) }, client, projectId, sendIO); }
+    catch (error) {
+      if (error instanceof GroupUsageError) throw new UsageError(error.message);
+      if (error instanceof GroupSendError) throw new MachineCommandError(error.code, error.message, error.data);
+      throw error;
+    }
   }
   if (action === "staffing") {
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");

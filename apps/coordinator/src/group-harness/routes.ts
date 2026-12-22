@@ -5,7 +5,8 @@ import { z } from "zod";
 import { hasPermission, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
-import { GroupHarnessConflict, PgGroupHarness, PgGroupOrders, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { GroupHarnessConflict, PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { OutboundRefusal, submitOutbound } from "./outbound.js";
 import { answerProblem } from "./takeovers.js";
 
 const uuid = z.uuid();
@@ -146,5 +147,35 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const order = await new PgGroupOrders(pool, p.projectId).doneOrder(body.groupId, body.orderRef, who.actorId, clock.now());
     if (!order) throw new DomainError("NOT_FOUND", "Order is unavailable");
     return order;
+  });
+
+  // The send gate (§5.5): judge one message before the CLI sends it, then record what the send command did.
+  app.post("/api/projects/:projectId/group-harness/outbound", async request => {
+    const p = project(request.params);
+    const body = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message") }).parse(request.body);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
+    const takeovers = new PgGroupTakeovers(pool, p.projectId);
+    try {
+      return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now());
+    } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
+  });
+  app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {
+    const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
+    const body = z.strictObject({ sent: z.boolean(), detail: z.string().trim().min(1).max(500).nullable().default(null) }).parse(request.body);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
+    const store = new PgGroupOutbound(pool, p.projectId);
+    const outbound = await store.outbound(p.outboundId);
+    if (!outbound) throw new DomainError("NOT_FOUND", "Outbound message is unavailable");
+    if (outbound.actorId !== who.actorId && !hasPermission(who, p.projectId, "management")) throw new DomainError("FORBIDDEN", "Only the sender records its send result");
+    if (outbound.verdict !== "pass") throw new DomainError("OUTBOUND_BLOCKED", "A blocked message was not sent");
+    return store.markSent(p.outboundId, { ...body, at: clock.now() });
+  });
+  app.get("/api/projects/:projectId/group-harness/outbound", async request => {
+    const p = project(request.params);
+    await groupHarnessReader(service, request.principal, p.projectId);
+    const q = z.strictObject({ groupId: uuid.optional(), verdict: z.enum(["pass", "blocked"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
+    return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
   });
 }
