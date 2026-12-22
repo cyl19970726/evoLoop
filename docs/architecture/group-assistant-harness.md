@@ -174,7 +174,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ## 6. 配置与权限
 
-私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。
+私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。协调服务入口经 `group-harness/wiring.ts` 读这份配置，每次用到都重新读：没有 `groupHarness`，或只有 `enabled: false` 的条目时，泵每轮只读一次配置，不碰任何 harness 表、运行时、任务或消息；Turn 的上下文原样不变；发送闸按 observe 判定（`group-harness-wiring.test.ts`）。
 
 ```json
 {
