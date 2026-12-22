@@ -78,6 +78,13 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 观察器替代“模型自己记”。它不改消息泵：每轮轮询已结算（`replied`、`completed_without_reply`、`failed`）且绑定了原生 Turn 的消息，只看群名册里在岗群的群助手 Session，回看 3 天内、还没有观察记录的 Turn。对每个 Turn，用与消息泵相同的运行时读接口读出全部条目，在一个事务里写下观察记录和认出的事实。`group_turn_observation` 以 `(project_id, session_id, turn_id)` 唯一，所以协调服务重启或两轮重叠都不会重复计数；读条目失败时不写记录，下一轮再试。
 
+**刚启用时。** 一个项目还没有任何观察记录时，就是 harness 在这个项目上的起点。起点那一轮只回看 `firstLookbackHours`（默认 2 小时）。之后每轮照常回看 `lookbackHours`（默认 72 小时），但不会早于“起点减首次回看”，所以第一次启用不会翻出三天的旧回合。`quietStart`（默认开）时，起点之前结算的回合只记录：
+- 观察记录、问题卡次数、来信游标、单子步骤都照写。但只靠这些旧回合凑够阈值的问题卡不建缺陷任务；起点之后第一次再出现时，连同旧的次数一起建。
+- 不找补位，不发补位通知；单子失败只计次数，不提醒换号。
+- 如果起点在当天待办单时间之后，当天不发待办单，从第二天开始发。
+
+起点取这个项目最早的一条观察记录。还没有观察记录时，取本进程第一次看到这个项目启用的时间。项目停用一段时间后再启用，起点不变，仍按 `lookbackHours` 补看；想少补，先把它调小。`quietStart: false` 时，旧回合和新回合一样处理。
+
 | 认什么 | 怎样认 | 记成什么 |
 | --- | --- | --- |
 | 平台结果 | 命令输出中的标准行 `EVOLOOP-PLATFORM {json}`（见[第 8 节](#8-对-tokentoearn-平台的需求)）；平台还没输出标准行时，用私有配置里的正则认（命名组 `code`、`order`、`op`），并记 `recognizer` 来源 | 拒绝（错误码、单号、操作）或成功的写入 |
@@ -176,6 +183,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "enabled": true,
     "actorId": "<harness 身份：task 与 session 权限>",
     "timeZone": "Asia/Shanghai",
+    "lookbackHours": 72, "firstLookbackHours": 2, "quietStart": true,
     "defect": { "threshold": 2, "owner": "<开发 Role ID：试行或在岗>", "dispatchTo": "<team.yml 里开发值班席的成员名>" },
     "platform": { "recognizers": [{ "pattern": "<带 code/order/op 命名组的正则>", "write": true }] },
     "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
