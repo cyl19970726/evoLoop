@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliApiError } from "../src/client.ts";
 import { groupCommand, GroupSendError, GroupUsageError, type GroupArgs, type GroupSendIO } from "../src/group-harness.ts";
-import { FileGroupSendJournal, groupSendTextHash, runGroupSendCommand, type GroupSendJournal, type GroupSendRecord, type GroupSendRun } from "../src/group-send.ts";
+import { FileGroupSendJournal, runGroupSendCommand, type GroupSendRecord, type GroupSendRun } from "../src/group-send.ts";
 import { runCli } from "../src/application.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
@@ -67,122 +67,186 @@ test("order commands: none clears a field, and a change needs something to chang
   assert.equal(c.calls.length, 5);
 });
 
-/** The send journal in memory, as the file journal behaves: begin is exclusive, update replaces. */
-function memoryJournal(): GroupSendJournal & { entries: Map<string, GroupSendRecord>; targets: Map<string, string> } {
-  const entries = new Map<string, GroupSendRecord>(), targets = new Map<string, string>();
-  return { entries, targets,
-    get: async id => entries.get(id) ?? null,
-    begin: async record => { if (entries.has(record.outboundId)) return false; entries.set(record.outboundId, { ...record }); return true; },
-    update: async (id, change) => { const next = { ...entries.get(id)!, ...change }; entries.set(id, next); return next; },
-    target: async group => targets.get(group) ?? null,
-    rememberTarget: async (group, conversation) => { targets.set(group, conversation); } };
+/** A coordinator for group send: it keeps each operation's verdict and result as the routes do; `fail` makes a route throw. */
+function coordinator(options: { verdict?: string; mode?: "observe" | "enforce" } = {}) {
+  const records = new Map<string, { verdict: string; sendState: string | null; sendDetail: string | null; text: string; late?: boolean }>();
+  const calls: Array<[string, unknown]> = [];
+  const fail: { judge?: Error; result?: Error; late?: Error } = {};
+  const state = { verdict: options.verdict ?? "pass", mode: options.mode ?? "observe" as "observe" | "enforce" };
+  const reply = (id: string, repeated: boolean) => { const r = records.get(id)!; return { outbound: { verdict: r.verdict, sendState: r.sendState, sendDetail: r.sendDetail,
+    findings: r.verdict === "pass" ? [] : [{ rule: "hollow", message: "只有在查" }] }, mode: state.mode, repeated, ...(r.verdict === "blocked" ? {} : { conversationId: "123@chatroom" }) }; };
+  return { records, calls, fail, state, get: async () => ({}), post: async (path: string, body: unknown) => {
+    const tail = path.split("/group-harness/")[1]!;
+    calls.push([tail, body]);
+    const id = tail.split("/")[1]!;
+    if (tail === "outbound") {
+      if (fail.judge) throw fail.judge;
+      const b = body as { outboundId: string; text: string };
+      if (records.has(b.outboundId)) return reply(b.outboundId, true);
+      records.set(b.outboundId, { verdict: state.verdict, sendState: state.verdict === "blocked" ? null : "pending", sendDetail: null, text: b.text });
+      return reply(b.outboundId, false);
+    }
+    if (tail.endsWith("/result")) {
+      if (fail.result) throw fail.result;
+      const r = records.get(id);
+      if (!r) throw new CliApiError(404, "NOT_FOUND", null, false);
+      if (r.sendState === "pending") Object.assign(r, { sendState: (body as { sent: boolean }).sent ? "sent" : "failed", sendDetail: (body as { detail: string | null }).detail });
+      return r;
+    }
+    if (tail.endsWith("/late")) {
+      if (fail.late) throw fail.late;
+      const b = body as { text: string; sent: boolean; detail: string | null };
+      if (!records.has(id)) records.set(id, { verdict: "pass", sendState: "pending", sendDetail: null, text: b.text });
+      const r = records.get(id)!;
+      if (r.sendState === "pending") Object.assign(r, { sendState: b.sent ? "sent" : "failed", sendDetail: `闸门不可用时发出：${b.detail}`, late: true });
+      return r;
+    }
+    throw new Error(`unexpected ${path}`);
+  } };
 }
 
 test("group send: the gate judges first; a message it lets through runs the send command once, and its result is recorded", async () => {
-  const group = "50000000-0000-4000-8000-000000000001";
-  const op = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
-  const base = `/api/projects/${projectId}/group-harness`;
-  const runs: Array<{ conversationId: string; text: string }> = [];
-  const journal = memoryJournal();
-  const io = (run: Partial<GroupSendRun> = { exitCode: 0 }, more: Partial<GroupSendIO> = {}): GroupSendIO => ({ body: async () => "  A-1 已出卡，尾号 4421\n", command: "wx-send \"$1\"",
-    run: async (_command, target, text) => { runs.push({ conversationId: target.conversationId, text }); return { exitCode: null, detail: run.exitCode === 0 ? "sent" : "wx-cli: not logged in", ...run }; },
-    journal, now: () => "2026-12-22T02:00:00.000Z", ...more });
-  /** A coordinator: `judge` answers the gate, `result` answers the write-back (an Error thrown as is). */
-  const gate = (verdict: string, sendState: string | null = "pending", fail: { judge?: Error; result?: Error } = {}) => {
-    const calls: Array<[string, string, unknown?]> = [];
-    return { calls, get: async () => ({}), post: async (path: string, body: unknown) => { calls.push(["POST", path, body]);
-      if (path.endsWith("/result")) { if (fail.result) throw fail.result; return { sendState: (body as { sent: boolean }).sent ? "sent" : "failed" }; }
-      if (fail.judge) throw fail.judge;
-      return { outbound: { verdict, sendState: verdict === "blocked" ? null : sendState, sendDetail: sendState === "failed" ? "wx-cli: timeout" : null,
-        findings: verdict === "pass" ? [] : [{ rule: "hollow", message: "只有在查" }] }, ...(verdict === "blocked" ? {} : { conversationId: "123@chatroom" }) }; } };
-  };
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-send-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001";
+    const op = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
+    const runs: Array<{ conversationId: string; text: string }> = [];
+    const journal = new FileGroupSendJournal(directory);
+    let clock = "2026-12-22T02:00:00.000Z";
+    const io = (run: Partial<GroupSendRun> = { exitCode: 0 }, more: Partial<GroupSendIO> = {}): GroupSendIO => ({ body: async () => "  A-1 已出卡，尾号 4421\n", command: "wx-send \"$1\"",
+      run: async (_command, target, text) => { runs.push({ conversationId: target.conversationId, text }); return { exitCode: null, detail: run.exitCode === 0 ? "sent" : "wx-cli: not logged in", ...run }; },
+      journal, now: () => clock, ...more });
+    const send = (c: ReturnType<typeof coordinator>, options: Record<string, string | true>, more?: Parameters<typeof io>) => groupCommand(args(["send"], { group, ...options }), c, projectId, io(...(more ?? [])));
 
-  const passed = gate("pass");
-  const sent = await groupCommand(args(["send"], { group, operation: op(1) }), passed, projectId, io()) as Record<string, unknown>;
-  assert.deepEqual([sent.sendState, sent.gate, sent.resultRecorded], ["sent", "judged", true]);
-  assert.deepEqual(passed.calls, [["POST", `${base}/outbound`, { outboundId: op(1), groupId: group, text: "A-1 已出卡，尾号 4421", kind: "message" }],
-    ["POST", `${base}/outbound/${op(1)}/result`, { sent: true, detail: "sent" }]]);
-  assert.deepEqual(runs, [{ conversationId: "123@chatroom", text: "A-1 已出卡，尾号 4421" }]);
-  assert.equal(journal.targets.get(group), "123@chatroom", "the conversation is kept for a send while the gate is away");
-  const again = gate("pass");
-  assert.equal((await groupCommand(args(["send"], { group, operation: op(1) }), again, projectId, io()) as { sendState: string }).sendState, "sent");
-  assert.deepEqual([runs.length, again.calls.length], [1, 0], "the same operation after a recorded send: nothing is sent or asked again");
+    const c = coordinator();
+    const sent = await send(c, { operation: op(1) }) as Record<string, unknown>;
+    assert.deepEqual([sent.sendState, sent.gate, sent.resultRecorded, sent.mode], ["sent", "judged", true, "observe"]);
+    assert.deepEqual(c.calls, [["outbound", { outboundId: op(1), groupId: group, text: "A-1 已出卡，尾号 4421", kind: "message" }], [`outbound/${op(1)}/result`, { sent: true, detail: "sent" }]]);
+    assert.deepEqual(runs, [{ conversationId: "123@chatroom", text: "A-1 已出卡，尾号 4421" }]);
+    assert.deepEqual(await journal.target(group), { conversationId: "123@chatroom", mode: "observe", at: clock }, "the gate's last word is kept for a send while it is away");
+    c.calls.length = 0;
+    assert.equal((await send(c, { operation: op(1) }) as { sendState: string }).sendState, "sent");
+    assert.deepEqual([runs.length, c.calls.length], [1, 0], "the same operation after a recorded send: nothing is sent or asked again");
 
-  // Sent, but the result did not reach the coordinator: a success, and the same operation again writes the result without sending (L1).
-  const lost = gate("pass", "pending", { result: new CliApiError(0, "TRANSPORT_UNKNOWN", null, true) });
-  const unrecorded = await groupCommand(args(["send"], { group, operation: op(2) }), lost, projectId, io()) as Record<string, unknown>;
-  assert.deepEqual([unrecorded.sendState, unrecorded.resultRecorded, runs.length], ["sent", false, 2]);
-  const back = gate("pass");
-  const retried = await groupCommand(args(["send"], { group, operation: op(2) }), back, projectId, io()) as Record<string, unknown>;
-  assert.deepEqual([retried.sendState, retried.resultRecorded, runs.length], ["sent", true, 2], "not sent a second time");
-  assert.deepEqual(back.calls, [["POST", `${base}/outbound/${op(2)}/result`, { sent: true, detail: "sent" }]]);
+    // --operation is required; a key that is not a UUID names the same operation each time.
+    await assert.rejects(send(c, {}), (e: GroupUsageError) => e instanceof GroupUsageError && /--operation/.test(e.message));
+    await assert.rejects(send(c, { operation: "带 空格" }), GroupUsageError);
+    const keyed = await send(c, { operation: "todo-1222" }) as { outboundId: string };
+    assert.equal((await send(c, { operation: "todo-1222" }) as { outboundId: string }).outboundId, keyed.outboundId);
+    assert.equal(runs.length, 2);
 
-  // A run stopped half-way, and a send stopped at its deadline: either may have sent, so the same operation never runs the command again.
-  journal.entries.set(op(3), { outboundId: op(3), groupId: group, conversationId: "123@chatroom", textHash: groupSendTextHash("A-1 已出卡，尾号 4421"), state: "sending", detail: null,
-    gate: "judged", resultRecorded: false, startedAt: "2026-12-22T01:00:00.000Z", endedAt: null });
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(3) }), gate("pass"), projectId, io()), (e: GroupSendError) => e.code === "SEND_UNCERTAIN" && /可能已经发出/.test(e.message));
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(4) }), gate("pass"), projectId, io({ exitCode: null, detail: "120 秒没有结束", timedOut: true })),
-    (e: GroupSendError) => e.code === "SEND_UNCERTAIN");
-  const late = gate("pass");
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(4) }), late, projectId, io()), (e: GroupSendError) => e.code === "SEND_UNCERTAIN");
-  assert.equal(runs.length, 3, "only the first run of the timed-out operation ran the command");
-  assert.deepEqual(late.calls, [], "its result was already recorded as not sent");
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(2), text: "别的话" }), gate("pass"), projectId, { ...io(), body: async () => "别的话" }),
-    (e: GroupSendError) => e.code === "OPERATION_REUSE");
+    // Sent, but the result did not reach the coordinator: a success, and the same operation again writes the result without sending (L1).
+    c.fail.result = new CliApiError(0, "TRANSPORT_UNKNOWN", null, true);
+    const unrecorded = await send(c, { operation: op(2) }) as Record<string, unknown>;
+    assert.deepEqual([unrecorded.sendState, unrecorded.resultRecorded, runs.length], ["sent", false, 3]);
+    delete c.fail.result;
+    c.calls.length = 0;
+    const retried = await send(c, { operation: op(2) }) as Record<string, unknown>;
+    assert.deepEqual([retried.sendState, retried.resultRecorded, runs.length], ["sent", true, 3], "not sent a second time");
+    assert.deepEqual(c.calls, [[`outbound/${op(2)}/result`, { sent: true, detail: "sent" }]]);
 
-  const failed = gate("pass");
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(5) }), failed, projectId, io({ exitCode: 1 })), (e: GroupSendError) => e.code === "SEND_FAILED" && /not logged in/.test(e.message));
-  assert.deepEqual(failed.calls[1]![2], { sent: false, detail: "wx-cli: not logged in" });
-  await assert.rejects(groupCommand(args(["send"], { group, operation: op(5) }), gate("pass"), projectId, io()), (e: GroupSendError) => e.code === "SEND_FAILED" && /换一个新的 --operation/.test(e.message));
-  assert.equal(runs.length, 4);
+    // A send stopped at its deadline may have sent: the same operation never runs the command again, and the coordinator keeps it pending, not failed.
+    await assert.rejects(send(c, { operation: op(3) }, [{ exitCode: null, detail: "120 秒没有结束", timedOut: true }]), (e: GroupSendError) => e.code === "SEND_UNCERTAIN");
+    await assert.rejects(send(c, { operation: op(3) }), (e: GroupSendError) => e.code === "SEND_UNCERTAIN" && /可能已经发出/.test(e.message));
+    assert.deepEqual([runs.length, c.records.get(op(3))!.sendState], [4, "pending"]);
+    await assert.rejects(send(c, { operation: op(2) }, [{ exitCode: 0 }, { body: async () => "别的话" }]), (e: GroupSendError) => e.code === "OPERATION_REUSE");
 
-  const blocked = gate("blocked");
-  await assert.rejects(groupCommand(args(["send"], { group, "daily-todo": true }), blocked, projectId, io()), (e: GroupSendError) => e.code === "SEND_BLOCKED" && /\[hollow\] 只有在查/.test(e.message));
-  assert.equal((blocked.calls[0]![2] as { kind: string }).kind, "daily_todo");
-  // While the gate only observes, a would_block message is sent, its findings in the result (review G2).
-  const watched = await groupCommand(args(["send"], { group }), gate("would_block"), projectId, io()) as Record<string, unknown>;
-  assert.deepEqual([watched.sendState, watched.verdict, (watched.findings as unknown[]).length, runs.length], ["sent", "would_block", 1, 5]);
-  // The coordinator already has a result from elsewhere: followed, never sent here.
-  await groupCommand(args(["send"], { group }), gate("pass", "sent"), projectId, io());
-  await assert.rejects(groupCommand(args(["send"], { group }), gate("pass", "failed"), projectId, io()), (e: GroupSendError) => e.code === "SEND_FAILED");
-  assert.equal(runs.length, 5);
+    await assert.rejects(send(c, { operation: op(4) }, [{ exitCode: 1 }]), (e: GroupSendError) => e.code === "SEND_FAILED" && /not logged in/.test(e.message));
+    assert.deepEqual(c.records.get(op(4))!.sendState, "failed");
+    await assert.rejects(send(c, { operation: op(4) }), (e: GroupSendError) => e.code === "SEND_FAILED" && /换一个新的 --operation/.test(e.message));
+    assert.equal(runs.length, 5);
 
-  // The gate cannot be reached (L1 fail-open): by default the message goes to the conversation last used for the group, and the journal keeps it.
-  const away = gate("pass", "pending", { judge: new CliApiError(503, "HTTP_503", null, true), result: new CliApiError(503, "HTTP_503", null, true) });
-  const open = await groupCommand(args(["send"], { group, operation: op(6) }), away, projectId, io()) as Record<string, unknown>;
-  assert.deepEqual([open.sendState, open.gate, open.resultRecorded, runs.at(-1)!.conversationId], ["sent", "unavailable", false, "123@chatroom"]);
-  assert.equal(journal.entries.get(op(6))!.gate, "unavailable");
-  const other = "50000000-0000-4000-8000-000000000002";
-  const timeout = () => gate("pass", "pending", { judge: new CliApiError(0, "TIMEOUT", null, true) });
-  await assert.rejects(groupCommand(args(["send"], { group: other }), timeout(), projectId, io()), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /--conversation/.test(e.message));
-  await groupCommand(args(["send"], { group: other, conversation: "456@chatroom" }), timeout(), projectId, io());
-  assert.equal(runs.at(-1)!.conversationId, "456@chatroom");
-  await assert.rejects(groupCommand(args(["send"], { group }), timeout(), projectId, io({ exitCode: 0 }, { onGateError: "closed" })), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /closed/.test(e.message));
-  // A refusal is an answer, not an outage: never sent around it.
-  await assert.rejects(groupCommand(args(["send"], { group }), gate("pass", "pending", { judge: new CliApiError(403, "FORBIDDEN", null, false) }), projectId, io()), CliApiError);
-  assert.equal(runs.length, 7);
-  await assert.rejects(groupCommand(args(["send"], { group }), gate("pass"), projectId, io({ exitCode: 0 }, { onGateError: "maybe" })), GroupUsageError);
+    const blocking = coordinator({ verdict: "blocked", mode: "enforce" });
+    await assert.rejects(send(blocking, { operation: "todo-a", "daily-todo": true }), (e: GroupSendError) => e.code === "SEND_BLOCKED" && /\[hollow\] 只有在查/.test(e.message));
+    assert.equal((blocking.calls[0]![1] as { kind: string }).kind, "daily_todo");
+    // While the gate only observes, a would_block message is sent, its findings in the result (review G2).
+    const watched = await send(coordinator({ verdict: "would_block" }), { operation: "w-1" }) as Record<string, unknown>;
+    assert.deepEqual([watched.sendState, watched.verdict, (watched.findings as unknown[]).length, runs.length], ["sent", "would_block", 1, 6]);
 
-  const none = gate("pass");
-  await assert.rejects(groupCommand(args(["send"], { group }), none, projectId, io({ exitCode: 0 }, { command: "" })), GroupUsageError);
-  assert.equal(none.calls.length, 0, "no send command: not even judged, so nothing waits for a send that cannot happen");
+    // The coordinator has the operation and this machine has no journal of it (sent from elsewhere, or the journal was cleared): its result is
+    // followed, and a pending one is never sent here.
+    const elsewhere = coordinator();
+    elsewhere.records.set(op(5), { verdict: "pass", sendState: "sent", sendDetail: null, text: "A-1 已出卡，尾号 4421" });
+    elsewhere.records.set(op(6), { verdict: "pass", sendState: "failed", sendDetail: "x", text: "A-1 已出卡，尾号 4421" });
+    elsewhere.records.set(op(7), { verdict: "pass", sendState: "pending", sendDetail: null, text: "A-1 已出卡，尾号 4421" });
+    await send(elsewhere, { operation: op(5) });
+    await assert.rejects(send(elsewhere, { operation: op(6) }), (e: GroupSendError) => e.code === "SEND_FAILED");
+    await assert.rejects(send(elsewhere, { operation: op(7) }), (e: GroupSendError) => e.code === "SEND_UNCERTAIN" && /日志里却没有它/.test(e.message));
+    assert.equal(runs.length, 6);
+    // A timed-out judgement is never sent through, even while observing: the gate may have judged it. The same operation then gets that verdict and sends once.
+    c.fail.judge = new CliApiError(0, "TIMEOUT", null, true);
+    await assert.rejects(send(c, { operation: op(8) }), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /同一个 --operation/.test(e.message));
+    delete c.fail.judge;
+    c.records.set(op(8), { verdict: "pass", sendState: "pending", sendDetail: null, text: "A-1 已出卡，尾号 4421" });
+    assert.equal((await send(c, { operation: op(8) }) as { sendState: string }).sendState, "sent");
+    assert.equal(runs.length, 7);
+
+    // The gate cannot be reached (no connection, a server error): sent only where the gate's last word here, within a day, was observe.
+    const away = coordinator();
+    away.fail.judge = away.fail.late = new CliApiError(503, "HTTP_503", null, true);
+    const open = await send(away, { operation: op(9) }) as Record<string, unknown>;
+    assert.deepEqual([open.sendState, open.gate, open.resultRecorded, runs.at(-1)!.conversationId], ["sent", "unavailable", false, "123@chatroom"]);
+    assert.equal(runs.length, 8);
+    await assert.rejects(send(away, { operation: "closed-1" }, [{ exitCode: 0 }, { onGateError: "closed" }]), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /closed/.test(e.message));
+    await assert.rejects(groupCommand(args(["send"], { group: "50000000-0000-4000-8000-000000000002", operation: "other-1" }), away, projectId, io()),
+      (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /没有这个群/.test(e.message));
+    await journal.rememberTarget(group, { conversationId: "123@chatroom", mode: "enforce", at: clock });
+    await assert.rejects(send(away, { operation: "enforce-1" }), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /enforce/.test(e.message));
+    await journal.rememberTarget(group, { conversationId: "123@chatroom", mode: "observe", at: "2026-12-20T02:00:00.000Z" });
+    await assert.rejects(send(away, { operation: "stale-1" }), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /24 小时/.test(e.message));
+    // A refusal is an answer, not an outage: never sent around it.
+    await assert.rejects(send({ ...coordinator(), post: async () => { throw new CliApiError(403, "FORBIDDEN", null, false); } }, { operation: "forbidden-1" }), CliApiError);
+    assert.equal(runs.length, 8);
+
+    // Once the gate answers again, the next send of the project records the one sent without it (L2): judged as observing, its result written.
+    delete away.fail.judge; delete away.fail.late;
+    const next = await send(away, { operation: "after-1" }, [{ exitCode: 0 }, { body: async () => "A-2 进度：等出卡" }]) as Record<string, unknown>;
+    assert.equal(next.lateRecorded, 1);
+    assert.deepEqual([away.records.get(op(9))!.sendState, away.records.get(op(9))!.late], ["sent", true]);
+    assert.equal((await journal.get(op(9)))!.resultRecorded, true);
+
+    await assert.rejects(send(c, { operation: "x-1" }, [{ exitCode: 0 }, { onGateError: "maybe" }]), GroupUsageError);
+    const none = coordinator();
+    await assert.rejects(send(none, { operation: "x-2" }, [{ exitCode: 0 }, { command: "" }]), GroupUsageError);
+    assert.equal(none.calls.length, 0, "no send command: not even judged, so nothing waits for a send that cannot happen");
+
+    // A damaged journal file is reported, never read as "not sent".
+    await writeFile(join(journal.directory, `${op(1)}.json`), "{ broken");
+    await assert.rejects(send(c, { operation: op(1) }), (e: GroupSendError) => e.code === "JOURNAL_UNREADABLE");
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("the file send journal starts each operation once, keeps its end, and remembers a group's conversation", async () => {
+test("the file send journal claims each operation once, remembers a group's last verdict, and keeps only what a run still needs", async () => {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-group-send-"));
   try {
     const journal = new FileGroupSendJournal(directory);
-    const id = "70000000-0000-4000-8000-000000000001", group = "50000000-0000-4000-8000-000000000001";
-    const entry: GroupSendRecord = { outboundId: id, groupId: group, conversationId: "c", textHash: "h", state: "sending", detail: null, gate: "judged", resultRecorded: false,
-      startedAt: "2026-12-22T02:00:00.000Z", endedAt: null };
-    assert.equal(await journal.get(id), null);
-    assert.equal(await journal.begin(entry), true);
-    assert.equal(await journal.begin({ ...entry, textHash: "other" }), false, "the second start of an operation is refused");
-    await journal.update(id, { state: "sent", detail: "ok", endedAt: "2026-12-22T02:00:01.000Z" });
-    assert.deepEqual([(await journal.get(id))!.state, (await journal.get(id))!.textHash], ["sent", "h"]);
+    const id = (n: number) => `70000000-0000-4000-8000-00000000000${n}`, group = "50000000-0000-4000-8000-000000000001";
+    const entry = (n: number, more: Partial<GroupSendRecord> = {}): GroupSendRecord => ({ outboundId: id(n), projectId, groupId: group, conversationId: "c", kind: "message", text: "t",
+      textHash: "h", state: "asked", detail: null, gate: "judged", resultRecorded: false, startedAt: "2026-12-01T02:00:00.000Z", endedAt: null, ...more });
+    assert.equal(await journal.get(id(1)), null);
+    assert.equal((await journal.ask(entry(1))).textHash, "h");
+    assert.equal((await journal.ask(entry(1, { textHash: "other" }))).textHash, "h", "asking again keeps the first record");
+    assert.equal(await journal.start(id(1)), true);
+    assert.equal(await journal.start(id(1)), false, "the second claim of an operation is refused");
+    await journal.update(id(1), { state: "sent", detail: "ok", endedAt: "2026-12-01T02:00:01.000Z", resultRecorded: true });
+    assert.deepEqual([(await journal.get(id(1)))!.state, (await journal.get(id(1)))!.textHash], ["sent", "h"]);
     assert.equal(await journal.target(group), null);
-    await journal.rememberTarget(group, "123@chatroom");
-    assert.equal(await journal.target(group), "123@chatroom");
+    await journal.rememberTarget(group, { conversationId: "123@chatroom", mode: "observe", at: "2026-12-22T02:00:00.000Z" });
+    assert.deepEqual(await journal.target(group), { conversationId: "123@chatroom", mode: "observe", at: "2026-12-22T02:00:00.000Z" });
+    // A target written before the mode was kept has no mode: never trusted for a send without the gate.
+    await writeFile(join(journal.directory, "targets", `${group}.json`), JSON.stringify({ groupId: group, conversationId: "123@chatroom" }));
+    assert.equal((await journal.target(group))!.mode, null);
+
+    await journal.ask(entry(2, { state: "uncertain" }));
+    await journal.ask(entry(3, { state: "sent", gate: "unavailable" }));
+    await journal.ask(entry(4, { state: "sent", gate: "unavailable", projectId: "10000000-0000-4000-8000-000000000402" }));
+    await journal.ask(entry(5));
+    await journal.ask(entry(6, { state: "sent", resultRecorded: true, startedAt: "2026-12-21T02:00:00.000Z" }));
+    assert.deepEqual((await journal.unrecorded(projectId, 20)).map(r => r.outboundId), [id(3)]);
+    assert.equal(await journal.prune("2026-12-08T02:00:00.000Z"), 2, "a recorded send and an operation only asked about, older than 14 days");
+    assert.deepEqual([await journal.get(id(1)), await journal.get(id(5))], [null, null]);
+    assert.equal(await journal.start(id(1)), true, "its claim went with it");
+    for (const n of [2, 3, 4, 6]) assert.notEqual(await journal.get(id(n)), null, "uncertain, unrecorded and recent sends stay");
     assert.equal(journal.directory, join(directory, "group-send"));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -126,6 +126,47 @@ test("enforce: a submitted message is judged with the group's own sent history, 
     "would_block", "observe is the default");
 });
 
+test("the gate tells the CLI its mode and whether it judged the operation before; a send made without it is recorded afterwards", async () => {
+  const { recordLateOutbound, submitOutbound, LATE_DETAIL_PREFIX } = await import("../src/group-harness/outbound.ts");
+  const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");
+  type Saved = Awaited<ReturnType<Parameters<typeof submitOutbound>[0]["save"]>>;
+  const groupId = "50000000-0000-4000-8000-000000000001";
+  const saved: Saved[] = [];
+  const store = {
+    target: async () => ({ groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" }),
+    outbound: async (id: string) => saved.find(o => o.outboundId === id) ?? null,
+    passed: async () => saved.filter(o => o.sendState === "sent").reverse(),
+    lastIncoming: async () => null, hadDailyTodo: async () => false,
+    save: async (o: Parameters<Parameters<typeof submitOutbound>[0]["save"]>[0]) => {
+      const row: Saved = { ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "blocked" ? null : "pending", sendDetail: null, sentAt: null, version: 1 };
+      saved.push(row); return row;
+    },
+    markSent: async (id: string, r: { sent: boolean; detail: string | null; at: string }) => {
+      const row = saved.find(o => o.outboundId === id)!;
+      if (row.sendState === "pending") Object.assign(row, { sendState: r.sent ? "sent" : "failed", sendDetail: r.detail, sentAt: r.at });
+      return row;
+    },
+  };
+  const who = { actorId: "assistant", mayWrite: () => true };
+  const now = "2026-12-22T03:00:00.000Z";
+  const first = await submitOutbound(store, async () => [], who, { outboundId: "o-1", groupId, text: "A-1 已出卡，尾号 4421", kind: "message" }, now, "enforce");
+  assert.deepEqual([first.mode, first.repeated], ["enforce", false]);
+  const again = await submitOutbound(store, async () => [], who, { outboundId: "o-1", groupId, text: "A-1 已出卡，尾号 4421", kind: "message" }, now, "observe");
+  assert.deepEqual([again.mode, again.repeated], ["observe", true], "the mode is the project's now; the verdict is the first one");
+
+  // Sent while the gate was away: judged as observing (it is already in the group), dated when it was sent, its result written with a mark.
+  const late = await recordLateOutbound(store, async () => [], who, { outboundId: "o-2", groupId, text: "收到，在查", kind: "message", sent: true, detail: "ok",
+    sentAt: "2026-12-22T02:30:00.000Z" }, now);
+  assert.deepEqual([late.verdict, late.rules, late.sendState, late.sendDetail, late.createdAt], ["would_block", ["hollow"], "sent", `${LATE_DETAIL_PREFIX}：ok`, "2026-12-22T02:30:00.000Z"]);
+  // The same again changes nothing; a time in the future or more than a week back is read as now.
+  assert.equal((await recordLateOutbound(store, async () => [], who, { outboundId: "o-2", groupId, text: "收到，在查", kind: "message", sent: false, detail: null, sentAt: now }, now)).sendState, "sent");
+  const odd = await recordLateOutbound(store, async () => [], who, { outboundId: "o-3", groupId, text: "A-3 已退款", kind: "message", sent: false, detail: null, sentAt: "2027-01-01T00:00:00.000Z" }, now);
+  assert.deepEqual([odd.createdAt, odd.sendState, odd.sendDetail], [now, "failed", LATE_DETAIL_PREFIX]);
+  // The gate did judge it (the CLI only lost the answer) and stopped it: the record stays blocked, no result is written over it.
+  saved.push({ ...saved[0]!, outboundId: "o-4", text: "A-9 在查", textHash: outboundTextHash("A-9 在查"), verdict: "blocked", sendState: null });
+  assert.deepEqual((await recordLateOutbound(store, async () => [], who, { outboundId: "o-4", groupId, text: "A-9 在查", kind: "message", sent: true, detail: null, sentAt: now }, now)).verdict, "blocked");
+});
+
 test("without an enabled groupHarness entry that says enforce, the gate only observes: a message that breaks a rule is sent and recorded as would_block", async () => {
   const { sendGateModeOf, submitOutbound } = await import("../src/group-harness/outbound.ts");
   const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");

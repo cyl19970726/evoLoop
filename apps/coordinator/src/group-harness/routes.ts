@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, sendGateModeOrObserve, submitOutbound, type SendGateMode } from "./outbound.js";
+import { OutboundRefusal, recordLateOutbound, sendGateModeOrObserve, submitOutbound, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -164,6 +164,18 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
         { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), mode);
+    } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
+  });
+  // A message the CLI sent while the gate could not be reached (fail-open in an observing project), recorded once the gate answers again.
+  app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/late", async request => {
+    const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
+    const body = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean(),
+      detail: z.string().trim().min(1).max(450).nullable().default(null), sentAt: z.iso.datetime({ offset: true }) }).parse(request.body);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
+    const takeovers = new PgGroupTakeovers(pool, p.projectId);
+    try {
+      return await recordLateOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, { ...body, outboundId: p.outboundId }, clock.now());
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {
