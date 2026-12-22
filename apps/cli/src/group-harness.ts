@@ -1,0 +1,71 @@
+// `evoloop group …`: the 群助手 harness from the group assistant's and the reviewer's side (docs/architecture/group-assistant-harness.md).
+// Reads are plain GETs; each write is one POST whose result is printed, never retried here.
+import { randomUUID } from "node:crypto";
+
+export class GroupUsageError extends Error { readonly code = "INVALID_INPUT"; }
+export interface GroupClient { get(path: string): Promise<unknown>; post(path: string, body: unknown): Promise<unknown> }
+export interface GroupArgs { words: string[]; option(key: string): string | undefined; has(key: string): boolean }
+
+export const groupHelp = [
+  "group cards --project UUID [--all] (problem cards: platform rejections counted per error code across groups; --all adds superseded generations)",
+  "group card CODE --project UUID [--version GENERATION] (one card with every occurrence)",
+  "group takeovers --project UUID [--group UUID] [--session UUID] [--state open|answered] [--since ISO] (owner corrections, questions and take-overs)",
+  "group takeover answer TAKEOVER_UUID --project UUID --cause TEXT (--practice TEXT [--keywords a,b] [--scope group|project] | --no-practice TEXT)",
+  "group practices --project UUID [--group UUID (its own and the project-wide ones)] [--all (retired too)]",
+  "group practice add --project UUID (--group UUID | --every-group) --text TEXT [--keywords a,b] [--source group_message|leader] [--source-ref TEXT] [--operation UUID]",
+  "group practice retire PRACTICE_UUID --project UUID --reason TEXT",
+];
+/** Option names the group commands take, for the CLI's option parser. */
+export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref"] as const;
+export const groupSwitches = ["all", "every-group"] as const;
+
+const uuid = (value: string | undefined, label: string): string => {
+  if (!value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new GroupUsageError(`${label} must be a UUID.`);
+  return value;
+};
+const list = (value: string | undefined): string[] => value ? value.split(",").map(item => item.trim()).filter(Boolean) : [];
+const query = (entries: Record<string, string | undefined>): string => {
+  const q = new URLSearchParams(Object.entries(entries).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  return q.size ? `?${q}` : "";
+};
+
+export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string): Promise<unknown> {
+  const [, noun, verb, target] = args.words;
+  const base = `/api/projects/${projectId}/group-harness`;
+  if (noun === "cards") return client.get(`${base}/problem-cards${query({ includeSuperseded: args.has("all") ? "true" : undefined })}`);
+  if (noun === "card") {
+    if (!verb) throw new GroupUsageError("group card requires an error code.");
+    return client.get(`${base}/problem-cards/${encodeURIComponent(verb)}${query({ generation: args.option("version") })}`);
+  }
+  if (noun === "takeovers")
+    return client.get(`${base}/takeovers${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), sessionId: args.option("session") && uuid(args.option("session"), "Session"),
+      state: args.option("state"), since: args.option("since") })}`);
+  if (noun === "takeover" && verb === "answer") {
+    const id = uuid(target, "Takeover");
+    const cause = args.option("cause"), practice = args.option("practice"), none = args.option("no-practice");
+    if (!cause) throw new GroupUsageError("takeover answer requires --cause TEXT (the root cause: which rule, practice or missing step made you act so).");
+    if (!practice === !none) throw new GroupUsageError("takeover answer requires --practice TEXT or --no-practice TEXT, not both.");
+    const scope = args.option("scope") ?? "group";
+    if (scope !== "group" && scope !== "project") throw new GroupUsageError("--scope takes group or project.");
+    return client.post(`${base}/takeovers/${id}/answer`, { cause, ...(practice ? { practice: { text: practice, keywords: list(args.option("keywords")), scope } } : { noPracticeReason: none }) });
+  }
+  if (noun === "practices")
+    return client.get(`${base}/practices${query({ forGroup: args.option("group") && uuid(args.option("group"), "Group"), includeRetired: args.has("all") ? "true" : undefined })}`);
+  if (noun === "practice" && verb === "add") {
+    const text = args.option("text");
+    if (!text) throw new GroupUsageError("practice add requires --text TEXT.");
+    const every = args.has("every-group"), group = args.option("group");
+    if (every === !!group) throw new GroupUsageError("practice add requires --group UUID or --every-group, not both.");
+    const source = args.option("source") ?? "group_message";
+    if (source !== "group_message" && source !== "leader") throw new GroupUsageError("--source takes group_message or leader.");
+    const operation = args.option("operation");
+    return client.post(`${base}/practices`, { practiceId: operation ? uuid(operation, "Operation") : randomUUID(), groupId: every ? null : uuid(group, "Group"), text,
+      keywords: list(args.option("keywords")), sourceKind: source, sourceRef: args.option("source-ref") ?? null });
+  }
+  if (noun === "practice" && verb === "retire") {
+    const reason = args.option("reason");
+    if (!reason) throw new GroupUsageError("practice retire requires --reason TEXT.");
+    return client.post(`${base}/practices/${uuid(target, "Practice")}/retire`, { reason });
+  }
+  throw new GroupUsageError(`Use one of: ${groupHelp.map(line => line.split(" --")[0]).join("; ")}.`);
+}

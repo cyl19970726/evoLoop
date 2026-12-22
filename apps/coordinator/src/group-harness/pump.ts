@@ -6,9 +6,11 @@
 // so a refusal is not replayed forever and a lost answer finds the same Task next round.
 import { randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
-import type { PlatformRejection, ProblemCard, ProblemOccurrence, TurnObservation, UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
+import { stableUuid, type DetectedTakeover, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
+  type UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
 import type { GroupHarnessEntry } from "./configuration.js";
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
+import { detectTakeovers, takeoverNotice } from "./takeovers.js";
 
 export interface GroupHarnessStore {
   unobservedTurns(lookbackHours: number, limit?: number): Promise<UnobservedGroupTurn[]>;
@@ -18,6 +20,13 @@ export interface GroupHarnessStore {
   markDispatch(errorCode: string, generation: number, result: { to: string; at: string } | { refusal: string; at: string }): Promise<void>;
   occurrences(errorCode: string, generation: number, limit?: number): Promise<ProblemOccurrence[]>;
 }
+export interface TakeoverStore {
+  recordTakeovers(detected: readonly DetectedTakeover[]): Promise<Takeover[]>;
+  takeoversAwaitingNotice(limit?: number): Promise<Takeover[]>;
+  markNotice(id: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
+}
+/** As postAttentionMessage answers: posted, refused for good (these ids will not be accepted), or not now. */
+export interface PostOutcome { ok: boolean; definitelyRejected?: boolean | undefined; reason?: string | undefined }
 export interface CommandOutcome { status: string; code?: string; message?: string }
 export interface GroupHarnessDeps {
   canWrite(): boolean;
@@ -31,6 +40,10 @@ export interface GroupHarnessDeps {
   taskVersion(principal: Principal, projectId: string, taskId: string): Promise<number | null>;
   teamVersion(principal: Principal, projectId: string): Promise<number | null>;
   execute(principal: Principal, command: Record<string, unknown>): Promise<CommandOutcome>;
+  /** Takeovers (§5.2); absent: owner messages are not looked at. */
+  takeovers?(projectId: string): TakeoverStore;
+  /** Post one ordinary message to a group assistant's Session as the harness identity, with fixed ids. */
+  post?(entry: GroupHarnessEntry, sessionId: string, content: string, messageId: string, operationId: string): Promise<PostOutcome>;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
   afterObserved?(entry: GroupHarnessEntry, turn: UnobservedGroupTurn, facts: TurnFacts): Promise<void>;
   now(): string;
@@ -87,6 +100,7 @@ export class GroupHarnessPump {
       if (!entry.enabled) continue;
       try { await this.observe(entry); } catch (error) { this.deps.onError(error, `observe ${entry.projectId}`); }
       try { await this.handOver(entry); } catch (error) { this.deps.onError(error, `defect tasks ${entry.projectId}`); }
+      try { await this.noticeTakeovers(entry); } catch (error) { this.deps.onError(error, `takeover notices ${entry.projectId}`); }
     }
   }
 
@@ -107,12 +121,32 @@ export class GroupHarnessPump {
         continue;
       }
       this.readFailures.delete(key);
-      const facts = recognizeTurn(items, entry.platform.recognizers);
+      const facts = recognizeTurn(items, entry.platform.recognizers, entry.wechat);
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
         rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold);
+      if (saved && this.deps.takeovers) {
+        const detected = detectTakeovers(entry, turn, facts, this.deps.now());
+        if (detected.length) {
+          try { await this.deps.takeovers(entry.projectId).recordTakeovers(detected); } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
+        }
+      }
       if (saved && this.deps.afterObserved) {
         try { await this.deps.afterObserved(entry, turn, facts); } catch (error) { this.deps.onError(error, `after Turn ${turn.turnId}`); }
       }
+    }
+  }
+
+  /** Tell the group assistant of each new takeover once, with ids fixed by the takeover; a refusal is kept and not retried. */
+  async noticeTakeovers(entry: GroupHarnessEntry): Promise<void> {
+    if (!this.deps.takeovers || !this.deps.post) return;
+    const store = this.deps.takeovers(entry.projectId);
+    for (const takeover of await store.takeoversAwaitingNotice()) {
+      if (!this.deps.canWrite()) return;
+      const messageId = stableUuid("group-takeover-notice", entry.projectId, takeover.takeoverId, "message");
+      const posted = await this.deps.post(entry, takeover.sessionId, takeoverNotice(takeover), messageId,
+        stableUuid("group-takeover-notice", entry.projectId, takeover.takeoverId, "operation"));
+      if (posted.ok) await store.markNotice(takeover.takeoverId, { messageId, at: this.deps.now() });
+      else if (posted.definitelyRejected) await store.markNotice(takeover.takeoverId, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
     }
   }
 
