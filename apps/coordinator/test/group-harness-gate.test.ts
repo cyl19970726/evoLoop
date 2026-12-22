@@ -199,3 +199,65 @@ test("a send gate mode that cannot be read only observes, and says so", async ()
   assert.equal(await sendGateModeOrObserve(async () => { throw new Error("integrations.json: Unexpected token"); }, w => warned.push(w)), "observe");
   assert.deepEqual(warned, ["integrations.json: Unexpected token"]);
 });
+
+test("POST …/outbound/<id>/late: only the group's own assistant or a manager records a send made without the gate, and an existing record only by its sender", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { ZodError } = await import("zod");
+  const { DomainError } = await import("@evoloop/contracts/ports");
+  const { registerLateOutboundRoute } = await import("../src/group-harness/routes.ts");
+  const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");
+  type Saved = Awaited<ReturnType<Parameters<typeof submitOutboundType>[0]["save"]>>;
+  const { submitOutbound: submitOutboundType } = await import("../src/group-harness/outbound.ts");
+  const projectId = "10000000-0000-4000-8000-000000000401", groupId = "50000000-0000-4000-8000-000000000001";
+  const saved: Saved[] = [];
+  const store = {
+    target: async (g: string) => g === groupId ? { groupId, sessionId: "s-1", sessionActorId: "assistant-a", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" } : null,
+    outbound: async (id: string) => saved.find(o => o.outboundId === id) ?? null,
+    passed: async () => [], lastIncoming: async () => null, hadDailyTodo: async () => false,
+    save: async (o: Parameters<Parameters<typeof submitOutboundType>[0]["save"]>[0]) => {
+      const row: Saved = { ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "blocked" ? null : "pending", sendDetail: null, sentAt: null, version: 1 };
+      saved.push(row); return row;
+    },
+    markSent: async (id: string, r: { sent: boolean; detail: string | null; at: string }) => {
+      const row = saved.find(o => o.outboundId === id)!;
+      if (row.sendState === "pending") Object.assign(row, { sendState: r.sent ? "sent" : "failed", sendDetail: r.detail, sentAt: r.at });
+      return row;
+    },
+  };
+  const principals: Record<string, { actorId: string; projectIds: string[]; permissions: Array<"task" | "management"> }> = {
+    a: { actorId: "assistant-a", projectIds: [projectId], permissions: ["task"] },
+    b: { actorId: "assistant-b", projectIds: [projectId], permissions: ["task"] },
+    lead: { actorId: "lead", projectIds: [projectId], permissions: ["task", "management"] },
+    outsider: { actorId: "assistant-a", projectIds: ["10000000-0000-4000-8000-000000000402"], permissions: ["task"] },
+  };
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { request.principal = principals[String(request.headers["x-who"])] ?? null; });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof DomainError) return reply.code(error.code === "FORBIDDEN" ? 403 : error.code === "NOT_FOUND" ? 404 : 409).send({ code: error.code });
+    if (error instanceof ZodError) return reply.code(400).send({ code: "INVALID_INPUT" });
+    return reply.code(500).send({ code: "INTERNAL" });
+  });
+  registerLateOutboundRoute(app, { service: { getProject: async () => ({}) as never }, outbound: () => store, practices: async () => [], now: () => "2026-12-22T03:00:00.000Z" });
+  const late = (who: string, id: string, body: Record<string, unknown> = {}) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/outbound/${id}/late`,
+    headers: { "x-who": who }, payload: { groupId, text: "A-1 已出卡，尾号 4421", sent: true, detail: "ok", sentAt: "2026-12-22T02:30:00.000Z", ...body } });
+  const id = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
+
+  const ok = await late("a", id(1));
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual([ok.json().sendState, ok.json().sendDetail, ok.json().actorId], ["sent", "闸门不可用时发出：ok", "assistant-a"]);
+  assert.equal((await late("b", id(2))).statusCode, 403, "another group's assistant cannot record for this group");
+  assert.equal((await late("outsider", id(2))).statusCode, 403, "not a member of the project");
+  assert.equal((await late("nobody", id(2))).statusCode, 403);
+  assert.equal(saved.length, 1, "nothing was recorded by a refused call");
+  assert.equal((await late("a", id(3), { groupId: "50000000-0000-4000-8000-000000000009" })).statusCode, 404, "a group that is not registered");
+  assert.equal((await late("a", id(3), { sentAt: "yesterday" })).statusCode, 400);
+  assert.equal((await late("a", id(3), { detail: "x".repeat(451) })).statusCode, 400);
+  assert.equal((await late("a", id(3), { extra: true })).statusCode, 400, "unknown fields are refused");
+  // A manager's message on record: its result comes from its sender or a manager, as through /result.
+  assert.equal((await late("lead", id(4), { sent: false, detail: null })).statusCode, 200);
+  assert.equal((await late("a", id(4), { sent: false, detail: null })).statusCode, 403);
+  assert.equal((await late("a", id(1), { text: "别的话" })).statusCode, 409, "the same id with other words");
+  assert.equal((await late("a", id(1))).json().sendState, "sent", "the same call again changes nothing");
+  await app.close();
+});

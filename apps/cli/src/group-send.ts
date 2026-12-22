@@ -48,9 +48,11 @@ export interface GroupSendRecord {
   gate: "judged" | "unavailable"; gateError?: string;
   /** Whether the coordinator has the send result (for a send without the gate: whether it was recorded there afterwards). */
   resultRecorded: boolean;
+  /** The coordinator refused the result for good (a 4xx such as FORBIDDEN or NOT_FOUND): never offered again, pruned like a recorded one. */
+  gaveUp?: string;
   startedAt: string; endedAt: string | null;
 }
-export type GroupSendChange = Partial<Pick<GroupSendRecord, "state" | "detail" | "resultRecorded" | "endedAt" | "conversationId" | "gate" | "gateError" | "startedAt">>;
+export type GroupSendChange = Partial<Pick<GroupSendRecord, "state" | "detail" | "resultRecorded" | "endedAt" | "conversationId" | "gate" | "gateError" | "startedAt" | "gaveUp">>;
 /** What the gate last said about a group on this machine: where its messages go and whether the project enforces. */
 export interface GroupSendTarget { conversationId: string; mode: GroupGateMode | null; at: string }
 export class GroupSendJournalError extends Error { readonly code = "JOURNAL_UNREADABLE"; }
@@ -63,8 +65,11 @@ export interface GroupSendJournal {
   update(outboundId: string, change: GroupSendChange): Promise<GroupSendRecord>;
   target(groupId: string): Promise<GroupSendTarget | null>;
   rememberTarget(groupId: string, target: GroupSendTarget): Promise<void>;
-  /** Sends of the project made while the gate was away whose result the coordinator does not have yet, oldest first. */
-  unrecorded(projectId: string, limit: number): Promise<GroupSendRecord[]>;
+  /**
+   * One group's sends made while the gate was away whose result the coordinator does not have yet and did not refuse, oldest first. Several
+   * group assistants may share this journal (one HOME): each records only its own group's sends.
+   */
+  unrecorded(projectId: string, groupId: string, limit: number): Promise<GroupSendRecord[]>;
   /**
    * Remove what no run needs any more: operations started before `before` whose result the coordinator has, and operations only asked about.
    * A send that is uncertain, or not recorded, stays until it is.
@@ -72,15 +77,18 @@ export interface GroupSendJournal {
   prune(before: string): Promise<number>;
 }
 export const groupSendTextHash = (text: string): string => createHash("sha256").update(text).digest("hex");
-/** An operation key that is not a UUID becomes one, the same for the same project and key. */
-export function groupSendOperationId(projectId: string, key: string): string {
+/**
+ * An operation key that is not a UUID becomes one, the same for the same project, group and key: two groups may use the same key (todo-1222)
+ * for their own messages. A UUID is used as it is and must be unique in the project.
+ */
+export function groupSendOperationId(projectId: string, groupId: string, key: string): string {
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)) return key.toLowerCase();
-  const h = createHash("sha256").update(`evoloop-group-send\0${projectId}\0${key}`).digest("hex");
+  const h = createHash("sha256").update(`evoloop-group-send\0${projectId}\0${groupId.toLowerCase()}\0${key}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | parseInt(h[16]!, 16) & 3).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 const fileId = (value: string): string => { if (!/^[0-9a-f-]{36}$/i.test(value)) throw new Error("Invalid group send journal id"); return value.toLowerCase(); };
-const finished = (record: GroupSendRecord): boolean => (record.state === "sent" || record.state === "failed") && record.resultRecorded;
+const finished = (record: GroupSendRecord): boolean => (record.state === "sent" || record.state === "failed") && (record.resultRecorded || record.gaveUp !== undefined);
 /**
  * One file per operation under `<state dir>/group-send` (0600, the directory 0700), plus `<id>.started` once its command was claimed; the state
  * dir is EVOLOOP_STATE_DIR or ~/.local/state/evoloop/operations.
@@ -140,8 +148,9 @@ export class FileGroupSendJournal implements GroupSendJournal {
       try { const record = await this.read<GroupSendRecord>(join(this.directory, name)); if (record) out.push(record); } catch { /* a damaged file is reported when its operation runs */ }
     return out;
   }
-  async unrecorded(projectId: string, limit: number): Promise<GroupSendRecord[]> {
-    return (await this.records()).filter(r => r.projectId === projectId && r.gate === "unavailable" && !r.resultRecorded && (r.state === "sent" || r.state === "failed"))
+  async unrecorded(projectId: string, groupId: string, limit: number): Promise<GroupSendRecord[]> {
+    return (await this.records()).filter(r => r.projectId === projectId && r.groupId === groupId && r.gate === "unavailable" && !r.resultRecorded && r.gaveUp === undefined
+      && (r.state === "sent" || r.state === "failed"))
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt)).slice(0, limit);
   }
   async prune(before: string): Promise<number> {

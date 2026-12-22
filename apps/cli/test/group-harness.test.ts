@@ -242,11 +242,15 @@ test("the file send journal claims each operation once, remembers a group's last
     await journal.ask(entry(4, { state: "sent", gate: "unavailable", projectId: "10000000-0000-4000-8000-000000000402" }));
     await journal.ask(entry(5));
     await journal.ask(entry(6, { state: "sent", resultRecorded: true, startedAt: "2026-12-21T02:00:00.000Z" }));
-    assert.deepEqual((await journal.unrecorded(projectId, 20)).map(r => r.outboundId), [id(3)]);
-    assert.equal(await journal.prune("2026-12-08T02:00:00.000Z"), 2, "a recorded send and an operation only asked about, older than 14 days");
+    assert.deepEqual((await journal.unrecorded(projectId, group, 20)).map(r => r.outboundId), [id(3)]);
+    assert.deepEqual(await journal.unrecorded(projectId, "50000000-0000-4000-8000-000000000002", 20), [], "another group's entries are not offered");
+    await journal.update(id(3), { gaveUp: "FORBIDDEN (HTTP 403)" });
+    assert.deepEqual(await journal.unrecorded(projectId, group, 20), [], "a result the coordinator refused for good is not offered again");
+    assert.equal(await journal.prune("2026-12-08T02:00:00.000Z"), 3, "a recorded send, one the coordinator refused for good, and an operation only asked about, older than 14 days");
     assert.deepEqual([await journal.get(id(1)), await journal.get(id(5))], [null, null]);
     assert.equal(await journal.start(id(1)), true, "its claim went with it");
-    for (const n of [2, 3, 4, 6]) assert.notEqual(await journal.get(id(n)), null, "uncertain, unrecorded and recent sends stay");
+    assert.equal(await journal.get(id(3)), null);
+    for (const n of [2, 4, 6]) assert.notEqual(await journal.get(id(n)), null, "uncertain, unrecorded and recent sends stay");
     assert.equal(journal.directory, join(directory, "group-send"));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -271,4 +275,82 @@ test("group ledger reads days by default and Turns on request", async () => {
   await assert.rejects(groupCommand(args(["ledger"], { by: "week" }), c, projectId), GroupUsageError);
   await assert.rejects(groupCommand(args(["ledger"], { session }), c, projectId), GroupUsageError);
   assert.equal(c.calls.length, 2);
+});
+
+test("group send: assistants of two groups sharing one journal (one HOME) may use the same key; each records only its own group's late sends", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-send-"));
+  try {
+    const groupA = "50000000-0000-4000-8000-000000000001", groupB = "50000000-0000-4000-8000-000000000002";
+    const journal = new FileGroupSendJournal(directory);
+    const runs: Array<{ conversationId: string; groupId: string; text: string }> = [];
+    let failJournal: "before" | "after" | null = null, ran = false;
+    // The journal's writes fail from the start ("before") or once the command has run ("after"), as on a full disk.
+    const full = Object.assign(Object.create(journal) as FileGroupSendJournal, {
+      update: (...a: Parameters<FileGroupSendJournal["update"]>) => failJournal === "before" || (failJournal === "after" && ran)
+        ? Promise.reject(new Error("ENOSPC: no space left on device")) : journal.update(...a) });
+    const io = (text: string, run: Partial<GroupSendRun> = {}): GroupSendIO => ({ body: async () => text, command: "wx-send \"$1\"", now: () => "2026-12-22T02:00:00.000Z",
+      run: async (_c, target, t) => { runs.push({ ...target, text: t }); ran = true; return { exitCode: 0, detail: "sent", ...run }; }, journal: full });
+    // A coordinator that knows both groups: conversation by group; the record keeps its group, as group_outbound does.
+    const records = new Map<string, { groupId: string; text: string; sendState: string }>();
+    const calls: string[] = [];
+    const fail: { judge?: Error; late?: (body: { groupId: string }) => Error | null } = {};
+    const coordinator = { get: async () => ({}), post: async (path: string, body: unknown) => {
+      const tail = path.split("/group-harness/")[1]!, id = tail.split("/")[1]!; calls.push(tail);
+      const b = body as { outboundId: string; groupId: string; text: string; sent: boolean };
+      if (tail === "outbound") {
+        if (fail.judge) throw fail.judge;
+        const existing = records.get(b.outboundId);
+        if (existing && (existing.groupId !== b.groupId || existing.text !== b.text)) throw new CliApiError(409, "OUTBOUND_ID_CONFLICT", null, false);
+        if (!existing) records.set(b.outboundId, { groupId: b.groupId, text: b.text, sendState: "pending" });
+        return { outbound: { verdict: "pass", sendState: records.get(b.outboundId)!.sendState, findings: [] }, mode: "observe", repeated: !!existing, conversationId: `${b.groupId.slice(-1)}@chatroom` };
+      }
+      if (tail.endsWith("/result")) { records.get(id)!.sendState = b.sent ? "sent" : "failed"; return {}; }
+      const refused = fail.late?.(b); if (refused) throw refused;
+      records.set(id, { groupId: b.groupId, text: b.text, sendState: b.sent ? "sent" : "failed" }); return {};
+    } };
+    const send = (group: string, operation: string, text: string, run?: Partial<GroupSendRun>) => groupCommand(args(["send"], { group, operation }), coordinator, projectId, io(text, run)) as Promise<Record<string, unknown>>;
+
+    // The same key in two groups: two operations, two sends, each to its own group.
+    const a = await send(groupA, "todo-1222", "今天待办：A-1 等出卡");
+    const b = await send(groupB, "todo-1222", "今天待办：A-1 等出卡");
+    assert.notEqual(a.outboundId, b.outboundId);
+    assert.deepEqual([a.sendState, b.sendState], ["sent", "sent"]);
+    assert.deepEqual(runs.map(r => [r.groupId, r.conversationId]), [[groupA, "1@chatroom"], [groupB, "2@chatroom"]], "group B's message really went out, to group B");
+    const c = await send(groupB, "todo-1222", "今天待办：A-1 等出卡");
+    assert.deepEqual([c.outboundId, runs.length], [b.outboundId, 2], "a retry in group B is still group B's operation, settled without sending");
+    // A UUID key names one operation in the whole project: used again for another group, it is refused rather than reported as sent.
+    const uuidKey = "70000000-0000-4000-8000-000000000009";
+    await send(groupA, uuidKey, "A-2 已退款");
+    await assert.rejects(send(groupB, uuidKey, "A-2 已退款"), (e: GroupSendError) => e.code === "OPERATION_REUSE" && /别的群/.test(e.message));
+    assert.equal(runs.length, 3);
+
+    // Both groups send while the gate is away; group B's assistant then sends through the gate: it records its own late send, never group A's.
+    fail.judge = new CliApiError(503, "HTTP_503", null, true);
+    fail.late = () => new CliApiError(503, "HTTP_503", null, true);
+    const lateA = await send(groupA, "late-a", "A-3 已出卡"), lateB = await send(groupB, "late-b", "A-4 已出卡");
+    assert.deepEqual([lateA.gate, lateB.gate, runs.length], ["unavailable", "unavailable", 5]);
+    delete fail.judge;
+    fail.late = body => body.groupId === groupB ? null : new CliApiError(403, "FORBIDDEN", null, false);
+    calls.length = 0;
+    const next = await send(groupB, "b-next", "A-5 进度：等出卡");
+    assert.equal(next.lateRecorded, 1);
+    assert.deepEqual(calls.filter(c => c.endsWith("/late")), [`outbound/${lateB.outboundId}/late`], "only group B's own late send");
+    assert.equal((await journal.get(lateA.outboundId as string))!.resultRecorded, false, "group A's entry is left for group A");
+    // group late records a group's late sends without sending anything; a refusal for good is kept and not offered again.
+    assert.deepEqual(await groupCommand(args(["late"], { group: groupA }), coordinator, projectId, io("")), { groupId: groupA, recorded: 0, gaveUp: 1, left: 0 });
+    assert.equal((await journal.get(lateA.outboundId as string))!.gaveUp, "FORBIDDEN (HTTP 403)");
+    calls.length = 0;
+    assert.deepEqual(await groupCommand(args(["late"], { group: groupA }), coordinator, projectId, io("")), { groupId: groupA, recorded: 0, gaveUp: 0, left: 0 });
+    assert.deepEqual(calls, []);
+    fail.late = () => null;
+    assert.equal(runs.length, 6);
+
+    // The journal cannot be written: before the command, nothing is sent; after it, the send is reported as possibly sent, never as a plain error.
+    ran = false; failJournal = "before";
+    await assert.rejects(send(groupA, "disk-1", "A-6 已出卡"), (e: GroupSendError) => e.code === "JOURNAL_UNWRITABLE" && /没有发出/.test(e.message));
+    assert.equal(runs.length, 6);
+    ran = false; failJournal = "after";
+    await assert.rejects(send(groupA, "disk-2", "A-7 已出卡"), (e: GroupSendError) => e.code === "SEND_UNCERTAIN" && /不要换新的 --operation/.test(e.message));
+    assert.equal(runs.length, 7);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
