@@ -118,3 +118,16 @@ test("the send command gets the conversation as $1 and the text on standard inpu
   assert.equal(slow.exitCode, null);
   assert.match(slow.detail!, /没有结束/);
 });
+
+test("group ledger reads days by default and Turns on request", async () => {
+  const c = client();
+  const group = "50000000-0000-4000-8000-000000000001", session = "40000000-0000-4000-8000-000000000001";
+  await groupCommand(args(["ledger"], { group, since: "2026-12-14T00:00:00+08:00", "time-zone": "Asia/Shanghai" }), c, projectId);
+  await groupCommand(args(["ledger"], { session, by: "turn" }), c, projectId);
+  const base = `/api/projects/${projectId}/group-harness`;
+  assert.deepEqual(c.calls.map(([, path]) => path), [`${base}/ledger?groupId=${group}&since=2026-12-14T00%3A00%3A00%2B08%3A00&timeZone=Asia%2FShanghai`,
+    `${base}/ledger?sessionId=${session}&by=turn`]);
+  await assert.rejects(groupCommand(args(["ledger"], { by: "week" }), c, projectId), GroupUsageError);
+  await assert.rejects(groupCommand(args(["ledger"], { session }), c, projectId), GroupUsageError);
+  assert.equal(c.calls.length, 2);
+});

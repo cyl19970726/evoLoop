@@ -7,7 +7,7 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { cursorAfter, PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
+import { cursorAfter, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -312,4 +312,48 @@ test("send gate: a judged message is saved once, a passed one takes one send res
   assert.deepEqual((await outbound.list({ groupId: groups[2], verdict: "blocked" })).map(o => o.text), ["在查"]);
   assert.equal(await outbound.hadDailyTodo(groups[2]!, at(0)), true, "the list recorded in part 3");
   assert.equal(await outbound.hadDailyTodo(groups[1]!, at(0)), false);
+});
+
+// ── Part 5: the per-turn ledger ──
+test("ledger: each Turn counts its gate messages by time, its takeovers and its own writes; days follow the local zone", async () => {
+  const ledger = new PgGroupLedger(pool, p);
+  const t = (iso: string) => new Date(iso).toISOString();
+  const turnAt = (turnId: string, start: string, end: string): UnobservedGroupTurn => ({ groupId: groups[1]!, sessionId: sessions[1]!, turnId, messageId: randomUUID(), startedAt: t(start), settledAt: t(end) });
+  const late = turnAt("ledger-1", "2027-01-05T15:50:00Z", "2027-01-05T16:10:00Z");   // 23:50–00:10 in Beijing: settles on 01-06
+  const next = turnAt("ledger-2", "2027-01-06T02:00:00Z", "2027-01-06T02:05:00Z");
+  const old = turnAt("ledger-0", "2027-01-05T01:00:00Z", "2027-01-05T01:01:00Z");
+  await store.recordObservation({ turn: late, readState: "read", itemCount: 9, platformResults: 3, platformWrites: 2, bypassSends: 1, rejections: [reject("LEDGER_X", "L-1")], observedAt: t("2027-01-05T16:11:00Z") }, 99);
+  await store.recordObservation({ turn: next, readState: "unreadable", itemCount: 0, platformResults: 0, platformWrites: 5, bypassSends: 5, rejections: [], observedAt: t("2027-01-06T02:06:00Z") }, 99);
+  // An observation from before migration 197 has no writes or bypass counts.
+  await pool.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,read_state,item_count,platform_results,platform_rejections,observed_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7,'read',1,0,0,$7)`, [p, old.sessionId, old.turnId, old.groupId, old.messageId, old.startedAt, old.settledAt]);
+  const say = (text: string, verdict: "pass" | "blocked", at: string, sendState: "sent" | "failed" | null, withResult = false) => outbound.save({ outboundId: randomUUID(), groupId: groups[1]!,
+    sessionId: sessions[1]!, text, kind: "message", verdict, rules: verdict === "blocked" ? ["hollow"] : [], findings: [], isQuestion: false, withResult, seenCursor: null, actorId: "agent",
+    createdAt: t(at) }).then(async o => sendState ? outbound.markSent(o.outboundId, { sent: sendState === "sent", detail: null, at: t(at) }) : o);
+  await say("L-1 已出卡 4421", "pass", "2027-01-05T15:55:00Z", "sent", true);
+  await say("L-1 在等对方", "pass", "2027-01-05T15:56:00Z", "sent");
+  await say("在查", "blocked", "2027-01-05T15:57:00Z", null);
+  await say("L-2 发送失败的那条", "pass", "2027-01-05T16:00:00Z", "failed");
+  await say("轮次之外的一条 8 点", "pass", "2027-01-05T17:00:00Z", "sent", true);
+  await takeovers.recordTakeovers([{ groupId: groups[1]!, sessionId: sessions[1]!, turnId: "ledger-1", eventCursor: "ledger-c1", senderLabel: "负责人", signal: "为什么",
+    category: "ask", excerpt: "为什么又问扣款", observedAt: t("2027-01-05T16:10:00Z") }]);
+
+  const window = { since: t("2027-01-05T00:00:00Z"), until: t("2027-01-07T00:00:00Z") };
+  const turns = await ledger.turns({ ...window, groupId: groups[1] });
+  assert.deepEqual(turns.map(x => [x.turnId, x.readState, x.sentThroughGate, x.withResult, x.blocked, x.notSent, x.bypassSends, x.sent, x.takeovers, x.platformWrites, x.platformRejections]), [
+    ["ledger-2", "unreadable", 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ["ledger-1", "read", 2, 1, 1, 1, 1, 3, 1, 2, 1],
+    ["ledger-0", "read", 0, 0, 0, 0, null, null, 0, null, 0],
+  ], "an unreadable Turn stores no counts; an old one has none to give");
+  const days = await ledger.days({ ...window, groupId: groups[1], timeZone: "Asia/Shanghai" });
+  assert.deepEqual(days.map(d => [d.day, d.turns, d.unreadableTurns, d.sentThroughGate, d.withResult, d.blocked, d.notSent, d.bypassSends, d.sent, d.takeovers, d.platformWrites, d.platformRejections]), [
+    ["2027-01-05", 1, 0, 2, 1, 1, 0, 0, 2, 0, 0, 0],
+    ["2027-01-06", 2, 1, 1, 1, 0, 1, 1, 2, 1, 2, 1],
+  ], "Beijing days: the 23:50 messages on the 5th, the Turn settled after midnight and the 01:00 message on the 6th");
+  const utc = await ledger.days({ ...window, groupId: groups[1], timeZone: "UTC" });
+  assert.deepEqual(utc.map(d => [d.day, d.turns, d.sentThroughGate]), [["2027-01-05", 2, 3], ["2027-01-06", 1, 0]], "the failed send is not counted as sent");
+  assert.deepEqual(await ledger.lastBypass(sessions[1]!), null, "the newest Turn sent nothing around the gate");
+  await pool.query("UPDATE group_turn_observation SET turn_settled_at=$3 WHERE project_id=$1 AND turn_id=$2", [p, "ledger-1", t("2027-02-01T00:00:00Z")]);
+  assert.deepEqual(await ledger.lastBypass(sessions[1]!), { turnId: "ledger-1", bypassSends: 1, settledAt: t("2027-02-01T00:00:00Z") });
+  await assert.rejects(pool.query("UPDATE group_turn_observation SET bypass_sends=2 WHERE project_id=$1 AND turn_id=$2", [p, "ledger-2"]), /check/);
 });

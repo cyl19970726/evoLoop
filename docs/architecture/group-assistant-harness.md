@@ -159,11 +159,11 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ### 5.6 每轮记账
 
-**存储。** 账就写在 `group_turn_observation` 上：本轮发了几条（经闸门放行并发出的，加上绕过闸门的）、几条带结果、拦下几条、被补位几次、写了几次平台、平台拒绝几次、绕过闸门几次。出站按该轮的开始和结束时间归入轮次。
+**存储。** 只有该轮条目里才看得到的数，写在 `group_turn_observation` 上：写了几次平台（`write` 为真的调用，成败都算）、平台拒绝几次、绕过闸门直接发群几次。其余的在读账时从各自的表数：经闸门放行并发出的、其中带结果的、拦下的、放行但没发出的，按出站的判定时间落在该轮开始到结算之间归入轮次（这样发送结果晚于观察写回也能算上）；被补位次数按补位记下的 Turn 数。本轮发了几条 = 经闸门发出的 + 绕过闸门的。读不出的轮次不记这些数；迁移 197 之前观察的轮次，写平台和绕过两项为空，不当成 0。上一轮有绕过时，下一轮上下文里提示一句改用 `evoloop group send`。
 
 “带结果”的判定是确定的：出站里含单号、邮箱或数字结论，且不是只有“在查”的消息；待办单算带结果。每轮账只数真正发出的（放行或观察模式下的 `would_block`）。这是近似，复盘时以原文为准。
 
-**谁读。** `GET .../group-harness/ledger?groupId=&since=&until=` 按群按天汇总，也可列出每轮明细；CLI `evoloop group ledger`。复盘和日报直接读这个接口，不再人工翻聊天。
+**谁读。** `GET .../group-harness/ledger?groupId=&since=&until=&timeZone=` 按群按天汇总（默认最近 7 天、北京时间，最多 92 天；轮次按结算时间、出站按判定时间、补位按记下的时间落到当地日期），`by=turn` 列出每轮明细（可加 `sessionId`）；CLI `evoloop group ledger [--by turn]`。复盘和日报直接读这个接口，不再人工翻聊天。
 
 ## 6. 配置与权限
 
@@ -207,7 +207,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 194 | `group_takeover`、`group_practice` |
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
 | 196 | `group_outbound`、`group_incoming_seen` |
-| 197 | `group_turn_observation` 的记账列 |
+| 197 | `group_turn_observation` 的记账列 `platform_writes`、`bypass_sends` 和读账用的索引 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
 
@@ -237,6 +237,6 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 2 | 补位检测、回应、做法本与每轮上下文（已实现：迁移 194，`takeovers.ts`、`context.ts`，接口 `.../takeovers`、`.../practices`，CLI `evoloop group takeovers`、`takeover answer`、`practices`、`practice add`、`practice retire`） | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
 | 3 | 单子计时、提醒泵与 10:00 待办单（已实现：迁移 195，`orders.ts`，接口 `.../orders`、`.../orders/done`、`.../order-reminders`，CLI `evoloop group orders`、`order set`、`order done`、`reminders`） | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
 | 4 | 发送闸接口与 `evoloop group send`（已实现：迁移 196，`gate.ts`、`outbound.ts`，CLI `group send`、`group outbound`） | 五条规则逐条正反例；放行后才执行发送命令 |
-| 5 | 每轮账与读接口 | 一轮内发送、补位、平台写入的计数与按天汇总 |
+| 5 | 每轮账与读接口（已实现：迁移 197，`ledger.ts`，接口 `.../ledger`，CLI `group ledger`） | 一轮内发送、补位、平台写入的计数与按天汇总 |
 
 各 PR 都以 `main` 为目标，按顺序叠在前一个之上；都不合并、不发布、不碰任何实例。实例上的启用需要先升级到包含这些 PR 的版本，再按第 6 节写私有配置。

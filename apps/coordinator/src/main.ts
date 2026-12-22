@@ -101,7 +101,8 @@ import { boundDynamicSessionIds, currentSessionGrant, dynamicRuntimeAdmission, i
 import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from "./staffing/gate.js";
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { GroupHarnessPump } from "./group-harness/pump.js";
-import { PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { withHarnessContext } from "./group-harness/context.js";
 import { sendGateModeOf } from "./group-harness/outbound.js";
@@ -1018,13 +1019,15 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
     remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
   senderClass: message => senderClassOf(senderFromMessage(message)),
-  // The Role context, then the group harness part for a group assistant (open takeovers, order reminders, practice book), within the stored limit.
+  // The Role context, then the group harness part for a group assistant (open takeovers, a send around the gate, order reminders, practice book), within the stored limit.
   roleContext: async message => {
     const base = await ordinaryRoleContextOf(message);
     if (message.target.kind !== "owned") return base;
     const entries = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? [];
-    return withHarnessContext(base, { projectId: message.projectId, sessionId: message.target.sessionId }, entries, new PgGroupTakeovers(pool, message.projectId),
-      async (_entry, group) => reminderLines(await new PgGroupOrders(pool, message.projectId).takeContextReminders(group.groupId, new Date().toISOString())));
+    const sessionId = message.target.sessionId;
+    return withHarnessContext(base, { projectId: message.projectId, sessionId }, entries, new PgGroupTakeovers(pool, message.projectId),
+      async (_entry, group) => [...bypassLines(await new PgGroupLedger(pool, message.projectId).lastBypass(sessionId)),
+        ...reminderLines(await new PgGroupOrders(pool, message.projectId).takeContextReminders(group.groupId, new Date().toISOString()))]);
   },
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
