@@ -40,8 +40,16 @@ export const groupHarnessEntrySchema = z.strictObject({
   /** The IANA zone of the daily todo list and of the times in messages. */
   timeZone: timeZone.default("Asia/Shanghai"),
   pollIntervalMs: z.number().int().min(1000).max(600_000).default(15_000),
-  /** Settled Turns older than this are not observed any more. */
+  /** Settled Turns older than this are not observed any more; never earlier than the first look-back of the harness's start. */
   lookbackHours: z.number().int().min(1).max(168).default(72),
+  /** When the harness starts on a project (no Turn observed yet), it looks back this far only. */
+  firstLookbackHours: z.number().int().min(1).max(168).default(2),
+  /**
+   * Turns that settled before the harness started on the project are only recorded: their rejections count on the cards without making a
+   * defect Task, their takeovers are not looked for, their order failures raise no reminder, and a start after the daily todo time waits for the
+   * next day's list. false: they are acted on like any other.
+   */
+  quietStart: z.boolean().default(true),
   /**
    * Days the incoming messages of the configured groups are kept for the gate's "answered" rule (it reads 7); older ones are deleted by the
    * pump. Groups not listed under groups are never stored.

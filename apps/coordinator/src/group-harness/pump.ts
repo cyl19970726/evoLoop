@@ -15,8 +15,10 @@ import { detectTakeovers, takeoverNotice } from "./takeovers.js";
 import { dailyTodoMessage, localClock, minutesOf, orderResults, remindAtMessage, stalledText } from "./orders.js";
 
 export interface GroupHarnessStore {
-  unobservedTurns(lookbackHours: number, limit?: number): Promise<UnobservedGroupTurn[]>;
-  recordObservation(observation: TurnObservation, threshold: number): Promise<boolean>;
+  unobservedTurns(lookbackHours: number, limit?: number, notBefore?: string | null): Promise<UnobservedGroupTurn[]>;
+  recordObservation(observation: TurnObservation, threshold: number, options?: { quiet?: boolean }): Promise<boolean>;
+  /** When the harness first observed a Turn of the project, null when never; absent: the start is not tracked (no first look-back, nothing quiet). */
+  startedAt?(): Promise<string | null>;
   cardsAwaitingTask(limit?: number): Promise<ProblemCard[]>;
   markTaskCreated(errorCode: string, generation: number, at: string): Promise<void>;
   markDispatch(errorCode: string, generation: number, result: { to: string; at: string } | { refusal: string; at: string }): Promise<void>;
@@ -110,6 +112,8 @@ export class GroupHarnessPump {
   private busy: Promise<void> | null = null;
   private readonly readFailures = new Map<string, number>();
   private readonly prunedAt = new Map<string, number>();
+  /** The round in which this process first saw a project enabled with nothing observed yet: its start until a Turn is observed. */
+  private readonly firstSeen = new Map<string, string>();
   constructor(private readonly deps: GroupHarnessDeps, private readonly pollMs = 15_000) {}
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -140,10 +144,30 @@ export class GroupHarnessPump {
     await this.deps.incoming!(entry.projectId).pruneIncoming!(new Date(now - entry.incomingRetentionDays * 86_400_000).toISOString());
   }
 
+  /**
+   * When the harness started on a project: the round that first found it enabled with nothing observed, or after a restart its first observation;
+   * null when the store does not track it.
+   */
+  async startOf(entry: GroupHarnessEntry): Promise<string | null> {
+    const store = this.deps.store(entry.projectId);
+    if (!store.startedAt) return null;
+    const remembered = this.firstSeen.get(entry.projectId);
+    if (remembered) return remembered;
+    const started = await store.startedAt();
+    if (started) return started;
+    const now = this.deps.now();
+    this.firstSeen.set(entry.projectId, now);
+    return now;
+  }
+
   /** Observe each unobserved Turn once. */
   async observe(entry: GroupHarnessEntry): Promise<void> {
     const store = this.deps.store(entry.projectId);
-    for (const turn of await store.unobservedTurns(entry.lookbackHours)) {
+    const start = await this.startOf(entry);
+    const notBefore = start === null ? null : new Date(Date.parse(start) - entry.firstLookbackHours * 3_600_000).toISOString();
+    for (const turn of await store.unobservedTurns(entry.lookbackHours, undefined, notBefore)) {
+      // A Turn from before the start is only recorded (quietStart): nothing is created, posted or reminded for it.
+      const quiet = entry.quietStart && start !== null && Date.parse(turn.settledAt) < Date.parse(start);
       if (!this.deps.canWrite()) return;
       const key = `${entry.projectId}:${turn.sessionId}:${turn.turnId}`;
       let items: unknown[];
@@ -153,15 +177,15 @@ export class GroupHarnessPump {
         this.readFailures.set(key, failures);
         if (failures < UNREADABLE_AFTER) { this.deps.onError(error, `read Turn ${turn.turnId}`); continue; }
         this.readFailures.delete(key);
-        await store.recordObservation({ turn, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: this.deps.now() }, entry.defect.threshold);
+        await store.recordObservation({ turn, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
         continue;
       }
       this.readFailures.delete(key);
       const facts = recognizeTurn(items, entry.platform.recognizers, entry.wechat);
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
         platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends,
-        rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold);
-      if (saved && this.deps.takeovers) {
+        rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
+      if (saved && this.deps.takeovers && !quiet) {
         const detected = detectTakeovers(entry, turn, facts, this.deps.now());
         if (detected.length) {
           try { await this.deps.takeovers(entry.projectId).recordTakeovers(detected); } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
@@ -173,10 +197,11 @@ export class GroupHarnessPump {
       }
       const results = orderResults(facts);
       if (saved && this.deps.orders && results.length) {
-        try { await this.deps.orders(entry.projectId).applyResults(turn, results, turn.settledAt, entry.orders.failuresBeforeReminder); }
+        // A quiet Turn's failures count on the order, but never reach the reminder (failures start at 1).
+        try { await this.deps.orders(entry.projectId).applyResults(turn, results, turn.settledAt, quiet ? 0 : entry.orders.failuresBeforeReminder); }
         catch (error) { this.deps.onError(error, `orders of Turn ${turn.turnId}`); }
       }
-      if (saved && this.deps.afterObserved) {
+      if (saved && this.deps.afterObserved && !quiet) {
         try { await this.deps.afterObserved(entry, turn, facts); } catch (error) { this.deps.onError(error, `after Turn ${turn.turnId}`); }
       }
     }
@@ -217,7 +242,10 @@ export class GroupHarnessPump {
     if (!this.deps.orders || !this.deps.post || entry.orders.dailyTodoAt === null) return;
     const store = this.deps.orders(entry.projectId), now = this.deps.now();
     const clock = localClock(now, entry.timeZone);
-    if (clock.minutes >= minutesOf(entry.orders.dailyTodoAt)) {
+    // Started today after the list's time (quietStart): today's list is not sent; the first one is tomorrow's.
+    const start = entry.quietStart ? await this.startOf(entry) : null;
+    const startedLate = start !== null && (() => { const at = localClock(start, entry.timeZone); return at.day === clock.day && at.minutes > minutesOf(entry.orders.dailyTodoAt!); })();
+    if (!startedLate && clock.minutes >= minutesOf(entry.orders.dailyTodoAt)) {
       const skipped = new Set(entry.groups.filter(group => !group.dailyTodo).map(group => group.groupId));
       for (const group of await store.dutyGroups()) {
         if (skipped.has(group.groupId) || await store.dailyTodo(group.groupId, clock.day)) continue;

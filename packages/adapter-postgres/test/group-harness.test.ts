@@ -380,3 +380,23 @@ test("ledger: each Turn counts its gate messages by time, its takeovers and its 
   assert.deepEqual(await ledger.lastBypass(sessions[1]!), { turnId: "ledger-1", bypassSends: 1, settledAt: t("2027-02-01T00:00:00Z") });
   await assert.rejects(pool.query("UPDATE group_turn_observation SET bypass_sends=2 WHERE project_id=$1 AND turn_id=$2", [p, "ledger-2"]), /check/);
 });
+
+test("the harness's start: the first observation's time; a look-back floor; quiet occurrences count without asking for a Task", async () => {
+  assert.equal(await new PgGroupHarness(pool, randomUUID()).startedAt(), null, "a project never observed has no start");
+  const before = await store.startedAt();
+  assert.ok(before === null || !Number.isNaN(Date.parse(before)));
+  const old = await settledTurn(2, "completed", 180), recent = await settledTurn(2, "completed", 30);
+  const floor = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const waiting = (await store.unobservedTurns(72, 100, floor)).map(t => t.turnId);
+  assert.ok(waiting.includes(recent) && !waiting.includes(old), "nothing settled before the floor");
+  const code = "QUIET_START_CODE";
+  for (const turnId of [old, recent]) {
+    const turn = (await store.unobservedTurns(72, 100)).find(t => t.turnId === turnId)!;
+    await store.recordObservation({ turn, readState: "read", itemCount: 1, platformResults: 1, rejections: [reject(code, turnId)], observedAt: new Date().toISOString() }, 2, { quiet: true });
+  }
+  assert.deepEqual([(await store.card(code))?.state, (await store.card(code))?.occurrences], ["counting", 2], "history reached the threshold without a Task");
+  await observe(await turnOf(await settledTurn(2)), [reject(code, "live")]);
+  assert.deepEqual([(await store.card(code))?.state, (await store.card(code))?.occurrences], ["task_pending", 3], "the first live occurrence asks for it");
+  const started = await store.startedAt();
+  assert.ok(started && (before === null || started === before), "the start is the earliest observation and does not move");
+});
