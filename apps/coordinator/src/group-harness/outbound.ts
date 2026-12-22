@@ -1,5 +1,5 @@
 // One message through the send gate (§5.5): who may send for the group, the history the rules read, the verdict, and its record.
-import { cursorAfter, outboundTextHash, type GroupOutbound, type GroupTarget, type IncomingGroupMessage, type NewOutbound } from "@evoloop/adapter-postgres/group-harness";
+import { cursorAfter, outboundTextHash, type GroupOutbound, type GroupTarget, type NewOutbound, type StoredIncomingMessage } from "@evoloop/adapter-postgres/group-harness";
 import { DEFAULT_GATE_TUNING, judge, type GateTuning } from "./gate.js";
 
 export interface OutboundStore {
@@ -8,7 +8,7 @@ export interface OutboundStore {
   passed(groupId: string, filter?: { since?: string | undefined; questions?: boolean | undefined; limit?: number | undefined }): Promise<GroupOutbound[]>;
   lastIncoming(groupId: string): Promise<string | null>;
   /** Incoming messages of the group seen since a time, newest first. */
-  incomingSince(groupId: string, since: string, limit?: number): Promise<IncomingGroupMessage[]>;
+  incomingSince(groupId: string, since: string, limit?: number): Promise<StoredIncomingMessage[]>;
   hadDailyTodo(groupId: string, since: string): Promise<boolean>;
   save(input: NewOutbound): Promise<GroupOutbound>;
 }
@@ -51,10 +51,11 @@ export async function submitOutbound(store: OutboundStore, practices: (groupId: 
   const [recent, questions, lastIncoming, book, dailyTodoAllowed, incoming] = await Promise.all([store.passed(request.groupId, { limit: 3 }),
     store.passed(request.groupId, { since: weekAgo, questions: true, limit: 50 }), store.lastIncoming(request.groupId), practices(request.groupId),
     request.kind === "daily_todo" ? store.hadDailyTodo(request.groupId, dayAgo) : Promise.resolve(false), store.incomingSince(request.groupId, weekAgo)]);
-  // A question's replies: the incoming messages after the newest one seen when it was asked (all of them, when none had been seen), oldest first.
-  const replies = (seenCursor: string | null) => incoming.filter(m => seenCursor === null || cursorAfter(m.cursor, seenCursor)).reverse();
+  // A question's replies, oldest first: the incoming messages after the newest one seen when it was asked; when none had been seen, those first
+  // seen after it was asked (never what was already there).
+  const replies = (q: GroupOutbound) => incoming.filter(m => q.seenCursor !== null ? cursorAfter(m.cursor, q.seenCursor) : m.seenAt > q.createdAt).reverse();
   const verdict = judge({ text: request.text, kind: request.kind, dailyTodoAllowed, recent: recent.map(o => o.text),
-    questions: questions.map(q => ({ text: q.text, replies: replies(q.seenCursor) })), practices: book, owners: settings.owners, tuning: settings.tuning });
+    questions: questions.map(q => ({ text: q.text, replies: replies(q) })), practices: book, owners: settings.owners, tuning: settings.tuning });
   return reply(await store.save({ outboundId: request.outboundId, groupId: request.groupId, sessionId: target.sessionId, text: request.text, kind: request.kind,
     verdict: verdict.verdict === "blocked" && mode === "observe" ? "would_block" : verdict.verdict, rules: verdict.findings.map(f => f.rule), findings: verdict.findings, isQuestion: verdict.isQuestion, withResult: verdict.withResult,
     seenCursor: lastIncoming, actorId: actor.actorId, createdAt: now }));

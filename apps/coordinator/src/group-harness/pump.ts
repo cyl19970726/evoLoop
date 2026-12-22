@@ -59,8 +59,12 @@ export interface GroupHarnessDeps {
   takeovers?(projectId: string): TakeoverStore;
   /** Post one ordinary message to a group assistant's Session as the harness identity, with fixed ids. */
   post?(entry: GroupHarnessEntry, sessionId: string, content: string, messageId: string, operationId: string): Promise<PostOutcome>;
-  /** The send gate's record of the newest group message each group assistant read (§5.5); absent: not recorded. */
-  incoming?(projectId: string): { recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string): Promise<void> };
+  /**
+   * The send gate's record of what each group assistant read (§5.5): the newest cursor of every group, the messages of the configured groups
+   * only, deleted after incomingRetentionDays; absent: not recorded.
+   */
+  incoming?(projectId: string): { recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string, options?: { keepText?: boolean }): Promise<void>;
+    pruneIncoming?(before: string): Promise<number> };
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -105,6 +109,7 @@ export class GroupHarnessPump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
   private readonly readFailures = new Map<string, number>();
+  private readonly prunedAt = new Map<string, number>();
   constructor(private readonly deps: GroupHarnessDeps, private readonly pollMs = 15_000) {}
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -122,7 +127,17 @@ export class GroupHarnessPump {
       try { await this.noticeTakeovers(entry); } catch (error) { this.deps.onError(error, `takeover notices ${entry.projectId}`); }
       try { await this.remindOrders(entry); } catch (error) { this.deps.onError(error, `order reminders ${entry.projectId}`); }
       try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
+      try { await this.pruneIncoming(entry); } catch (error) { this.deps.onError(error, `incoming retention ${entry.projectId}`); }
     }
+  }
+
+  /** At most hourly: delete the stored group messages older than the entry keeps them. */
+  async pruneIncoming(entry: GroupHarnessEntry): Promise<void> {
+    const prune = this.deps.incoming?.(entry.projectId).pruneIncoming;
+    const now = Date.parse(this.deps.now());
+    if (!prune || now - (this.prunedAt.get(entry.projectId) ?? -Infinity) < 3_600_000) return;
+    this.prunedAt.set(entry.projectId, now);
+    await this.deps.incoming!(entry.projectId).pruneIncoming!(new Date(now - entry.incomingRetentionDays * 86_400_000).toISOString());
   }
 
   /** Observe each unobserved Turn once. */
@@ -153,7 +168,7 @@ export class GroupHarnessPump {
         }
       }
       if (saved && this.deps.incoming && facts.incoming.length) {
-        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt); }
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId) }); }
         catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
       }
       const results = orderResults(facts);

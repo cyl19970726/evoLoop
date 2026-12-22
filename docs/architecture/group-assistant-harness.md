@@ -150,12 +150,14 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 超过 5 行 | 非空行多于 5。用 `--daily-todo` 发、且 harness 在 24 小时内给过本群带内容的待办单时，放宽到 10 行（标题加 8 项和一行说明） |
 | 含英文错误码 | 形如 `FORBIDDEN_X`、`TASK_ALREADY_DELIVERED` 的大写下划线词（至少两段是纯字母，所以 `TT_20261221_001` 这类单号不算），`XxxError`、`XxxException`，以及 `HTTP 403` 这类状态码 |
 | 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同，或字二元组的 Dice 相似度不低于 `repeatSimilarity`（默认 0.8） |
-| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群发出过同一个问题，并且被问的一方已经回答；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与）。“同一个问题”：两句点到的单号、账号、三位以上数字和邮箱完全一样（都没有也算一样），并且相似度不低于 `questionSimilarity`（默认 0.6）。“被问的一方”：问句用 `@名字` 点了某位负责人（`groups[].owners` 的 `label`）时，只算这位负责人；否则算本群负责人以外的任何发言人；读不出发言人的消息不算。“回答”：问句放行之后（按 wx-cli 事件游标比较）被问的一方发的消息，并且对得上问题：问句点到了单号或数字的，回答里要出现其中一个；问句什么都没点的，回答和问句的相似度不低于 `answerSimilarity`（默认 0.3）。来信由观察器从群助手自己的读群命令里记下（`group_incoming_message`，迁移 198，正文截到 1000 字） |
+| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群发出过同一个问题，并且被问的一方已经回答；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与）。“同一个问题”：两句点到的单号、账号、三位以上数字和邮箱完全一样（都没有也算一样），并且相似度不低于 `questionSimilarity`（默认 0.6）。“被问的一方”：问句用 `@名字` 点了某位负责人（`groups[].owners` 的 `label`）时，只算这位负责人；否则算本群负责人以外的任何发言人；读不出发言人的消息不算。群没有配 `owners`（包括配置里没列出的群）时分不清谁是哪一方，这条（a）一律不成立。“回答”：问句放行之后（按 wx-cli 事件游标比较；放行时群助手还没读过群的，按观察器第一次看到来信的时间比较）被问的一方发的消息，并且对得上问题：问句点到了单号或数字的，回答里要出现其中一个；问句什么都没点的，回答和问句的相似度不低于 `answerSimilarity`（默认 0.3）。来信由观察器从群助手自己的读群命令里记下（`group_incoming_message`，迁移 198）。命中时，说明里只引用那条来信的游标，不抄来信正文 |
 | 只有“在查”“请等” | 去掉标点和空白后只由“在查、在核、请等、稍等、收到、正在处理、我看下、马上”之类组成，且不含数字、单号或邮箱 |
 
 拦下时返回每条命中的规则和说明，群助手改写或不发。判定是确定的规则，不调用模型。
 
-**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
+**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。
+
+**来信存什么、存多久、谁能读。** `group_incoming_message` 存游标、发言人（微信原始标识）、正文（截到 1000 字）和观察器看到的时间。只存配置 `groups` 里列出的群；名册里在岗、配置里没列的群只推进游标，不存正文。存之前去掉 NUL 等控制字符（换行和制表符保留），一条怪消息不会让这一轮的来信全部丢失。泵每小时删一次 `incomingRetentionDays`（默认 14 天，可设 7–30）之前看到的来信。没有读这张表的接口，判定说明里也不抄来信正文；能读到全文的只有直连数据库的人。图片、文件、转账类消息，wx-cli 给出文字（`text` 或 `content`）时也照存；这类消息的文字是什么格式还没核实。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
 
 ### 5.6 每轮记账
 
@@ -183,12 +185,13 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
     "sendGate": "observe",
     "gateRules": { "repeatSimilarity": 0.8, "questionSimilarity": 0.6, "answerSimilarity": 0.3 },
+    "incomingRetentionDays": 14,
     "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }
 ```
 
-`orders` 省略时取上面的默认值；`dailyTodoAt` 设为 `null` 关掉待办单，单个群用 `groups[].dailyTodo: false` 关掉（名册里在岗、配置里没列出的群默认发）。`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
+`groupHarness` 这一段校验不过（比如阈值超出范围）时，只有 harness 关掉：配置文件的其他部分照常生效，泵每轮报一次错，错误里写出错的路径和规则，不写取值；发送闸按 observe、默认阈值判定，Turn 上下文不加 harness 部分。`orders` 省略时取上面的默认值；`dailyTodoAt` 设为 `null` 关掉待办单，单个群用 `groups[].dailyTodo: false` 关掉（名册里在岗、配置里没列出的群默认发）。`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
 
 | 动作 | 谁能做 |
 | --- | --- |
@@ -209,7 +212,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
 | 196 | `group_outbound`、`group_incoming_seen` |
 | 197 | `group_turn_observation` 的记账列 `platform_writes`、`bypass_sends` 和读账用的索引 |
-| 198 | `group_incoming_message`：观察器看到的每条来信（游标、发言人、正文），供“问了对方已经答过的”判断谁答了什么 |
+| 198 | `group_incoming_message`：观察器看到的配置里列出的群的来信（游标、发言人、正文），供“问了对方已经答过的”判断谁答了什么，保留 `incomingRetentionDays` 天 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
 

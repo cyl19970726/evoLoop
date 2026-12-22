@@ -42,6 +42,11 @@ export const groupHarnessEntrySchema = z.strictObject({
   pollIntervalMs: z.number().int().min(1000).max(600_000).default(15_000),
   /** Settled Turns older than this are not observed any more. */
   lookbackHours: z.number().int().min(1).max(168).default(72),
+  /**
+   * Days the incoming messages of the configured groups are kept for the gate's "answered" rule (it reads 7); older ones are deleted by the
+   * pump. Groups not listed under groups are never stored.
+   */
+  incomingRetentionDays: z.number().int().min(7).max(30).default(14),
   defect: z.strictObject({
     /** The occurrence of one error code, across groups, that creates the defect Task. */
     threshold: z.number().int().min(1).max(100).default(2),

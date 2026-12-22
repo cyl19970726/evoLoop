@@ -605,6 +605,9 @@ export type NewOutbound = Omit<GroupOutbound, "textHash" | "sendState" | "sendDe
 export interface GroupTarget { groupId: string; sessionId: string; sessionActorId: string; conversationId: string; provider: string; label: string; state: string }
 /** One incoming group message as a group assistant read it: its wx-cli cursor, its sender's id, its text. */
 export interface IncomingGroupMessage { cursor: string; sender: string | null; text: string }
+export interface StoredIncomingMessage extends IncomingGroupMessage { seenAt: string }
+/** Without NUL and other control characters (tab and newline stay), and well formed: what PostgreSQL text accepts. */
+const storable = (text: string): string => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
 
 export const outboundTextHash = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 /** Cursor order as wx-cli gives it: decimal numbers by value, anything else by text. */
@@ -630,14 +633,20 @@ export class PgGroupOutbound {
   }
   /** Remember the newest incoming group message the observer has seen; an older cursor changes nothing. */
   /** Keep each incoming message once (the first reading wins) and move the group's newest cursor forward. */
-  async recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string): Promise<void> {
-    const kept = messages.filter(m => m.cursor.length >= 1 && m.cursor.length <= 200);
+  /**
+   * Move the group's seen cursor to the newest message; with `keepText` (a group the configuration lists) also store each message, cleaned of
+   * control characters so that one odd message cannot lose the others.
+   */
+  async recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string, options: { keepText?: boolean } = {}): Promise<void> {
+    const kept = messages.map(m => ({ ...m, cursor: storable(m.cursor) })).filter(m => m.cursor.length >= 1 && m.cursor.length <= 200);
     const newest = kept.map(m => m.cursor).reduce<string | null>((best, cursor) => cursorAfter(cursor, best) ? cursor : best, null);
     if (newest === null) return;
     await inTransaction(this.pool, async client => {
-      for (const m of kept)
+      if (options.keepText) for (const m of kept) {
+        const sender = m.sender ? storable(m.sender) : null;
         await client.query(`INSERT INTO group_incoming_message(project_id,group_id,cursor,sender,text,seen_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-          [this.projectId, groupId, m.cursor, m.sender && m.sender.length <= 200 ? m.sender : null, Array.from(m.text).slice(0, 1000).join(""), at]);
+          [this.projectId, groupId, m.cursor, sender && sender.length <= 200 ? sender : null, Array.from(storable(m.text)).slice(0, 1000).join(""), at]);
+      }
       await client.query(`INSERT INTO group_incoming_seen(project_id,group_id,last_cursor,seen_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [this.projectId, groupId, newest, at]);
       const row = (await client.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2 FOR UPDATE`, [this.projectId, groupId])).rows[0];
       if (row && cursorAfter(newest, row.last_cursor))
@@ -645,10 +654,14 @@ export class PgGroupOutbound {
     });
   }
   /** Incoming messages of one group seen since a time, newest first. */
-  async incomingSince(groupId: string, since: string, limit = 500): Promise<IncomingGroupMessage[]> {
-    const r = await this.pool.query(`SELECT cursor, sender, text FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND seen_at>=$3
+  async incomingSince(groupId: string, since: string, limit = 500): Promise<StoredIncomingMessage[]> {
+    const r = await this.pool.query(`SELECT cursor, sender, text, seen_at FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND seen_at>=$3
       ORDER BY seen_at DESC, cursor DESC LIMIT $4`, [this.projectId, groupId, since, limit]);
-    return r.rows.map(x => ({ cursor: x.cursor, sender: x.sender, text: x.text }));
+    return r.rows.map(x => ({ cursor: x.cursor, sender: x.sender, text: x.text, seenAt: iso(x.seen_at)! }));
+  }
+  /** Delete the project's stored incoming messages seen before `before`; returns how many. */
+  async pruneIncoming(before: string): Promise<number> {
+    return (await this.pool.query(`DELETE FROM group_incoming_message WHERE project_id=$1 AND seen_at<$2`, [this.projectId, before])).rowCount ?? 0;
   }
   async lastIncoming(groupId: string): Promise<string | null> {
     return (await this.pool.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId])).rows[0]?.last_cursor ?? null;

@@ -1186,7 +1186,12 @@ const harnessPrincipal = async (projectId: string, actorId: string): Promise<Pri
     ...(item.decisions === undefined ? {} : { decisions: item.decisions }), identityKind: item.identityKind ?? "agent" } : null;
 };
 const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.canWrite() && runner.nativeAdapter().isReady(),
-  entries: async () => ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? []).filter(entry => entry.enabled),
+  // A groupHarness section that does not parse turns the harness off (the rest of the file still loads); each round reports it.
+  entries: async () => {
+    const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    if (loaded.groupHarnessError) throw new Error(loaded.groupHarnessError);
+    return (loaded.groupHarness ?? []).filter(entry => entry.enabled);
+  },
   store: projectId => new PgGroupHarness(pool, projectId),
   orders: projectId => new PgGroupOrders(pool, projectId),
   incoming: projectId => new PgGroupOutbound(pool, projectId),

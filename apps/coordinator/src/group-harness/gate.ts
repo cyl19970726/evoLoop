@@ -10,13 +10,17 @@ export interface GateInput {
   /** The group's last sent messages, newest first (the rule reads 3). */
   recent: readonly string[];
   /** The group's sent questions of the last 7 days, each with the incoming messages written after it was asked. */
-  questions: ReadonlyArray<{ text: string; replies: ReadonlyArray<{ sender: string | null; text: string }> }>;
+  questions: ReadonlyArray<{ text: string; replies: ReadonlyArray<GateReply> }>;
   /** The practices that apply to the group. */
   practices: ReadonlyArray<{ text: string; keywords: readonly string[] }>;
-  /** The group's owners (our side): their messages do not answer a question put to the other side, unless the question names them with @. */
+  /**
+   * The group's owners (our side): their messages do not answer a question put to the other side, unless the question names them with @. A group
+   * without owners never has a question judged answered: who is on which side is unknown.
+   */
   owners?: ReadonlyArray<{ senderId: string; label: string }>;
   tuning?: GateTuning;
 }
+export interface GateReply { cursor: string; sender: string | null; text: string }
 export interface GateTuning { repeatSimilarity: number; questionSimilarity: number; answerSimilarity: number }
 export interface GateVerdict { verdict: "pass" | "blocked"; findings: GateFinding[]; isQuestion: boolean; withResult: boolean }
 
@@ -69,10 +73,11 @@ export const sameQuestion = (a: string, b: string, tuning: GateTuning = DEFAULT_
 /**
  * Whether a question was answered by the side it asked: an owner named with @ (by label) when it names one, otherwise anyone who is not one of
  * the group's owners; and the reply must be about the question — it repeats one of the question's orders or numbers, or, when the question names
- * none, its wording is close enough. A sender the read did not show is nobody.
+ * none, its wording is close enough. A sender the read did not show is nobody; a group with no owners has nobody on either side.
  */
-export function answeredBy(question: string, replies: ReadonlyArray<{ sender: string | null; text: string }>, owners: ReadonlyArray<{ senderId: string; label: string }> = [],
-  tuning: GateTuning = DEFAULT_GATE_TUNING): { sender: string; text: string } | null {
+export function answeredBy(question: string, replies: ReadonlyArray<GateReply>, owners: ReadonlyArray<{ senderId: string; label: string }> = [],
+  tuning: GateTuning = DEFAULT_GATE_TUNING): { sender: string; cursor: string } | null {
+  if (!owners.length) return null;
   const named = owners.filter(owner => question.includes(`@${owner.label}`));
   const ownerIds = new Set(owners.map(owner => owner.senderId));
   const asked = (sender: string | null): sender is string => sender !== null && (named.length ? named.some(owner => owner.senderId === sender) : !ownerIds.has(sender));
@@ -80,7 +85,7 @@ export function answeredBy(question: string, replies: ReadonlyArray<{ sender: st
   for (const reply of replies) {
     if (!asked(reply.sender)) continue;
     const about = ids.size ? [...identifiers(reply.text)].some(id => ids.has(id)) : similarity(reply.text, question) >= tuning.answerSimilarity;
-    if (about) return { sender: reply.sender, text: reply.text };
+    if (about) return { sender: reply.sender, cursor: reply.cursor };
   }
   return null;
 }
@@ -112,7 +117,7 @@ export function judge(input: GateInput): GateVerdict {
   const question = isQuestion(input.text);
   if (question) {
     const asked = input.questions.map(q => ({ q, answer: sameQuestion(q.text, input.text, tuning) ? answeredBy(q.text, q.replies, input.owners, tuning) : null })).find(x => x.answer);
-    if (asked) findings.push({ rule: "answered_question", message: `7 天内问过同一个问题（「${Array.from(asked.q.text).slice(0, 30).join("")}」），被问的一方已经回答（「${Array.from(asked.answer!.text).slice(0, 30).join("")}」）：先读这条回答，不再问。` });
+    if (asked) findings.push({ rule: "answered_question", message: `7 天内问过同一个问题（「${Array.from(asked.q.text).slice(0, 30).join("")}」），被问的一方已经回答（来信游标 ${asked.answer!.cursor.slice(0, 40)}）：先读这条回答，不再问。` });
     else {
       const text = input.text.toLowerCase();
       const known = input.practices.find(p => p.keywords.length > 0 && p.keywords.every(keyword => text.includes(keyword.toLowerCase())));
