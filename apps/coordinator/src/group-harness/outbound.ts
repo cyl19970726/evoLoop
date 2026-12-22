@@ -14,16 +14,18 @@ export class OutboundRefusal extends Error { constructor(readonly code: string, 
 export interface OutboundRequest { outboundId: string; groupId: string; text: string; kind: "message" | "daily_todo" }
 export interface OutboundReply { outbound: GroupOutbound; conversationId?: string; provider?: string }
 
+/** observe: record what the rules would stop and send it all the same; enforce: stop it. */
+export type SendGateMode = "observe" | "enforce";
 /**
- * Judge and record one message. The same id with the same text returns the first verdict (a retried CLI call sends nothing new); with a
- * different text it is refused. Only a passed message comes back with the conversation to send to.
+ * Judge and record one message. The same id with the same text returns the first verdict (a retried CLI call judges nothing new); with a
+ * different text it is refused. A message to be sent (passed, or would_block while observing) comes back with the conversation to send to.
  */
 export async function submitOutbound(store: OutboundStore, practices: (groupId: string) => Promise<ReadonlyArray<{ text: string; keywords: readonly string[] }>>,
-  actor: { actorId: string; mayWrite(sessionActorId: string): boolean }, request: OutboundRequest, now: string): Promise<OutboundReply> {
+  actor: { actorId: string; mayWrite(sessionActorId: string): boolean }, request: OutboundRequest, now: string, mode: SendGateMode = "observe"): Promise<OutboundReply> {
   const target = await store.target(request.groupId);
   if (!target || target.state === "retired") throw new OutboundRefusal("NOT_FOUND", "Group is unavailable");
   if (!actor.mayWrite(target.sessionActorId)) throw new OutboundRefusal("FORBIDDEN", "Only this group's assistant or a project manager sends to its group");
-  const reply = (outbound: GroupOutbound): OutboundReply => outbound.verdict === "pass" ? { outbound, conversationId: target.conversationId, provider: target.provider } : { outbound };
+  const reply = (outbound: GroupOutbound): OutboundReply => outbound.verdict !== "blocked" ? { outbound, conversationId: target.conversationId, provider: target.provider } : { outbound };
   const existing = await store.outbound(request.outboundId);
   if (existing) {
     if (existing.groupId !== request.groupId || existing.textHash !== outboundTextHash(request.text)) throw new OutboundRefusal("OUTBOUND_ID_CONFLICT", "This outbound id already holds a different message");
@@ -36,6 +38,6 @@ export async function submitOutbound(store: OutboundStore, practices: (groupId: 
   const verdict = judge({ text: request.text, kind: request.kind, dailyTodoAllowed, recent: recent.map(o => o.text),
     questions: questions.map(q => ({ text: q.text, answeredSince: lastIncoming !== null && cursorAfter(lastIncoming, q.seenCursor) })), practices: book });
   return reply(await store.save({ outboundId: request.outboundId, groupId: request.groupId, sessionId: target.sessionId, text: request.text, kind: request.kind,
-    verdict: verdict.verdict, rules: verdict.findings.map(f => f.rule), findings: verdict.findings, isQuestion: verdict.isQuestion, withResult: verdict.withResult,
+    verdict: verdict.verdict === "blocked" && mode === "observe" ? "would_block" : verdict.verdict, rules: verdict.findings.map(f => f.rule), findings: verdict.findings, isQuestion: verdict.isQuestion, withResult: verdict.withResult,
     seenCursor: lastIncoming, actorId: actor.actorId, createdAt: now }));
 }

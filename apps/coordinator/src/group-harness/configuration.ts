@@ -66,6 +66,11 @@ export const groupHarnessEntrySchema = z.strictObject({
     dailyTodoAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().default(ORDER_DEFAULTS.dailyTodoAt),
     dailyTodoLimit: z.number().int().min(1).max(20).default(ORDER_DEFAULTS.dailyTodoLimit),
   }).default({ ...ORDER_DEFAULTS }),
+  /**
+   * The send gate (§5.5). observe (the default): every message is judged and recorded, one that breaks a rule as would_block, and all are
+   * sent; enforce: a message that breaks a rule is not sent.
+   */
+  sendGate: z.enum(["observe", "enforce"]).default("observe"),
   groups: z.array(group).max(100).default([]),
 });
 export const groupHarnessConfigurationSchema = z.array(groupHarnessEntrySchema).max(50)

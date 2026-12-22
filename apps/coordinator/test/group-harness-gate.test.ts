@@ -72,7 +72,7 @@ test("the observer remembers the newest group message each group assistant read"
   assert.deepEqual(seen, [[groupId, ["9", "10"], "2026-12-21T01:00:00.000Z"]]);
 });
 
-test("a submitted message is judged with the group's own history, recorded once, and only a passed one gets its conversation", async () => {
+test("enforce: a submitted message is judged with the group's own sent history, recorded once, and only one to send gets its conversation", async () => {
   const { submitOutbound, OutboundRefusal } = await import("../src/group-harness/outbound.ts");
   const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");
   type Saved = Awaited<ReturnType<Parameters<typeof submitOutbound>[0]["save"]>>;
@@ -82,18 +82,20 @@ test("a submitted message is judged with the group's own history, recorded once,
   const store = {
     target: async (g: string) => g === groupId ? { groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" } : null,
     outbound: async (id: string) => saved.find(o => o.outboundId === id) ?? null,
-    passed: async (_g: string, filter: { questions?: boolean; limit?: number } = {}) => saved.filter(o => o.verdict === "pass" && (!filter.questions || o.isQuestion)).reverse().slice(0, filter.limit ?? 3),
+    passed: async (_g: string, filter: { questions?: boolean; limit?: number } = {}) => saved.filter(o => o.verdict !== "blocked" && o.sendState === "sent" && (!filter.questions || o.isQuestion)).reverse().slice(0, filter.limit ?? 3),
     lastIncoming: async () => lastIncoming,
     hadDailyTodo: async () => false,
     save: async (o: Parameters<Parameters<typeof submitOutbound>[0]["save"]>[0]) => {
-      const row: Saved = { ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "pass" ? "pending" : null, sendDetail: null, sentAt: null, version: 1 };
+      // The fake sends at once: a message let through is "sent" unless its text asks to fail.
+      const row: Saved = { ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "blocked" ? null : o.text.includes("发不出") ? "failed" : "sent", sendDetail: null, sentAt: null, version: 1 };
       saved.push(row); return row;
     },
   };
   const practices = async () => [];
   const assistant = { actorId: "assistant", mayWrite: (actor: string) => actor === "assistant" };
   let at = Date.parse("2026-12-21T02:00:00.000Z");
-  const send = (outboundId: string, text: string, who = assistant) => submitOutbound(store, practices, who, { outboundId, groupId, text, kind: "message" }, new Date(at += 60_000).toISOString());
+  const send = (outboundId: string, text: string, who = assistant, mode: "observe" | "enforce" = "enforce") =>
+    submitOutbound(store, practices, who, { outboundId, groupId, text, kind: "message" }, new Date(at += 60_000).toISOString(), mode);
 
   const asked = await send("o-1", "A-1 这个号扣款了吗？");
   assert.deepEqual([asked.outbound.verdict, asked.outbound.seenCursor, asked.conversationId], ["pass", "100", "123@chatroom"]);
@@ -110,4 +112,15 @@ test("a submitted message is judged with the group's own history, recorded once,
   await assert.rejects(send("o-8", "A-5 已出卡", { actorId: "other", mayWrite: () => false }), (e: InstanceType<typeof OutboundRefusal>) => e.code === "FORBIDDEN");
   await assert.rejects(submitOutbound(store, practices, assistant, { outboundId: "o-9", groupId: "50000000-0000-4000-8000-000000000009", text: "x", kind: "message" }, "2026-12-21T03:00:00.000Z"),
     (e: InstanceType<typeof OutboundRefusal>) => e.code === "NOT_FOUND");
+
+  // A send that failed is not history: the same words with a new id are not a repeat (review G1).
+  await send("o-10", "A-6 已出卡 发不出");
+  assert.equal((await send("o-11", "A-6 已出卡 发不出")).outbound.verdict, "pass");
+  // observe: the rule is recorded as would_block and the message still goes out (review G2).
+  const watched = await send("o-12", "A-6 已出卡 发不出", assistant, "observe");
+  assert.deepEqual([watched.outbound.verdict, watched.outbound.rules, watched.conversationId], ["pass", [], "123@chatroom"], "failed sends are no history in observe either");
+  await send("o-13", "收到，在查", assistant, "observe").then(r => assert.deepEqual([r.outbound.verdict, r.outbound.rules, r.conversationId], ["would_block", ["hollow"], "123@chatroom"]));
+  assert.equal((await send("o-14", "收到，在查")).outbound.verdict, "blocked", "the same rule under enforce stops it");
+  assert.equal((await submitOutbound(store, practices, assistant, { outboundId: "o-15", groupId, text: "在查", kind: "message" }, "2026-12-21T05:00:00.000Z")).outbound.verdict,
+    "would_block", "observe is the default");
 });

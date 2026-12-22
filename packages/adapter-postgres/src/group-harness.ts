@@ -588,8 +588,10 @@ export class PgGroupOrders {
 // ── Part 4: the send gate (§5.5) ──
 
 export type OutboundKind = "message" | "daily_todo";
+/** pass: no rule broken; blocked: stopped; would_block: a rule broken while the gate only observes, sent all the same. */
+export type OutboundVerdict = "pass" | "blocked" | "would_block";
 export interface GroupOutbound {
-  outboundId: string; groupId: string; sessionId: string; text: string; textHash: string; kind: OutboundKind; verdict: "pass" | "blocked"; rules: string[];
+  outboundId: string; groupId: string; sessionId: string; text: string; textHash: string; kind: OutboundKind; verdict: OutboundVerdict; rules: string[];
   findings: Array<{ rule: string; message: string }>; isQuestion: boolean; withResult: boolean; seenCursor: string | null; actorId: string; createdAt: string;
   sendState: "pending" | "sent" | "failed" | null; sendDetail: string | null; sentAt: string | null; version: number;
 }
@@ -633,9 +635,13 @@ export class PgGroupOutbound {
   async lastIncoming(groupId: string): Promise<string | null> {
     return (await this.pool.query(`SELECT last_cursor FROM group_incoming_seen WHERE project_id=$1 AND group_id=$2`, [this.projectId, groupId])).rows[0]?.last_cursor ?? null;
   }
-  /** Passed messages of one group, newest first; `questions` keeps the questions only. */
+  /**
+   * Messages of one group that were actually sent (passed or let through while observing, and the send command succeeded), newest first;
+   * `questions` keeps the questions only. A message whose send failed or is still pending is not history: sending it again is not a repeat.
+   */
   async passed(groupId: string, filter: { since?: string | undefined; questions?: boolean | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
-    const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND verdict='pass' AND ($3::timestamptz IS NULL OR created_at>=$3)
+    const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND verdict IN ('pass','would_block') AND send_state='sent'
+      AND ($3::timestamptz IS NULL OR created_at>=$3)
       AND ($4::boolean IS NOT TRUE OR is_question) ORDER BY created_at DESC, outbound_id LIMIT $5`,
       [this.projectId, groupId, filter.since ?? null, filter.questions ?? null, filter.limit ?? 3]);
     return r.rows.map(outboundOf);
@@ -649,20 +655,20 @@ export class PgGroupOutbound {
     await this.pool.query(`INSERT INTO group_outbound(project_id,outbound_id,group_id,session_id,text,text_hash,kind,verdict,rules,findings,is_question,with_result,seen_cursor,
         actor_id,created_at,send_state,version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,1) ON CONFLICT DO NOTHING`,
       [this.projectId, input.outboundId, input.groupId, input.sessionId, input.text, outboundTextHash(input.text), input.kind, input.verdict, input.rules, JSON.stringify(input.findings),
-        input.isQuestion, input.withResult, input.seenCursor, input.actorId, input.createdAt, input.verdict === "pass" ? "pending" : null]);
+        input.isQuestion, input.withResult, input.seenCursor, input.actorId, input.createdAt, input.verdict === "blocked" ? null : "pending"]);
     return (await this.outbound(input.outboundId))!;
   }
   async outbound(id: string): Promise<GroupOutbound | null> {
     const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND outbound_id=$2`, [this.projectId, id]);
     return r.rows[0] ? outboundOf(r.rows[0]) : null;
   }
-  /** Write a passed message's send result once; a later different result is ignored and the saved one returned. */
+  /** Write the send result of a message let through, once; a later different result is ignored and the saved one returned. */
   async markSent(id: string, result: { sent: boolean; detail: string | null; at: string }): Promise<GroupOutbound | null> {
     await this.pool.query(`UPDATE group_outbound SET send_state=$3, send_detail=$4, sent_at=$5, version=version+1 WHERE project_id=$1 AND outbound_id=$2 AND send_state='pending'`,
       [this.projectId, id, result.sent ? "sent" : "failed", result.detail?.slice(0, 500) ?? null, result.at]);
     return this.outbound(id);
   }
-  async list(filter: { groupId?: string | undefined; verdict?: "pass" | "blocked" | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
+  async list(filter: { groupId?: string | undefined; verdict?: OutboundVerdict | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
     const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND ($2::uuid IS NULL OR group_id=$2) AND ($3::text IS NULL OR verdict=$3)
       AND ($4::timestamptz IS NULL OR created_at>=$4) ORDER BY created_at DESC, outbound_id LIMIT $5`,
       [this.projectId, filter.groupId ?? null, filter.verdict ?? null, filter.since ?? null, filter.limit ?? 100]);

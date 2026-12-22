@@ -139,7 +139,9 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ### 5.5 发送闸
 
-**位置。** 群助手发群一律用 `evoloop group send --group <群 ID> (--file <正文> | --stdin | --text <正文>) [--daily-todo] [--operation <ID>]`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 才运行本机私有环境变量 `EVOLOOP_GROUP_SEND_COMMAND` 里的发送命令：正文走标准输入，会话（群名册里的 `conversation_id`）作为 `$1` 和 `EVOLOOP_GROUP_CONVERSATION_ID` 传入，不拼进命令文本；发送结果（退出码、最后一行输出）回写到同一条出站记录（`POST .../outbound/<ID>/result`），每条只写一次。同一个 `--operation` 重试时，服务端返回第一次的判定；已经记过发送结果的不会再发一次。拦下时 CLI 以 `SEND_BLOCKED` 退出并列出命中的规则，发送命令失败时以 `SEND_FAILED` 退出。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
+**位置。** 群助手发群一律用 `evoloop group send --group <群 ID> (--file <正文> | --stdin | --text <正文>) [--daily-todo] [--operation <ID>]`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 才运行本机私有环境变量 `EVOLOOP_GROUP_SEND_COMMAND` 里的发送命令：正文走标准输入，会话（群名册里的 `conversation_id`）作为 `$1` 和 `EVOLOOP_GROUP_CONVERSATION_ID` 传入，不拼进命令文本；发送结果（退出码、最后一行输出）回写到同一条出站记录（`POST .../outbound/<ID>/result`），每条只写一次。同一个 `--operation` 重试时，服务端返回第一次的判定；已经记过发送结果的不会再发一次。拦下时 CLI 以 `SEND_BLOCKED` 退出并列出命中的规则，发送命令失败时以 `SEND_FAILED` 退出；用同一个 `--operation` 重试一条失败的发送仍报 `SEND_FAILED`（带上次的输出），核对群里确实没发出后换新的 `--operation` 重发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
+
+**先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block` 逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
 
 **拦什么。**
 
@@ -153,7 +155,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 拦下时返回每条命中的规则和说明，群助手改写或不发。判定是确定的规则，不调用模型。
 
-**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行或拦下）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
+**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
 
 ### 5.6 每轮记账
 
@@ -179,6 +181,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
+    "sendGate": "observe",
     "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }

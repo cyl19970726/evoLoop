@@ -73,7 +73,8 @@ test("group send: the gate judges first; only a passed message runs the send com
     const calls: Array<[string, string, unknown?]> = [];
     return { calls, get: async () => ({}), post: async (path: string, body: unknown) => { calls.push(["POST", path, body]);
       return path.endsWith("/result") ? { sendState: (body as { sent: boolean }).sent ? "sent" : "failed" }
-        : { outbound: { verdict, sendState: verdict === "pass" ? sendState : null, findings: verdict === "pass" ? [] : [{ rule: "hollow", message: "只有在查" }] }, ...(verdict === "pass" ? { conversationId: "123@chatroom" } : {}) }; } };
+        : { outbound: { verdict, sendState: verdict === "blocked" ? null : sendState, sendDetail: sendState === "failed" ? "wx-cli: timeout" : null,
+          findings: verdict === "pass" ? [] : [{ rule: "hollow", message: "只有在查" }] }, ...(verdict === "blocked" ? {} : { conversationId: "123@chatroom" }) }; } };
   };
   const passed = gate("pass");
   assert.deepEqual(await groupCommand(args(["send"], { group, operation: outboundId }), passed, projectId, io(0)), { sendState: "sent" });
@@ -94,6 +95,15 @@ test("group send: the gate judges first; only a passed message runs the send com
   await groupCommand(args(["send"], { group, operation: outboundId }), done, projectId, io(0));
   assert.equal(runs.length, 2, "a send already recorded is not run again");
   assert.equal(done.calls.length, 1);
+
+  // A failed send retried with the same operation is still a failure, not a quiet success (review G1).
+  const retried = gate("pass", "failed");
+  await assert.rejects(groupCommand(args(["send"], { group, operation: outboundId }), retried, projectId, io(0)), (e: GroupSendError) => e.code === "SEND_FAILED" && /换一个新的 --operation/.test(e.message));
+  assert.equal(runs.length, 2);
+  // While the gate only observes, a would_block message is sent and its result recorded (review G2).
+  const watched = gate("would_block");
+  assert.deepEqual(await groupCommand(args(["send"], { group }), watched, projectId, io(0)), { sendState: "sent" });
+  assert.equal(runs.length, 3);
 
   const none = gate("pass");
   await assert.rejects(groupCommand(args(["send"], { group }), none, projectId, io(0, "")), GroupUsageError);

@@ -1388,6 +1388,8 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  groupHarnessSendGate: async projectId => ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? [])
+    .some(entry => entry.enabled && entry.projectId === projectId && entry.sendGate === "enforce") ? "enforce" : "observe",
   objectJumpPool: pool,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),

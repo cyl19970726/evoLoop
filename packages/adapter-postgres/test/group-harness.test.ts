@@ -295,10 +295,16 @@ test("send gate: a judged message is saved once, a passed one takes one send res
   const question = await outbound.save(message(randomUUID(), "A-2 扣款了吗？", "pass", 2, { seenCursor: "11" }));
   assert.deepEqual([first.sendState, blocked.sendState, blocked.rules], ["pending", null, ["hollow"]]);
   assert.equal((await outbound.save({ ...message(first.outboundId, "different", "pass", 5) })).text, "A-1 已出卡", "the same id keeps the first");
-  assert.deepEqual((await outbound.passed(groups[2]!)).map(o => o.text), ["A-2 扣款了吗？", "A-1 已出卡"], "passed only, newest first");
-  assert.deepEqual((await outbound.passed(groups[2]!, { questions: true })).map(o => [o.text, o.seenCursor]), [["A-2 扣款了吗？", "11"]]);
+  assert.deepEqual(await outbound.passed(groups[2]!), [], "nothing is history until it was sent");
   const sent = await outbound.markSent(first.outboundId, { sent: true, detail: "ok", at: at(4) });
   assert.deepEqual([sent?.sendState, sent?.sendDetail], ["sent", "ok"]);
+  await outbound.markSent(question.outboundId, { sent: false, detail: "wx-cli: timeout", at: at(4) });
+  const watched = await outbound.save(message(randomUUID(), "收到在查", "would_block", 3, { rules: ["hollow"], findings: [{ rule: "hollow", message: "m" }] }));
+  assert.equal(watched.sendState, "pending", "a would_block message is sent all the same");
+  await outbound.markSent(watched.outboundId, { sent: true, detail: null, at: at(4) });
+  assert.deepEqual((await outbound.passed(groups[2]!)).map(o => o.text), ["收到在查", "A-1 已出卡"], "sent ones only, newest first; the failed question is not history");
+  assert.deepEqual(await outbound.passed(groups[2]!, { questions: true }), []);
+  await assert.rejects(outbound.save({ ...message(randomUUID(), "y", "would_block", 7), rules: [] }), /check/, "would_block names its rules");
   assert.equal((await outbound.markSent(first.outboundId, { sent: false, detail: "late", at: at(5) }))?.sendState, "sent", "one result");
   await assert.rejects(pool.query("UPDATE group_outbound SET text='x' WHERE project_id=$1 AND outbound_id=$2", [p, question.outboundId]), /immutable/);
   await assert.rejects(pool.query("DELETE FROM group_outbound WHERE project_id=$1", [p]), /immutable/);

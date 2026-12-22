@@ -28,7 +28,7 @@ export const groupHelp = [
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
   "group send --project UUID --group UUID (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--operation UUID] (the send gate judges it; only a passed message is sent, by EVOLOOP_GROUP_SEND_COMMAND)",
-  "group outbound --project UUID [--group UUID] [--verdict pass|blocked] [--since ISO] (what the gate passed and stopped)",
+  "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
 export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict"] as const;
@@ -111,11 +111,14 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const text = (await send.body()).trim();
     if (!text || text.length > 2000) throw new GroupUsageError("The message must be 1..2000 characters.");
     const judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind: args.has("daily-todo") ? "daily_todo" : "message" }) as
-      { outbound: { verdict: string; sendState: string | null; findings: Array<{ rule: string; message: string }> }; conversationId?: string };
-    if (judged.outbound.verdict !== "pass")
+      { outbound: { verdict: string; sendState: string | null; sendDetail?: string | null; findings: Array<{ rule: string; message: string }> }; conversationId?: string };
+    // would_block: the gate only observes in this project; the message is sent, and what it would have stopped is in the printed result.
+    if (judged.outbound.verdict === "blocked")
       throw new GroupSendError("SEND_BLOCKED", `发送闸拦下（${outboundId}）：${judged.outbound.findings.map(f => `[${f.rule}] ${f.message}`).join(" ")}`, judged);
-    // The same operation again after a send whose result was recorded: nothing is sent twice.
-    if (judged.outbound.sendState !== "pending") return judged;
+    // The same operation again after a recorded send: a success is not sent twice; a failure stays a failure, and a new operation sends again.
+    if (judged.outbound.sendState === "sent") return judged;
+    if (judged.outbound.sendState === "failed")
+      throw new GroupSendError("SEND_FAILED", `这条（${outboundId}）上次发送失败：${judged.outbound.sendDetail ?? "没有输出"}。核对群里确实没发出后，换一个新的 --operation 重发。`, judged);
     const ran = await send.run(send.command, { conversationId: judged.conversationId!, groupId }, text);
     const recorded = await client.post(`${base}/outbound/${outboundId}/result`, { sent: ran.exitCode === 0, detail: ran.detail });
     if (ran.exitCode !== 0) throw new GroupSendError("SEND_FAILED", `发送命令失败（退出码 ${ran.exitCode ?? "无"}）：${ran.detail ?? "没有输出"}`, recorded);

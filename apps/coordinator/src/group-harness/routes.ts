@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, submitOutbound } from "./outbound.js";
+import { OutboundRefusal, submitOutbound, type SendGateMode } from "./outbound.js";
 import { answerProblem } from "./takeovers.js";
 
 const uuid = z.uuid();
@@ -29,7 +29,10 @@ const conflict = async <T>(work: () => Promise<T>): Promise<T> => {
 };
 const orderRef = z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/);
 const keywords = z.array(z.string().trim().min(1).max(30)).max(5).default([]);
-export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() }): void {
+/** The send gate's mode for one project: enforce only when its enabled groupHarness entry says so. */
+export type SendGateModeOf = (projectId: string) => Promise<SendGateMode>;
+export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
+  sendGateMode: SendGateModeOf = async () => "observe"): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
@@ -157,7 +160,7 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now());
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), await sendGateMode(p.projectId));
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {
@@ -168,13 +171,13 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const outbound = await store.outbound(p.outboundId);
     if (!outbound) throw new DomainError("NOT_FOUND", "Outbound message is unavailable");
     if (outbound.actorId !== who.actorId && !hasPermission(who, p.projectId, "management")) throw new DomainError("FORBIDDEN", "Only the sender records its send result");
-    if (outbound.verdict !== "pass") throw new DomainError("OUTBOUND_BLOCKED", "A blocked message was not sent");
+    if (outbound.verdict === "blocked") throw new DomainError("OUTBOUND_BLOCKED", "A blocked message was not sent");
     return store.markSent(p.outboundId, { ...body, at: clock.now() });
   });
   app.get("/api/projects/:projectId/group-harness/outbound", async request => {
     const p = project(request.params);
     await groupHarnessReader(service, request.principal, p.projectId);
-    const q = z.strictObject({ groupId: uuid.optional(), verdict: z.enum(["pass", "blocked"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
+    const q = z.strictObject({ groupId: uuid.optional(), verdict: z.enum(["pass", "blocked", "would_block"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
       limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
   });
