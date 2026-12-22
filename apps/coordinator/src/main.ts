@@ -104,7 +104,7 @@ import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
-import { harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
+import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
@@ -1210,7 +1210,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   teamVersion: async (principal, projectId) => (await service.getTeam(principal, projectId))?.version ?? null,
   execute: (principal, command) => service.execute(principal, command as never),
   now: clock.now,
-  onError: (_error, context) => console.error(`Group harness ${context} needs another round; inspect group_turn_observation and group_problem_card.`) },
+  onError: harnessErrorReporter(line => console.error(line)) },
   harnessPollMs(integrations.groupHarness)) : null;
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
