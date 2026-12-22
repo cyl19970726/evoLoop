@@ -1623,9 +1623,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     this.owned(binding);
     if(!nonempty(input)||!nonempty(operationId)||!binding.resumeProfile||!fullProfile(binding.resumeProfile))
       throw new RuntimeProtocolError('full Session profile, input and durable operation ID required');
+    // The caller's admission names the fingerprint it approved and persisted. Its age is not a
+    // reason to refuse: the readback below, under this Thread's start lock and right before
+    // resume and turn/start, is the fresh check. On a loaded host the caller's own steps between
+    // admission and start can take longer than any fixed window, and refusing there failed a
+    // message that was never sent and blocked its Session's gate.
     const prior=this.conversationQualifications.get(binding.nativeThreadId);
-    if(!prior||Date.now()-prior.observedAt>5000)
-      throw new RuntimeProtocolError('ordinary Turn requires fresh owned full-profile admission');
+    if(!prior)
+      throw new RuntimeProtocolError('ordinary Turn requires owned full-profile admission');
     const threadId=binding.nativeThreadId;
     if(this.conversationTurnInFlight.has(threadId))
       throw new RuntimeLocalBusyError('turn/start','ordinary Turn start is already in flight on this Thread');

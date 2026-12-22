@@ -296,6 +296,24 @@ test("after a first Turn lost before any answer, the next Turn resumes the trans
   } finally { await recovered.close(); await h.cleanup(); }
 });
 
+test("an admission older than five seconds still starts the ordinary Turn after an exact readback", async t => {
+  // On a loaded host the caller's steps between admission and start can take longer than five seconds.
+  const h = await setup("ok");
+  try {
+    const binding = await h.adapter.create(h.spec);
+    assert.equal((await h.adapter.qualifyConversationThread(binding)).available, true);
+    const realNow = Date.now.bind(Date);
+    t.mock.method(Date, "now", () => realNow() + 6_000);
+    const operationId = randomUUID();
+    const started = await h.adapter.startConversationTurn(binding, `${marker(operationId)}\nHello`, operationId);
+    assert.equal((await settled(h.adapter, binding, started.id)).status, "completed");
+    assert.equal((await h.adapter.qualifyConversationThread(binding)).available, true);
+    await assert.rejects(h.adapter.startConversationTurn(binding, `${marker(operationId)}\nReplay`, operationId), RuntimeProtocolError,
+      "one operation gets one native start");
+    assert.equal((await h.launches()).length, 1);
+  } finally { await h.cleanup(); }
+});
+
 test("an ordinary Session message starts only after a fresh admission and consumes it", async () => {
   // The Turn hangs until interrupted, so the busy check below never races its result.
   const h = await setup("hang");
