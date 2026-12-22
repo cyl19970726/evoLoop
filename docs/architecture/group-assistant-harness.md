@@ -174,7 +174,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "enabled": true,
     "actorId": "<harness 身份：task 与 session 权限>",
     "timeZone": "Asia/Shanghai",
-    "defect": { "threshold": 2, "dispatchTo": "<team.yml 里开发值班席的成员名>" },
+    "defect": { "threshold": 2, "owner": "<开发 Role ID：试行或在岗>", "dispatchTo": "<team.yml 里开发值班席的成员名>" },
     "platform": { "recognizers": [{ "pattern": "<带 code/order/op 命名组的正则>", "write": true }] },
     "wechat": { "readCommand": "wechat\\.py\\s+read", "sendCommand": "wechat\\.py\\s+send" },
     "takeoverSignals": ["检查下", "为什么", "重新", "我来", "修一下"],
@@ -227,7 +227,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | PR | 内容 | 验证 |
 | --- | --- | --- |
 | 设计（本页） | 本文档 | `npm run docs:check` |
-| 1 | 配置、回合观察器、问题卡与缺陷任务 | 条目识别的单元测试；真实 PostgreSQL 上核去重、跨群合并、第 2 次建任务且只建一次、复发开新代 |
+| 1 | 配置、回合观察器、问题卡与缺陷任务（已实现：`apps/coordinator/src/group-harness/`、迁移 193、读接口 `GET .../group-harness/problem-cards[/:code]`） | 条目识别的单元测试；真实 PostgreSQL 上核去重、跨群合并、第 2 次建任务且只建一次、复发开新代 |
 | 2 | 补位检测、回应、做法本与每轮上下文 | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
 | 3 | 单子计时、提醒泵与 10:00 待办单 | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
 | 4 | 发送闸接口与 `evoloop group send` | 五条规则逐条正反例；放行后才执行发送命令 |
