@@ -7,7 +7,7 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { PgGroupHarness, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
+import { PgGroupHarness, PgGroupOrders, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -198,4 +198,75 @@ test("practices: project-wide ones reach every group; a practice is retired once
   assert.deepEqual((await takeovers.practices({ forGroup: groups[2] })), []);
   assert.equal((await takeovers.practices({ forGroup: groups[2], includeRetired: true })).length, 1);
   assert.deepEqual(await takeovers.sessionGroup(sessions[1]!), { groupId: groups[1], label: "群 1", state: "trial", sessionActorId: "agent" });
+});
+
+// ── Part 3: orders, reminders and the daily list ──
+const orders = new PgGroupOrders(pool, p);
+const at = (hours: number) => new Date(Date.UTC(2026, 11, 20, 0, 0) + hours * 3_600_000).toISOString();
+const fail = (order: string, account: string | null, code = "KYC_FAILED", step: string | null = null) => ({ orderRef: order, ok: false, code, accountRef: account, step });
+const turnIn = (groupIndex: number, turnId: string) => ({ groupId: groups[groupIndex]!, sessionId: sessions[groupIndex]!, turnId });
+
+test("orders: the second failure on the same account leaves one reminder; a retry in one Turn and a new account do not count", async () => {
+  assert.deepEqual(await orders.applyResults(turnIn(0, "o-1"), [fail("A-1", "acc-7", "KYC_FAILED", "KYC"), fail("A-1", "acc-7")], at(0), 2), [], "a retry loop is one failure");
+  assert.equal((await orders.order(groups[0]!, "A-1"))?.consecutiveFailures, 1);
+  const second = await orders.applyResults(turnIn(0, "o-2"), [fail("A-1", "acc-7")], at(1), 2);
+  assert.deepEqual(second.map(r => [r.reason, r.orderRef]), [["second_failure", "A-1"]]);
+  assert.match(second[0]!.text, /单 A-1 用号 acc-7 已连续失败 2 次（最近 KYC_FAILED）/);
+  assert.deepEqual(await orders.applyResults(turnIn(0, "o-3"), [fail("A-1", "acc-7")], at(2), 2), [], "the third is not a new reminder");
+  await orders.applyResults(turnIn(0, "o-4"), [fail("A-1", "acc-8")], at(3), 2);
+  let order = (await orders.order(groups[0]!, "A-1"))!;
+  assert.deepEqual([order.accountRef, order.consecutiveFailures, order.step, order.stepSince, order.lastProgressAt], ["acc-8", 1, "KYC", at(0), at(0)], "another account counts from one");
+  await orders.applyResults(turnIn(0, "o-5"), [{ orderRef: "A-1", ok: true, code: null, accountRef: "acc-8", step: "等出卡" }], at(4), 2);
+  order = (await orders.order(groups[0]!, "A-1"))!;
+  assert.deepEqual([order.consecutiveFailures, order.step, order.stepSince, order.lastProgressAt], [0, "等出卡", at(4), at(4)]);
+
+  const taken = await orders.takeContextReminders(groups[0]!, at(5));
+  assert.deepEqual(taken.map(r => r.reason), ["second_failure"]);
+  assert.deepEqual(await orders.takeContextReminders(groups[0]!, at(6)), [], "each reminder reaches one Turn");
+  await assert.rejects(pool.query("DELETE FROM group_order_reminder WHERE project_id=$1", [p]), /immutable/);
+});
+
+test("orders: a stall is reminded once per progress time; an agreed time once per time; closed orders are left alone", async () => {
+  await orders.applyResults(turnIn(1, "o-10"), [{ orderRef: "B-1", ok: true, code: null, accountRef: null, step: "等对方付款" }], at(0), 2);
+  const set = await orders.setOrder({ groupId: groups[1]!, orderRef: "B-1", actorId: "assistant", at: at(1), waitingOn: "them", remindAt: at(30), remindNote: "催付款" });
+  assert.deepEqual([set?.waitingOn, set?.remindAt, set?.remindNote, set?.lastProgressAt], ["them", at(30), "催付款", at(0)], "who it waits on is not progress");
+  const text = (o: { orderRef: string }) => `stall ${o.orderRef}`;
+  assert.deepEqual((await orders.remindStalled(at(47), 48, text)).filter(r => r.groupId === groups[1]), []);
+  assert.deepEqual((await orders.remindStalled(at(48), 48, text)).filter(r => r.groupId === groups[1]).map(r => r.text), ["stall B-1"]);
+  assert.deepEqual((await orders.remindStalled(at(60), 48, text)).filter(r => r.groupId === groups[1]), [], "once per progress time");
+  assert.deepEqual(await orders.remindDue(at(29), () => "due"), []);
+  const due = await orders.remindDue(at(30), o => `due ${o.orderRef} ${o.remindNote}`);
+  assert.deepEqual(due.map(r => [r.reason, r.text]), [["remind_at", "due B-1 催付款"]]);
+  assert.deepEqual(await orders.remindDue(at(31), () => "due"), []);
+  assert.deepEqual((await orders.remindersAwaitingPost()).map(r => r.reminderId), [due[0]!.reminderId]);
+  await orders.markReminderPost(due[0]!.reminderId, { messageId: randomUUID(), at: at(30) });
+  assert.deepEqual(await orders.remindersAwaitingPost(), []);
+  assert.deepEqual((await orders.takeContextReminders(groups[1]!, at(61))).map(r => r.reason), ["stalled"], "a wake reminder is not repeated in the context");
+
+  const step = await orders.setOrder({ groupId: groups[1]!, orderRef: "B-1", actorId: "assistant", at: at(62), step: "已付款，等出卡", remindAt: null });
+  assert.deepEqual([step?.step, step?.stepSince, step?.lastProgressAt, step?.remindAt, step?.remindNote, step?.waitingOn], ["已付款，等出卡", at(62), at(62), null, null, "them"]);
+  const done = await orders.doneOrder(groups[1]!, "B-1", "assistant", at(63));
+  assert.deepEqual([done?.state, done?.doneBy], ["done", "assistant"]);
+  await orders.applyResults(turnIn(1, "o-11"), [fail("B-1", null)], at(64), 2);
+  assert.equal((await orders.order(groups[1]!, "B-1"))?.consecutiveFailures, 0, "a result does not reopen a closed order");
+  assert.deepEqual((await orders.remindStalled(at(200), 48, text)).filter(r => r.groupId === groups[1]), []);
+  assert.equal((await orders.setOrder({ groupId: groups[1]!, orderRef: "B-1", actorId: "assistant", at: at(65), note: "对方又要补单" }))?.state, "open", "setting it again reopens it");
+  assert.deepEqual((await orders.orders({ groupId: groups[1]!, state: "open", stuckSince: at(62) })).map(o => o.orderRef), ["B-1"]);
+  assert.deepEqual(await orders.orders({ groupId: groups[1]!, state: "open", stuckSince: at(61) }), []);
+  assert.equal(await orders.setOrder({ groupId: randomUUID(), orderRef: "X", actorId: "a", at: at(1), note: "n" }), null);
+});
+
+test("daily list: one row per group and local day, the first wins; only a list with text waits to be posted", async () => {
+  const duty = await orders.dutyGroups();
+  assert.deepEqual(duty.map(g => g.groupId).sort(), [...groups].sort());
+  await orders.recordDailyTodo({ groupId: groups[2]!, day: "2026-12-21", sessionId: sessions[2]!, openOrders: 3, listed: 3, text: "待办单", at: at(26) });
+  const again = await orders.recordDailyTodo({ groupId: groups[2]!, day: "2026-12-21", sessionId: sessions[2]!, openOrders: 0, listed: 0, text: null, at: at(27) });
+  assert.deepEqual([again.day, again.text, again.listed], ["2026-12-21", "待办单", 3]);
+  await orders.recordDailyTodo({ groupId: groups[0]!, day: "2026-12-21", sessionId: sessions[0]!, openOrders: 0, listed: 0, text: null, at: at(26) });
+  assert.deepEqual((await orders.dailyTodosAwaitingPost()).map(t => t.groupId), [groups[2]]);
+  await orders.markDailyTodoPost(groups[2]!, "2026-12-21", { messageId: randomUUID(), at: at(26) });
+  assert.deepEqual(await orders.dailyTodosAwaitingPost(), []);
+  assert.ok((await orders.dailyTodo(groups[2]!, "2026-12-21"))?.postedAt);
+  await assert.rejects(pool.query("INSERT INTO group_daily_todo(project_id,group_id,day,session_id,open_orders,listed,text,created_at) VALUES($1,$2,'2026-12-22',$3,1,1,NULL,now())",
+    [p, groups[2], sessions[2]]), /check/, "a list with orders on it keeps its text");
 });

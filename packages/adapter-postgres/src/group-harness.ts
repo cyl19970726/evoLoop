@@ -346,3 +346,241 @@ export class PgGroupTakeovers {
     return r.rows.map(practiceOf);
   }
 }
+
+// ── Part 3: orders, their reminders and the daily todo list (§5.4) ──
+
+export type OrderWaiting = "them" | "us";
+export type OrderState = "open" | "done";
+export interface GroupOrder {
+  groupId: string; groupLabel: string | null; orderRef: string; sessionId: string; accountRef: string | null; step: string | null; stepSince: string;
+  lastProgressAt: string; consecutiveFailures: number; lastFailureAt: string | null; lastErrorCode: string | null; waitingOn: OrderWaiting | null;
+  remindAt: string | null; remindNote: string | null; note: string | null; state: OrderState; doneAt: string | null; doneBy: string | null;
+  createdAt: string; updatedAt: string; version: number;
+}
+/** One platform result that names an order, as the observer read it. */
+export interface OrderResult { orderRef: string; ok: boolean; code: string | null; accountRef: string | null; step: string | null }
+export type OrderReminderReason = "second_failure" | "stalled" | "remind_at";
+export interface OrderReminder {
+  reminderId: string; groupId: string; orderRef: string; sessionId: string; reason: OrderReminderReason; basis: string; text: string; createdAt: string;
+  deliveredAt: string | null; messageId: string | null; refusal: string | null;
+}
+/** A change the group assistant (or a manager) makes to one order: undefined keeps a field, null clears it. */
+export interface OrderChange {
+  groupId: string; orderRef: string; actorId: string; at: string;
+  step?: string | null | undefined; waitingOn?: OrderWaiting | null | undefined; remindAt?: string | null | undefined; remindNote?: string | null | undefined; note?: string | null | undefined;
+}
+export interface DutyGroup { groupId: string; sessionId: string; label: string }
+export interface DailyTodo {
+  groupId: string; day: string; sessionId: string; openOrders: number; listed: number; text: string | null; createdAt: string;
+  messageId: string | null; postedAt: string | null; refusal: string | null;
+}
+
+export const orderReminderId = (projectId: string, groupId: string, orderRef: string, reason: OrderReminderReason, basis: string): string =>
+  stableUuid("group-order-reminder", projectId, groupId, orderRef, reason, new Date(basis).toISOString());
+export const dailyTodoMessageId = (projectId: string, groupId: string, day: string, part: "message" | "operation"): string =>
+  stableUuid("group-daily-todo", projectId, groupId, day, part);
+
+const orderOf = (r: Record<string, any>): GroupOrder => ({
+  groupId: r.group_id, groupLabel: r.label ?? null, orderRef: r.order_ref, sessionId: r.session_id, accountRef: r.account_ref ?? null, step: r.step ?? null,
+  stepSince: iso(r.step_since)!, lastProgressAt: iso(r.last_progress_at)!, consecutiveFailures: Number(r.consecutive_failures), lastFailureAt: iso(r.last_failure_at),
+  lastErrorCode: r.last_error_code ?? null, waitingOn: r.waiting_on ?? null, remindAt: iso(r.remind_at), remindNote: r.remind_note ?? null, note: r.note ?? null,
+  state: r.state, doneAt: iso(r.done_at), doneBy: r.done_by ?? null, createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!, version: Number(r.version),
+});
+const reminderOf = (r: Record<string, any>): OrderReminder => ({
+  reminderId: r.reminder_id, groupId: r.group_id, orderRef: r.order_ref, sessionId: r.session_id, reason: r.reason, basis: iso(r.basis)!, text: r.text,
+  createdAt: iso(r.created_at)!, deliveredAt: iso(r.delivered_at), messageId: r.message_id ?? null, refusal: r.refusal ?? null,
+});
+const todoOf = (r: Record<string, any>): DailyTodo => ({
+  groupId: r.group_id, day: r.day instanceof Date ? `${r.day.getFullYear()}-${String(r.day.getMonth() + 1).padStart(2, "0")}-${String(r.day.getDate()).padStart(2, "0")}` : String(r.day),
+  sessionId: r.session_id, openOrders: Number(r.open_orders), listed: Number(r.listed), text: r.text ?? null, createdAt: iso(r.created_at)!,
+  messageId: r.message_id ?? null, postedAt: iso(r.posted_at), refusal: r.refusal ?? null,
+});
+const ORDER_SELECT = `SELECT o.*, g.label FROM group_order o LEFT JOIN message_group g ON g.project_id=o.project_id AND g.group_id=o.group_id`;
+const clean = (value: string | null | undefined, max: number): string | null => {
+  const text = value?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return text ? text.slice(0, max) : null;
+};
+
+export class PgGroupOrders {
+  constructor(private readonly pool: Pool, private readonly projectId: string) {}
+
+  /**
+   * Apply one Turn's platform results to its group's orders, in order: a success is progress and clears the failure count; a rejection counts
+   * once per Turn on the same account, and a different account starts the count again, so "the same account" means the same account on one
+   * order. The failure that brings the count to `failuresBeforeReminder` leaves a reminder for the next Turn's context. A closed order is not
+   * reopened by a result. Returns the reminders written.
+   */
+  async applyResults(turn: { groupId: string; sessionId: string; turnId: string }, results: readonly OrderResult[], at: string, failuresBeforeReminder: number): Promise<OrderReminder[]> {
+    if (!results.length) return [];
+    return inTransaction(this.pool, async client => {
+      const reminders: OrderReminder[] = [];
+      for (const result of results) {
+        const orderRef = clean(result.orderRef, 200);
+        if (!orderRef) continue;
+        const account = clean(result.accountRef, 200), step = clean(result.step, 100);
+        await client.query(`INSERT INTO group_order(project_id,group_id,order_ref,session_id,account_ref,step,step_since,last_progress_at,state,created_at,updated_at,version)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$7,'open',$7,$7,1) ON CONFLICT DO NOTHING`, [this.projectId, turn.groupId, orderRef, turn.sessionId, account, step, at]);
+        const row = (await client.query(`SELECT * FROM group_order WHERE project_id=$1 AND group_id=$2 AND order_ref=$3 FOR UPDATE`, [this.projectId, turn.groupId, orderRef])).rows[0];
+        if (!row || row.state !== "open") continue;
+        const accountChanged = !!account && !!row.account_ref && account !== row.account_ref;
+        const stepChanged = !!step && step !== row.step;
+        if (result.ok) {
+          await client.query(`UPDATE group_order SET consecutive_failures=0, last_failure_turn=NULL, last_progress_at=GREATEST(last_progress_at,$4), account_ref=COALESCE($5,account_ref),
+            step=COALESCE($6,step), step_since=CASE WHEN $7 THEN $4 ELSE step_since END, updated_at=$4, version=version+1
+            WHERE project_id=$1 AND group_id=$2 AND order_ref=$3`, [this.projectId, turn.groupId, orderRef, at, account, step, stepChanged]);
+          continue;
+        }
+        const sameTurn = !accountChanged && row.last_failure_turn === turn.turnId;
+        const failures = sameTurn ? Number(row.consecutive_failures) : (accountChanged ? 0 : Number(row.consecutive_failures)) + 1;
+        await client.query(`UPDATE group_order SET consecutive_failures=$4, last_failure_at=$5, last_failure_turn=$6, last_error_code=COALESCE($7,last_error_code),
+          account_ref=COALESCE($8,account_ref), step=COALESCE($9,step), step_since=CASE WHEN $10 THEN $5 ELSE step_since END, updated_at=$5, version=version+1
+          WHERE project_id=$1 AND group_id=$2 AND order_ref=$3`,
+          [this.projectId, turn.groupId, orderRef, failures, at, turn.turnId, clean(result.code, 100), account, step, stepChanged]);
+        if (!sameTurn && failures === failuresBeforeReminder) {
+          const used = account ?? row.account_ref ?? "当前号";
+          const text = `单 ${orderRef} 用号 ${used} 已连续失败 ${failures} 次（最近 ${clean(result.code, 100) ?? "未带错误码"}）：该换号了，不要在同一个号上再试。`;
+          const saved = await this.insertReminder(client, turn.groupId, orderRef, turn.sessionId, "second_failure", at, text, at);
+          if (saved) reminders.push(saved);
+        }
+      }
+      return reminders;
+    });
+  }
+
+  private async insertReminder(client: Pool | PoolClient, groupId: string, orderRef: string, sessionId: string, reason: OrderReminderReason, basis: string, text: string, at: string): Promise<OrderReminder | null> {
+    const r = await client.query(`INSERT INTO group_order_reminder(project_id,reminder_id,group_id,order_ref,session_id,reason,basis,text,created_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING *`,
+      [this.projectId, orderReminderId(this.projectId, groupId, orderRef, reason, basis), groupId, orderRef, sessionId, reason, basis, text.slice(0, 500), at]);
+    return r.rows[0] ? reminderOf(r.rows[0]) : null;
+  }
+
+  /** Leave a stall reminder for each open order with no progress for `stallHours`, once per progress time. */
+  async remindStalled(now: string, stallHours: number, text: (order: GroupOrder) => string): Promise<OrderReminder[]> {
+    const r = await this.pool.query(`${ORDER_SELECT} WHERE o.project_id=$1 AND o.state='open' AND o.last_progress_at <= $2::timestamptz - make_interval(hours => $3)
+      AND NOT EXISTS (SELECT 1 FROM group_order_reminder m WHERE m.project_id=o.project_id AND m.group_id=o.group_id AND m.order_ref=o.order_ref AND m.reason='stalled' AND m.basis=o.last_progress_at)
+      ORDER BY o.last_progress_at LIMIT 200`, [this.projectId, now, stallHours]);
+    const saved: OrderReminder[] = [];
+    for (const order of r.rows.map(orderOf)) {
+      const reminder = await this.insertReminder(this.pool, order.groupId, order.orderRef, order.sessionId, "stalled", order.lastProgressAt, text(order), now);
+      if (reminder) saved.push(reminder);
+    }
+    return saved;
+  }
+  /** Leave a wake reminder for each open order whose agreed reminder time has come, once per reminder time. */
+  async remindDue(now: string, text: (order: GroupOrder) => string): Promise<OrderReminder[]> {
+    const r = await this.pool.query(`${ORDER_SELECT} WHERE o.project_id=$1 AND o.state='open' AND o.remind_at <= $2
+      AND NOT EXISTS (SELECT 1 FROM group_order_reminder m WHERE m.project_id=o.project_id AND m.group_id=o.group_id AND m.order_ref=o.order_ref AND m.reason='remind_at' AND m.basis=o.remind_at)
+      ORDER BY o.remind_at LIMIT 200`, [this.projectId, now]);
+    const saved: OrderReminder[] = [];
+    for (const order of r.rows.map(orderOf)) {
+      const reminder = await this.insertReminder(this.pool, order.groupId, order.orderRef, order.sessionId, "remind_at", order.remindAt!, text(order), now);
+      if (reminder) saved.push(reminder);
+    }
+    return saved;
+  }
+  /** Wake reminders not yet posted or refused. */
+  async remindersAwaitingPost(limit = 50): Promise<OrderReminder[]> {
+    const r = await this.pool.query(`SELECT * FROM group_order_reminder WHERE project_id=$1 AND reason='remind_at' AND message_id IS NULL AND refusal IS NULL
+      ORDER BY created_at, reminder_id LIMIT $2`, [this.projectId, limit]);
+    return r.rows.map(reminderOf);
+  }
+  async markReminderPost(id: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void> {
+    if ("messageId" in result)
+      await this.pool.query(`UPDATE group_order_reminder SET message_id=$3, delivered_at=$4 WHERE project_id=$1 AND reminder_id=$2 AND message_id IS NULL AND refusal IS NULL`,
+        [this.projectId, id, result.messageId, result.at]);
+    else
+      await this.pool.query(`UPDATE group_order_reminder SET refusal=$3 WHERE project_id=$1 AND reminder_id=$2 AND message_id IS NULL AND refusal IS NULL`,
+        [this.projectId, id, result.refusal.slice(0, 500)]);
+  }
+  /**
+   * Take the context reminders of one group for the Turn about to start: they are marked delivered as they are taken, so each reaches one Turn.
+   * Reminders of an order closed meanwhile are delivered without being shown.
+   */
+  async takeContextReminders(groupId: string, at: string, limit = 10): Promise<OrderReminder[]> {
+    const r = await this.pool.query(`UPDATE group_order_reminder m SET delivered_at=$3 FROM group_order o
+      WHERE m.project_id=$1 AND m.group_id=$2 AND m.reason<>'remind_at' AND m.delivered_at IS NULL
+        AND o.project_id=m.project_id AND o.group_id=m.group_id AND o.order_ref=m.order_ref
+        AND m.reminder_id IN (SELECT reminder_id FROM group_order_reminder WHERE project_id=$1 AND group_id=$2 AND reason<>'remind_at' AND delivered_at IS NULL ORDER BY created_at, reminder_id LIMIT $4)
+      RETURNING m.*, o.state AS order_state`, [this.projectId, groupId, at, limit]);
+    return r.rows.filter(row => row.order_state === "open").map(reminderOf).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.reminderId.localeCompare(b.reminderId));
+  }
+  async reminders(filter: { groupId?: string | undefined; orderRef?: string | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<OrderReminder[]> {
+    const r = await this.pool.query(`SELECT * FROM group_order_reminder WHERE project_id=$1 AND ($2::uuid IS NULL OR group_id=$2) AND ($3::text IS NULL OR order_ref=$3)
+      AND ($4::timestamptz IS NULL OR created_at>=$4) ORDER BY created_at DESC, reminder_id LIMIT $5`,
+      [this.projectId, filter.groupId ?? null, filter.orderRef ?? null, filter.since ?? null, filter.limit ?? 100]);
+    return r.rows.map(reminderOf);
+  }
+
+  /**
+   * Set what the platform cannot tell: the step, who the order waits on, the agreed reminder time and a note. A new order is opened, a closed
+   * one reopened. Setting the step is progress. Returns null when the group is not on the roster.
+   */
+  async setOrder(change: OrderChange): Promise<GroupOrder | null> {
+    return inTransaction(this.pool, async client => {
+      const group = (await client.query(`SELECT session_id FROM message_group WHERE project_id=$1 AND group_id=$2 AND state<>'retired'`, [this.projectId, change.groupId])).rows[0];
+      if (!group) return null;
+      const step = change.step === undefined ? undefined : clean(change.step, 100);
+      await client.query(`INSERT INTO group_order(project_id,group_id,order_ref,session_id,step,step_since,last_progress_at,state,created_at,updated_at,version)
+        VALUES($1,$2,$3,$4,$5,$6,$6,'open',$6,$6,1) ON CONFLICT DO NOTHING`, [this.projectId, change.groupId, change.orderRef, group.session_id, step ?? null, change.at]);
+      const row = (await client.query(`SELECT * FROM group_order WHERE project_id=$1 AND group_id=$2 AND order_ref=$3 FOR UPDATE`, [this.projectId, change.groupId, change.orderRef])).rows[0];
+      const keep = <T>(value: T | undefined, current: T): T => value === undefined ? current : value;
+      const nextStep = keep(step, row.step as string | null);
+      const stepChanged = step !== undefined && step !== row.step;
+      const remindAt = change.remindAt === undefined ? iso(row.remind_at) : change.remindAt === null ? null : new Date(change.remindAt).toISOString();
+      const remindNote = remindAt === null ? null : keep(change.remindNote === undefined ? undefined : clean(change.remindNote, 300), row.remind_note as string | null);
+      await client.query(`UPDATE group_order SET state='open', done_at=NULL, done_by=NULL, step=$4, step_since=CASE WHEN $5 THEN $6::timestamptz ELSE step_since END,
+        last_progress_at=CASE WHEN $5 THEN GREATEST(last_progress_at,$6::timestamptz) ELSE last_progress_at END, waiting_on=$7, remind_at=$8, remind_note=$9, note=$10,
+        updated_at=$6, version=version+1 WHERE project_id=$1 AND group_id=$2 AND order_ref=$3`,
+        [this.projectId, change.groupId, change.orderRef, nextStep, stepChanged, change.at, keep(change.waitingOn, row.waiting_on), remindAt, remindNote,
+          keep(change.note === undefined ? undefined : clean(change.note, 300), row.note)]);
+      return true;
+    }).then(async ok => ok ? this.order(change.groupId, change.orderRef) : null);
+  }
+  /** Close one order; closing it again changes nothing. */
+  async doneOrder(groupId: string, orderRef: string, actorId: string, at: string): Promise<GroupOrder | null> {
+    await this.pool.query(`UPDATE group_order SET state='done', done_at=$4, done_by=$5, updated_at=$4, version=version+1
+      WHERE project_id=$1 AND group_id=$2 AND order_ref=$3 AND state='open'`, [this.projectId, groupId, orderRef, at, actorId]);
+    return this.order(groupId, orderRef);
+  }
+  async order(groupId: string, orderRef: string): Promise<GroupOrder | null> {
+    const r = await this.pool.query(`${ORDER_SELECT} WHERE o.project_id=$1 AND o.group_id=$2 AND o.order_ref=$3`, [this.projectId, groupId, orderRef]);
+    return r.rows[0] ? orderOf(r.rows[0]) : null;
+  }
+  /** Orders, longest at their step first. `stuckSince` keeps the ones whose step began before that time (the daily report's 24 hours). */
+  async orders(filter: { groupId?: string | undefined; state?: OrderState | undefined; stuckSince?: string | undefined; limit?: number | undefined } = {}): Promise<GroupOrder[]> {
+    const r = await this.pool.query(`${ORDER_SELECT} WHERE o.project_id=$1 AND ($2::uuid IS NULL OR o.group_id=$2) AND ($3::text IS NULL OR o.state=$3)
+      AND ($4::timestamptz IS NULL OR o.step_since<=$4) ORDER BY o.step_since, o.order_ref LIMIT $5`,
+      [this.projectId, filter.groupId ?? null, filter.state ?? null, filter.stuckSince ?? null, filter.limit ?? 200]);
+    return r.rows.map(orderOf);
+  }
+
+  /** The groups on duty (trial or active) and their assistant Sessions. */
+  async dutyGroups(): Promise<DutyGroup[]> {
+    const r = await this.pool.query(`SELECT group_id, session_id, label FROM message_group WHERE project_id=$1 AND state IN ('trial','active') ORDER BY label, group_id`, [this.projectId]);
+    return r.rows.map(x => ({ groupId: x.group_id, sessionId: x.session_id, label: x.label }));
+  }
+  /** Record one group's todo list for one local day, once; the first record wins. */
+  async recordDailyTodo(todo: { groupId: string; day: string; sessionId: string; openOrders: number; listed: number; text: string | null; at: string }): Promise<DailyTodo> {
+    await this.pool.query(`INSERT INTO group_daily_todo(project_id,group_id,day,session_id,open_orders,listed,text,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+      [this.projectId, todo.groupId, todo.day, todo.sessionId, todo.openOrders, todo.listed, todo.text, todo.at]);
+    return (await this.dailyTodo(todo.groupId, todo.day))!;
+  }
+  async dailyTodo(groupId: string, day: string): Promise<DailyTodo | null> {
+    const r = await this.pool.query(`SELECT *, day::text AS day FROM group_daily_todo WHERE project_id=$1 AND group_id=$2 AND day=$3`, [this.projectId, groupId, day]);
+    return r.rows[0] ? todoOf(r.rows[0]) : null;
+  }
+  /** Lists with something to send that were neither posted nor refused. */
+  async dailyTodosAwaitingPost(limit = 50): Promise<DailyTodo[]> {
+    const r = await this.pool.query(`SELECT *, day::text AS day FROM group_daily_todo WHERE project_id=$1 AND text IS NOT NULL AND message_id IS NULL AND refusal IS NULL
+      ORDER BY created_at LIMIT $2`, [this.projectId, limit]);
+    return r.rows.map(todoOf);
+  }
+  async markDailyTodoPost(groupId: string, day: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void> {
+    if ("messageId" in result)
+      await this.pool.query(`UPDATE group_daily_todo SET message_id=$4, posted_at=$5 WHERE project_id=$1 AND group_id=$2 AND day=$3 AND message_id IS NULL AND refusal IS NULL`,
+        [this.projectId, groupId, day, result.messageId, result.at]);
+    else
+      await this.pool.query(`UPDATE group_daily_todo SET refusal=$4 WHERE project_id=$1 AND group_id=$2 AND day=$3 AND message_id IS NULL AND refusal IS NULL`,
+        [this.projectId, groupId, day, result.refusal.slice(0, 500)]);
+  }
+}

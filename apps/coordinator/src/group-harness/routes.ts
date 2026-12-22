@@ -5,7 +5,7 @@ import { z } from "zod";
 import { hasPermission, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
-import { GroupHarnessConflict, PgGroupHarness, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { GroupHarnessConflict, PgGroupHarness, PgGroupOrders, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { answerProblem } from "./takeovers.js";
 
 const uuid = z.uuid();
@@ -26,6 +26,7 @@ const conflict = async <T>(work: () => Promise<T>): Promise<T> => {
   try { return await work(); }
   catch (error) { if (error instanceof GroupHarnessConflict) throw new DomainError(error.code, error.message); throw error; }
 };
+const orderRef = z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/);
 const keywords = z.array(z.string().trim().min(1).max(30)).max(5).default([]);
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() }): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
@@ -100,5 +101,50 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const practice = await new PgGroupTakeovers(pool, p.projectId).retirePractice(p.practiceId, who.actorId, body.reason, clock.now());
     if (!practice) throw new DomainError("NOT_FOUND", "Practice is unavailable");
     return practice;
+  });
+
+  app.get("/api/projects/:projectId/group-harness/orders", async request => {
+    const p = project(request.params);
+    await groupHarnessReader(service, request.principal, p.projectId);
+    const q = z.strictObject({ groupId: uuid.optional(), state: z.enum(["open", "done"]).optional(), stuckHours: z.coerce.number().int().min(1).max(720).optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(200) }).parse(request.query);
+    const stuckSince = q.stuckHours ? new Date(Date.parse(clock.now()) - q.stuckHours * 3_600_000).toISOString() : undefined;
+    return { items: await new PgGroupOrders(pool, p.projectId).orders({ groupId: q.groupId, state: q.state, stuckSince, limit: q.limit }) };
+  });
+  app.get("/api/projects/:projectId/group-harness/order-reminders", async request => {
+    const p = project(request.params);
+    await groupHarnessReader(service, request.principal, p.projectId);
+    const q = z.strictObject({ groupId: uuid.optional(), orderRef: orderRef.optional(), since: z.iso.datetime({ offset: true }).optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
+    return { items: await new PgGroupOrders(pool, p.projectId).reminders(q) };
+  });
+  const orderWriter = async (request: { principal: Principal | null }, projectId: string, groupId: string): Promise<Principal> => {
+    const who = await groupHarnessReader(service, request.principal, projectId);
+    const group = await new PgGroupTakeovers(pool, projectId).groupSession(groupId);
+    if (!group) throw new DomainError("NOT_FOUND", "Group is unavailable");
+    if (!mayWriteForGroup(who, projectId, group.sessionActorId)) throw new DomainError("FORBIDDEN", "Only this group's assistant or a project manager writes its orders");
+    return who;
+  };
+  app.post("/api/projects/:projectId/group-harness/orders", async request => {
+    const p = project(request.params);
+    const body = z.strictObject({ groupId: uuid, orderRef, step: z.string().trim().min(1).max(100).nullable().optional(), waitingOn: z.enum(["them", "us"]).nullable().optional(),
+      remindAt: z.iso.datetime({ offset: true }).nullable().optional(), remindNote: z.string().trim().min(1).max(300).nullable().optional(),
+      note: z.string().trim().min(1).max(300).nullable().optional() }).parse(request.body);
+    if (body.remindNote && body.remindAt === null) throw new DomainError("INVALID_INPUT", "A reminder note needs a reminder time");
+    const who = await orderWriter(request, p.projectId, body.groupId);
+    const store = new PgGroupOrders(pool, p.projectId);
+    if (body.remindNote && body.remindAt === undefined && !(await store.order(body.groupId, body.orderRef))?.remindAt)
+      throw new DomainError("INVALID_INPUT", "A reminder note needs a reminder time: add --remind-at");
+    const order = await store.setOrder({ ...body, actorId: who.actorId, at: clock.now() });
+    if (!order) throw new DomainError("NOT_FOUND", "Group is unavailable");
+    return order;
+  });
+  app.post("/api/projects/:projectId/group-harness/orders/done", async request => {
+    const p = project(request.params);
+    const body = z.strictObject({ groupId: uuid, orderRef }).parse(request.body);
+    const who = await orderWriter(request, p.projectId, body.groupId);
+    const order = await new PgGroupOrders(pool, p.projectId).doneOrder(body.groupId, body.orderRef, who.actorId, clock.now());
+    if (!order) throw new DomainError("NOT_FOUND", "Order is unavailable");
+    return order;
   });
 }

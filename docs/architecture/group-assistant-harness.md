@@ -124,7 +124,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **存储。** `group_order`：群、单号、当前用的号（账号）、当前步骤、进入该步骤的时间、最近一次进展时间、连续失败次数和最近错误码、等谁（`them` 等对方、`us` 等我们）、下次提醒时间与备注、状态（`open`、`done`）。`group_order_reminder`：每次提醒一行，以 `(单, 原因, 依据键)` 唯一，保证同一原因只提醒一次。
 
-**谁更新。** 观察器从平台结果更新：带单号的成功写入算一次进展，连续失败清零；带单号的拒绝把连续失败加 1；标准行里的号换了，连续失败从 0 重新数，所以“同号”指同一单上的同一个号。步骤优先取标准行里的 `step`，否则用操作名。群助手用 `evoloop group order set <单号> [--step] [--waiting-on them|us] [--remind-at] [--note]` 补充步骤、等谁和约定的提醒时间，用 `order done` 结束一单。
+**谁更新。** 观察器从平台结果更新，时间取该轮结算的时间。带单号的成功写入算一次进展，连续失败清零；带单号的拒绝把连续失败加 1，同一轮里同一单的重试只算一次；标准行里的号换了，连续失败从 1 重新数，所以“同号”指同一单上的同一个号。步骤优先取标准行里的 `step`，否则用操作名；步骤变了，“卡在这一步”的计时从变的那一刻算。已结束的单不会因为新的结果重开。群助手用 `evoloop group order set <单号> --group <群 ID> [--step] [--waiting-on them|us|none] [--remind-at <带时区的时间>|none] [--remind-note] [--note]` 补充步骤、等谁和约定的提醒时间（群 ID 写在每轮上下文的标题里；手动设步骤算一次进展，设等谁、提醒不算），用 `order done` 结束一单，对已结束的单再 `order set` 会重开它。
 
 **提醒规则。**
 
@@ -135,7 +135,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 到了约定的提醒时间 | 提醒时间 | 立即给群助手发一条消息，叫它去提醒对方 |
 | 每天 10:00（按配置时区，默认北京时间） | 群与日期 | 给群助手发一条消息，附机器整理好的待办单数据：只列没办完的，分“等你做”“等我们做”，每项一行（单号、卡在哪一步、卡了多久、下次提醒），不超过 8 项，多了按卡的时间取最急的 |
 
-上下文里的提醒在群助手下一轮开始时取出并标为已送达。卡过 24 小时的单由读接口给 Leader 日报。
+上下文里的提醒在群助手下一轮开始时取出并标为已送达，每条只进一轮；上下文没有空位时不取，留给下一轮。叫醒消息和待办单都用由提醒或（群、日期）固定的消息 ID，正文先存库再发，丢了回执重发也是同一条；被授权拒绝时把拒绝记下，不再重试。某天本群没有未办完的单时，只记一行，不发消息。卡过 24 小时的单由读接口 `GET .../group-harness/orders?stuckHours=24` 给 Leader 日报（CLI `evoloop group orders --stuck-hours 24`）；机器发过的提醒用 `GET .../order-reminders` 或 `evoloop group reminders` 读。
 
 ### 5.5 发送闸
 
@@ -178,12 +178,13 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "platform": { "recognizers": [{ "pattern": "<带 code/order/op 命名组的正则>", "write": true }] },
     "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
-    "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }] }]
+    "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
+    "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }
 ```
 
-`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
+`orders` 省略时取上面的默认值；`dailyTodoAt` 设为 `null` 关掉待办单，单个群用 `groups[].dailyTodo: false` 关掉（名册里在岗、配置里没列出的群默认发）。`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
 
 | 动作 | 谁能做 |
 | --- | --- |
@@ -231,7 +232,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 设计（本页） | 本文档 | `npm run docs:check` |
 | 1 | 配置、回合观察器、问题卡与缺陷任务（已实现：`apps/coordinator/src/group-harness/`、迁移 193、读接口 `GET .../group-harness/problem-cards[/:code]`） | 条目识别的单元测试；真实 PostgreSQL 上核去重、跨群合并、第 2 次建任务且只建一次、复发开新代 |
 | 2 | 补位检测、回应、做法本与每轮上下文（已实现：迁移 194，`takeovers.ts`、`context.ts`，接口 `.../takeovers`、`.../practices`，CLI `evoloop group takeovers`、`takeover answer`、`practices`、`practice add`、`practice retire`） | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
-| 3 | 单子计时、提醒泵与 10:00 待办单 | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
+| 3 | 单子计时、提醒泵与 10:00 待办单（已实现：迁移 195，`orders.ts`，接口 `.../orders`、`.../orders/done`、`.../order-reminders`，CLI `evoloop group orders`、`order set`、`order done`、`reminders`） | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
 | 4 | 发送闸接口与 `evoloop group send` | 五条规则逐条正反例；放行后才执行发送命令 |
 | 5 | 每轮账与读接口 | 一轮内发送、补位、平台写入的计数与按天汇总 |
 
