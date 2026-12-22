@@ -51,6 +51,7 @@ test("only 在查 or 请等 is stopped; a number, an order or a time makes it a 
   assert.deepEqual([verdict.verdict, verdict.withResult], ["pass", true]);
   assert.equal(judge(input("这单在等对方补照片，补了我马上提交")).withResult, false, "no number or address: passed, but not a result");
   assert.equal(judge(input("在查")).withResult, false);
+  assert.deepEqual([judge(input("A-1 已出卡 FORBIDDEN_X")).verdict, judge(input("A-1 已出卡 FORBIDDEN_X")).withResult], ["blocked", true], "the result is judged apart from the rules");
 });
 
 test("the observer remembers the newest group message each group assistant read", async () => {

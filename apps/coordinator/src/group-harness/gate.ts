@@ -82,6 +82,7 @@ export function judge(input: GateInput): GateVerdict {
   const hollow = isHollow(input.text);
   if (hollow) findings.push({ rule: "hollow", message: "只有“在查”“请等”这类话：查到结果再发，或写清在等谁、什么时候给结果。" });
   const verdict = findings.length ? "blocked" : "pass";
-  const withResult = verdict === "pass" && (input.kind === "daily_todo" || (!hollow && (/\d/.test(input.text) || EMAIL.test(input.text))));
+  // Whether the text carries a result, whatever the verdict: a message sent while the gate only observes is counted by it too.
+  const withResult = input.kind === "daily_todo" || (!hollow && (/\d/.test(input.text) || EMAIL.test(input.text)));
   return { verdict, findings, isQuestion: question, withResult };
 }
