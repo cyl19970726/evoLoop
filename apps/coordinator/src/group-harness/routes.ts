@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, submitOutbound, type SendGateMode } from "./outbound.js";
+import { OutboundRefusal, recordLateOutbound, sendGateModeOrObserve, submitOutbound, type LateOutboundStore, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -32,6 +32,32 @@ const orderRef = z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/);
 const keywords = z.array(z.string().trim().min(1).max(30)).max(5).default([]);
 /** The send gate's mode for one project: enforce only when its enabled groupHarness entry says so. */
 export type SendGateModeOf = (projectId: string) => Promise<SendGateMode>;
+export interface LateOutboundRouteDeps {
+  service: Pick<WorkflowService, "getProject">;
+  outbound(projectId: string): LateOutboundStore;
+  practices(projectId: string, groupId: string): Promise<ReadonlyArray<{ text: string; keywords: readonly string[] }>>;
+  now(): string;
+}
+/**
+ * A message the CLI sent while the gate could not be reached (fail-open in an observing project), recorded once the gate answers again. Only the
+ * group's own assistant or a manager may record it; a message already on record takes its result only from its sender or a manager, as /result.
+ */
+export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutboundRouteDeps): void {
+  app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/late", async request => {
+    const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
+    const body = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean(),
+      detail: z.string().trim().min(1).max(450).nullable().default(null), sentAt: z.iso.datetime({ offset: true }) }).parse(request.body);
+    const who = await groupHarnessReader(deps.service, request.principal, p.projectId);
+    const store = deps.outbound(p.projectId);
+    const existing = await store.outbound(p.outboundId);
+    if (existing && existing.actorId !== who.actorId && !hasPermission(who, p.projectId, "management")) throw new DomainError("FORBIDDEN", "Only the sender records its send result");
+    try {
+      return await recordLateOutbound(store, groupId => deps.practices(p.projectId, groupId), { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) },
+        { ...body, outboundId: p.outboundId }, deps.now());
+    } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
+  });
+}
+
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
   sendGateMode: SendGateModeOf = async () => "observe"): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
@@ -159,11 +185,15 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const body = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message") }).parse(request.body);
     const who = await groupHarnessReader(service, request.principal, p.projectId);
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
+    const mode = await sendGateModeOrObserve(() => sendGateMode(p.projectId),
+      error => request.log.warn({ code: "GROUP_SEND_GATE_MODE_UNREADABLE", projectId: p.projectId, err: error }, "send gate mode unreadable; observing"));
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), await sendGateMode(p.projectId));
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), mode);
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
+  registerLateOutboundRoute(app, { service, now: () => clock.now(), outbound: projectId => new PgGroupOutbound(pool, projectId),
+    practices: async (projectId, groupId) => (await new PgGroupTakeovers(pool, projectId).practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })) });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {
     const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
     const body = z.strictObject({ sent: z.boolean(), detail: z.string().trim().min(1).max(500).nullable().default(null) }).parse(request.body);
