@@ -1,0 +1,154 @@
+// The 群助手 harness pump (docs/architecture/group-assistant-harness.md §4–5). Each round, for every enabled project:
+//   1. observe: read the native items of each settled group assistant Turn that has no observation yet and record, once, what was recognised;
+//   2. hand over: for each problem card that reached its threshold, create the defect Task and hand it to the on-duty seat.
+// Nothing here asks a model. A Turn whose items cannot be read is tried again next round, and recorded as unreadable after a few tries so it
+// does not hold the queue. The defect Task's id is fixed by the card; every attempt carries a fresh operation id (as the staffing review does),
+// so a refusal is not replayed forever and a lost answer finds the same Task next round.
+import { randomUUID } from "node:crypto";
+import type { Principal } from "@evoloop/contracts";
+import type { PlatformRejection, ProblemCard, ProblemOccurrence, TurnObservation, UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
+import type { GroupHarnessEntry } from "./configuration.js";
+import { recognizeTurn, type TurnFacts } from "./recognize.js";
+
+export interface GroupHarnessStore {
+  unobservedTurns(lookbackHours: number, limit?: number): Promise<UnobservedGroupTurn[]>;
+  recordObservation(observation: TurnObservation, threshold: number): Promise<boolean>;
+  cardsAwaitingTask(limit?: number): Promise<ProblemCard[]>;
+  markTaskCreated(errorCode: string, generation: number, at: string): Promise<void>;
+  markDispatch(errorCode: string, generation: number, result: { to: string; at: string } | { refusal: string; at: string }): Promise<void>;
+  occurrences(errorCode: string, generation: number, limit?: number): Promise<ProblemOccurrence[]>;
+}
+export interface CommandOutcome { status: string; code?: string; message?: string }
+export interface GroupHarnessDeps {
+  canWrite(): boolean;
+  /** The enabled entries of the private configuration, read each round. */
+  entries(): Promise<GroupHarnessEntry[]>;
+  store(projectId: string): GroupHarnessStore;
+  /** Every native item of one Turn of one Session, all pages. Throws when the runtime cannot read it now. */
+  items(projectId: string, sessionId: string, turnId: string): Promise<unknown[]>;
+  principal(projectId: string, actorId: string): Promise<Principal | null>;
+  /** The Task's current version, or null when it does not exist. Any other failed read throws. */
+  taskVersion(principal: Principal, projectId: string, taskId: string): Promise<number | null>;
+  teamVersion(principal: Principal, projectId: string): Promise<number | null>;
+  execute(principal: Principal, command: Record<string, unknown>): Promise<CommandOutcome>;
+  /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
+  afterObserved?(entry: GroupHarnessEntry, turn: UnobservedGroupTurn, facts: TurnFacts): Promise<void>;
+  now(): string;
+  onError(error: unknown, context: string): void;
+}
+
+const UNREADABLE_AFTER = 3;
+
+/** The rejections a Turn showed, as the card counts them. */
+export function rejectionsOf(facts: TurnFacts): PlatformRejection[] {
+  return facts.platform.filter(result => !result.ok && result.code).map(result => ({ code: result.code!, orderRef: result.orderRef, accountRef: result.accountRef,
+    operation: result.operation, httpStatus: result.httpStatus, source: result.source }));
+}
+
+/** The defect Task of one card: what was seen, where and when, and what closes it. */
+export function defectTaskCommand(entry: GroupHarnessEntry, projectId: string, card: ProblemCard, occurrences: readonly ProblemOccurrence[], operationId: string = randomUUID()) {
+  const lines = occurrences.slice(0, 20).map(o => `- ${o.observedAt}｜${o.groupLabel ?? o.groupId}｜单号 ${o.orderRef ?? "未带"}${o.operation ? `｜操作 ${o.operation}` : ""}${o.httpStatus ? `｜HTTP ${o.httpStatus}` : ""}`);
+  const content = [
+    `群助手调用平台时，错误码 \`${card.errorCode}\` 已出现 ${card.occurrences} 次，涉及 ${card.groupCount} 个群。按群助手 harness 的规则，同一错误码第 ${card.threshold} 次出现即视为平台缺陷，本任务由系统自动建立，未经模型判断。`,
+    "",
+    "出现记录（按时间）：",
+    ...lines,
+    ...(occurrences.length > lines.length ? [`- 另有 ${occurrences.length - lines.length} 次，见问题卡。`] : []),
+    "",
+    card.previousTaskId ? `这是复发：上一代问题卡的任务 \`${card.previousTaskId}\` 关闭后同一错误码又出现。` : "这是该错误码的第一张问题卡。",
+    "",
+    "处理：30 分钟内复现并告诉群助手怎么绕；小改当天上线，大的转功能开发。问题卡读接口：`GET /api/projects/<项目>/group-harness/problem-cards`。",
+  ].join("\n");
+  return {
+    type: "task.create" as const, projectId, taskId: card.taskId!, operationId,
+    title: `平台错误 ${card.errorCode}：群助手已撞 ${card.occurrences} 次`.slice(0, 240),
+    content, acceptance: `修复上线后用出现记录里的原单读回；之后的单子不再出现错误码 ${card.errorCode}。`,
+    owner: entry.defect.owner, kind: "defect" as const,
+    noStageReason: "群助手 harness 按错误码自动建的缺陷任务，不属于某个交付阶段。",
+    ...(entry.defect.consumer ? { consumer: entry.defect.consumer } : {}),
+  };
+}
+
+export class GroupHarnessPump {
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private busy: Promise<void> | null = null;
+  private readonly readFailures = new Map<string, number>();
+  constructor(private readonly deps: GroupHarnessDeps, private readonly pollMs = 15_000) {}
+  start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
+  stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  tick(): Promise<void> {
+    if (this.busy) return this.busy;
+    this.busy = this.round().catch(error => this.deps.onError(error, "round")).finally(() => { this.busy = null; });
+    return this.busy;
+  }
+  private async round(): Promise<void> {
+    if (!this.deps.canWrite()) return;
+    for (const entry of await this.deps.entries()) {
+      if (!entry.enabled) continue;
+      try { await this.observe(entry); } catch (error) { this.deps.onError(error, `observe ${entry.projectId}`); }
+      try { await this.handOver(entry); } catch (error) { this.deps.onError(error, `defect tasks ${entry.projectId}`); }
+    }
+  }
+
+  /** Observe each unobserved Turn once. */
+  async observe(entry: GroupHarnessEntry): Promise<void> {
+    const store = this.deps.store(entry.projectId);
+    for (const turn of await store.unobservedTurns(entry.lookbackHours)) {
+      if (!this.deps.canWrite()) return;
+      const key = `${entry.projectId}:${turn.sessionId}:${turn.turnId}`;
+      let items: unknown[];
+      try { items = await this.deps.items(entry.projectId, turn.sessionId, turn.turnId); }
+      catch (error) {
+        const failures = (this.readFailures.get(key) ?? 0) + 1;
+        this.readFailures.set(key, failures);
+        if (failures < UNREADABLE_AFTER) { this.deps.onError(error, `read Turn ${turn.turnId}`); continue; }
+        this.readFailures.delete(key);
+        await store.recordObservation({ turn, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: this.deps.now() }, entry.defect.threshold);
+        continue;
+      }
+      this.readFailures.delete(key);
+      const facts = recognizeTurn(items, entry.platform.recognizers);
+      const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
+        rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold);
+      if (saved && this.deps.afterObserved) {
+        try { await this.deps.afterObserved(entry, turn, facts); } catch (error) { this.deps.onError(error, `after Turn ${turn.turnId}`); }
+      }
+    }
+  }
+
+  /** Create each due defect Task and hand it to the on-duty seat. */
+  async handOver(entry: GroupHarnessEntry): Promise<void> {
+    const store = this.deps.store(entry.projectId);
+    // Without an on-duty seat a created Task waits for the Leader: only cards still without their Task need this round.
+    const cards = (await store.cardsAwaitingTask()).filter(card => card.state === "task_pending" || !!entry.defect.dispatchTo);
+    if (!cards.length) return;
+    const principal = await this.deps.principal(entry.projectId, entry.actorId);
+    if (!principal) { this.deps.onError(new Error("The groupHarness actor is not in the identity file for this project"), `defect tasks ${entry.projectId}`); return; }
+    for (const card of cards) {
+      if (!this.deps.canWrite()) return;
+      try { await this.handOverCard(entry, principal, card); } catch (error) { this.deps.onError(error, `defect task ${card.errorCode}#${card.generation}`); }
+    }
+  }
+  private async handOverCard(entry: GroupHarnessEntry, principal: Principal, card: ProblemCard): Promise<void> {
+    const store = this.deps.store(entry.projectId);
+    let version = await this.deps.taskVersion(principal, entry.projectId, card.taskId!);
+    if (version === null) {
+      const command = defectTaskCommand(entry, entry.projectId, card, await store.occurrences(card.errorCode, card.generation));
+      const created = await this.deps.execute(principal, command);
+      if (created.status !== "applied") { this.deps.onError(new Error(`defect Task refused: ${created.code ?? "unknown"}`), `defect task ${card.errorCode}#${card.generation}`); return; }
+      version = await this.deps.taskVersion(principal, entry.projectId, card.taskId!);
+      if (version === null) return;
+    }
+    if (card.state === "task_pending") await store.markTaskCreated(card.errorCode, card.generation, this.deps.now());
+    const to = entry.defect.dispatchTo;
+    if (!to) return;
+    const teamVersion = await this.deps.teamVersion(principal, entry.projectId);
+    if (teamVersion === null) { await store.markDispatch(card.errorCode, card.generation, { refusal: "NO_TEAM: 项目没有 team.yml，任务留给 Leader 派", at: this.deps.now() }); return; }
+    const dispatched = await this.deps.execute(principal, { type: "team.dispatch", projectId: entry.projectId, operationId: randomUUID(), expectedTeamVersion: teamVersion,
+      to, taskId: card.taskId!, expectedTaskVersion: version, reason: `群助手 harness：错误码 ${card.errorCode} 第 ${card.occurrences} 次出现，交开发值班席。` });
+    if (dispatched.status === "applied") await store.markDispatch(card.errorCode, card.generation, { to, at: this.deps.now() });
+    // A version conflict is tried again next round with fresh versions; any other refusal is kept on the card for the Leader.
+    else if (dispatched.code !== "VERSION_CONFLICT")
+      await store.markDispatch(card.errorCode, card.generation, { refusal: `${dispatched.code ?? "REFUSED"}: ${dispatched.message ?? ""}`.trim(), at: this.deps.now() });
+  }
+}

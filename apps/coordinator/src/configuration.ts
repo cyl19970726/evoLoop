@@ -6,6 +6,7 @@ import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/cont
 import type { Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
+import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
 import { composeTeams, type TeamComposition } from "./team-composition.js";
 import { composeRoles, type RoleComposition } from "./role-composition.js";
 import { credentialGrants, type AuthConfig } from "./auth.js";
@@ -70,6 +71,7 @@ export async function runtimeThreadConfigForSession(grants: RuntimeGrant[], spec
 const integrationSchema = z.strictObject({
   sessionStallMinutes: z.number().int().min(1).max(10080).default(10),
   directInputs: directInputConfigurationSchema.optional(),
+  groupHarness: groupHarnessConfigurationSchema.optional(),
   repositories: z.array(z.strictObject({ projectId:z.uuid(), repositoryId:z.string().min(1).max(100), root:absolute, allowedPaths:z.array(z.string().min(1).max(1024)).min(1).max(200) })).max(200).default([]),
   feishu: z.strictObject({
     enabled: z.boolean(), appId: z.string().min(1), appSecret: z.string().min(1), appToken: z.string().min(1), tableId: z.string().min(1),
@@ -452,6 +454,6 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
-    scheduling: configuration.scheduling, staffing: configuration.staffing, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
+    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
     getDelegationTemplate };
 }

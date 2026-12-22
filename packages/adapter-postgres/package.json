@@ -34,7 +34,8 @@
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
     "./superseded-messages": "./dist/superseded-messages.js",
-    "./session-attention": "./dist/session-attention.js"
+    "./session-attention": "./dist/session-attention.js",
+    "./group-harness": "./dist/group-harness.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",
