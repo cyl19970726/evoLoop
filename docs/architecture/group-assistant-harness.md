@@ -139,7 +139,19 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ### 5.5 发送闸
 
-**位置。** 群助手发群一律用 `evoloop group send --group <群 ID> (--file <正文> | --stdin | --text <正文>) [--daily-todo] [--operation <ID>]`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 才运行本机私有环境变量 `EVOLOOP_GROUP_SEND_COMMAND` 里的发送命令：正文走标准输入，会话（群名册里的 `conversation_id`）作为 `$1` 和 `EVOLOOP_GROUP_CONVERSATION_ID` 传入，不拼进命令文本；发送结果（退出码、最后一行输出）回写到同一条出站记录（`POST .../outbound/<ID>/result`），每条只写一次。同一个 `--operation` 重试时，服务端返回第一次的判定；已经记过发送结果的不会再发一次。拦下时 CLI 以 `SEND_BLOCKED` 退出并列出命中的规则，发送命令失败时以 `SEND_FAILED` 退出；用同一个 `--operation` 重试一条失败的发送仍报 `SEND_FAILED`（带上次的输出），核对群里确实没发出后换新的 `--operation` 重发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
+**位置。** 群助手发群一律用 `evoloop group send --group <群 ID> (--file <正文> | --stdin | --text <正文>) [--daily-todo] [--operation <ID>]`。CLI 先调 `POST .../group-harness/outbound`，服务端判定并记账；放行后 CLI 才运行本机私有环境变量 `EVOLOOP_GROUP_SEND_COMMAND` 里的发送命令：正文走标准输入，会话（群名册里的 `conversation_id`）作为 `$1` 和 `EVOLOOP_GROUP_CONVERSATION_ID` 传入，不拼进命令文本；发送结果（退出码、最后一行输出）回写到同一条出站记录（`POST .../outbound/<ID>/result`），每条只写一次。同一个 `--operation` 重试时，服务端返回第一次的判定。拦下时 CLI 以 `SEND_BLOCKED` 退出并列出命中的规则，发送命令失败时以 `SEND_FAILED` 退出。
+
+**一个操作只发一次。** CLI 在本机记一份发送日志（`EVOLOOP_STATE_DIR/group-send/<操作 ID>.json`，默认在 `~/.local/state/evoloop/operations` 下）：运行发送命令之前先写“正在发送”，结束后写“已发出”“失败”或“超时不确定”。同一个 `--operation` 再跑时先看这份日志，不再运行发送命令：
+- 已发出：按成功返回。上次回写结果没写进去的，这次补写。所以“发出后回写失败”不会被当成失败，也不会重发。
+- 失败：仍报 `SEND_FAILED`，带上次的输出。核对群里确实没发出后，换新的 `--operation` 重发。
+- 正在发送（上次进程中途停了）或超时不确定：报 `SEND_UNCERTAIN`，因为可能已经发出。先核对群里，没发出再换新的 `--operation`。
+- 同一个操作换了正文：报 `OPERATION_REUSE`。
+
+**闸门连不上时。** 闸门没有应答（连不上、超时、服务端出错，包括读不出配置的情况）时怎么办，由本机私有环境变量 `EVOLOOP_GROUP_SEND_ON_GATE_ERROR` 决定：
+- `open`（默认）：照样发，发给这个群上次经闸门发送时的会话，或 `--conversation` 指定的会话；发送日志里记成“闸门不可用”，输出里也带上。两样都没有时报 `GATE_UNAVAILABLE`，不发。
+- `closed`：不发，报 `GATE_UNAVAILABLE`。
+
+服务端读不出项目的闸门模式（配置文件缺失或不合法）时，按 observe 判定并记一条警告，不会因此拦下或返回 500。闸门自己给出的拒绝，比如拦下、没有权限、群不存在，是应答，不是故障，任何设置下都不发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
 
 **先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block` 逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
 

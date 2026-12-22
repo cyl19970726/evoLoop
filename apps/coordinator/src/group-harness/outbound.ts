@@ -20,6 +20,11 @@ export type SendGateMode = "observe" | "enforce";
 export function sendGateModeOf(entries: ReadonlyArray<{ projectId: string; enabled: boolean; sendGate: SendGateMode }>, projectId: string): SendGateMode {
   return entries.some(entry => entry.enabled && entry.projectId === projectId && entry.sendGate === "enforce") ? "enforce" : "observe";
 }
+/** A mode that cannot be read (the configuration file is missing or invalid) never stops a message: the gate then only observes. */
+export async function sendGateModeOrObserve(read: () => Promise<SendGateMode>, warn: (error: string) => void): Promise<SendGateMode> {
+  try { return await read(); }
+  catch (error) { warn(error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200)); return "observe"; }
+}
 /**
  * Judge and record one message. The same id with the same text returns the first verdict (a retried CLI call judges nothing new); with a
  * different text it is refused. A message to be sent (passed, or would_block while observing) comes back with the conversation to send to.

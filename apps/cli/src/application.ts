@@ -28,7 +28,7 @@ import { MachineCommandError, machineCommand } from "./machine.js";
 import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message-send.js";
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
 import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
-import { runGroupSendCommand } from "./group-send.js";
+import { FileGroupSendJournal, runGroupSendCommand } from "./group-send.js";
 
 type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
@@ -786,7 +786,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
         try { return text ?? await readMessageBody(file, io.stdin?.() ?? process.stdin); }
         catch (error) { if (error instanceof MessageBodyError) throw new UsageError(error.message); throw error; }
       },
-      command: env.EVOLOOP_GROUP_SEND_COMMAND, run: runGroupSendCommand,
+      command: env.EVOLOOP_GROUP_SEND_COMMAND, run: runGroupSendCommand, journal: new FileGroupSendJournal(env.EVOLOOP_STATE_DIR),
+      onGateError: env.EVOLOOP_GROUP_SEND_ON_GATE_ERROR,
     };
     try { return await groupCommand({ words: args.words, option: key => option(args, key), has: key => args.options.has(key) }, client, projectId, sendIO); }
     catch (error) {

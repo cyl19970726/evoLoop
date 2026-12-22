@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, submitOutbound, type SendGateMode } from "./outbound.js";
+import { OutboundRefusal, sendGateModeOrObserve, submitOutbound, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -159,9 +159,11 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     const body = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message") }).parse(request.body);
     const who = await groupHarnessReader(service, request.principal, p.projectId);
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
+    const mode = await sendGateModeOrObserve(() => sendGateMode(p.projectId),
+      error => request.log.warn({ code: "GROUP_SEND_GATE_MODE_UNREADABLE", projectId: p.projectId, err: error }, "send gate mode unreadable; observing"));
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), await sendGateMode(p.projectId));
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), mode);
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/result", async request => {

@@ -150,3 +150,11 @@ test("without an enabled groupHarness entry that says enforce, the gate only obs
   assert.deepEqual([reply.outbound.verdict, reply.outbound.rules, reply.outbound.sendState, reply.conversationId], ["would_block", ["hollow"], "pending", "123@chatroom"],
     "recorded with its rule, waiting for the send, and given the conversation to send to");
 });
+
+test("a send gate mode that cannot be read only observes, and says so", async () => {
+  const { sendGateModeOrObserve } = await import("../src/group-harness/outbound.ts");
+  const warned: string[] = [];
+  assert.equal(await sendGateModeOrObserve(async () => "enforce", w => warned.push(w)), "enforce");
+  assert.equal(await sendGateModeOrObserve(async () => { throw new Error("integrations.json: Unexpected token"); }, w => warned.push(w)), "observe");
+  assert.deepEqual(warned, ["integrations.json: Unexpected token"]);
+});
