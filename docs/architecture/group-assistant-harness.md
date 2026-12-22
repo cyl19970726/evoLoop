@@ -72,7 +72,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 每轮账 | 观察记录的计数列与读接口 | 观察器 | 每轮的发送、带结果、补位、平台写入 |
 | 每轮上下文 | 接在消息泵已有的 `roleContext` 依赖上 | 群助手每一轮开始前 | 不写，只读做法本、未回应补位和到期提醒 |
 
-写给群助手的消息都用 #795 已有的方式：通知身份经 `session.message.post` 发一条普通消息，消息 ID 和操作 ID 由来源确定生成，重复一轮不会多发。缺陷任务用 harness 身份经 `task.create` 和 `team.dispatch` 建立和派出，同样用确定的 ID。
+写给群助手的消息都用 #795 已有的方式：harness 身份经 `session.message.post` 发一条普通消息（`team.yml` 里要有从它到各群助手的 `from` 通道），消息 ID 和操作 ID 由来源确定生成，重复一轮不会多发。缺陷任务用 harness 身份经 `task.create` 和 `team.dispatch` 建立和派出，同样用确定的 ID。
 
 ## 4. 回合观察器：共同的底座
 
@@ -102,9 +102,9 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ### 5.2 补位检测
 
-**认什么。** 观察器在群助手读到的群事件里，找发言人属于本群 `ownerSenderIds`（私有配置，按微信原始发言人标识精确匹配；负责人和其他有权纠正的人都列在这里）、且正文含补位信号的来信。默认信号是“检查下”“为什么”“重新”“我来”“修一下”，可以在配置中增加。信号分三类：追问（检查下、为什么）、纠正（重新、修一下）、亲手做（我来）。
+**认什么。** 观察器在群助手读到的群事件里，找发言人属于本群 `owners[].senderId`（私有配置，按微信原始发言人标识精确匹配；负责人和其他有权纠正的人都列在这里）、且正文含补位信号的来信。默认信号是“检查下”“为什么”“重新”“我来”“修一下”，可以在配置中增加。信号分三类：追问（检查下、为什么）、纠正（重新、修一下）、亲手做（我来）。
 
-**存储。** `group_takeover`：群、Session、发言人标识、信号、类别、原话摘录、群事件游标、观察到的 Turn、时间；状态 `open` 或 `answered`；回应的根因、改动（做法本条目 ID 或不入本的理由）、回应者和时间。以 `(群, 事件游标)` 唯一，同一句话被几轮读到也只记一次。
+**存储。** `group_takeover`：群、Session、发言人在配置里的称呼（不存微信标识）、信号、类别、原话摘录、群事件游标、观察到的 Turn、时间；状态 `open` 或 `answered`；回应的根因、改动（做法本条目 ID 或不入本的理由）、回应者和时间。以 `(群, 事件游标)` 唯一，同一句话被几轮读到也只记一次。
 
 **群助手必须回应。** 记下补位后，harness 立即给群助手发一条消息：原话、类别，以及回应命令 `evoloop group takeover answer <ID> --cause <根因> (--practice <做法> | --no-practice <理由>)`。根因要落到能改的东西上：只写“加强”“注意”“及时”“持续关注”这类词的回应会被拒绝。未回应的补位每轮都出现在群助手的上下文里，直到回应为止。
 
@@ -116,7 +116,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **谁写。** 群助手在回应补位时用 `--practice` 当轮写入；负责人或 Leader 在群里定下做法、群助手照办时用 `evoloop group practice add` 写入；Leader 也可以直接写。只有项目管理权限的身份能退役一条做法。
 
-**怎样生效。** 群助手每一轮开始前，消息泵的 `roleContext` 会给群名册里的群助手 Session 追加一段“本群做法本”。内容是本群和全项目的有效做法，按时间倒序，最多 30 条、4000 字。超出时注明用 `evoloop group practice list` 读全量。所以写入后的下一轮就生效，不靠群助手自己去翻文件。发送闸也用做法本：问题命中某条做法的全部关键词时拦下（见 5.5）。
+**怎样生效。** 群助手每一轮开始前，消息泵的 `roleContext` 会给群名册里的群助手 Session 追加一段“本群做法本”。内容是本群和全项目的有效做法，按时间倒序，排在未回应的补位之后。它与 Role 上下文共用每轮上下文的 3500 字上限（迁移 062），放不下的条数会注明，并提示用 `evoloop group practices` 读全量。所以写入后的下一轮就生效，不靠群助手自己去翻文件。发送闸也用做法本：问题命中某条做法的全部关键词时拦下（见 5.5）。
 
 **谁读。** 群助手每轮读；复盘每天把稳定的做法整理进正式规则，并退役已并入规则的条目。
 
@@ -176,12 +176,14 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "timeZone": "Asia/Shanghai",
     "defect": { "threshold": 2, "owner": "<开发 Role ID：试行或在岗>", "dispatchTo": "<team.yml 里开发值班席的成员名>" },
     "platform": { "recognizers": [{ "pattern": "<带 code/order/op 命名组的正则>", "write": true }] },
-    "wechat": { "readCommand": "wechat\\.py\\s+read", "sendCommand": "wechat\\.py\\s+send" },
-    "takeoverSignals": ["检查下", "为什么", "重新", "我来", "修一下"],
-    "groups": [{ "groupId": "<群名册登记项>", "ownerSenderIds": ["<微信原始发言人标识>"], "dailyTodoAt": "10:00" }]
+    "wechat": { "readCommand": "wechat\\.py\\b[^\\n]*\\bread\\b", "sendCommand": "wechat\\.py\\b[^\\n]*\\bsend\\b" },
+    "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
+    "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }] }]
   }]
 }
 ```
+
+`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
 
 | 动作 | 谁能做 |
 | --- | --- |
@@ -189,7 +191,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 回应补位、写做法、设单子提醒、过发送闸 | 有 `task` 权限的项目成员，且是该群群助手 Session 的执行者或有管理决定权 |
 | 退役做法 | 有管理决定权的项目成员 |
 | 建缺陷任务并派出 | 只由 harness 身份，在阈值到达时自动做 |
-| 叫醒群助手 | 只由通知身份，与 #795 的复查提醒相同 |
+| 叫醒群助手 | 只由 harness 身份（`actorId`），与 #795 的复查提醒同样经 `session.message.post`；团队目录要给它一条通道：`channels: [{ from: [<harness 身份>], to: <群助手成员> }]` |
 
 ## 7. 数据与迁移
 
@@ -228,7 +230,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | --- | --- | --- |
 | 设计（本页） | 本文档 | `npm run docs:check` |
 | 1 | 配置、回合观察器、问题卡与缺陷任务（已实现：`apps/coordinator/src/group-harness/`、迁移 193、读接口 `GET .../group-harness/problem-cards[/:code]`） | 条目识别的单元测试；真实 PostgreSQL 上核去重、跨群合并、第 2 次建任务且只建一次、复发开新代 |
-| 2 | 补位检测、回应、做法本与每轮上下文 | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
+| 2 | 补位检测、回应、做法本与每轮上下文（已实现：迁移 194，`takeovers.ts`、`context.ts`，接口 `.../takeovers`、`.../practices`，CLI `evoloop group takeovers`、`takeover answer`、`practices`、`practice add`、`practice retire`） | 信号识别、唯一性、空话回应被拒、做法进入下一轮输入 |
 | 3 | 单子计时、提醒泵与 10:00 待办单 | 可控时钟核第 2 次失败、48 小时、到点叫醒、时区和每天只发一次 |
 | 4 | 发送闸接口与 `evoloop group send` | 五条规则逐条正反例；放行后才执行发送命令 |
 | 5 | 每轮账与读接口 | 一轮内发送、补位、平台写入的计数与按天汇总 |

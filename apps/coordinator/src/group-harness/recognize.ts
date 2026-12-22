@@ -12,7 +12,16 @@ export interface PlatformResult {
   httpStatus: number | null; write: boolean;
 }
 export interface CommandRecord { command: string; output: string; exitCode: number | null }
-export interface TurnFacts { itemCount: number; commands: CommandRecord[]; platform: PlatformResult[] }
+/** One incoming group message the group assistant read in this Turn (a wx-cli event page in its read command's output). */
+export interface IncomingEvent { cursor: string; sender: string | null; text: string }
+export interface TurnFacts {
+  itemCount: number; commands: CommandRecord[]; platform: PlatformResult[];
+  /** Incoming messages from the group read commands, in cursor order, each cursor once. */
+  incoming: IncomingEvent[];
+  /** Commands that sent to the group directly, not through the send gate. */
+  directSends: number;
+}
+export interface WechatCommands { readCommand: string; sendCommand: string }
 
 /** The standard line a platform CLI prints for each call (§8): `EVOLOOP-PLATFORM {"op","ok","code","status","order","account","step","write"}`. */
 export const ENVELOPE_PREFIX = "EVOLOOP-PLATFORM ";
@@ -82,13 +91,50 @@ export function patternResults(record: CommandRecord, recognizers: readonly Plat
   return results;
 }
 
+/** The JSON documents in one output: the whole output, else each line that is one object. */
+function jsonDocuments(output: string): unknown[] {
+  const trimmed = output.trim();
+  if (!trimmed) return [];
+  try { return [JSON.parse(trimmed)]; } catch { /* several documents or noise around one */ }
+  const documents: unknown[] = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t.startsWith("{")) continue;
+    try { documents.push(JSON.parse(t)); } catch { /* not a document */ }
+  }
+  return documents;
+}
+/** Incoming text events of wx-cli event pages: `events[].{cursor,direction,kind,message.{sender,text|content}}`, at the top or under `result`/`data`. Edits are not new messages. */
+export function incomingEvents(output: string): IncomingEvent[] {
+  const events: IncomingEvent[] = [];
+  for (const document of jsonDocuments(output)) {
+    const page = object(document);
+    const list = [page?.events, object(page?.result)?.events, object(page?.data)?.events].find(Array.isArray) as unknown[] | undefined;
+    for (const raw of list ?? []) {
+      const event = object(raw), message = object(event?.message);
+      if (!event || event.direction !== "incoming" || event.kind === "message_updated") continue;
+      const cursor = typeof event.cursor === "number" || typeof event.cursor === "string" ? String(event.cursor) : null;
+      const body = typeof message?.text === "string" ? message.text : typeof message?.content === "string" ? message.content : null;
+      if (!cursor || !body?.trim()) continue;
+      events.push({ cursor, sender: typeof message?.sender === "string" && message.sender ? message.sender : null, text: body });
+    }
+  }
+  return events;
+}
+
 /** Everything the observer needs from one Turn's items. */
-export function recognizeTurn(items: readonly unknown[], recognizers: readonly PlatformRecognizer[]): TurnFacts {
+export function recognizeTurn(items: readonly unknown[], recognizers: readonly PlatformRecognizer[], wechat?: WechatCommands): TurnFacts {
   const commands = items.map(commandOf).filter((record): record is CommandRecord => record !== null);
   const platform: PlatformResult[] = [];
+  const incoming = new Map<string, IncomingEvent>();
+  let directSends = 0;
+  const read = wechat ? new RegExp(wechat.readCommand, "u") : null, send = wechat ? new RegExp(wechat.sendCommand, "u") : null;
   for (const record of commands) {
     const standard = envelopeResults(record.output);
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
+    if (read?.test(record.command)) for (const event of incomingEvents(record.output)) if (!incoming.has(event.cursor)) incoming.set(event.cursor, event);
+    if (send?.test(record.command)) directSends++;
   }
-  return { itemCount: items.length, commands, platform };
+  const ordered = [...incoming.values()].sort((a, b) => a.cursor.localeCompare(b.cursor, undefined, { numeric: true }));
+  return { itemCount: items.length, commands, platform, incoming: ordered, directSends };
 }

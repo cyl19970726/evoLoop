@@ -15,6 +15,18 @@ const recognizer = z.strictObject({
   write: z.boolean().default(false),
 });
 
+/** The default takeover signals (§5.2): asking, correcting, or doing it oneself. */
+export const DEFAULT_TAKEOVER_SIGNALS = [
+  { text: "检查下", category: "ask" }, { text: "为什么", category: "ask" }, { text: "重新", category: "correct" },
+  { text: "修一下", category: "correct" }, { text: "我来", category: "do" },
+] as const;
+const signal = z.strictObject({ text: z.string().trim().min(1).max(50), category: z.enum(["ask", "correct", "do"]) });
+/** Per group: who may correct the group assistant (exact WeChat sender identifiers, kept only here) and the label stored instead of the identifier. */
+const group = z.strictObject({
+  groupId: z.uuid(),
+  owners: z.array(z.strictObject({ senderId: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f\x7f]+$/), label: z.string().trim().min(1).max(100) })).max(20).default([]),
+});
+
 export const groupHarnessEntrySchema = z.strictObject({
   projectId: z.uuid(),
   enabled: z.boolean(),
@@ -35,6 +47,13 @@ export const groupHarnessEntrySchema = z.strictObject({
     dispatchTo: memberName.optional(),
   }),
   platform: z.strictObject({ recognizers: z.array(recognizer).max(20).default([]) }).default({ recognizers: [] }),
+  /** How the group assistant's own WeChat commands look in its Turn: reading a group, and sending to it directly. */
+  wechat: z.strictObject({
+    readCommand: regex.default("wechat\\.py\\b[^\\n]*\\bread\\b"),
+    sendCommand: regex.default("wechat\\.py\\b[^\\n]*\\bsend\\b"),
+  }).default({ readCommand: "wechat\\.py\\b[^\\n]*\\bread\\b", sendCommand: "wechat\\.py\\b[^\\n]*\\bsend\\b" }),
+  takeover: z.strictObject({ signals: z.array(signal).min(1).max(50).default([...DEFAULT_TAKEOVER_SIGNALS]) }).default({ signals: [...DEFAULT_TAKEOVER_SIGNALS] }),
+  groups: z.array(group).max(100).default([]),
 });
 export const groupHarnessConfigurationSchema = z.array(groupHarnessEntrySchema).max(50)
   .refine(entries => new Set(entries.map(entry => entry.projectId)).size === entries.length, "One groupHarness entry per project");

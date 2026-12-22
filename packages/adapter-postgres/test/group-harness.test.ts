@@ -7,7 +7,7 @@ import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { PgGroupHarness, problemCardTaskId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
+import { PgGroupHarness, PgGroupTakeovers, problemCardTaskId, takeoverId, takeoverPracticeId, type PlatformRejection, type UnobservedGroupTurn } from "../src/group-harness.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -152,4 +152,50 @@ test("an unreadable Turn is recorded without facts, and a refused hand-over is k
   const card = await store.card(code);
   assert.deepEqual([card?.dispatchRefusal, card?.dispatchedAt], ["FORBIDDEN: not a member", null]);
   assert.ok(!(await store.cardsAwaitingTask()).some(c => c.errorCode === code), "a refused hand-over is not retried each round");
+});
+
+// ── Part 2: takeovers and the practice book ──
+const takeovers = new PgGroupTakeovers(pool, p);
+const detected = (turn: UnobservedGroupTurn, cursor: string, excerpt = "重新标记下订单失败后给新的订单") =>
+  ({ groupId: turn.groupId, sessionId: turn.sessionId, turnId: turn.turnId, eventCursor: cursor, senderLabel: "负责人", signal: "重新", category: "correct" as const, excerpt,
+    observedAt: new Date().toISOString() });
+
+test("a takeover read by two Turns is saved once; its answer writes the practice in the same step and only once", async () => {
+  const first = await turnOf(await settledTurn(0)); await observe(first, []);
+  const second = await turnOf(await settledTurn(0)); await observe(second, []);
+  assert.equal((await takeovers.recordTakeovers([detected(first, "1001")])).length, 1);
+  assert.equal((await takeovers.recordTakeovers([detected(second, "1001")])).length, 0, "the same group message is one takeover");
+  const id = takeoverId(p, groups[0]!, "1001");
+  assert.deepEqual((await takeovers.takeoversAwaitingNotice()).map(t => t.takeoverId), [id]);
+  await takeovers.markNotice(id, { messageId: randomUUID(), at: new Date().toISOString() });
+  assert.deepEqual(await takeovers.takeoversAwaitingNotice(), []);
+  assert.deepEqual((await takeovers.takeovers({ sessionId: sessions[0], state: "open" })).map(t => [t.takeoverId, t.groupLabel]), [[id, "群 0"]]);
+
+  const answer = { takeoverId: id, cause: "做法本里没有 KYC 失败换号，提问模板先问扣款", actorId: "assistant", at: new Date().toISOString(),
+    practice: { text: "KYC 失败不问扣款：原单标失败，同代理同规格补单", keywords: ["KYC", "扣款"], scope: "group" as const } };
+  const answered = await takeovers.answer(answer);
+  assert.deepEqual([answered.state, answered.practiceId], ["answered", takeoverPracticeId(p, id)]);
+  assert.deepEqual((await takeovers.answer(answer)).answeredAt, answered.answeredAt, "the same answer again returns the saved one");
+  await assert.rejects(takeovers.answer({ ...answer, cause: "另一个根因：负责人换了说法" }), (e: { code?: string }) => e.code === "TAKEOVER_ALREADY_ANSWERED");
+  const book = await takeovers.practices({ forGroup: groups[0] });
+  assert.deepEqual(book.map(x => [x.text, x.sourceKind, x.sourceRef, x.keywords]), [["KYC 失败不问扣款：原单标失败，同代理同规格补单", "takeover", id, ["KYC", "扣款"]]]);
+  assert.deepEqual(await takeovers.practices({ forGroup: groups[1] }), [], "another group's book does not have it");
+  await assert.rejects(pool.query("DELETE FROM group_takeover WHERE project_id=$1", [p]), /immutable/);
+  await assert.rejects(pool.query("INSERT INTO group_takeover(project_id,takeover_id,group_id,session_id,turn_id,event_cursor,sender_label,signal,category,excerpt,observed_at,state,version) VALUES($1,$2,$3,$4,$5,'x','a','b','ask','c',now(),'answered',1)",
+    [p, randomUUID(), groups[0], sessions[0], first.turnId]), /check/, "an answered takeover needs its cause and change");
+});
+
+test("practices: project-wide ones reach every group; a practice is retired once and never edited", async () => {
+  const everyGroup = await takeovers.addPractice({ practiceId: randomUUID(), groupId: null, text: "代理群一律用英文", keywords: [], sourceKind: "leader", sourceRef: null, writtenBy: "leader", at: new Date().toISOString() });
+  const own = await takeovers.addPractice({ practiceId: randomUUID(), groupId: groups[1]!, text: "Team 名照平台原样抄", keywords: ["Team"], sourceKind: "group_message", sourceRef: "cursor:88", writtenBy: "assistant", at: new Date(Date.now() + 1000).toISOString() });
+  assert.deepEqual((await takeovers.practices({ forGroup: groups[1] })).map(x => x.text), ["Team 名照平台原样抄", "代理群一律用英文"]);
+  assert.deepEqual((await takeovers.practices({ forGroup: groups[2] })).map(x => x.text), ["代理群一律用英文"]);
+  assert.equal((await takeovers.addPractice({ ...own, text: "different", at: new Date().toISOString(), sourceKind: "group_message" })).text, own.text, "the same id keeps the first practice");
+  await assert.rejects(pool.query("UPDATE group_practice SET text='x' WHERE project_id=$1 AND practice_id=$2", [p, own.practiceId]), /immutable/);
+  const retired = await takeovers.retirePractice(everyGroup.practiceId, "the-owner", "已并入规则.md 第 10 版", new Date().toISOString());
+  assert.equal(retired?.retireReason, "已并入规则.md 第 10 版");
+  assert.equal((await takeovers.retirePractice(everyGroup.practiceId, "x", "again", new Date().toISOString()))?.retiredBy, "the-owner", "retired once");
+  assert.deepEqual((await takeovers.practices({ forGroup: groups[2] })), []);
+  assert.equal((await takeovers.practices({ forGroup: groups[2], includeRetired: true })).length, 1);
+  assert.deepEqual(await takeovers.sessionGroup(sessions[1]!), { groupId: groups[1], label: "群 1", state: "trial", sessionActorId: "agent" });
 });

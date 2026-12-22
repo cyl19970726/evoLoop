@@ -101,7 +101,9 @@ import { boundDynamicSessionIds, currentSessionGrant, dynamicRuntimeAdmission, i
 import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from "./staffing/gate.js";
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { GroupHarnessPump } from "./group-harness/pump.js";
-import { PgGroupHarness } from "@evoloop/adapter-postgres/group-harness";
+import { PgGroupHarness, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { withHarnessContext } from "./group-harness/context.js";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
 import type { BrowserReadScope } from "./runtime/browser-read.js";
@@ -989,13 +991,7 @@ const senderClassResolver = async (): Promise<(from: SenderFrom) => SenderClass>
     grants: current.sessionMessages?.enabled ? current.sessionMessages.grants : [] });
 };
 const senderClassOf = async (from: SenderFrom): Promise<SenderClass> => (await senderClassResolver())(from);
-const refusalSink = createRefusalSink();
-const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(),
-  lock: sessionSteerLock,
-  resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
-    remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
-  senderClass: message => senderClassOf(senderFromMessage(message)),
-  roleContext: async message => {
+const ordinaryRoleContextOf = async (message: SessionMessageRecord): Promise<string | null> => {
     if(message.target.kind!=="owned")return null;
     const session=await messageService.session(message.projectId,message.target.sessionId);
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1013,6 +1009,19 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
     const skills=await roleSkillReferences(skillSourceRoot,paths);
     return ordinaryRoleContext({command:material.command,projectId:message.projectId,roleId:role.id,
       revisionId:await effectiveRoleRevisionId(pool,message.projectId,role.id,session.id),skills});
+  };
+const refusalSink = createRefusalSink();
+const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(),
+  lock: sessionSteerLock,
+  resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
+    remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
+  senderClass: message => senderClassOf(senderFromMessage(message)),
+  // The Role context, then the group harness part for a group assistant (its practice book and open takeovers), within the stored limit.
+  roleContext: async message => {
+    const base = await ordinaryRoleContextOf(message);
+    if (message.target.kind !== "owned") return base;
+    const entries = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? [];
+    return withHarnessContext(base, { projectId: message.projectId, sessionId: message.target.sessionId }, entries, new PgGroupTakeovers(pool, message.projectId));
   },
   nativeTurn: (projectId, sessionId) => nativeObservation.current(projectId, sessionId),
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
@@ -1173,6 +1182,9 @@ const harnessPrincipal = async (projectId: string, actorId: string): Promise<Pri
 const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.canWrite() && runner.nativeAdapter().isReady(),
   entries: async () => ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness ?? []).filter(entry => entry.enabled),
   store: projectId => new PgGroupHarness(pool, projectId),
+  takeovers: projectId => new PgGroupTakeovers(pool, projectId),
+  post: async (entry, sessionId, content, messageId, operationId) =>
+    postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId),
   items: async (projectId, sessionId, turnId) => {
     const native = runner.nativeAdapter();
     const binding = bindingOf(await messageService.session(projectId, sessionId));

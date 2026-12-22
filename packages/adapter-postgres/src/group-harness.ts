@@ -193,3 +193,156 @@ export class PgGroupHarness {
       source: x.source, observedAt: iso(x.observed_at)! }));
   }
 }
+
+// ── Part 2: takeovers and the practice book (§5.2–5.3) ──────────────────────────────────────────────────────────────────────────────────────
+
+export type TakeoverCategory = "ask" | "correct" | "do";
+/** One owner message the observer matched, before it is saved. */
+export interface DetectedTakeover {
+  groupId: string; sessionId: string; turnId: string; eventCursor: string; senderLabel: string; signal: string; category: TakeoverCategory; excerpt: string; observedAt: string;
+}
+export interface Takeover extends DetectedTakeover {
+  takeoverId: string; groupLabel: string | null; state: "open" | "answered"; cause: string | null; practiceId: string | null; noPracticeReason: string | null;
+  answeredBy: string | null; answeredAt: string | null; noticeMessageId: string | null; noticedAt: string | null; noticeRefusal: string | null; version: number;
+}
+export type PracticeSource = "takeover" | "group_message" | "leader";
+export interface Practice {
+  practiceId: string; groupId: string | null; text: string; keywords: string[]; sourceKind: PracticeSource; sourceRef: string | null;
+  writtenBy: string; writtenAt: string; retiredAt: string | null; retiredBy: string | null; retireReason: string | null; version: number;
+}
+export interface NewPractice { practiceId: string; groupId: string | null; text: string; keywords: string[]; sourceKind: PracticeSource; sourceRef: string | null; writtenBy: string; at: string }
+export interface TakeoverAnswer {
+  takeoverId: string; cause: string; actorId: string; at: string;
+  practice?: { text: string; keywords: string[]; scope: "group" | "project" } | undefined;
+  noPracticeReason?: string | undefined;
+}
+export class GroupHarnessConflict extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+/** The group a Session serves, with the Session's business actor, while the group is not retired. */
+export interface SessionGroup { groupId: string; label: string; state: string; sessionActorId: string }
+
+export const takeoverId = (projectId: string, groupId: string, eventCursor: string): string => stableUuid("group-takeover", projectId, groupId, eventCursor);
+/** The practice a takeover answer writes: one per takeover, so an answer repeated after a lost response finds the same row. */
+export const takeoverPracticeId = (projectId: string, id: string): string => stableUuid("group-takeover-practice", projectId, id);
+
+const takeoverOf = (r: Record<string, any>): Takeover => ({
+  takeoverId: r.takeover_id, groupId: r.group_id, groupLabel: r.label ?? null, sessionId: r.session_id, turnId: r.turn_id, eventCursor: r.event_cursor,
+  senderLabel: r.sender_label, signal: r.signal, category: r.category, excerpt: r.excerpt, observedAt: iso(r.observed_at)!, state: r.state, cause: r.cause ?? null,
+  practiceId: r.practice_id ?? null, noPracticeReason: r.no_practice_reason ?? null, answeredBy: r.answered_by ?? null, answeredAt: iso(r.answered_at),
+  noticeMessageId: r.notice_message_id ?? null, noticedAt: iso(r.noticed_at), noticeRefusal: r.notice_refusal ?? null, version: Number(r.version),
+});
+const practiceOf = (r: Record<string, any>): Practice => ({
+  practiceId: r.practice_id, groupId: r.group_id ?? null, text: r.text, keywords: r.keywords ?? [], sourceKind: r.source_kind, sourceRef: r.source_ref ?? null,
+  writtenBy: r.written_by, writtenAt: iso(r.written_at)!, retiredAt: iso(r.retired_at), retiredBy: r.retired_by ?? null, retireReason: r.retire_reason ?? null,
+  version: Number(r.version),
+});
+const TAKEOVER_SELECT = `SELECT t.*, g.label FROM group_takeover t LEFT JOIN message_group g ON g.project_id=t.project_id AND g.group_id=t.group_id`;
+
+export class PgGroupTakeovers {
+  constructor(private readonly pool: Pool, private readonly projectId: string) {}
+
+  async sessionGroup(sessionId: string): Promise<SessionGroup | null> {
+    const r = await this.pool.query(`SELECT g.group_id, g.label, g.state, s.actor_id FROM message_group g
+      JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id
+      WHERE g.project_id=$1 AND g.session_id=$2 AND g.state<>'retired'`, [this.projectId, sessionId]);
+    const x = r.rows[0];
+    return x ? { groupId: x.group_id, label: x.label, state: x.state, sessionActorId: x.actor_id } : null;
+  }
+  async groupSession(groupId: string): Promise<{ sessionId: string; sessionActorId: string; state: string } | null> {
+    const r = await this.pool.query(`SELECT g.session_id, g.state, s.actor_id FROM message_group g
+      JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id WHERE g.project_id=$1 AND g.group_id=$2`, [this.projectId, groupId]);
+    const x = r.rows[0];
+    return x ? { sessionId: x.session_id, sessionActorId: x.actor_id, state: x.state } : null;
+  }
+
+  /** Save the matched owner messages; the same group message read by several Turns is saved once. Returns the ones saved now. */
+  async recordTakeovers(detected: readonly DetectedTakeover[]): Promise<Takeover[]> {
+    const saved: Takeover[] = [];
+    for (const d of detected) {
+      const id = takeoverId(this.projectId, d.groupId, d.eventCursor);
+      const r = await this.pool.query(`INSERT INTO group_takeover(project_id,takeover_id,group_id,session_id,turn_id,event_cursor,sender_label,signal,category,excerpt,
+          observed_at,state,version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'open',1) ON CONFLICT DO NOTHING RETURNING takeover_id`,
+        [this.projectId, id, d.groupId, d.sessionId, d.turnId, d.eventCursor, d.senderLabel, d.signal, d.category, d.excerpt.slice(0, 200), d.observedAt]);
+      if (r.rowCount) saved.push((await this.takeover(id))!);
+    }
+    return saved;
+  }
+  async takeover(id: string): Promise<Takeover | null> {
+    const r = await this.pool.query(`${TAKEOVER_SELECT} WHERE t.project_id=$1 AND t.takeover_id=$2`, [this.projectId, id]);
+    return r.rows[0] ? takeoverOf(r.rows[0]) : null;
+  }
+  async takeovers(filter: { groupId?: string | undefined; sessionId?: string | undefined; state?: "open" | "answered" | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<Takeover[]> {
+    const r = await this.pool.query(`${TAKEOVER_SELECT} WHERE t.project_id=$1 AND ($2::uuid IS NULL OR t.group_id=$2) AND ($3::uuid IS NULL OR t.session_id=$3)
+      AND ($4::text IS NULL OR t.state=$4) AND ($5::timestamptz IS NULL OR t.observed_at>=$5) ORDER BY t.observed_at DESC, t.takeover_id LIMIT $6`,
+      [this.projectId, filter.groupId ?? null, filter.sessionId ?? null, filter.state ?? null, filter.since ?? null, filter.limit ?? 100]);
+    return r.rows.map(takeoverOf);
+  }
+  /** Open takeovers whose notice to the group assistant was neither posted nor refused yet. */
+  async takeoversAwaitingNotice(limit = 20): Promise<Takeover[]> {
+    const r = await this.pool.query(`${TAKEOVER_SELECT} WHERE t.project_id=$1 AND t.state='open' AND t.notice_message_id IS NULL AND t.notice_refusal IS NULL
+      ORDER BY t.observed_at LIMIT $2`, [this.projectId, limit]);
+    return r.rows.map(takeoverOf);
+  }
+  async markNotice(id: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void> {
+    if ("messageId" in result)
+      await this.pool.query(`UPDATE group_takeover SET notice_message_id=$3, noticed_at=$4, version=version+1 WHERE project_id=$1 AND takeover_id=$2 AND notice_message_id IS NULL`,
+        [this.projectId, id, result.messageId, result.at]);
+    else
+      await this.pool.query(`UPDATE group_takeover SET notice_refusal=$3, version=version+1 WHERE project_id=$1 AND takeover_id=$2 AND notice_message_id IS NULL`,
+        [this.projectId, id, result.refusal.slice(0, 500)]);
+  }
+
+  /**
+   * Answer one takeover: the root cause, and either a practice (written in the same transaction, applied from the next Turn) or why there is none.
+   * Repeating the same answer returns the saved one; a different answer to an answered takeover is a conflict.
+   */
+  async answer(input: TakeoverAnswer): Promise<Takeover> {
+    return inTransaction(this.pool, async client => {
+      const row = (await client.query(`SELECT * FROM group_takeover WHERE project_id=$1 AND takeover_id=$2 FOR UPDATE`, [this.projectId, input.takeoverId])).rows[0];
+      if (!row) throw new GroupHarnessConflict("NOT_FOUND", "Takeover is unavailable");
+      if (row.state === "answered") {
+        if (row.cause === input.cause.trim() && row.answered_by === input.actorId) return takeoverOf({ ...row });
+        throw new GroupHarnessConflict("TAKEOVER_ALREADY_ANSWERED", "This takeover already has an answer");
+      }
+      let practiceId: string | null = null;
+      if (input.practice) {
+        practiceId = takeoverPracticeId(this.projectId, input.takeoverId);
+        await client.query(`INSERT INTO group_practice(project_id,practice_id,group_id,text,keywords,source_kind,source_ref,written_by,written_at,version)
+          VALUES($1,$2,$3,$4,$5,'takeover',$6,$7,$8,1) ON CONFLICT DO NOTHING`,
+          [this.projectId, practiceId, input.practice.scope === "project" ? null : row.group_id, input.practice.text.trim(), input.practice.keywords, input.takeoverId, input.actorId, input.at]);
+      }
+      const updated = await client.query(`UPDATE group_takeover SET state='answered', cause=$3, practice_id=$4, no_practice_reason=$5, answered_by=$6, answered_at=$7, version=version+1
+        WHERE project_id=$1 AND takeover_id=$2 AND state='open' RETURNING *`,
+        [this.projectId, input.takeoverId, input.cause.trim(), practiceId, practiceId ? null : input.noPracticeReason?.trim() ?? null, input.actorId, input.at]);
+      return takeoverOf(updated.rows[0]);
+    }).then(async answered => (await this.takeover(answered.takeoverId))!);
+  }
+
+  /** Write one practice; the same id again returns the saved row unchanged. */
+  async addPractice(input: NewPractice): Promise<Practice> {
+    await this.pool.query(`INSERT INTO group_practice(project_id,practice_id,group_id,text,keywords,source_kind,source_ref,written_by,written_at,version)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,1) ON CONFLICT DO NOTHING`,
+      [this.projectId, input.practiceId, input.groupId, input.text.trim(), input.keywords, input.sourceKind, input.sourceRef, input.writtenBy, input.at]);
+    return (await this.practice(input.practiceId))!;
+  }
+  async practice(id: string): Promise<Practice | null> {
+    const r = await this.pool.query(`SELECT * FROM group_practice WHERE project_id=$1 AND practice_id=$2`, [this.projectId, id]);
+    return r.rows[0] ? practiceOf(r.rows[0]) : null;
+  }
+  async retirePractice(id: string, actorId: string, reason: string, at: string): Promise<Practice | null> {
+    await this.pool.query(`UPDATE group_practice SET retired_at=$3, retired_by=$4, retire_reason=$5, version=version+1
+      WHERE project_id=$1 AND practice_id=$2 AND retired_at IS NULL`, [this.projectId, id, at, actorId, reason.trim()]);
+    return this.practice(id);
+  }
+  /**
+   * Practices newest first. `forGroup` gives what applies to one group: its own and the project-wide ones. Retired ones only when asked.
+   */
+  async practices(filter: { forGroup?: string | undefined; groupId?: string | undefined; includeRetired?: boolean | undefined; limit?: number | undefined } = {}): Promise<Practice[]> {
+    const r = await this.pool.query(`SELECT * FROM group_practice WHERE project_id=$1
+      AND ($2::uuid IS NULL OR group_id=$2 OR group_id IS NULL) AND ($3::uuid IS NULL OR group_id=$3) AND ($4::boolean OR retired_at IS NULL)
+      ORDER BY written_at DESC, practice_id LIMIT $5`,
+      [this.projectId, filter.forGroup ?? null, filter.groupId ?? null, filter.includeRetired ?? false, filter.limit ?? 200]);
+    return r.rows.map(practiceOf);
+  }
+}
