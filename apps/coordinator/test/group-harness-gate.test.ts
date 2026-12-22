@@ -125,3 +125,28 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   assert.equal((await submitOutbound(store, practices, assistant, { outboundId: "o-15", groupId, text: "在查", kind: "message" }, "2026-12-21T05:00:00.000Z")).outbound.verdict,
     "would_block", "observe is the default");
 });
+
+test("without an enabled groupHarness entry that says enforce, the gate only observes: a message that breaks a rule is sent and recorded as would_block", async () => {
+  const { sendGateModeOf, submitOutbound } = await import("../src/group-harness/outbound.ts");
+  const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");
+  const projectId = "10000000-0000-4000-8000-000000000401", other = "10000000-0000-4000-8000-000000000402";
+  const entry = (more: Record<string, unknown>) => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
+  assert.equal(entry({}).sendGate, "observe", "the default");
+  assert.equal(sendGateModeOf([], projectId), "observe", "no groupHarness entry");
+  assert.equal(sendGateModeOf([entry({ sendGate: "enforce" })], other), "observe", "another project's entry");
+  assert.equal(sendGateModeOf([entry({ sendGate: "enforce", enabled: false })], projectId), "observe", "a disabled entry");
+  assert.equal(sendGateModeOf([entry({})], projectId), "observe");
+  assert.equal(sendGateModeOf([entry({ sendGate: "enforce" })], projectId), "enforce");
+
+  const groupId = "50000000-0000-4000-8000-000000000001";
+  const store = {
+    target: async () => ({ groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" }),
+    outbound: async () => null, passed: async () => [], lastIncoming: async () => null, hadDailyTodo: async () => false,
+    save: async (o: Parameters<Parameters<typeof submitOutbound>[0]["save"]>[0]) => ({ ...o, textHash: outboundTextHash(o.text), sendState: o.verdict === "blocked" ? null : "pending" as const,
+      sendDetail: null, sentAt: null, version: 1 }),
+  };
+  const reply = await submitOutbound(store, async () => [], { actorId: "assistant", mayWrite: () => true }, { outboundId: "o-1", groupId, text: "收到，在查", kind: "message" },
+    "2026-12-22T02:00:00.000Z", sendGateModeOf([], projectId));
+  assert.deepEqual([reply.outbound.verdict, reply.outbound.rules, reply.outbound.sendState, reply.conversationId], ["would_block", ["hollow"], "pending", "123@chatroom"],
+    "recorded with its rule, waiting for the send, and given the conversation to send to");
+});

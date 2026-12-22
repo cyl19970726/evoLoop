@@ -16,6 +16,10 @@ export interface OutboundReply { outbound: GroupOutbound; conversationId?: strin
 
 /** observe: record what the rules would stop and send it all the same; enforce: stop it. */
 export type SendGateMode = "observe" | "enforce";
+/** A project enforces only when its enabled groupHarness entry says sendGate: "enforce"; no entry, a disabled one or the default: observe. */
+export function sendGateModeOf(entries: ReadonlyArray<{ projectId: string; enabled: boolean; sendGate: SendGateMode }>, projectId: string): SendGateMode {
+  return entries.some(entry => entry.enabled && entry.projectId === projectId && entry.sendGate === "enforce") ? "enforce" : "observe";
+}
 /**
  * Judge and record one message. The same id with the same text returns the first verdict (a retried CLI call judges nothing new); with a
  * different text it is refused. A message to be sent (passed, or would_block while observing) comes back with the conversation to send to.
