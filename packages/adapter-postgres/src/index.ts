@@ -9,6 +9,7 @@ import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
 import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
+import { PgSeats } from "./seats.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
@@ -18,6 +19,7 @@ import { PgRoleSettings } from "./role-settings.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
 import { PgScheduleDispatch } from "./schedule-dispatch.js";
+import { PgLiveUse } from "./live-use.js";
 import { PgSessionLine } from "./session-line.js";
 import { PgDecisionRequests } from "./decision-requests.js";
 import { PgMessageGroups } from "./message-groups.js";
@@ -142,7 +144,9 @@ const rowTaskStage = (r: Row): TaskStageLink => ({ projectId:r.project_id,taskId
 const rowStageReview = (r: Row): StageReview => ({ projectId:r.project_id,id:r.review_id,stageId:r.stage_id,stageVersion:r.stage_version,supersedesReviewId:r.supersedes_review_id,adopted:r.adopted,rejected:r.rejected,gap:r.gap,nextChoice:r.next_choice,evidence:r.evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,stageId:r.stage_id,consumer:r.consumer,useRequired:r.use_required,acceptanceMode:r.acceptance_mode??null,acceptanceTarget:r.acceptance_target??null,acceptancePurpose:r.acceptance_purpose??null,acceptancePrecondition:r.acceptance_precondition??null,completionBoundary:r.completion_boundary??null,evidence:r.evidence,stopCondition:r.stop_condition,createdAt:iso(r.created_at),...(r.flow_name ? {flowName:r.flow_name,flowVersion:r.flow_version} : {}),...(r.flow_adopted_from ? {flowAdoptedFrom:{consumer:r.flow_adopted_from.consumer,acceptanceTarget:r.flow_adopted_from.acceptanceTarget??null}} : {}),
   ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
-  ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}) });
+  ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}),
+  ...(r.acceptance_items ? {acceptanceItems:r.acceptance_items} : {}), ...(r.not_pass ? {notPass:r.not_pass} : {}),
+  ...(r.task_size ? {taskSize:r.task_size} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
@@ -181,6 +185,7 @@ class PgReader implements Reader {
   allocationRelations(scope: string) { return new PgAllocationRelations(this.client, this.projectId, scope); }
   readonly queue: PgResidentQueue;
   readonly sessionMessages: PgSessionMessages;
+  readonly seats: PgSeats;
   readonly nativeInputs: PgNativeInputs;
   readonly nativeObservation: PgNativeObservation;
   readonly usage: PgUsage;
@@ -191,6 +196,7 @@ class PgReader implements Reader {
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
+  readonly liveUse: PgLiveUse;
   readonly scheduleDispatch: PgScheduleDispatch;
   readonly scheduleHealth: PgRoutineHealth;
   readonly staffing: PgStaffing;
@@ -211,6 +217,7 @@ class PgReader implements Reader {
     this.runtime = new PgRuntimeStore(client, projectId);
     this.recovery = new PgSessionRecovery(client, projectId);
     this.sessionMessages = new PgSessionMessages(client, projectId);
+    this.seats = new PgSeats(client, projectId);
     this.nativeInputs = new PgNativeInputs(client, projectId);
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
@@ -220,6 +227,7 @@ class PgReader implements Reader {
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);
+    this.liveUse = new PgLiveUse(client, projectId);
     this.scheduleDispatch = new PgScheduleDispatch(client, projectId);
     this.scheduleHealth = new PgRoutineHealth(client, projectId);
     this.staffing = new PgStaffing(client, projectId);
@@ -295,7 +303,8 @@ class PgReader implements Reader {
         OR EXISTS(SELECT 1 FROM resident_queue_claim q
           JOIN resident_queue_attempt a ON a.project_id=q.project_id AND a.claim_id=q.claim_id
           WHERE q.project_id=d.project_id AND q.task_id=d.depends_on_task_id
-            AND q.release_kind='accepted' AND a.task_revision_id=dt.current_revision_id))
+            AND q.release_kind='accepted' AND a.task_revision_id=dt.current_revision_id)
+        OR task_prerequisite_handed_over(d.project_id,d.task_id,d.depends_on_task_id))
       ORDER BY dt.title,d.depends_on_task_id LIMIT 101`,[this.projectId,taskId]);
     if(result.rows.length>100)throw new DomainError("RESULT_TOO_LARGE","Task dependency gate exceeds 100 prerequisites");
     return result.rows.map(row=>({taskId:row.depends_on_task_id,title:row.title,state:row.state,
@@ -897,6 +906,12 @@ class PgTransaction extends PgReader implements Transaction {
       columns.push("acceptance_purpose");
       values.push(p.acceptancePurpose);
     }
+    for (const [column, value] of [["acceptance_items", p.acceptanceItems && JSON.stringify(p.acceptanceItems)], ["not_pass", p.notPass],
+      ["task_size", p.taskSize]] as const) {
+      if (!value) continue;
+      columns.push(column);
+      values.push(value);
+    }
     if (p.flowName) {
       columns.push("flow_name", "flow_version");
       values.push(p.flowName, p.flowVersion ?? null);
@@ -1106,6 +1121,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
   }
 }
 
+export { heldSeatProjects } from "./seats.js";
 export function createPool(connectionString: string): pg.Pool { return new Pool({ connectionString }); }
 export async function migrate(connectionString: string, schema = "public"): Promise<void> {
   await runner({

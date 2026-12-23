@@ -14,7 +14,7 @@ const link = "text-primary hover:underline";
 
 const actions: Record<LeaderWorkPhase, string> = {
   rework: "返工并重新交付", unassigned: "安排人接手", awaiting_assignment: "确认接手", ready: "开始执行", running: "完成本次工作",
-  awaiting_delivery: "交出成果", awaiting_acceptance: "验收本次成果", awaiting_close: "关闭任务", awaiting_release: "发布成果",
+  awaiting_delivery: "交出成果", awaiting_acceptance: "验收本次成果", awaiting_live_use: "真用一次", awaiting_close: "关闭任务", awaiting_release: "发布成果",
   awaiting_prerequisite: "完成前置任务", blocked: "处理阻碍", unknown: "核对进展", closed: "关闭任务", cancelled: "取消任务",
 };
 

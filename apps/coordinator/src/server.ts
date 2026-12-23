@@ -37,6 +37,8 @@ import { registerAllocationRelationRoutes } from "./allocation-relations/routes.
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
+import { registerSeatRoutes } from "./seats/routes.js";
+import type { SeatService } from "./seats/service.js";
 import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
 import { registerConnectorRouteReads, type ConnectorRouteReader, type ConnectorDeliveryReader,
@@ -148,6 +150,7 @@ export async function buildServer(options: {
   /** Who sent a message, as the receiving Session is told: the page shows the same class (Task bedd0ef3). */
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
+  seats?: SeatService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
   /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
@@ -576,6 +579,11 @@ export async function buildServer(options: {
     }
     return withQuestions;
   });
+  // Everything handed over and waiting for real use (DEC-073): one read for "what should be used by now".
+  app.get("/api/projects/:projectId/live-use", async request => {
+    const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
+    return options.service.liveUseWaiting(who(request.principal), projectId);
+  });
   if (options.decisionRequestsWaitingAt) app.get("/api/projects/:projectId/decision-requests/waiting-at", async request => {
     const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
     const query = z.strictObject({ asOf: z.iso.datetime({ offset: true }), requestedBy: z.string().trim().min(1).max(240),
@@ -883,6 +891,7 @@ export async function buildServer(options: {
     ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
+  if (options.seats) registerSeatRoutes(app, options.seats);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,

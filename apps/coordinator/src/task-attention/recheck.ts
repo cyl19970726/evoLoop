@@ -13,7 +13,7 @@ export interface RecheckDeps {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The same wait always gives the same ids, so a round repeated after a lost answer, or a reopened item, cannot send a second message. */
-function fixedId(...parts: (string | number)[]): string {
+export function fixedId(...parts: (string | number)[]): string {
   const h = createHash("sha256").update(parts.join(":")).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
@@ -28,6 +28,15 @@ async function requirementsSession(deps: Pick<RecheckDeps, "pool" | "requirement
   const live = await deps.pool.query("SELECT session_id FROM runtime_session WHERE project_id=$1 AND state='ready' ORDER BY created_at", [projectId]);
   for (const { session_id } of live.rows) if ((await deps.requirementsRecipient(projectId, session_id))?.actorId === actorId) return session_id;
   return null;
+}
+
+/** The ready managed Session an actor or Session identifier stands for, or null. */
+export async function managedSessionOf(deps: Pick<RecheckDeps, "pool" | "requirementsRecipient">, projectId: string, id: string): Promise<string | null> {
+  const sessionId = uuidPattern.test(id) ? id : await teamMemberSession(deps.pool, projectId, id) ??
+    await requirementsSession(deps, projectId, id);
+  if (!sessionId) return null;
+  const ready = await deps.pool.query("SELECT 1 FROM runtime_session WHERE project_id=$1 AND session_id=$2 AND state='ready'", [projectId, sessionId]);
+  return ready.rowCount ? sessionId : null;
 }
 
 /** The Session to tell, or why a message cannot tell them. The Leader hears of every case here anyway, at the recheck time and again after the grace. */
