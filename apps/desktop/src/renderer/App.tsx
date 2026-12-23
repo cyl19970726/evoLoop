@@ -12,5 +12,10 @@ export function App() {
   if (!app) return null;
   if (!space || adding) return <LoginPage notice={app.notice} onDone={() => setAdding(false)} onCancel={space ? () => setAdding(false) : undefined} />;
   // A new key for each project: nothing chosen or typed in one is carried into another.
-  return <SpaceProvider value={space}><Shell key={space.id} app={app} onAdd={() => setAdding(true)} /></SpaceProvider>;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1"><SpaceProvider value={space}><Shell key={space.id} app={app} onAdd={() => setAdding(true)} /></SpaceProvider></div>
+      {app.storage && <p role="alert" className="border-t border-border bg-surface px-4 py-2 text-destructive">{app.storage.message}</p>}
+    </div>
+  );
 }

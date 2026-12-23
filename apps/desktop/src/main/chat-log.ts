@@ -154,11 +154,15 @@ export class ChatLog {
     const known = this.byKey.get(entryKey(entry));
     if (known) this.replace(this.indexOf(known), newer(known, this.honest(entry))); else this.insert(this.native.length, [entry]);
   }
-  /** False: a piece is missing, the timeline has to be read. */
+  /** False: a piece is missing, the timeline has to be read. Of what is partly here already only the rest is added. */
   append(frame: ChatDeltaEvent): boolean {
     const at = this.native.findLastIndex(entry => entry.id === frame.entryId), entry = this.native[at];
-    if (!entry || !("body" in entry) || entry.body.length < frame.offset) return false;
-    if (entry.body.length === frame.offset) this.replace(at, { ...entry, body: entry.body + frame.text });
+    if (!entry || !("body" in entry)) return false;
+    // Cut by the service: reading it again brings no more, and the end of it comes whole.
+    if (entry.truncated) return true;
+    if (entry.body.length < frame.offset) return false;
+    const rest = frame.text.slice(entry.body.length - frame.offset);
+    if (rest) this.replace(at, { ...entry, body: entry.body + rest });
     return true;
   }
 

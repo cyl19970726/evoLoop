@@ -49,7 +49,11 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
 - `chat.session`：`working`、`idle`、`blocked` 等，同[事件流第 4 节](project-events.md#4-会话状态)。
 
-文字按屏幕刷新合并，一帧最多来一次。拼接、漏字重取都在主进程做完。
+文字按屏幕刷新合并，一帧最多来一次。拼接、漏字重取都在主进程做完：
+
+- 刚打开、断开过、发现少了一截时，主进程先不把新到的帧接上去，攒着；读回来的页和断开前就有的条目接上以后，再按先后放。所以画面上不会出现“中间缺一段，看着却是连着的”。
+- 说到一半时打开，读回来的正文和攒着的增量会重叠，只接多出来的尾巴。
+- 往回翻 6 页还接不上，就放下旧的，从最新一页重新开始，上面标 `more`。
 
 用 `LongList` 画，不要自己把全部条目画出来：
 
@@ -79,9 +83,9 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | --- | --- | --- |
 | `sending` | 正在发 | 照常显示这句话。智能体闲着或能插话时，服务一收下它就进聊天，不经过 `waiting` |
 | `waiting` | 服务收下了，对方还没读；`error` 写原因 | 写原因 |
-| `unconfirmed` | 没等到回答，正按原操作号查。客户端从不自己重发 | “再发一次” → `chat.retry`，同一个操作号，不会发两遍 |
+| `unconfirmed` | 可能到了：没等到回答，或发到一半应用关了。正按原操作号查，客户端从不自己重发 | “再发一次” → `chat.retry`，同一个操作号，不会发两遍 |
 | `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
-| `refused` | 服务没收，什么都没存 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
+| `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
 
@@ -103,6 +107,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | 打开没看过的 | `data: null`，`saved` |
 | 发话、命令 | `OFFLINE`，不发也不排队 |
 | 写草稿 | 照常 |
+| 连着，但有一次没读成 | `failed`，旧内容照样在；隔 2、4、8 秒这样再读，最长隔 1 分钟，不停。只有服务自己说 401、403、404 才不再读 |
 | 连上以后 | 自动核对，变了的换成新的，不清屏 |
 
 ## 7. 几个项目同时登录
@@ -135,7 +140,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | `draft` | 没发的话 |
 | `outgoing` | 发出去还没有结果的操作，先写再发，重开后按原操作号查 |
 
-一个事件改的内容和它的位置在同一个事务里写。文件坏了或来自更新的版本，就删掉重建。令牌不在库里：用 Electron `safeStorage` 加密后存成单独文件，解密的钥匙在系统钥匙串。
+一个事件改的内容和它的位置在同一个事务里写。令牌不在库里：用 Electron `safeStorage` 加密后存成单独文件，解密的钥匙在系统钥匙串。
 
 | 发生什么 | 令牌 | 读来的内容 | 没发的话 |
 | --- | --- | --- | --- |
@@ -145,6 +150,19 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | 权限变小 | 留 | 删 | 留着 |
 | 钥匙串一时不给读 | 留 | 留 | 留着；可以重试 |
 
+**权限每次连上都核对。** 没连着时权限变了，没人会来说，所以每次连上后问一次 `/api/session`；没问成就按 2、4、8 秒再问。
+
+**只认服务自己的拒绝。** 401 要带 `UNAUTHENTICATED`，403 要带 `FORBIDDEN`，才算令牌失效或没权限。中间的代理、占了同一个端口的别的程序说什么都当“连不上”，不退出、不删东西。
+
+**本机存不下或打不开时，聊天照常能用。** 原因在 `useApp().storage`，由 `App.tsx` 写在窗口最下面，页面不用管。
+
+| 出了什么事 | 客户端怎么做 |
+| --- | --- |
+| 运行中写不进去：磁盘满、没有权限 | 连接不断，内容和刚写的话先放在内存里。能写了，下一次写时补上话，读来的内容标过期重读 |
+| 打开时发现文件坏了，或来自更新的版本 | 旧文件改名 `….broken-时间` 留着，另建一份，能读出来的草稿和没结果的话搬过去。旧文件 60 天没动过就删，退出登录时一起删 |
+| 打开时因为别的原因打不开 | 不动文件，这次只用内存 |
+| 要删的内容写不进“删除” | 整个文件删掉，没发的话写进新的一份 |
+
 启动时不等钥匙串：先显示本机内容，令牌到了再连，没有令牌时一个请求都不发。
 
 ## 9. 目录
@@ -152,12 +170,12 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 ```text
 apps/desktop/
   src/shared/    两边共用：bridge.ts（全部接口）、resources.ts（能读什么）、team.ts、chat.ts
-  src/main/      主进程：client.ts（登录、几个项目）、space.ts（一个项目）、link.ts（推送连接）、store.ts + schema.ts（本机一份）、
+  src/main/      主进程：client.ts（登录、几个项目）、space.ts（一个项目）、link.ts（推送连接）、again.ts（没读成隔多久再读）、store.ts + schema.ts（本机一份）、
                  chats.ts + chat-log.ts（聊天读取与合并）、outbox.ts（发话）、menu.ts（应用菜单）、
                  api.ts（唯一加令牌的地方）、team.ts（席位接口合入后只改这里）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
   src/preload/   只把两个函数交给页面
   src/renderer/  页面：data/（取数）、shell/（侧栏和页头）、login/、list/（LongList）、pages/（C2 写这里）
-  test/          单元测试；fixture/service.ts 是假服务
+  test/          单元测试；breaks.test.ts 试断开、读失败、磁盘满、别人占了端口；fixture/service.ts 是假服务
   scripts/       build.mjs 构建，look.ts 对着假服务开一遍并截图；
                  stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，measure.ts 量快慢，
                  hour.ts 放一小时再回来，away.ts 量关着窗的开销，
@@ -170,7 +188,7 @@ apps/desktop/
 
 | 命令 | 试什么 |
 | --- | --- |
-| `node --import tsx --test apps/desktop/test/*.test.ts` | 主进程逻辑对着假服务，不用 Electron，约 1 秒；检查里跑的是这个 |
+| `node --import tsx --test apps/desktop/test/*.test.ts` | 主进程逻辑对着假服务，不用 Electron，约 3 秒；检查里跑的是这个 |
 | `npm run build --workspace @evoloop/desktop` | 类型和打包 |
 | `npm run look --workspace @evoloop/desktop -- 图片目录` | 开真的 Electron 走一遍并截图；用临时目录和假钥匙串，不碰装好的客户端 |
 | `node --import tsx apps/desktop/scripts/stand/stand.ts up 目录` | 起真的协调服务、自己的 PostgreSQL，造两倍于现有实例的数据，约 10 秒。`down` 全部停掉并删除。要 `npm run build` 过，`EVOLOOP_PG_BIN_DIR` 指向 PostgreSQL 18 |

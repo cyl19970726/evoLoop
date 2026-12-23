@@ -24,7 +24,7 @@ export function tempDir(t: TestContext): string {
 export async function service(t: TestContext, port = 0): Promise<FakeService> { const made = await fakeService(port); t.after(() => made.close()); return made; }
 export function client(t: TestContext, dir: string, cipher = testCipher, more: Partial<ClientDeps> = {}): Client {
   const made = new Client({ dir, vault: new Vault(join(dir, "keys"), cipher), fetch: (url, init) => fetch(url, init),
-    tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, link: { firstWaitMs: 20, silenceMs: 2000 } }, ...more });
+    tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, link: { firstWaitMs: 20, silenceMs: 2000 } }, ...more });
   t.after(() => made.stop());
   return made;
 }

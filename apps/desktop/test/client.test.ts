@@ -5,14 +5,16 @@ import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { TeamView } from "../src/shared/team";
 import { narrower } from "../src/main/client";
-import { otherProjectId, projectId, uuid } from "./fixture/service";
+import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
 
+/** What was asked just before the end has arrived; from here on the record of requests is empty. */
+const quiet = async (from: FakeService) => { let seen = -1; while (seen !== from.requests.length) { seen = from.requests.length; await new Promise(done => setTimeout(done, 40)); } from.requests.length = 0; };
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(item => item.isFile()).map(item => join(item.parentPath, item.name));
 
 test("signing in: the token is checked, kept encrypted, and never shown to the page", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir), seen = seeApp(app);
-  assert.deepEqual(seen.last, { spaces: [], currentId: null, waiting: {}, notice: null });
+  assert.deepEqual(seen.last, { spaces: [], currentId: null, waiting: {}, notice: null, storage: null });
   const wrong = await app.login(from.origin, "not-the-token");
   assert.equal(!wrong.ok && wrong.error.code, "UNAUTHENTICATED");
   assert.equal(seen.last!.currentId, null);
@@ -34,6 +36,8 @@ test("why a sign-in fails is told apart: address, encryption, network, not evoLo
   assert.equal(await code("ftp://example.com"), "ADDRESS_INVALID");
   assert.equal(await code("http://service.example.com"), "ADDRESS_INSECURE");
   assert.equal(await code("http://127.0.0.1:9"), "UNREACHABLE");
+  for (const [status, expected] of [[401, "NOT_EVOLOOP"], [404, "NOT_EVOLOOP"], [502, "UNREACHABLE"]] as const) { from.stranger = { status, body: "<html></html>" }; assert.equal(await code(from.origin), expected, String(status)); }
+  from.stranger = null;
   from.tokens.set("nobody", { actorId: "nobody", permissions: [], projectIds: [] });
   assert.equal(await code(from.origin, "nobody"), "NO_PROJECT");
   const locked = client(t, tempDir(t), { ...testCipher, available: async () => false });
@@ -48,7 +52,7 @@ test("opened again: signed in, the saved content is there before any answer, and
   first.stop();
   from.decisions.pop();
   from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(302), revision: 2, state: "answered", sessionId: null, seatId: null });
-  from.requests.length = 0;
+  await quiet(from);
 
   const again = client(t, dir);
   const decisions = see<DecisionsForMe>(again, spaceId, { name: "decisions" }), team = see<TeamView>(again, spaceId, { name: "team" });
@@ -164,7 +168,7 @@ test("the keychain refuses for now: the copy is shown, nothing is deleted, and t
 test("the keychain waits for the person: the copy is on screen, the service is asked nothing, and signing out still works", async t => {
   const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
   await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
-  first.stop(); from.requests.length = 0;
+  first.stop(); await quiet(from);
   let answer: () => void = () => undefined;
   const asked = new Promise<void>(done => { answer = done; });
   const again = client(t, dir, { ...testCipher, decrypt: async data => { await asked; return testCipher.decrypt(data); } });

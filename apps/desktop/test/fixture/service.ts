@@ -36,6 +36,14 @@ export interface FakeService {
   broken: Map<string, { status: number; code: string }>;
   /** Holds an answer back until the promise is done. */
   hold: Map<string, Promise<void>>;
+  /** Holds an answer back that is ready: it says how things were when it was asked for. */
+  late: Map<string, Promise<void>>;
+  /** Another program, or a proxy, answers everything instead of the service. */
+  stranger: { status: number; body: string } | null;
+  /** Streams stay open and say nothing more, as after a network change that nobody was told about. */
+  mute: boolean;
+  /** An entry grows: in the record, and in the stream. */
+  grow(sessionKey: string, nativeItemId: string, text: string): void;
   /** Instead of `decisions`, for one project. */
   decisionsOf: Map<string, Array<Record<string, unknown>>>;
   chats: Map<string, FakeChat>;
@@ -123,9 +131,13 @@ export async function fakeService(port = 0): Promise<FakeService> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://fixture"), answer = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     service.requests.push(url.pathname + url.search);
+    if (service.stranger) { res.writeHead(service.stranger.status, { "content-type": "application/json" }); res.end(service.stranger.body); return; }
     const who = service.tokens.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
     if (!who) return answer(401, { code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
-    if (url.pathname === "/api/session") return answer(200, { principal: who, capabilities: {} });
+    if (url.pathname === "/api/session") {
+      const failing = service.broken.get("/api/session");
+      return failing ? answer(failing.status, { code: failing.code, message: "测试里让它失败。" }) : answer(200, { principal: who, capabilities: {} });
+    }
     const [, id, path = ""] = /^\/api\/projects\/([^/]+)(\/.*)?$/.exec(url.pathname) ?? [];
     if (req.method === "POST") {
       const parts: Buffer[] = [];
@@ -152,6 +164,10 @@ export async function fakeService(port = 0): Promise<FakeService> {
         else for (const { project, event } of events) if (project === id && event.seq > Number(after)) write(res, event);
       }
       write(res, { kind: "ready", protocol: 1, head: service.head, instanceId: uuid(9), chat: who.permissions.includes("session"), at: now() });
+      // As the coordinator does it: what is being written now comes at once, whole, and only after that what follows.
+      if (who.permissions.includes("session") && id === projectId) for (const [sessionKey, chat] of service.chats) for (const entry of chat.native)
+        if ("state" in entry && entry.state === "running" && !(entry.kind === "message" && entry.role === "input"))
+          write(res, { kind: "chat.item", at: now(), sessionId: sessionKey.slice("owned:".length), sessionKey: sessionKey as never, seatId: null, turnId: entry.turnId, entry: entry as never });
       streams.set(res, id); req.on("close", () => streams.delete(res));
       return;
     }
@@ -169,7 +185,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       const more = () => { while (!res.destroyed) { medium.sent = (medium.sent ?? 0) + 65_536; if (!res.write(new Uint8Array(65_536))) { res.once("drain", more); return; } } };
       more(); return;
     }
-    if (key) return answer(200, timeline(decodeURIComponent(key), url.searchParams));
+    if (key) { const page = JSON.stringify(timeline(decodeURIComponent(key), url.searchParams)); await service.late.get("/timeline"); return answer(200, JSON.parse(page)); }
     if (operation) return operations.has(operation) ? answer(200, { id: operation, result: operations.get(operation) }) : answer(404, { code: "OPERATION_NOT_FOUND", message: "尚无记录。" });
     if (input) return inputs.has(input) ? answer(200, inputs.get(input)) : answer(404, { code: "NOT_FOUND", message: "没有这条输入。" });
     if (path.endsWith("/direct-input-capability")) return answer(200, { available: service.direct !== null, mode: service.direct?.mode ?? null, expectedTurnId: service.direct?.expectedTurnId ?? null, reasonCode: service.direct ? "READY" : "DIRECT_GRANT_MISSING", observedAt: now() });
@@ -177,7 +193,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
     return read ? answer(200, read()) : answer(404, { message: `Route GET:${url.pathname} not found`, error: "Not Found", statusCode: 404 });
   });
   const service: FakeService = {
-    origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), head: 40, floor: 0,
+    origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
     decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
@@ -185,7 +201,12 @@ export async function fakeService(port = 0): Promise<FakeService> {
       { kind: "stage_proposal", id: uuid(302), title: "第二阶段的完成条件", detail: "", proposedBy: "统筹", at, stageId: uuid(303), version: 1 },
     ],
     emit(event, project = projectId) { const frame = { ...event, seq: service.head += 1, at: now() } as StoredProjectEvent; events.push({ project, event: frame }); service.send(frame, project); return frame.seq; },
-    send(frame, project = projectId) { for (const [res, id] of streams) if (id === project) write(res, frame); },
+    grow(sessionKey, nativeItemId, text) {
+      const { native } = service.chats.get(sessionKey)!, at = native.findIndex(entry => entry.nativeItemId === nativeItemId), entry = native[at] as WorkspaceMessage;
+      native[at] = { ...entry, body: entry.body + text };
+      service.send({ kind: "chat.delta", at: now(), sessionId: sessionKey.slice("owned:".length), sessionKey: sessionKey as never, seatId: null, turnId: entry.turnId!, entryId: entry.id, channel: "text", offset: entry.body.length, text });
+    },
+    send(frame, project = projectId) { if (!service.mute) for (const [res, id] of streams) if (id === project) write(res, frame); },
     drop() { for (const res of streams.keys()) res.destroy(); streams.clear(); },
     connections: () => streams.size,
     close: () => new Promise(done => { server.closeAllConnections(); server.close(() => done()); }),
