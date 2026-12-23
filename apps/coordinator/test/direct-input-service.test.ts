@@ -1,3 +1,4 @@
+import { recoveryHold } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -428,4 +429,25 @@ test("when authorization changed or the input was a repeat, no attachment is cop
   const receipt = await service.submit(principal, projectId, sessionId, value);
   assert.equal(receipt.state, "rejected");
   assert.deepEqual(placed, [], "authorization withdrawn before the send: nothing was copied");
+});
+
+test("capability: a stopped Session offers no idle start and says it waits for release", async () => {
+  const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "ok", fingerprint: "a".repeat(64) }) } as never;
+  const stopped = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }), providerHeld: async () => false } as never,
+    runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
+  const blocked = await stopped("blocked");
+  assert.deepEqual([blocked.available, blocked.mode, blocked.reasonCode], [false, null, "RECOVERY_BLOCKED"]);
+  assert.match(blocked.detail!, /要放行/);
+  assert.equal((await stopped("message_pending")).reasonCode, "RECOVERY_IN_PROGRESS");
+  assert.equal((await stopped("open")).reasonCode, "READY_TO_START");
+});
+
+test("capability: a stopped Session says why even while a retried message holds the short lock", async () => {
+  const lock = new SessionSteerLock();
+  lock.acquire(projectId, sessionId);
+  const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true) } as never;
+  const answer = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }) } as never,
+    lock, runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
+  assert.equal((await answer("blocked")).reasonCode, "RECOVERY_BLOCKED");
+  assert.equal((await answer("open")).reasonCode, "SESSION_INPUT_BUSY");
 });

@@ -379,6 +379,24 @@ test("a held provider: an idle start is refused before anything is reserved, add
   } finally { await pool.query("UPDATE runtime_provider_hold SET state='released',released_at=now(),released_by='test',version=version+1 WHERE project_id=$1 AND state='held'", [projectId]); }
 });
 
+test("a stopped Session: an idle start is refused before anything is reserved, with the reason named", async () => {
+  const stopped = randomUUID(), primary = randomUUID();
+  await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
+    native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at) VALUES($1,$2,$3,'/tmp/direct-test','project','danger-full-access','never','ready',1,$4,$5,$6,'agent',now(),now())`,
+    [projectId, stopped, roleId, `thread-${stopped}`, `native-${stopped}`, randomUUID()]);
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'sender','Fails','processing',1,now(),now())`, [projectId, primary, randomUUID(), stopped]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,
+    read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running','turn-fails',$6,1,now(),now())`, [projectId, randomUUID(), primary, stopped, randomUUID(), hash]);
+  await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',version=version+1,updated_at=now() WHERE message_id=$1", [primary]);
+  await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [primary]);
+  assert.equal((await store.inspect(projectId, stopped, "user")).stop?.code, "RECOVERY_BLOCKED");
+  const start = input();
+  await assert.rejects(store.reserve(projectId, stopped, "user", start, grant(stopped, 5), hash), { code: "RECOVERY_BLOCKED", message: /要放行/ });
+  assert.equal(await store.get(projectId, start.inputId), null, "nothing was reserved: no input record, no message");
+  assert.equal((await pool.query("SELECT count(*)::int n FROM session_message WHERE message_id=$1", [start.inputId])).rows[0].n, 0);
+});
+
 const messageCount=async(id:string,operationId:string)=>(await pool.query(`SELECT count(*)::integer AS n FROM session_message
   WHERE project_id=$1 AND (message_id=$2 OR operation_id=$3)`,[projectId,id,operationId])).rows[0].n;
 async function running(id:string,turn:string){

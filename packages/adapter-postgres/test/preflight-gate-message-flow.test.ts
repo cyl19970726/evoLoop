@@ -124,12 +124,6 @@ const fakeRuntime = {
 const finishTurns = () => { for (const t of turns.values()) if (!t.completedAtUtc) { t.status = "completed"; t.completedAtUtc = new Date().toISOString(); } };
 const errors: unknown[] = [];
 const messagePump = new SessionMessagePump({ service: messageService, runtime: () => fakeRuntime as never, projects: async () => [p], canStart: async () => true, canWrite: () => true, pollIntervalMs: 1000, onError: error => errors.push(error) });
-/** The pump tried and was refused by the recovery gate itself (not by some other fault); the refusals are consumed here. */
-const assertHeldByGate = () => {
-  assert.ok(errors.length > 0, "the pump did try to start the message");
-  assert.ok(errors.every(error => (error as { code?: string }).code === "RECOVERY_BLOCKED"), `held by the gate: ${errors.map(String).join("; ")}`);
-  errors.length = 0;
-};
 const pumpTicks = async (n = 4) => { for (let i = 0; i < n; i++) await messagePump.tick(); };
 const queueMessage = async (sessionId: string, text: string) => {
   const messageId = randomUUID();
@@ -137,6 +131,15 @@ const queueMessage = async (sessionId: string, text: string) => {
   return messageId;
 };
 const messageState = async (id: string) => (await pool.query("SELECT state,blocked_reason FROM session_message WHERE message_id=$1", [id])).rows[0] as { state: string; blocked_reason: string | null };
+/** The pump tried and was refused by the recovery gate itself: each message stays queued and saves that, without a pump error. */
+const assertHeldByGate = async (...messageIds: string[]) => {
+  assert.deepEqual(errors, [], "a held message is a saved reason, not a pump error");
+  for (const id of messageIds) {
+    const message = await messageState(id);
+    assert.equal(message.state, "queued");
+    assert.match(String(message.blocked_reason), /^RECOVERY_BLOCKED\b/, "held by the gate");
+  }
+};
 /** The explicit decision a real failure needs: the Session's gate is resumed with the cause it names. */
 const resume = async (sessionId: string, reason: string) => {
   const g = await gate(sessionId);
@@ -600,7 +603,7 @@ test("a real failure still blocks the queued message and the next Run: native re
   await pumpTicks();
   assert.equal(started.length, count, "the queued message did not start");
   assert.equal((await messageState(messageId)).state, "queued");
-  assertHeldByGate();
+  await assertHeldByGate(messageId);
   const refused = await rejection({ type: "runtime.run.reserve", runId: randomUUID(), taskId: await startedTask("Blocked next"), sessionId,
     expectedVersion: 2, input: "fixed input" });
   assert.equal(refused.status, "rejected");
@@ -631,7 +634,9 @@ test("a real failure still blocks: an unknown outcome and a failed Run that had 
   await pumpTicks();
   assert.equal(started.length, count, "neither queued message started");
   assert.equal((await messageState(unknownMessage)).state, "queued"); assert.equal((await messageState(turnMessage)).state, "queued");
-  assertHeldByGate();
+  await assertHeldByGate(turnMessage);
+  // The unknown Run still occupies its Session, so that message is refused before the gate is asked.
+  assert.match(String((await messageState(unknownMessage)).blocked_reason), /^SESSION_BUSY\b/);
 });
 
 test("a requested Run without requester authority is rejected once and releases its queued message to the real pump", async () => {

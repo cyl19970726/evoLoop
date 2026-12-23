@@ -103,7 +103,7 @@
 **确认的等待。** 等待确认时：
 
 - 不带结论的普通 `task.assignment.acknowledge` 被拒（`CONFIRMATION_VERDICT_REQUIRED`）。
-- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY` 开头表示被另一次原生送入暂挂，会自行放开，队伍项继续等。
+- 确认请求消息失败、被取消或受阻，挂起为 `MESSAGE_UNDELIVERED`；但 `blockedReason` 以 `SESSION_INPUT_BUSY`、`RATE_LIMITED` 或 `RECOVERY_BLOCKED` 开头表示会自行放开（`RECOVERY_BLOCKED` 是放行或自动恢复后送出），队伍项继续等。
 - 两个期限互不相同：请求已送到智能体手里后，从送达那一刻（消息最后一次更新，且不早于进入确认步）起算 1 小时没有确认，挂起为 `CONFIRMATION_TIMEOUT`；请求仍排在智能体正处理的另一条输入后面（消息还是 `queued`，含 `SESSION_INPUT_BUSY`）时这一小时不走，改从进入确认步起算 6 小时，到了挂起为 `CONFIRMATION_NOT_DELIVERED`。
 - `task.start` 前要求确认里的 `expectedRevisionId` 等于 Task 当前修订，否则不开始，挂起为 `CONFIRMATION_STALE`（数据库守卫同样拒绝，`LINE_CONFIRMATION_STALE`）。开 Run 前对已开始和未开始的 Task 同样复核，队伍自己的 `task.start` 产生的新修订不算改动。
 - `line.resume` 开始第 2 次尝试时，同一事务把第 1 次仍为 `queued` 的确认请求改为 `cancelled`，原因以 `SESSION_LINE_ATTEMPT_SUPERSEDED` 开头，并在 `entry.resumed` 事件里记下该消息；新尝试另发自己的确认请求。
@@ -260,6 +260,19 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 - 一条消息同时只能有一个未被拒绝的插话（迁移 172 的部分唯一索引）；`fromMessageId` 写入后不可改。
 
 ### 排队消息的等待原因和不能收消息的原因
+
+**停住的会话。** 恢复门没开时，空闲的 Session 不能直启：能力查询答 `available: false`，提交在写任何记录之前以同一代码拒绝（409），不会是“结果不明”；有轮次在跑时插话照常。代码和说给人看的原因由 `recoveryHold` 一处给出：
+
+| 情况 | 代码 | 原因里说什么 |
+| --- | --- | --- |
+| 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 |
+| 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对，不提放行 |
+| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复，不提放行 |
+| 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 |
+| 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 |
+| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复，不提放行 |
+
+排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
 
 `session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
 

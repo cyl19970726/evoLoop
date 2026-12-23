@@ -1,3 +1,4 @@
+import { recoveryHold } from '@evoloop/contracts/session-messages';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
@@ -822,4 +823,23 @@ test('refused admissions are saved with their code first; a missing grant keeps 
   assert.equal(dispatchBlockedReason(new DomainError('COMMUNICATION_TASK_REQUIRED','a Task is required')),'MESSAGE_GRANT_MISSING: a Task is required');
   assert.match(dispatchBlockedReason(new DomainError('MESSAGE_BUDGET_EXHAUSTED','ordinary conversation grant is exhausted')),/^MESSAGE_BUDGET_EXHAUSTED: 此发送人与会话的普通回复额度已用完/);
   assert.equal(dispatchBlockedReason(new DomainError('PROVIDER_HELD','provider paused')),'PROVIDER_HELD: provider paused');
+});
+
+test('a message of a stopped Session says it waits for release, in place of an older reason',async()=>{
+  const target=randomUUID(),m={...message(randomUUID(),target,'queued'),blockedReason:'MESSAGE_GRANT_MISSING: an older refusal'};
+  const notes:Array<string|null>=[];const errors:unknown[]=[];
+  const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
+    noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason!;},
+    preflightDispatch:async()=>{},beginDispatch:async()=>{throw Object.assign(new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup'),
+      {held:recoveryHold({phase:'blocked'})});}
+  } as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},
+    qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
+    startConversationTurn:async()=>{throw new Error('nothing may start');},
+    listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
+  await pump.tick();await pump.tick();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行。放行这个会话，话会按先后顺序自动送过去。']);
 });
