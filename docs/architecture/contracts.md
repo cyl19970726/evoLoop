@@ -347,6 +347,8 @@
 - `task.close` 要求当前有效的最新技术通过交付、验收达标及必要证据；只有约定了验收的任务（存储里的 `use_required`，除“只需决定”的认知研究任务外都是）才检查指定消费者实际使用。具体关闭条件见[验收](#验收声明接力与关闭条件)。
 - 方法为 `new` 或 `trial` 的 Task 关闭时，在同一事务里向私有配置 `methodResultReviewers` 为该项目指定的身份写一条决定请求；关闭者本人是该身份、方法已认可、未写方法或未配置时不写。
 
+**将要改的正文和验收结构（尚未实现）。** 见[将要加的：真用过和验收条目](#将要加的真用过和验收条目草案尚未实现)。现在的合同仍是一段 `content` 和一组验收条件。
+
 **不变量与失败保证。**
 
 - Task 与 Document 的普通链接只帮助导航，不能说明任务已经接受哪版内容；任务按 BasisSet 固定的修订执行。变更依据产生新的任务修订与集合。派发只能使用已封存集合；后续来源更新只触发影响复核，不重写旧 Run 的依据。
@@ -374,7 +376,7 @@
 | --- | --- |
 | `acceptanceTarget`（存为 `acceptance_target`） | `human`、`leader`、`business_session`、`named_agent`；输入另可写 `decision`。`task.create`、`task.update` 只接受这一个字段，不再接受 `acceptanceMode` 和 `useRequired`。 |
 | 存储的 `acceptance_mode`、`use_required` | 由服务按对象推出：`human` 存为 `human_required`（须有 `consumer`）；`leader`、`business_session`、`named_agent` 或不写存为 `independent_agent`；`decision` 只允许认知职责在阶段内、`consumer` 等于 `owner` 的研究任务并需 Task 决定权限，存为无验收方式、无对象、`use_required` 为假，不满足条件返回 `ACCEPTANCE_POLICY`。 |
-| `completionBoundary` | `delivered`（交付通过技术检查并被使用即可关闭）或 `merged`（还要求交付里写明的 PR 已合并进主干）。 |
+| `completionBoundary` | `delivered`（交付通过技术检查并被使用即可关闭）或 `merged`（还要求交付里写明的 PR 已合并进主干）。将要加一档 `used`（尚未实现），见[草案](#将要加的真用过和验收条目草案尚未实现)。 |
 | `acceptancePurpose` | `opinion`（征求意见）或 `acceptance`（本人实际验收），要求验收对象为 `human` 和具名本人。 |
 | `acceptancePrecondition` | 前置不是 `none` 时须显式标记已满足；标记前投影的 `acceptanceConvention.readiness` 为 `waiting_precondition`。 |
 | `affectsInterface` | 布尔值，是否改动使用者可见的页面、组件或交互；任务类型 `kind` 单独保留。 |
@@ -423,6 +425,87 @@
 - **在途 Task 的直接验收。** 新建 Task 不再把需求 Session 写成消费者。消费者一时改不了的在途 Task，以及需求 Session 自己的 PR，由 Leader 另建“合并前验收”或“正式验证”Task 交验收 Session 完成，需求 Session 只照报告结论签字（DEC-046，试行）。
 
 **代码位置。** `packages/contracts/src/index.ts`（`acceptanceTarget`、`completionBoundarySchema`）、`packages/contracts/src/acceptance-relay.ts`、`acceptance-convention.ts`、`acceptance-conditions.ts`、`task-opinion.ts`；迁移 062（验收安排）、070（关闭闸门）、095（`named_agent`）、109（释放）、116（`satisfiedAt`）、117（`task_proposal.completion_boundary`）、131（逐条条件）。
+
+### 将要加的：真用过和验收条目（草案，尚未实现）
+
+依据 [DEC-073](../decisions.md#用户已确定的方向)，业务含义见[完成分三层](../product/tasks-and-documents.md#完成分三层)。下面的字段名、命令名和错误码都是草案，代码里还没有；上两节写的现行合同在实现前照旧。
+
+**完成条件加一档 `used`。** `completionBoundarySchema` 变成 `delivered`、`merged`、`used`。三档是包含关系：
+
+| 档 | 要满足什么 |
+| --- | --- |
+| `delivered` | 现有的“交了”：当前修订最新交付通过技术检查，独立验收和逐条条件按现有规则通过 |
+| `merged` | `delivered`，加上交付写明的 PR 已在主干 |
+| `used` | `delivered`；交付写了 PR（`artifactRef` 是 `…/pull/N`）的还要过 `merged` 的核对；再加当前交付上一条结论为好的真用记录 |
+
+新建任务默认 `used`；真用记录和今天页能用之后才把它设为默认（[阶段路线](../roadmap.md#接下来的实现顺序)第一批）。写 `delivered` 或 `merged` 时必须写 `noLiveUseReason`（用不上的理由），写法比照现有的 `noStageReason`。早于这条规则的任务照原来的边界关闭，不追溯。
+
+“交了”是一个由服务推出的事实，不是新的 Task 状态。`GET /tasks/:id` 的 `completion` 建议加 `handedOver`（交了没有）和 `liveUse`（约定与记录）；四态不变。
+
+**真用约定。** 谁、什么时候、在哪。建任务时可以写 `liveUsePlan`，之后用单独命令改定：`{by, dueAt, where}`，`by` 是具名身份。它只决定提醒谁，不代替记录。
+
+**真用记录是单独对象**（建议表名 `task_live_use`），不复用验收的使用观察（`consumer_observation`）。验收回答“做得对不对”，发生在交了之前；真用回答“用起来行不行”，发生在交了之后，人和时间都可以不同。
+
+| 字段 | 含义 |
+| --- | --- |
+| `taskId`、`taskRevisionId`、`deliveryId` | 用的是哪个交付版本；交付的 `artifactRevision` 随之固定 |
+| `actorId` | 谁用的，取认证身份，不由请求自报 |
+| `usedAt`、`where` | 何时、在哪（入口或场景） |
+| `seen` | 看到了什么，必填 |
+| `result` | `good` 或 `bad` |
+
+- 能记的只有两种身份：约定里写明的 `by`，或使用者本人。作者不能记，比照现有 `SELF_ACCEPTANCE` 的判断。
+- 每天重复做的任务，约定就在当天，当次在真实场景用过即记一条。决定类任务没有完成边界，决定定下来就关，不需要真用记录。
+- 记录只追加。新交付使旧记录不再满足完成条件。
+- `bad` 回原任务返工：同一事务里按现有的观察返工追加返工项，任务仍是 `in_progress`，要交新的交付。
+
+**等真用期间。**
+
+| 规则 | 现状要改的地方 |
+| --- | --- |
+| 任务仍未完成，显示“交了，等真用” | `LeaderWorkPhase` 加 `awaiting_live_use`，排在现有 `awaiting_close` 之前 |
+| 不占执行者 | Session 队伍的 `run_end` 放行不用改 |
+| 下游依赖按“交了”放行 | 工作索引现在要前置任务关闭或有 `task_closure` 才算不再等（`waiting_task.open`、`LeaderWorkDependency.acceptanceSatisfied`），改为看 `handedOver` |
+| 驻留队列按“交了”放行 | `releaseRule: accepted` 现在要求任务 `done` 且有 `task_closure`（`adapter-postgres/src/queues.ts`、`core/src/queues`），改为 `used` 档的任务看 `handedOver` |
+
+下游按“交了”开工后，真用结论是 `bad`：返工只回原任务，下游不自动撤回；是否要提醒下游负责人还没定，建议提醒。
+
+**验收条目。** `task.create`、`task.update` 加可选字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `acceptanceItems` | `[{how, expect}]`：怎么试、应该看到什么 |
+| `notPass` | 什么不算过 |
+| `taskSize` | `small`（小事）、`normal`（平常）、`hard`（难的） |
+
+- 写了 `acceptanceItems` 时不另写 `acceptance`：服务把条目排成现有的编号列表存进 `acceptance`，所以 `acceptanceConditions()`、逐条编号和现有的 `conditionResults` 照旧。
+- 服务同时把条目排成一张“怎么试 / 应该看到”的表，写进任务正文末尾一段有标记的生成段落；下次修订时整段重写。旧任务页读正文就能看到，不用改。
+- 每轮“实际看到”仍记在 `observation.record` 的 `conditionResults` 上：谁和过没过是现有的，另加 `seen`。用了 `acceptanceItems` 的任务，`passed` 和 `failed` 都要写 `seen`。
+- 旧任务的一段验收文字照常读，不迁移、不改写。
+
+**命令和拒绝码草案。**
+
+| 命令 | 改动 |
+| --- | --- |
+| `task.create`、`task.update` | 加 `acceptanceItems`、`notPass`、`taskSize`、`noLiveUseReason`、`liveUsePlan`；`completionBoundary` 加 `used` |
+| `task.liveUse.plan`（新） | 写或改真用约定：`taskId`、`by`、`dueAt`、`where` |
+| `task.liveUse.record`（新） | `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result` |
+| `observation.record` | `conditionResults[]` 加 `seen` |
+| `task.close` | `used` 档多核一条：当前交付有 `good` 的真用记录 |
+
+| 拒绝码 | 何时 |
+| --- | --- |
+| `NO_LIVE_USE_REASON_REQUIRED` | 选了 `delivered` 或 `merged` 却没写理由 |
+| `LIVE_USE_NOT_HANDED_OVER` | 还没交了就记真用 |
+| `LIVE_USE_BY_AUTHOR` | 作者记自己的交付 |
+| `LIVE_USE_NOT_ALLOWED` | 记的人既不是约定的人，也不是使用者本人 |
+| `LIVE_USE_MISSING` | 关闭时没有好的真用记录 |
+| `CONDITION_SEEN_REQUIRED` | 结构化条目没写实际看到什么 |
+| `STALE_DELIVERY`（现有） | 记在旧交付上 |
+
+**迁移。** 只加：真用记录与约定的表，`task_proposal` 的新列，条件结果沿用 `condition_review` 这个 JSON。不改旧行、不回填。一处例外：`completion_boundary` 有 `CHECK (… IN ('delivered','merged'))`（迁移 117），加 `used` 要换掉这条约束；旧值仍全部合法，合入前要在已有数据的库上演练升级。
+
+默认值改成 `used` 会让只传 `delivered` 而不带理由的旧 skill 和脚本被拒，实现时业务 skill 与 CLI 要同批改。
 
 ### 待我决定与决定请求
 
