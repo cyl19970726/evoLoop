@@ -43,13 +43,19 @@ const readSeat: Source["read"] = async (api, projectId, id) => {
 /** The answers to words said straight in that mean the Session is held, with the service's sentence about it. */
 const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
 const readRecovery: Source["read"] = async (api, projectId, id) => {
-  const [view, able] = await Promise.all([
-    api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`)),
-    // Only for the words: without them the stop is still shown.
-    api.read<DirectInputCapability>(projectPath(projectId, `/sessions/${id}/direct-input-capability`)).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; }),
-  ]);
-  return { gate: view.gate, hold: able && holds.has(able.reasonCode) ? { code: able.reasonCode, reason: able.detail ?? null } : null };
+  const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
+  return { gate: view.gate, hold: view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null };
 };
+/** Only for the words: without them the stop is still shown. */
+async function readHold(api: Api, path: string): Promise<{ code: string; reason: string | null } | null> {
+  for (let tries = 1; ; tries += 1) {
+    const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
+    if (able && holds.has(able.reasonCode)) return { code: able.reasonCode, reason: able.detail ?? null };
+    // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
+    if (able?.reasonCode !== "SESSION_INPUT_BUSY" || tries === 5) return null;
+    await new Promise(done => setTimeout(done, 200));
+  }
+}
 const readMe: Source["read"] = async (api, projectId) => {
   const { principal } = await api.read<{ principal: Principal }>("/api/session");
   // The service refuses a runtime worker whatever it was granted.

@@ -29,9 +29,9 @@ test("quota or login paused: there is nothing to release, and the words about a 
 
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
-  let code = "PROVIDER_HELD";
+  let code = "PROVIDER_HELD", busy = 2;
   from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
-    : path === `/sessions/${sessionId}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: code, detail: "模型额度用完了。", observedAt: minute(1) } } : null;
+    : path === `/sessions/${sessionId}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: busy-- > 0 ? "SESSION_INPUT_BUSY" : code, detail: "模型额度用完了。", observedAt: minute(1) } } : null;
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
   await read.until(item => !!item.data?.gate);
   assert.deepEqual(read.last!.data!.hold, { code: "PROVIDER_HELD", reason: "模型额度用完了。" });

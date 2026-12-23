@@ -18,7 +18,7 @@ import { Header } from "./agent/Header";
 import { goOnWords, useHold, type Stopped } from "./agent/Release";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
-import { rowBuilder, type Detail, type Receipt, type Row, type Step } from "./agent/rows";
+import { rowBuilder, type Detail, type Receipt, type Row, type Step, waitReason } from "./agent/rows";
 
 export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenAgent: (memberId: string) => void }) {
   return (
@@ -204,10 +204,12 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
   const action = "rounded-sm px-1 text-foreground hover:underline";
   // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
+  // A saved reason reads "CODE: words": the words are for the person.
+  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? message.error.message : "";
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : state === "waiting" || state === "unconfirmed" ? { tone: "queued" as const } : {})}
       below={(state !== "sending" || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-warning"}`}>
-        <span>{unsure ? message.error!.message : `${sendStates[state]}${(state === "refused" || state === "waiting") && message.error ? `：${message.error.message}` : ""}`}</span>
+        <span>{unsure ? message.error!.message : `${sendStates[state]}${why ? `：${why}` : ""}`}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
         {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
         {state === "waiting" && !("seatId" in target && message.error) && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
