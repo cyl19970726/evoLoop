@@ -1,6 +1,7 @@
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
+import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
 import { statfs } from "node:fs/promises";
@@ -219,6 +220,8 @@ export async function buildServer(options: {
   workIndex?: LeaderWorkIndexReader;
   /** The work board and the scheduling event stream (DEC-045 Q2). */
   workBoard?: Omit<WorkBoardRouteDeps, "service">;
+  /** The project event stream the desktop client connects to (DEC-076). */
+  projectEvents?: Omit<ProjectEventRouteDeps, "service">;
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
   leaderRecipientAlert?: (projectId: string) => Promise<import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null>;
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
@@ -1121,6 +1124,7 @@ export async function buildServer(options: {
   if (options.collaboration) registerCollaborationRoutes(app, { ...options.collaboration, workflow: options.service });
   await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead);
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
+  if (options.projectEvents) registerProjectEventRoutes(app, { service: options.service, ...options.projectEvents });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
   if (options.acceptanceRelay) registerAcceptanceRelayRoutes(app, options.service, options.acceptanceRelay,
     options.workIndex, options.acceptanceRelayCredentials, options.acceptanceQueue);
