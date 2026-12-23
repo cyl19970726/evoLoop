@@ -17,7 +17,7 @@ export const projectEventRetentionDays = 7;
 /** A `beat` is sent this often. A client that has received nothing for three beats treats the connection as dead and reconnects. */
 export const projectEventBeatSeconds = 15;
 
-export const projectObjectTypes = ["task", "document", "goal", "stage", "role", "discussion", "message", "direct_input", "run", "session"] as const;
+export const projectObjectTypes = ["task", "document", "goal", "stage", "role", "discussion", "message", "direct_input", "run", "session", "seat"] as const;
 export type ProjectObjectType = (typeof projectObjectTypes)[number];
 
 interface StoredFrame {

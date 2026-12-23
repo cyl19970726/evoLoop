@@ -76,6 +76,7 @@ Accept: text/event-stream
 | `message` | `session-messages/:id`。使用者和别的会话发来的话从这里来，不走 `chat.item` |
 | `direct_input` | `sessions/:sessionId/direct-inputs/:id`。插进当前一轮的话 |
 | `run` | `runtime/runs/:id` |
+| `seat` | 席位列表。换了主会话，或留着没送出的话变了。席位登记合入后才会有 |
 | `session` | `session-work/owned:<sessionId>`。会话的设置变了；在做还是闲着看 `session.state` |
 
 **按时间过期的决定**没有事件准时到：到了 `expiresAt` 客户端自己把它从“等你”里拿掉，服务随后会发 `decision.changed`。
@@ -154,7 +155,28 @@ Accept: text/event-stream
 - 要发事件：挂一个名叫 `project_event_change` 的触发器，或写进 `leader_work_change`。
 - 不发：在那个测试的 `silent` 名单里写上表名和原因。
 
-**序号不乱，也不加死锁。** 业务表上的触发器只记“谁变了”。到提交那一刻，才拿一把只在这里用的项目锁并分配序号。所以同一项目里序号大的不会先提交；拿着锁的人只剩提交这一步，不再等别的锁。会话状态也在这时才算，两个同时结束的事务不会各报一个旧状态。
+挂触发器用公用函数，四个参数依次是：对象类型、ID 列、版本列、会话列；没有版本或会话就写 `-`。席位表这样挂：
+
+```sql
+CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','current_session_id');
+```
+
+- 从属的表（例如席位的历任、留着没送出的话）也报成它所属的对象，版本写 `-`。
+- 新的对象类型要先加进 `projectObjectTypes` 和 `project_event` 的类型约束；`seat` 已经加好。
+- 普通的 `AFTER` 触发器就行，不要做成延迟触发器：延迟触发器会让以后“先回填、再改表”的迁移报错。
+
+**序号不乱，也不加死锁。** 业务表上的触发器只记“谁变了”，不拿锁。到提交那一刻，才拿一把只在这里用的项目锁（`project-event:<项目>`）并分配序号，所以同一项目里序号大的不会先提交。会话状态也在拿到锁之后才读，是提交时的值。
+
+这把锁必须是事务里最后等的东西。只靠“延迟到提交”不够：提交时才查的外键也会等行锁，可能排在它后面。所以分两步：第一步和这些外键检查同一轮，只负责排队；第二步在下一轮，才按固定顺序拿锁、编号。
+
+**写入多花多少。** 本机测试库，落盘打开，中位数：
+
+| | 一次一笔 | 24 笔同时写 |
+| --- | --- | --- |
+| 建任务（整条命令） | 1.5 → 1.7 毫秒 | 34 → 36 毫秒 |
+| 改会话 | 0.14 → 0.21 毫秒 | 1.2 → 2.2 毫秒 |
+| 写一条消息 | 0.20 → 0.29 毫秒 | 2.6 → 4.0 毫秒 |
 
 **保留。** 7 天，每 6 小时清一次，和调度事件一起。清到哪里记在 `project_event_floor`，比它旧的位置收到 `reset`。
 

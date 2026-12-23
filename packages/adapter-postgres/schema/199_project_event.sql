@@ -2,10 +2,12 @@
 -- so no application write path changes and none can forget it. A row says WHICH object changed and its version, never its title or text.
 -- Chat text and native entries are never stored here. Client rules: docs/architecture/project-events.md.
 --
--- Order. The triggers on the tables only note WHAT changed; `seq` is given at COMMIT, by the one deferred trigger on project_event, after a lock
--- that is taken nowhere else. So within a project seqs commit in order and a reader that has seen seq N has seen everything below it. Whoever holds
--- that lock only has its commit left to do, so it adds no deadlock with the row and project locks the writers take in different orders. The deferred trigger sits here and not on
--- the other tables because a later migration that backfills a table and then alters it would fail on "pending trigger events".
+-- Order. The triggers on the tables only note WHAT changed and take no lock. `seq` is given at COMMIT by deferred triggers on project_event, under
+-- a lock that is taken nowhere else. So within a project seqs commit in order and a reader that has seen seq N has seen everything below it.
+-- That lock must be the last thing the transaction waits for, or it could deadlock with a writer that holds what this one still wants. Being
+-- deferred is not enough: foreign keys checked at commit wait for rows, and those queued later would run after it. Hence two steps, see
+-- project_event_queue. The deferred triggers sit here and not on the other tables because a later migration that backfills a table and then
+-- alters it would fail on "pending trigger events".
 --
 -- One transaction, one row per object: several writes to the same object in a transaction update the row they already wrote.
 -- Retention: 7 days (purge_project_event). A position below project_event_floor is told to reset.
@@ -16,7 +18,7 @@ CREATE TABLE project_event (
   at timestamptz NOT NULL DEFAULT now(),
   tx xid8 NOT NULL DEFAULT pg_current_xact_id(),
   kind text NOT NULL CHECK(kind IN ('object.changed','decision.changed','session.state')),
-  object_type text NOT NULL CHECK(object_type IN ('task','document','goal','stage','role','discussion','message','direct_input','run','session','decision_request','session_question')),
+  object_type text NOT NULL CHECK(object_type IN ('task','document','goal','stage','role','discussion','message','direct_input','run','session','seat','decision_request','session_question')),
   object_id uuid NOT NULL,
   revision integer,                -- the object's version; null: only something that belongs to it changed, which its version does not count
   state text,
@@ -28,6 +30,7 @@ CREATE TABLE project_event (
   CHECK(object_type<>'decision_request' OR audience IS NOT NULL)
 );
 CREATE INDEX project_event_project_seq ON project_event(project_id,seq);
+CREATE INDEX project_event_unnumbered ON project_event(tx) WHERE seq IS NULL;
 CREATE TABLE project_event_floor (project_id uuid PRIMARY KEY REFERENCES project(project_id), floor_seq bigint NOT NULL);
 
 CREATE FUNCTION project_event_emit(p uuid, k text, ot text, oid uuid, rev integer, st text, sess uuid, aud text[]) RETURNS void LANGUAGE plpgsql AS $$
@@ -39,7 +42,7 @@ BEGIN
       state=EXCLUDED.state, session_id=COALESCE(EXCLUDED.session_id,project_event.session_id), audience=EXCLUDED.audience;
 END $$;
 
--- Generic object trigger. Arguments: object type, its ID column, `version` when the row's own version is the object's version (else '-'),
+-- Generic object trigger, also for tables that later migrations add (docs/architecture/project-events.md, section 7). Arguments: object type, its ID column, `version` when the row's own version is the object's version (else '-'),
 -- and the Session column ('-' for none).
 CREATE FUNCTION project_event_object() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE r jsonb:=CASE WHEN TG_OP='DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;
@@ -158,15 +161,32 @@ END $$;
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON session_native_input_request FOR EACH ROW EXECUTE FUNCTION project_event_session_question();
 
 -- ---- the seq, at commit ----
-CREATE FUNCTION project_event_number() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Step 1, once per transaction: PostgreSQL runs deferred work in rounds, and what a round queues runs in the next one. This runs in the first
+-- round together with the deferred foreign keys and checks, and only queues step 2, which therefore comes after all of them.
+CREATE FUNCTION project_event_queue() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended('project-event:'||NEW.project_id::text,0));
-  UPDATE project_event e SET seq=nextval('project_event_seq'),
-      state=CASE WHEN e.kind='session.state' THEN project_session_state(e.project_id,e.object_id) ELSE e.state END
-    WHERE e.project_id=NEW.project_id AND e.tx=NEW.tx AND e.at=NEW.at AND e.kind=NEW.kind AND e.object_type=NEW.object_type AND e.object_id=NEW.object_id;
+  IF COALESCE(current_setting('evoloop.project_event_queued',true),'')<>'yes' THEN
+    PERFORM set_config('evoloop.project_event_queued','yes',true);
+    UPDATE project_event e SET tx=e.tx
+      WHERE e.project_id=NEW.project_id AND e.tx=NEW.tx AND e.at=NEW.at AND e.kind=NEW.kind AND e.object_type=NEW.object_type AND e.object_id=NEW.object_id;
+  END IF;
   RETURN NULL;
 END $$;
-CREATE CONSTRAINT TRIGGER project_event_number AFTER INSERT ON project_event DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION project_event_number();
+CREATE CONSTRAINT TRIGGER project_event_queue AFTER INSERT ON project_event DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION project_event_queue();
+-- Step 2: takes the locks, projects in a fixed order, and numbers everything the transaction wrote. The Session state is read here, after the lock.
+CREATE FUNCTION project_event_number() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p uuid;
+BEGIN
+  PERFORM set_config('evoloop.project_event_queued','',true);
+  FOR p IN SELECT DISTINCT e.project_id FROM project_event e WHERE e.tx=NEW.tx AND e.seq IS NULL ORDER BY 1 LOOP
+    PERFORM pg_advisory_xact_lock(hashtextextended('project-event:'||p::text,0));
+  END LOOP;
+  UPDATE project_event e SET seq=nextval('project_event_seq'),
+      state=CASE WHEN e.kind='session.state' THEN project_session_state(e.project_id,e.object_id) ELSE e.state END
+    WHERE e.tx=NEW.tx AND e.seq IS NULL;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER project_event_number AFTER UPDATE OF tx ON project_event DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION project_event_number();
 
 -- ---- retention and restore ----
 -- Deletes at most `batch` rows older than `days` days; the coordinator calls it until it returns less than a batch.

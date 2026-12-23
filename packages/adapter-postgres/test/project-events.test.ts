@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runner } from "node-pg-migrate";
 import pg from "pg";
+import { projectObjectTypes } from "@evoloop/contracts/project-events";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, purgeProjectEvents, readProjectEvents } from "../src/project-events.ts";
@@ -133,6 +134,18 @@ test("several writes to one object in a transaction give one event with the last
   assert.equal(rows[0]!.event.kind === "object.changed" && rows[0]!.event.revision, 3);
 });
 
+test("a table that a later migration adds only needs the trigger, and the database knows every object type of the contract", async () => {
+  await pool.query(`CREATE TABLE probe_seat(project_id uuid,seat_id uuid,current_session_id uuid);
+    CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON probe_seat FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','current_session_id')`);
+  try {
+    const seat = randomUUID(), held = randomUUID();
+    const rows = await eventsOf(() => pool.query("INSERT INTO probe_seat VALUES($1,$2,$3)", [project, seat, held]));
+    assert.deepEqual(rows.map(r => r.event.kind === "object.changed" && [r.event.objectType, r.event.objectId, r.event.revision, r.event.sessionId]), [["seat", seat, null, held]]);
+  } finally { await pool.query("DROP TABLE probe_seat"); }
+  for (const type of projectObjectTypes)
+    assert.equal((await eventsOf(() => pool.query("SELECT project_event_emit($1,'object.changed',$2,$3,1,NULL,NULL,NULL)", [project, type, randomUUID()]))).length, 1, type);
+});
+
 test("a later seq never commits before an earlier one in the same project; another project does not wait", async () => {
   const first = await pool.connect(), second = await pool.connect();
   try {
@@ -160,6 +173,79 @@ test("a write does not wait for the project locks other writers hold, so it cann
     assert.equal((await eventsOf(() => goal(pool, randomUUID()))).length, 1);
     await holder.query("COMMIT");
   } finally { holder.release(); }
+});
+
+test("the event lock is the last thing a transaction waits for: a foreign key checked at commit comes before it", async () => {
+  await pool.query("CREATE TABLE probe_parent(id int PRIMARY KEY); CREATE TABLE probe_child(id int REFERENCES probe_parent DEFERRABLE INITIALLY DEFERRED); INSERT INTO probe_parent VALUES(1)");
+  const first = await pool.connect(), second = await pool.connect();
+  try {
+    await second.query("BEGIN"); await second.query("SELECT 1 FROM probe_parent WHERE id=1 FOR UPDATE");
+    await first.query("BEGIN"); await goal(first, randomUUID()); await first.query("INSERT INTO probe_child VALUES(1)");
+    const start = await projectEventHead(pool, project);
+    // The first commit now waits for the row the second one holds. Did it wait with the event lock in its hand, the second could never commit.
+    const waiting = first.query("COMMIT");
+    waiting.catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await goal(second, randomUUID()); await second.query("COMMIT");
+    await waiting;
+    assert.equal((await readProjectEvents(pool, project, start, 10)).rows.length, 2);
+  } finally { first.release(); second.release(); await pool.query("DROP TABLE probe_child, probe_parent"); }
+});
+
+test("a transaction that writes in two projects cannot deadlock with one that writes in the other order", async () => {
+  await Promise.all(Array.from({ length: 40 }, (_, i) => inTransaction(async c => {
+    for (const p of i % 2 ? [project, other] : [other, project]) await goal(c, randomUUID(), p);
+  })));
+});
+
+test("dozens of transactions at once on Tasks, Sessions and messages: no deadlock, and a reader sees every seq in order", async () => {
+  const shared = await session(), mine = await Promise.all(Array.from({ length: 12 }, () => session()));
+  const tasks: { taskId: string; documentId: string }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const taskId = randomUUID();
+    await apply({ type: "task.create", taskId, title: `T${i}`, content: "# T", acceptance: "ok", owner: role });
+    tasks.push({ taskId, documentId: (await pool.query("SELECT content_document_id FROM task WHERE task_id=$1", [taskId])).rows[0].content_document_id });
+  }
+  const writers = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 24 });
+  const start = await projectEventHead(pool, project);
+  const change = {
+    task: (c: pg.PoolClient, i: number) => c.query("UPDATE process_document SET title=title||'.',version=version+1 WHERE project_id=$1 AND document_id=$2", [project, tasks[i % 6]!.documentId]),
+    session: (c: pg.PoolClient, id: string) => c.query("UPDATE runtime_session SET version=version+1 WHERE project_id=$1 AND session_id=$2", [project, id]),
+    message: (c: pg.PoolClient, id: string) => c.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,'lead','text','queued',1,$5,$5)`, [project, randomUUID(), randomUUID(), id, now]),
+  };
+  let writing = true; const seen: number[] = []; let position = start;
+  const reader = (async () => {
+    for (let last = false; !last;) {
+      last = !writing;
+      for (let more = true; more;) {
+        const page = await readProjectEvents(pool, project, position, 100);
+        seen.push(...page.rows.map(r => r.event.seq)); position = page.cursor; more = page.more;
+      }
+    }
+  })();
+  const took: number[] = [];
+  try {
+    // One kind of object per transaction, plus a goal: the existing triggers queue on project-wide locks of their own (the work lock, the
+    // observation row), and a transaction that mixed the kinds in both orders would deadlock on those with or without events.
+    await Promise.all(Array.from({ length: 24 }, async (_, w) => {
+      for (let n = 0; n < 10; n++) {
+        const c = await writers.connect(), at = performance.now();
+        try {
+          await c.query("BEGIN");
+          const own = mine[w % 12]!;
+          if (w % 3 === 0) await change.task(c, w + n);
+          else if (w % 3 === 1) await change.message(c, own);
+          else await change.session(c, n % 2 ? shared : own);
+          await goal(c, randomUUID());
+          await c.query("COMMIT"); took.push(performance.now() - at);
+        } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+      }
+    }));
+  } finally { writing = false; await reader; await writers.end(); }
+  const stored = (await pool.query("SELECT seq::int FROM project_event WHERE project_id=$1 AND seq>$2 ORDER BY seq", [project, start])).rows.map(r => r.seq);
+  assert.equal(took.length, 240);
+  assert.deepEqual(seen, stored, "nothing appeared behind the reader");
 });
 
 test("session.state follows the Session, its Turns and its recovery gate, and is written only when it can have changed", async () => {
