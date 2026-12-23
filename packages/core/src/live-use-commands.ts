@@ -89,7 +89,7 @@ export async function applyLiveUse({ tx, principal, command: c, now, nextId, mer
   if (latest && latest.taskRevisionId !== task.currentRevisionId)
     throw new DomainError("STALE_DELIVERY", "任务改过了，手上这份交付是按改之前的要求做的。要在现在这一版上重新交付、重新验收，交了以后再记。");
   if (!latest || latest.id !== c.deliveryId)
-    throw new DomainError("STALE_DELIVERY", latest ? `真用记在最新的交付上：${latest.id}。` : "还没有交付。");
+    throw new DomainError("STALE_DELIVERY", latest ? `这件任务后来又交过一次，真用要记在最新那次交付上。\n（智能体用：deliveryId 填 ${latest.id}）` : "还没有交付。");
   if (deliveries.some(delivery => (delivery.submittedByActorId ?? delivery.actorId) === actorId))
     throw new DomainError("LIVE_USE_BY_AUTHOR", "交付过这件任务的身份不能记它的真用记录；换约定的使用者记。");
   const plan = await store.getLiveUsePlan(task.id);
@@ -130,6 +130,8 @@ export const isLiveUseCommand = (command: Command): command is LiveUseCommand =>
 /** How a `used` Task reads back: the handover, who is to use it, and what was seen. */
 export async function usedCompletionView(projectId: string, deliveries: readonly Delivery[], toMerge: readonly Delivery[],
   liveUse: TaskLiveUseView, mergeFacts: MergeFactReader | undefined,
+  /** An open Task whose latest delivery answers an older revision of it. */
+  changed: boolean,
   /** Whether everything but the handover row itself is in place, given what was just read about the merge. */
   readyToHandOver: (mergeFacts: MergeFactReader | undefined) => Promise<boolean>): Promise<TaskCompletionView> {
   const latest = deliveries.at(-1);
@@ -140,6 +142,7 @@ export async function usedCompletionView(projectId: string, deliveries: readonly
   const plan = liveUse.plan;
   const unhanded = async () => {
     if (!latest) return "还没交了：还没有交付";
+    if (changed) return "还没交了：任务改过了，要重新交付";
     if (merge && !merge.met) return `还没交了（${merge.reason.replace(/^边界是 merged：/, "")}）`;
     // The repository was read above: hand that answer on, so it is not read again inside a transaction.
     const fact = merge?.fact;

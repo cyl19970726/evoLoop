@@ -49,11 +49,11 @@ export function preconditionStatus(convention: {
  * (it closes as `delivered`, and the page says nothing about it).
  */
 export function completionBoundaryFact(boundary: "delivered" | "merged" | "used" | null | undefined,
-  completion: Pick<TaskCompletionView, "met" | "pullRequest" | "reason" | "previousDelivery" | "handedOver"> | null | undefined): { value: string; note: string; tone: "ok" | "wait" | "unknown" | "plain" } | null {
+  completion: Pick<TaskCompletionView, "met" | "pullRequest" | "reason" | "previousDelivery" | "handedOver"> | null | undefined): { value: string; note: string; tone: "ok" | "wait" | "unknown" | "plain"; used?: boolean } | null {
   if (!boundary) return null;
   if (boundary === "delivered") return { value: "交付并被使用即可关闭", note: "不要求 PR 已合并。", tone: "plain" };
   if (boundary === "used") return !completion ? { value: "真用过才可关闭", note: "当前是否满足还没读回。", tone: "unknown" }
-    : { value: completion.met ? "已真用过" : completion.handedOver ? "交了，等真用" : "真用过才可关闭", note: `${completion.reason}。`, tone: completion.met ? "ok" : "wait" };
+    : { used: true, value: completion.met ? "已真用过" : completion.handedOver ? "交了，等真用" : "真用过才可关闭", note: `${completion.reason}。`, tone: completion.met ? "ok" : "wait" };
   const pr = completion?.pullRequest ? `PR #${completion.pullRequest}` : "交付里的 PR";
   if (!completion) return { value: "PR 合并进主干后才可关闭", note: "当前是否满足还没读回。", tone: "unknown" };
   if (completion.previousDelivery) return { value: completion.reason,

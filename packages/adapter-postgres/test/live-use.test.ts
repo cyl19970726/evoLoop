@@ -19,7 +19,7 @@ import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
 import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
-import { LiveUseReminder } from "../../../apps/coordinator/src/completion/live-use-reminder.ts";
+import { LiveUseReminder, liveUseText } from "../../../apps/coordinator/src/completion/live-use-reminder.ts";
 import { queueIntentId, ResidentQueuePump } from "../../../apps/coordinator/src/resident-queue/pump.ts";
 import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
 import { canonicalTaskInputJson, taskInputSignature } from "../../core/src/task-input.ts";
@@ -329,7 +329,8 @@ test("a queue claim is released once its Task is handed over", async () => {
 
 test("a daily copy keeps the items, the size and the person who will use it", async () => {
   const taskId = randomUUID(), first = "2027-01-07T00:00:00.000Z", second = "2027-01-08T00:00:00.000Z";
-  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: plan() });
+  // Agreed three days after the Task runs: each copy keeps that gap from its own running time.
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: { ...plan(), dueAt: "2027-01-10T00:00:00.000Z" } });
   await onClient(client => new PgTaskTimingQueries(client, projectId)
     .create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, lead.actorId, new Date().toISOString()));
   const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, lead.actorId, roleId, taskTimingScopeId(taskId));
@@ -342,7 +343,18 @@ test("a daily copy keeps the items, the size and the person who will use it", as
   assert.equal(made.proposal?.notPass, "旧任务打不开");
   assert.deepEqual(made.proposal?.acceptanceItems, items);
   assert.equal(made.completion?.liveUse?.plan?.by, user.actorId);
-  assert.equal(made.completion?.liveUse?.plan?.dueAt, second);
+  assert.equal(made.completion?.liveUse?.plan?.dueAt, "2027-01-11T00:00:00.000Z");
+});
+
+test("a daily copy of a Task whose agreed time was not after its running time gets a day, never a time already due", async () => {
+  const taskId = randomUUID(), first = "2027-02-07T00:00:00.000Z", second = "2027-02-08T00:00:00.000Z";
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开", liveUsePlan: plan() });
+  await onClient(client => new PgTaskTimingQueries(client, projectId)
+    .create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, lead.actorId, new Date().toISOString()));
+  const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, lead.actorId, roleId, taskTimingScopeId(taskId));
+  await tick(first);
+  const copy = (await tick(second))[0]!;
+  assert.equal((await read(copy.taskId)).completion?.liveUse?.plan?.dueAt, "2027-02-09T00:00:00.000Z");
 });
 
 /** A started `used` Task whose PR is accepted; merging it is the caller's step. */
@@ -871,6 +883,34 @@ test("the milestone counts read what was really used from the records: a good us
   await apply(accept(old, oldDelivery, [{ number: 1, result: "passed" }]), checker);
   await apply(await close(old, oldDelivery));
   assert.equal(await countedAsUsed(old), false, "finished without an agreed real use");
+});
+
+test("what a person reads about real use has no long identifier or command name outside the line meant for an agent", async () => {
+  const { taskId, deliveryId, merge } = await accepted(206, plan());
+  merge();
+  await workflow.recordHandovers(projectId);
+  const people = (text: string) => text.split("\n").filter(line => !line.startsWith("（智能体用：")).join("\n");
+  const plain = (text: string) => assert.doesNotMatch(people(text), /task\.liveUse|记 bad|[0-9a-f]{8}-[0-9a-f]{4}/);
+  const item = (await workflow.liveUseReminders(projectId)).items.find(entry => entry.taskId === taskId)!;
+  const reminder = liveUseText(item);
+  plain(reminder);
+  assert.ok(reminder.includes(`（智能体用：task.liveUse.record，taskId ${taskId}，deliveryId ${deliveryId}`), reminder);
+  const missing = await messageOf(await close(taskId, deliveryId));
+  assert.equal(missing.code, "LIVE_USE_MISSING", missing.message);
+  plain(missing.message);
+  const stale = await messageOf(use(taskId, randomUUID(), "good", "任务页最上面有进度线。"), user);
+  assert.equal(stale.code, "STALE_DELIVERY", stale.message);
+  plain(stale.message);
+  assert.ok(stale.message.includes(`（智能体用：deliveryId 填 ${deliveryId}）`), stale.message);
+});
+
+test("a Task changed between its acceptance and the recorded handover says the acceptance no longer counts", async () => {
+  const { taskId } = await accepted(207, plan());
+  const now = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: now.version, title: "改了要做的事", content: now.content,
+    acceptance: now.acceptance, owner: now.owner, reason: "scope" });
+  assert.match((await indexRow(taskId)).nextAction, /^任务改过了，上次的验收不算，要重新交付。/);
+  assert.equal(await reasonOf(taskId), "还没交了：任务改过了，要重新交付");
 });
 
 /** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */

@@ -460,11 +460,11 @@
 - 有条目的任务，`task.update` 传回原样的 `acceptance` 照常通过；传别的文字拒绝（`ACCEPTANCE_ITEMS_OWNED`），要改就改条目，`acceptanceItems: null` 退回一段文字。
 - **缺项拦在开工前，不拦登记。** `task.start`、派给本人或会话队伍、`task.assignment.set`、`runtime.run.reserve`、队列领取前都核一次：缺“怎么试”或“应该看到”返回 `ACCEPTANCE_ITEM_INCOMPLETE`，逐条说第几条缺哪样；`normal`、`hard` 缺 `notPass` 返回 `NOT_PASS_REQUIRED`。没用条目的旧任务不核。
 
-**实际看到什么。** `observation.record` 的 `conditionResults[]` 加 `seen`。有条目的任务，`passed`、`failed` 都要写。去掉“通过 / 好 / OK / pass / 已验证 / 见上”这类话和标点以后剩下不足 6 个字就不收，返回 `CONDITION_SEEN_REQUIRED`；真用记录的 `seen` 用同一个判断（同样不要求本人记的）。`notChecked` 和旧任务不要求。用本人身份（`identityKind: human`）记的观察不要求：网页的登记框还没有这一格，要求了本人就记不进去。
+**实际看到什么。** `observation.record` 的 `conditionResults[]` 加 `seen`。有条目的任务，`passed`、`failed` 都要写。去掉“通过 / 好 / OK / pass / 已验证 / 见上 / 没有任何问题 / 功能测试全部完成”这类套话和标点以后，只剩空的或一个字才不收（宁可放过，也不误拒短句），返回 `CONDITION_SEEN_REQUIRED`；真用记录的 `seen` 用同一个判断（同样不要求本人记的）。`notChecked` 和旧任务不要求。用本人身份（`identityKind: human`）记的观察不要求：网页的登记框还没有这一格，要求了本人就记不进去。
 
 **真用约定和记录。** 两张单独的表，都只追加，不复用验收的使用观察。
 
-- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。经这两条命令约的，`by` 必须是项目里现有的身份（大小写要一致），`dueAt` 要在以后，否则返回 `LIVE_USE_NOT_ALLOWED`。每日复制的那一份由服务写入，沿用 `by`、`where`，`dueAt` 取它自己的执行时间。
+- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。经这两条命令约的，`by` 必须是项目里现有的身份（大小写要一致），`dueAt` 要在以后，否则返回 `LIVE_USE_NOT_ALLOWED`。每日复制的那一份由服务写入，沿用 `by`、`where`，`dueAt` 是它自己的执行时间加上来源任务第一次约定的时间减执行时间（这个间隔不是正数时加一天）。
 - 记录：`task.liveUse.record` 写 `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result`（`good`、`bad`）。谁用的取认证身份。
 - 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。读 `projectOwners` 出错时拒绝（`PROJECT_OWNER_UNREADABLE`），不退回按决定权认人。
 - 只记当前修订最新的交付（`STALE_DELIVERY`）；任务改过、这份交付属于旧修订时，拒绝里说明要重新交付、重新验收；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。

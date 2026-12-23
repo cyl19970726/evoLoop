@@ -1438,7 +1438,9 @@ export class WorkflowService {
       const readyToHandOver = (mergeFacts: import("@evoloop/contracts").MergeFactReader | undefined) => this.deps.uow.read(projectId, reader => assessHandover(reader,
         { projectId, taskId, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(), ...(mergeFacts && { mergeFacts }) })
         .then(() => true, error => { if (error instanceof DomainError) return false; throw error; }));
-      return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts, readyToHandOver) };
+      const last = detail.deliveries?.at(-1);
+      const changed = detail.task.state !== "done" && !!last && last.taskRevisionId !== detail.task.currentRevisionId;
+      return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts, changed, readyToHandOver) };
     }
     const completion = await completionView(projectId, boundary, detail.deliveries ?? [], this.deps.mergeFacts);
     const latest = detail.deliveries?.at(-1);
