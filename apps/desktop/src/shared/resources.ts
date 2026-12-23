@@ -51,7 +51,7 @@ export interface ResourceTypes {
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
   /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
-  recovery: { gate: SessionRecoveryGate | null };
+  recovery: { gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null } | null };
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */

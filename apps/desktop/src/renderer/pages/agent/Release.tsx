@@ -6,13 +6,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { stopLine, stopState, type StopState } from "./stop";
 
 /** What the client says for the person after releasing, so that the stopped work is taken up again. */
 export const goOnWords = "接着刚才停下的地方做完。";
 
 export interface Hold {
-  /** `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
-  state: "ready" | "stuck" | "unpermitted" | "released";
+  /** `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
+  state: StopState | "released";
+  /** Why it is stopped, in the service's words; null when it gives none. */
+  why: string | null;
   /** What releasing does, in one sentence. */
   plan: string;
   /** The last step may or may not have happened. */
@@ -48,7 +51,8 @@ function planOf(work: Stopped | null, queued: number): string {
 /** Null: nothing holds this Session. `held`: what the team says, for the moment before the reason is read. */
 export function useHold(target: ChatTarget, sessionId: string | null, held: boolean, work: Stopped | null, queued: number): Hold | null {
   const { id: spaceId } = useSpace();
-  const gate: SessionRecoveryGate | null = useResourceIf("recovery", sessionId).data?.gate ?? null;
+  const recovery = useResourceIf("recovery", sessionId).data;
+  const gate: SessionRecoveryGate | null = recovery?.gate ?? null, stop = recovery?.hold ?? null;
   const mayRelease = useResource("me").data?.mayRelease;
   const [sent, setSent] = useState<{ cause: string; turn: string | null; releasing: boolean; done: boolean; trouble: string | null } | null>(null);
   const busy = useRef(false);
@@ -83,11 +87,10 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     })();
   };
 
-  const state: Hold["state"] | null = mine?.done ? "released" : !blocked ? null
-    // The service refuses to release over an outcome nobody knows.
-    : gate?.causeState === "unknown" ? "stuck" : mayRelease === false ? "unpermitted" : "ready";
+  const state: Hold["state"] | null = mine?.done ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease);
+  const why = stop?.reason ?? null;
   const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || mayRelease === undefined, trouble = mine?.trouble ?? null;
-  return useMemo(() => state && { state, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, plan, halfDone, releasing, trouble]);
+  return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
 
 const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
@@ -95,6 +98,8 @@ const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 te
 /** Inside the card of the stopped Turn. */
 export function ReleaseInCard({ hold }: { hold: Hold }) {
   if (hold.state === "released") return <p role="status">已放行，正在按顺序送出。</p>;
+  // The card says why above this; there is nothing here to press.
+  if (hold.state === "provider") return null;
   if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能放行。</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -113,9 +118,7 @@ export function ReleaseInCard({ hold }: { hold: Hold }) {
 /** The line above the box. */
 export function ReleaseAboveBox({ hold, name }: { hold: Hold; name: string }) {
   if (hold.state === "released") return null;
-  const words = hold.state === "stuck" ? `${name}停住了：上一步可能已经做了一半，核对清楚以后才能放行。现在发的话先排着。`
-    : hold.state === "unpermitted" ? `${name}停住了：现在发的话先排着。要统筹放行。`
-    : `${name}停住了。${hold.halfDone ? "上一步可能已经做了一半。" : ""}${hold.plan}`;
+  const words = stopLine(name, hold.state, hold.why, hold.halfDone, hold.plan);
   return (
     <div className="flex items-center gap-3 pb-1.5">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">{words}</p>

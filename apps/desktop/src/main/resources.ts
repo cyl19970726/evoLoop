@@ -2,8 +2,9 @@ import { hasDecisionAuthority, type Goal, type Page, type Principal } from "@evo
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef } from "../shared/resources";
-import { projectPath, type Api } from "./api";
+import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
 import { readClosings, readOpenWork, readZone } from "./today";
@@ -39,6 +40,16 @@ const readSeat: Source["read"] = async (api, projectId, id) => {
   const [detail, held, unconfirmed] = await Promise.all([at("?limit=20"), at("/messages?state=held"), at("/messages?state=unconfirmed")]);
   return { detail, held, unconfirmed };
 };
+/** The answers to words said straight in that mean the Session is held, with the service's sentence about it. */
+const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
+const readRecovery: Source["read"] = async (api, projectId, id) => {
+  const [view, able] = await Promise.all([
+    api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`)),
+    // Only for the words: without them the stop is still shown.
+    api.read<DirectInputCapability>(projectPath(projectId, `/sessions/${id}/direct-input-capability`)).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; }),
+  ]);
+  return { gate: view.gate, hold: able && holds.has(able.reasonCode) ? { code: able.reasonCode, reason: able.detail ?? null } : null };
+};
 const readMe: Source["read"] = async (api, projectId) => {
   const { principal } = await api.read<{ principal: Principal }>("/api/session");
   // The service refuses a runtime worker whatever it was granted.
@@ -63,7 +74,7 @@ export const sources: Record<ResourceName, Source> = {
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
-  recovery: { read: async (api, projectId, id) => ({ gate: (await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`))).gate }) },
+  recovery: { read: readRecovery },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   discussion: { read: from(id => `/discussions/${id}`) },
