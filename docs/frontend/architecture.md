@@ -2,14 +2,16 @@
 
 本页只写工作台怎样实现。页面内容见[页面说明](README.md#页面说明)，共同原则见[设计原则](principles.md)，外壳见[布局](layout.md)，产品理由见[产品工作台](../product/workbench.md)；字段、状态与权限以[接口合同](../architecture/contracts.md)为准。
 
-“现状”指当前 main 的代码；“目标”是已选定、由[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 实施的方向，落地前不能当作现状引用。
+使用者的主要入口决定换成 Mac 桌面客户端（[DEC-076](../decisions.md#用户已确定的方向)，尚未实现），见[桌面客户端](../architecture/desktop-client.md)。本页的网页工作台维持现状，只修问题，不再加新功能。
+
+“现状”指当前 main 的代码。“原目标”是[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 里已选定、还没做的网页方向，换客户端后不再实施，留作记录。
 
 ## 1. 工作台的职责与部署位置
 
 工作台是登录后使用的单页应用，只经共同 Query／Command API 读写，不在浏览器维护第二套状态机。Agent 经业务 skill＋CLI 调用同一 API，授权、固定修订与操作回执规则相同（[DEC-030](../decisions.md#用户已确定的方向)）。浏览器不引入 core、数据库驱动、平台 SDK 或凭据，共用类型只从 `@evoloop/contracts` 的浏览器出口导入。
 
 - **现状**：本机 coordinator 同源提供 `apps/workbench/dist` 与 `/api/`；开发时 Vite 把 `/api` 代理到 coordinator。
-- **目标**：多机器方案（[#219](https://github.com/cyl19970726/evoLoop/issues/219)）后由 Hub 托管静态文件，经 Hub 网关访问各机器上的项目；单机模式不变。
+- **原目标**：多机器方案（[#219](https://github.com/cyl19970726/evoLoop/issues/219)）后由 Hub 托管静态文件，经 Hub 网关访问各机器上的项目；单机模式不变。
 
 公开文档站与工作台的认证空间分开。
 
@@ -43,7 +45,7 @@
   - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 170 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
   - **旧标签页与分块取不到**：发布后旧的 chunk 文件会消失，令牌只在页面内存里所以旧标签页会一直开着，打开没访问过的页面就取不到分块。页面边界（`app/PageBoundary.tsx`）认出这类错误（`app/chunkLoad.tsx` 的 `isChunkLoadError`），单独显示“工作台已经更新到新版本，这一页需要刷新后才能打开。刷新后需要重新输入访问令牌。”，带“刷新页面”和“重试”，原始错误放在可展开的详情里；**不自动刷新**（会丢令牌）。React.lazy 会记住第一次失败，所以页面分块经 `lazyChunk` 加载：点“重试”或再次进入该页面时先 `resetChunks()`，下一次渲染重新请求分块，只有再次失败才显示该状态。测试：`chunk-load.test.ts`、`chunk-load-failure-browser.test.ts`（1440 与 390 宽）。
   - **服务**：coordinator 对 `/p/*` 和 `/ui` 返回 `index.html`，`/api` 与静态资源不受影响；Vite 开发服务默认同样回退。页面声明 `/favicon.svg`；Safari 还会探测 `/favicon.ico`、`/apple-touch-icon.png` 和 `/apple-touch-icon-precomposed.png`，这三条统一重定向到同一图标，避免每个页面留下三个静默 404。
-- **目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。
+- **原目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。
 
 **读取。** 列表返回有界游标页，不首次加载全部 trace。搜索按任务、文档分组，各给来源与修订，不把不同后端的分数合并排名。
 
@@ -55,7 +57,7 @@
   - **重读**：保留旧内容，`useProjectQuery` 返回 `checking` 供页面标“正在核对”。
   - **重试**：4xx 是结论不重试，连接中断与 5xx 最多重试两次。
   - **迁移情况**：多数页面的读取已改用 `useProjectQuery`。还有少数读取自己管理状态并显式传令牌，例如日程、微信连接、分工讨论的关联读取、智能体对话的时间线；项目列表在项目之外，按身份隔离（`queryKeys.identity`）。
-- **目标**：所有服务端读取经 Query；缓存只加速读取，不裁定当前版本或批准状态。
+- **原目标**：所有服务端读取经 Query。缓存只加速读取，不裁定当前版本或批准状态。
 
 QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状态和缺项。PG 部分在一个只读事务内取得；Git 读固定版本，不声称跨系统原子快照。服务端只装配已授权对象，前端隐藏按钮不是授权；空项目返回空态，前端不注入示例。
 
@@ -88,11 +90,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 **实时更新。**
 
 - **现状**：没有 SSE 或 WebSocket。Session 输出是长轮询：服务端每次最多挂起 15 秒（上限 20 秒），只有运行时提供实时更新时才会挂起，前端在上一次返回后立即发下一次。项目级变化靠定时轮询带游标的 `/session-work/changes`；另有若干页面级定时器和只读的“回读当前状态”。实时位置只在单个服务进程内有效，coordinator 重启后要重读。
-- **目标**：分两步。第一步只加**项目级失效事件流**：只推对象类型、ID 和修订号，不推标题或正文；前端让对应查询失效重读；Session 输出暂留长轮询。第二步再评估 Session 输出是否改推送。
-- **鉴权**：原生 `EventSource` 不能带 `Authorization` 头，所以用 fetch 流式读取：单机模式带现有令牌，Hub 模式用同源 cookie。服务端按项目授权过滤事件；收到 401/403 时断开流并清空内容。
-- **续传**：事件 ID 复用现有游标；重连时从上次游标续传，出现缺口或服务端要求重置（合同里的 `resetRequired`）时整体重读。coordinator 重启或部署后，客户端重置并重读。
-- **经 Hub 访问**：网关按项目路由到所在机器，不缓冲流式响应，心跳间隔短于各层空闲超时；机器离线时把页面标为“已过期”。这些要求需要写进 #219 的网关设计。
-- **多个标签页**：每个标签页各开一条流会占用同源连接数（HTTP/1.1 下同源最多 6 条）。多个标签页共享一条流（BroadcastChannel 或 SharedWorker），或在文档中注明这个限制。
+- **目标**：网页不再做实时改造。整个项目的推送口为桌面客户端新做，见[推送口](../architecture/desktop-client.md#3-推送口)；网页和手机以后要用，共用同一个。
 
 事件到达不代替业务状态。轮询只覆盖当前页面与未结束操作，后台降频，失败退避并显示最后核对时间。
 
@@ -113,7 +111,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
   - **401**：任何请求收到 401 视为登录失效：清空查询缓存、草稿、恢复意图和页面缓存，回登录门并说明原因。地址保留，未确认的操作回执保留给同一身份。
   - **403**：403 只说明某个对象无权读取，由页面自己说明。只有读取项目本身得到 403 时，外壳重读身份；项目已不在授权内就清掉它的缓存，回到项目列表并提示。
   - **页面出错**：某一页渲染出错只替换这一页（`app/PageBoundary.tsx`），外壳、登录和其他已访问页面保留；路由层兜底的错误页同样是中文。页面上的“错误信息”展开后有错误信息、路由、构建 commit、时间、服务端记录编号和组件栈，可一键复制；同一份内容在显示的同时由页面经 `POST /api/projects/:id/client-errors` 交给服务保存（表 `client_render_error`，迁移 115），`GET` 同一路径读回最近的记录，不用打开控制台。选服务端而不是浏览器本地存储，是因为出错的常是别人的浏览器、截图又会被后面的画面覆盖，验收者需要在自己这边读到；保存前服务端截断并隐去令牌形态的文字，请求体只接受约定的字段（不收会话正文），每个项目只留最近 200 条、同一人 1 分钟内的同一错误只记一条。这只记页面级渲染错误，不是全站错误上报。会话页的读回（快照、实时更新）先过 `shared/sessionShapes.ts` 的形状检查，列表或资源块缺失、为 null 或类型不对时按空处理并写进 `limitations`，不再把整页带进错误边界。
-- **目标**：组件间不再传令牌；剩下的读取迁到 `useProjectQuery` 时一并去掉。
+- **原目标**：组件间不再传令牌；剩下的读取迁到 `useProjectQuery` 时一并去掉。
 
 公网访问须先有 HTTPS 与登录。Git、connector 和模型凭据只在服务端；附件下载经授权并限定内容类型。
 
@@ -121,7 +119,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 工作台保持 React + TypeScript + Vite 单页应用。暂不用 Next.js：工作台是登录后的工具；数据在各台机器上，Hub 网关要承载机器长连接；单机模式要简单；Server Actions 会形成 API／CLI 之外的第二条写入路径，与 DEC-030 冲突。以后做公开产品时新增独立的 `apps/site`（Next.js：官网、定价、用户文档、注册、公开分享页），共用设计体系，工作台不重写。
 
-| 责任 | 现状 | 目标 |
+| 责任 | 现状 | 原目标 |
 | --- | --- | --- |
 | 样式 | 已达成（#229 PR10）：旧的全局 CSS、领域 CSS、旧变量名和 `data-legacy` 区域都已删除。工作台只有样式入口 `main.css`，依次引入 token、Tailwind 主题与工具类、tw-animate-css 和 `@evoloop/ui/base.css`，不写规则；页面全部用工具类引用 token。`base.css` 在 `base` 层给整页做基础重置并设元素默认值（字体与行高、文字颜色、背景、等宽数字、焦点框、选中底色、减少动效），任何工具类都能覆盖它。`data-ui` 已不影响样式，现有标记留作“用组件库绘制”的标识，少数测试和选择器靠它定位，新页面不必再加。`style-budget.test.ts` 检查颜色字面量只在 `tokens.css`、工作台不写 CSS 规则、源码没有 `data-legacy` | Tailwind v4 + shadcn/ui（DEC-036），token 只在 `@evoloop/ui` 定义，见[设计基础](foundations.md) |
 | 动效 | 无统一做法 | Radix `data-state` + tw-animate-css；列表与布局用 Motion（`motion` 包）；尊重 `prefers-reduced-motion` |
@@ -135,7 +133,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 ## 6. 实现切片与验收
 
-按以下顺序拆成小 PR，具体以前端改版 issue 为准：
+网页改版原计划按以下顺序拆 PR。第 1 到 4 步做过的部分见上文“已达成”；第 5 步（实时与 Hub）不再为网页做。新客户端的顺序见[阶段路线](../roadmap.md)。
 
 1. **地基**：token 收进 `@evoloop/ui` 并接入 Tailwind 主题；基础、状态与对话流组件和组件样例页；`app/ → features/ → shared/` 分层，拆除循环，依赖检查进 `npm test`。
 2. **路由与读取**：分三个 PR：TanStack Router、路径 URL、旧链接跳转与按路由拆包；TanStack Query 替换直接请求；身份抽象。
