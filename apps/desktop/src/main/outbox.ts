@@ -28,7 +28,7 @@ export interface OutboxDeps {
 }
 const sessionIdOf = (target: string): string => (JSON.parse(target) as { sessionKey: string }).sessionKey.slice("owned:".length);
 const notSent: Failure = { code: "NOT_SENT", message: "没有发出去。" };
-const notKept: Failure = { code: "NOT_SENT", message: "本机记不下这条，没有发出去。" };
+const notKept = (trouble: Failure | null): Failure => ({ code: "NOT_SENT", message: `本机记不下这条，没有发出去。${trouble?.code === "STORAGE_FULL" ? "先腾出一点磁盘空间，再发一次。" : ""}` });
 /** The project was closed while something was on its way. */
 class Closed extends Error {}
 /** Which way the words go could not be written down. */
@@ -217,7 +217,7 @@ export class Outbox {
     try { await this.tryDeliver(row); }
     catch (error) {
       if (this.closed) return;
-      const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept : failureOf(error);
+      const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept(this.deps.store.trouble) : failureOf(error);
       if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
       // Not allowed now says nothing about the time before.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });

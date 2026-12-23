@@ -50,13 +50,19 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
   const busy = useRef(false);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
   const [unsure, setUnsure] = useState<string | null>(null);
-  const asking = useOperations().some(operation => operation.operationId === unsure && (operation.state === "sending" || operation.state === "unconfirmed"));
+  const asked = useOperations().find(operation => operation.operationId === unsure);
+  const asking = asked?.state === "sending" || asked?.state === "unconfirmed", refused = asked?.state === "refused" ? asked.error : null;
   useEffect(() => {
     if (!unsure || asking) return;
-    // An answer that got there takes the card away in a moment. A card still here may be answered again: the service takes only one.
-    const timer = setTimeout(() => { setUnsure(null); setSending(null); setChosen({}); setTrouble("没查到它收到了，可以再选一次。"); }, 1500);
+    const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
+    // Looked up later and turned down: the card says so, so it is not said a second time below the page.
+    if (refused) { open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
+    // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
+    void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
+    const timer = setTimeout(() => open("还没确认收到，可以再选一次。"), 6000);
     return () => clearTimeout(timer);
-  }, [unsure, asking]);
+  }, [unsure, asking, refused, spaceId]);
 
   const submit = async (answers: Record<string, string>) => {
     if (busy.current || !online) return;

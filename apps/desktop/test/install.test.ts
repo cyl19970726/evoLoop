@@ -276,6 +276,19 @@ test("said again while the disk is full: not sent, because the one that was refu
   db.exec("PRAGMA query_only = OFF");
 });
 
+test("not sent for want of room: it says to make room and send again", async t => {
+  const { from, spaceId, chat, request } = await open(t, 5);
+  from.refuse = { status: 409, code: "NOT_NOW" };
+  assert.ok((await request("chat.send", { spaceId, target, content: "再说一次", whenBusy: "queue" })).ok);
+  const refused = await chat.until(item => item.data!.outgoing[0]?.state === "refused");
+  await pause(40);
+  const real = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) { if (sql === "BEGIN IMMEDIATE") throw Object.assign(new Error("full"), { errcode: 13 }); real.call(this, sql); });
+  assert.ok((await request("chat.retry", { spaceId, operationId: refused.data!.outgoing[0]!.operationId })).ok);
+  const after = await chat.until(item => item.data!.outgoing[0]?.error?.code === "NOT_SENT");
+  assert.equal(after.data!.outgoing[0]!.error!.message, "本机记不下这条，没有发出去。先腾出一点磁盘空间，再发一次。");
+});
+
 for (const by of ["said again", "changed and sent"]) test(`nobody knows whether it was received, the disk is full, and it is ${by}: not sent, because the old one would be back beside it`, async t => {
   const { dir, from, app, spaceId, chat, request } = await open(t, 5), { store } = app.opened(spaceId)!;
   from.direct = { mode: "steer", expectedTurnId: "run" }; from.doubt = true;

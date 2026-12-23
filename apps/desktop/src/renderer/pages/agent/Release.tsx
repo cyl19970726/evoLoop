@@ -66,12 +66,15 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
 
   // Once the release is no longer asked about, "checking" is not said any more: it can be pressed again.
   const unsure = sent?.unsure, operations = useOperations();
-  const checking = operations.some(operation => operation.operationId === unsure && (operation.state === "sending" || operation.state === "unconfirmed"));
+  const asked = operations.find(operation => operation.operationId === unsure);
+  const checking = asked?.state === "sending" || asked?.state === "unconfirmed", refused = asked?.state === "refused" ? asked.error : null;
   useEffect(() => {
     if (!unsure || checking) return;
-    const timer = setTimeout(() => setSent(now => now && now.unsure === unsure ? { ...now, unsure: undefined, trouble: null } : now), 1500);
+    const settle = (trouble: string | null) => setSent(now => now && now.unsure === unsure ? { ...now, unsure: undefined, trouble } : now);
+    if (refused) { settle(refusals[refused.code] ?? `没放行成：${refusalWords(refused)}`); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    const timer = setTimeout(() => settle(null), 1500);
     return () => clearTimeout(timer);
-  }, [unsure, checking]);
+  }, [unsure, checking, refused, spaceId]);
 
   const releaseRef = useRef(() => {});
   releaseRef.current = () => {

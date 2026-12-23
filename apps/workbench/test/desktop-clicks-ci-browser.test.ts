@@ -193,6 +193,19 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal((await sent("chat.send")).length, 0);
   });
 
+  await t.test("a release later found to be refused says why and says nothing to the agent", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
+    await release(page);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "refused", error: { code: "SESSION_BUSY", message: "busy" } }]);
+    await page.getByText("还有没结束的运行，现在放不了。").first().waitFor({ timeout: 5_000 });
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.waitForTimeout(500);
+    assert.equal((await sent("chat.send")).length, 0);
+  });
+
   await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
     const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" };
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure })], { session: "blocked" }),
@@ -255,11 +268,26 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate(() => (window as any).push("operations", [{ operationId: "lost-1", type: "decision.request.answer", createdAt: "", state: "unconfirmed" }]));
     assert.equal(await first.isDisabled(), true, "still being asked about");
     await page.evaluate(() => (window as any).push("operations", []));
-    await card.getByText("没查到它收到了，可以再选一次。").waitFor({ timeout: 5_000 });
+    // Not at once: the card that goes away by itself is given its time.
+    await page.waitForTimeout(3000);
+    assert.equal(await first.isDisabled(), true);
+    await card.getByText("还没确认收到，可以再选一次。").waitFor({ timeout: 6_000 });
     assert.equal(await first.isDisabled(), false);
     await page.evaluate("window.lost = false");
     await first.click();
     assert.equal((await sent("command.run")).length, 2);
+  });
+
+  await t.test("an answer later found to be refused opens the card again and says why, once", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
+    await page.evaluate("window.lost = true");
+    await first.click();
+    await card.getByText("还没确认收到，正在核对。").waitFor();
+    await push(page, "operations", [{ operationId: "lost-1", type: "decision.request.answer", createdAt: at(1), state: "refused", error: { code: "VERSION_CONFLICT", message: "decision request changed" } }]);
+    await card.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 3_000 });
+    assert.equal(await first.isDisabled(), false);
+    assert.deepEqual((await sent("operation.dismiss")).map(item => item.operationId), ["lost-1"]);
   });
 
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
