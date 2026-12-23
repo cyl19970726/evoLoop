@@ -192,6 +192,22 @@ test("the event lock is the last thing a transaction waits for: a foreign key ch
   } finally { first.release(); second.release(); await pool.query("DROP TABLE probe_child, probe_parent"); }
 });
 
+test("a write does not wait for the project row, so it cannot deadlock with the writers that lock that row first", async () => {
+  // Division decisions and new queues lock the project row and then go on to other objects (orchestration.ts, queues.ts).
+  const id = randomUUID(); await goal(pool, id);
+  const holder = await pool.connect();
+  try {
+    await holder.query("BEGIN"); await holder.query("SELECT project_id FROM project WHERE project_id=$1 FOR UPDATE", [project]);
+    let done = false;
+    const write = pool.query("UPDATE project_goal SET version=version+1 WHERE goal_id=$1", [id]).then(() => { done = true; });
+    write.catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await holder.query("UPDATE project_goal SET version=version+1 WHERE goal_id=$1", [id]);
+    assert.equal(done, true, "it was not held up");
+    await holder.query("COMMIT"); await write;
+  } catch (error) { await holder.query("ROLLBACK"); throw error; } finally { holder.release(); }
+});
+
 test("a transaction that writes in two projects cannot deadlock with one that writes in the other order", async () => {
   await Promise.all(Array.from({ length: 40 }, (_, i) => inTransaction(async c => {
     for (const p of i % 2 ? [project, other] : [other, project]) await goal(c, randomUUID(), p);
@@ -261,10 +277,12 @@ test("session.state follows the Session, its Turns and its recovery gate, and is
   assert.deepEqual(statesOf(started), ["working"]);
   assert.ok(started.some(r => r.event.kind === "object.changed" && r.event.objectType === "message" && r.event.objectId === messageId && r.event.sessionId === id));
   assert.ok(!JSON.stringify(started).includes("Private"));
-  assert.deepEqual(statesOf(await eventsOf(() => pool.query(`UPDATE session_message_processing SET interrupt_operation_id=$2,interrupt_actor_id='lead',interrupt_reason='stop',
-    interrupt_requested_at=now(),version=version+1,updated_at=now() WHERE processing_id=$1`, [processingId, randomUUID()]))), []);
+  const stopEvent = (rows: Awaited<ReturnType<typeof eventsOf>>) => rows.map(r => r.event.kind === "object.changed" && [r.event.objectType, r.event.objectId, r.event.revision]);
+  const requested = await eventsOf(() => pool.query(`UPDATE session_message_processing SET interrupt_operation_id=$2,interrupt_actor_id='lead',interrupt_reason='stop',
+    interrupt_requested_at=now(),version=version+1,updated_at=now() WHERE processing_id=$1`, [processingId, randomUUID()]));
+  assert.deepEqual(stopEvent(requested), [["message", messageId, null]], "asking to stop is written on the processing row alone");
   const attempted = await eventsOf(() => pool.query("UPDATE session_message_processing SET interrupt_attempted_at=now(),version=version+1,updated_at=now() WHERE processing_id=$1", [processingId]));
-  assert.deepEqual(attempted.map(r => r.event.kind === "object.changed" && [r.event.objectType, r.event.objectId, r.event.revision]), [["message", messageId, null]], "a stop that was sent is written on the processing row alone");
+  assert.deepEqual(stopEvent(attempted), [["message", messageId, null]], "and so is that the stop was sent");
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=now() WHERE processing_id=$1", [processingId]))), ["idle"]);
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now() WHERE session_id=$1", [id]))), ["blocked"]);
   assert.deepEqual(statesOf(await eventsOf(() => session("reserved"))), ["starting"]);
