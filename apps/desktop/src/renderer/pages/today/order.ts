@@ -31,10 +31,14 @@ export function since(at: string, now: number): string {
 }
 
 /**
- * How far a goal's stages are: done Tasks of all that were not cancelled. The service counts a cancelled Task as closed; its
- * `cancelled` count, when it gives one, comes out of both numbers. Null: the goal has no stage.
+ * The one number of a goal: how many of its Tasks were used for real, of all that were not cancelled. A service that does not say
+ * that gives how many are done instead, and the word beside the number says which it is. Null: the goal has no stage.
  */
-export function finishedOf(stages: ReadonlyArray<{ tasks: { closed: number; total: number; cancelled?: number } }> | undefined): { closed: number; total: number } | null {
+export function progressOf(stages: ReadonlyArray<{ tasks: { closed: number; total: number; cancelled?: number; usedForReal?: number } }> | undefined):
+  { word: "真用过" | "办完"; count: number; total: number } | null {
   if (!stages) return null;
-  return stages.reduce((sum, { tasks }) => ({ closed: sum.closed + tasks.closed - (tasks.cancelled ?? 0), total: sum.total + tasks.total - (tasks.cancelled ?? 0) }), { closed: 0, total: 0 });
+  // Absent is not zero. A Task can be used before it is closed, so the two numbers are not parts of each other.
+  const used = stages.every(({ tasks }) => tasks.usedForReal !== undefined);
+  return stages.reduce((sum, { tasks }) => ({ word: sum.word, count: sum.count + (used ? tasks.usedForReal! : tasks.closed - (tasks.cancelled ?? 0)), total: sum.total + tasks.total - (tasks.cancelled ?? 0) }),
+    { word: used ? "真用过" as const : "办完" as const, count: 0, total: 0 });
 }

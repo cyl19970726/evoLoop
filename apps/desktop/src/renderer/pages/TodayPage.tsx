@@ -10,7 +10,7 @@ import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
-import { finishedOf, waitingInOrder } from "./today/order";
+import { progressOf, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { answeredHere, Waiting } from "./today/Waiting";
@@ -110,15 +110,15 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
               <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
                 {aims.map(goal => {
                   const stage = stages?.find(item => item.goalId === goal.id && item.state === "active");
-                  const counted = finishedOf(milestones?.stages.filter(item => item.goalId === goal.id));
+                  const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
                   return (
                     <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
                       <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>
                       {stage && <p className="line-clamp-2 text-label text-text-secondary">{stage.deliverable}</p>}
                       {counted && counted.total > 0 && (
                         <div className="mt-1 flex items-center gap-2.5">
-                          <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.closed / counted.total}%` }} /></span>
-                          <span className="flex-none text-caption tabular-nums text-muted-foreground">办完 {counted.closed} / {counted.total}</span>
+                          <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
+                          <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
                         </div>
                       )}
                     </li>

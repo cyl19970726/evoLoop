@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { taskFacts } from "../src/renderer/pages/task";
-import { finishedOf, since, waitingId, waitingInOrder } from "../src/renderer/pages/today/order";
+import { progressOf, since, waitingId, waitingInOrder } from "../src/renderer/pages/today/order";
 import { waitingCount } from "../src/shared/team";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
@@ -41,7 +41,11 @@ test("a task says only what is stored about it", () => {
   assert.deepEqual(facts("cancelled").steps, []);
 });
 
-test("a cancelled Task counts neither as done nor among the goal's Tasks", () => {
-  assert.deepEqual(finishedOf([{ tasks: { closed: 3, total: 10, cancelled: 2 } }, { tasks: { closed: 1, total: 4 } }]), { closed: 2, total: 12 });
-  assert.equal(finishedOf(undefined), null);
+test("a goal counts the Tasks used for real; a service that does not say gives the done ones; cancelled ones are in neither", () => {
+  const stage = (closed: number, total: number, more: { cancelled?: number; usedForReal?: number } = {}) => ({ tasks: { closed, total, ...more } });
+  assert.deepEqual(progressOf([stage(3, 10, { cancelled: 2 }), stage(1, 4)]), { word: "办完", count: 2, total: 12 });
+  // More used than done: one that is not closed yet was used.
+  assert.deepEqual(progressOf([stage(3, 10, { cancelled: 2, usedForReal: 2 }), stage(0, 4, { cancelled: 0, usedForReal: 1 })]), { word: "真用过", count: 3, total: 12 });
+  assert.deepEqual(progressOf([stage(5, 5, { cancelled: 0, usedForReal: 0 })]), { word: "真用过", count: 0, total: 5 }, "none used is a number, not a missing one");
+  assert.equal(progressOf(undefined), null);
 });
