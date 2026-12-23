@@ -84,15 +84,16 @@ test("the older part is refused while the newer part is here: a line says so, an
 
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 /** What the service answers for a Session whose work directory was removed: the record cannot be read, and will not be again. */
-const recordRemoved = (page: unknown) => ({ ...page as object, entries: [], nextCursor: null, limitations: ["工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。"],
+const recordRemoved = (page: unknown) => ({ ...page as object, recordGone: true, entries: [], nextCursor: null, limitations: ["换了一种说法。"],
   capabilities: { history: false, live: false, originalToolDetail: true, reason: "Native history unavailable or unsupported" } });
 
+const until = async (fits: () => boolean, what: string) => { for (const limit = Date.now() + 4000; !fits();) { assert.ok(Date.now() < limit, what); await pause(3); } };
+const nothingRead = { sessionKey, sessionTitle: "对话", pending: [], turns: [], messagesCursor: null, observedAt: minute(1), partial: true, unsupportedKinds: [],
+  live: { cursor: "", resetRequired: true, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null } };
 test("the work directory of a Session was removed: what is here stays, a line says the rest cannot be read, and it is not asked for again", async t => {
   const { from, app, spaceId, chat } = await open(t, 700);
   const path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, asked = () => from.requests.filter(item => item.includes("/timeline")).length;
-  from.routes = (_method, at) => at === path ? { status: 200, body: recordRemoved({ sessionKey, sessionTitle: "对话", pending: [], turns: [], messagesCursor: null, observedAt: minute(1), partial: true, unsupportedKinds: [],
-    live: { cursor: "", resetRequired: true, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null } }) } : null;
-  app.opened(spaceId)!.engine.refresh({ name: "me" });
+  from.routes = (_method, at) => at === path ? { status: 200, body: recordRemoved(nothingRead) } : null;
   from.drop();
   await chat.until(item => item.data!.segments[0]!.unreadable === true, "said");
   assert.equal(chat.last!.data!.older, "end");
@@ -101,6 +102,28 @@ test("the work directory of a Session was removed: what is here stays, a line sa
   const before = asked();
   await pause(150);
   assert.equal(asked(), before);
+});
+
+test("the directory is removed while the conversation is open: reading further up finds it out and stops there", async t => {
+  const { from, spaceId, chat, request } = await open(t, 700);
+  from.routes = (_method, at) => at === `/session-work/${encodeURIComponent(sessionKey)}/timeline` ? { status: 200, body: recordRemoved(nothingRead) } : null;
+  await request("chat.older", { spaceId, target });
+  await chat.until(item => item.data!.segments[0]!.unreadable === true, "said");
+  assert.equal(chat.last!.data!.older, "end");
+  assert.equal(bodies(chat.last).length, 50);
+});
+
+test("a service without the field: the record is taken to be away for now, and asked for again", async t => {
+  const { from, app, chat } = await open(t, 700);
+  from.routes = (_method, at) => at === `/session-work/${encodeURIComponent(sessionKey)}/timeline` ? { status: 200, body: { ...recordRemoved(nothingRead), recordGone: undefined,
+    limitations: ["工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。"] } } : null;
+  const asked = () => from.requests.filter(item => item.includes("/timeline")).length;
+  from.drop();
+  await chat.until(item => item.error?.code === "HISTORY_UNAVAILABLE", "a failure, not an end");
+  assert.notEqual(chat.last!.data!.segments[0]!.unreadable, true);
+  assert.equal(chat.last!.data!.older, "more");
+  const before = asked();
+  await until(() => asked() > before, "asked again");
 });
 
 test("scrolling up reads on, from the copy first, and still works after the service was restarted", async t => {

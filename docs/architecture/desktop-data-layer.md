@@ -59,7 +59,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - `chat.segments`：从旧到新。换过主会话就有几段，`handover` 不为空时在这段上面画一行交接。
 - `segment.entries`：从旧到新，类型就是现有时间线的 `WorkspaceEntry`。正在写的那条，正文自己变长；没变的条目对象不变，列表不用重画。
 - `segment.turns`：按 `entry.turnId` 找这一轮，任务在 `turn.origin.taskId`，用来折任务卡。
-- 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（服务回 200，在 `limitations` 里说明）同样处理，已保存的消息照常读。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
+- 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（时间线答复带 `recordGone`）同样处理，已保存的消息照常读；没有这个字段的旧服务照“暂时读不到”重试。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。

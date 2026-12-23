@@ -27,8 +27,8 @@ const mostHeld = 5000;
 /** The place is not known any more: there is more above, and it has to be found again. */
 const lost = "?";
 const historyGone: Failure = { code: "HISTORY_UNAVAILABLE", message: "暂时读不到这段对话的记录。" };
-/** The work directory of the Session was removed: its record will not be read again. The service says so in this sentence and gives no code for it. */
-const removed = (page: SessionTimelinePage): boolean => !page.capabilities.history && page.limitations.some(item => item.startsWith("工作目录已经不在"));
+/** The work directory of the Session was removed: its record will not be read again. A service without the field leaves it looking like a passing failure. */
+const removed = (page: SessionTimelinePage): boolean => page.recordGone === true;
 
 export interface ChatsDeps {
   api: Api; store: Store; projectId: string;
