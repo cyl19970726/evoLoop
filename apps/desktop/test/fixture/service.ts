@@ -160,7 +160,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const [, key] = /^\/session-work\/([^/]+)\/timeline$/.exec(path) ?? [], [, operation] = /^\/operations\/(.+)$/.exec(path) ?? [], [, input] = /\/direct-inputs\/(.+)$/.exec(path) ?? [];
     const [, talk, item] = /^\/session-work\/([^/]+)\/timeline\/items\/([^/]+)$/.exec(path) ?? [], whole = talk && service.whole.get(item!);
     if (whole) return answer(200, whole);
-    const [, mediaId] = /^\/sessions\/[^/]+\/media\/([^/]+)$/.exec(path) ?? [], medium = mediaId && service.media.get(mediaId);
+    const [, mediaId] = /^\/sessions\/[^/]+\/media\/([^/]+)$/.exec(path) ?? [], medium = mediaId ? service.media.get(mediaId) : undefined;
     if (mediaId && !medium) return answer(404, { code: "NOT_FOUND", message: "没有这个附件。" });
     if (medium?.type === "forbidden") return answer(403, { code: "FORBIDDEN", message: "不能读这个会话。" });
     if (medium) {
