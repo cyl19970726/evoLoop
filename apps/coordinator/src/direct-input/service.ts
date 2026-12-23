@@ -139,9 +139,10 @@ export class DirectInputService {
       hasDecisionAuthority(principal,projectId,"session")?undefined:principal.actorId);
     return {...page,items:page.items.map(publicDirectInput)};
   }
-  /** `claim` runs inside the reservation of a new input, before anything is sent; see the seat service. */
+  /** `claim` runs inside the reservation of a new input, before anything is sent; `sending` right before the native call, so a
+   * caller knows that an error thrown without it left nothing with the runtime. See the seat service. */
   async submit(principal:Principal,projectId:string,sessionId:string,command:DirectInputCommand,
-    claim?:Parameters<PgDirectInputs["reserve"]>[7]):Promise<DirectInputReceipt>{
+    caller:{claim?:Parameters<PgDirectInputs["reserve"]>[7];sending?():void}={}):Promise<DirectInputReceipt>{
     if(!hasPermission(principal,projectId,"session")||!mayAccessSession(principal,projectId,sessionId)||!this.deps.canWrite())
       throw new DomainError("FORBIDDEN","Current Session writer is unavailable");
     const key=`${projectId}\u0000${command.inputId}`;
@@ -175,7 +176,7 @@ export class DirectInputService {
         throw new DomainError("NATIVE_ADMISSION_MISSING",qualification.reason);
       fingerprint=qualification.fingerprint;
     }
-    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,claim);
+    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,caller.claim);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
     if(reserved.created)await this.deps.attachments?.record(projectId,record.inputId,checked.ids);
@@ -216,10 +217,12 @@ export class DirectInputService {
         const turnId=record.expectedTurnId!;
         // The native runtime validates expectedTurnId. A review/start Turn and its execution child
         // can have different IDs in history, so a local history lookup cannot decide steerability.
+        caller.sending?.();
         const receipt=await runtime.steerTurn(binding,turnId,input,record.inputId,extra);
         await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
         return publicDirectInput(await this.deps.store.accept(projectId,record.inputId,receipt.turnId,receipt.itemId));
       }
+      caller.sending?.();
       const turn=await runtime.startConversationTurn(binding,input,record.inputId,extra);
       await this.deps.attachments?.consumed(projectId,prepared.ids,record.inputId).catch(()=>undefined);
       const accepted=publicDirectInput(await this.deps.store.accept(projectId,record.inputId,turn.id,null));
@@ -263,6 +266,11 @@ export class DirectInputService {
       return publicDirectInput(await this.deps.store.unknown(projectId,record.inputId,"Native acknowledgement unavailable; reconcile original input"));
     }
     }finally{release();if(!provedBusy)this.provedUnsent.delete(key);}
+  }
+  /** For the caller that reserved an input and can prove it never left: the record then says so, and it is not tried again. */
+  async abandon(projectId:string,inputId:string,reason:string):Promise<void>{
+    await this.deps.store.reject(projectId,inputId,reason);
+    this.provedUnsent.delete(`${projectId}\u0000${inputId}`);
   }
   /** Read only: a crash or lost reply never causes a second native send. */
   async reconcile(principal:Principal,projectId:string,inputId:string):Promise<DirectInputReceipt>{

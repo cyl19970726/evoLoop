@@ -1,14 +1,18 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { heldSeatProjects } from "../src/seats.ts";
+import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
@@ -503,13 +507,13 @@ test("an interjection refused after it was reserved is queued under another ID, 
     let reserved = false;
     return new SeatService({ ...deps, directInput: {
       capability: async () => ({ available: true, mode: "steer", expectedTurnId: "turn", reasonCode: "READY_TO_STEER", observedAt: now() }),
-      submit: async (_principal: Principal, _project: string, sessionId: string, command: { inputId: string }, claim: (tx: unknown) => Promise<void>) => {
-        if (!reserved) await uow.transaction(projectId, tx => claim(tx));
+      submit: async (_principal: Principal, _project: string, sessionId: string, command: { inputId: string }, caller: { claim(tx: unknown): Promise<void> }) => {
+        if (!reserved) await uow.transaction(projectId, tx => caller.claim(tx));
         reserved = true;
         const answer = answers.shift()!;
         if (answer === "busy") throw new DomainError("SESSION_INPUT_BUSY", "busy");
         return { inputId: command.inputId, sessionId, state: answer === "refused" ? "rejected" : "accepted" };
-      }, get: async () => { throw new DomainError("NOT_FOUND", "none"); } } } as unknown as SeatServiceDeps);
+      }, abandon: async () => {}, get: async () => { throw new DomainError("NOT_FOUND", "none"); } } } as unknown as SeatServiceDeps);
   };
   const retried = await say(service(["busy", "accepted"]), seatId, "second try");
   assert.deepEqual([retried.state, retried.delivery, retried.sessionMessageId], ["sent", "interjected", retried.messageId]);
@@ -519,4 +523,82 @@ test("an interjection refused after it was reserved is queued under another ID, 
     assert.notEqual(queued.sessionMessageId, queued.messageId);
   }
   assert.deepEqual(await inSession(a), ["long:processing", "still busy:queued", "refused outright:queued"]);
+});
+
+/** Sends to the seat from another process that is killed partway through the interjection. */
+async function crash(dies: "sending" | "refused", sessionId: string, seatId: string, turnId: string) {
+  const messageId = randomUUID();
+  const child = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./agent-seats-crash-child.ts", import.meta.url))],
+    { env: { ...process.env, EVOLOOP_SEAT_CRASH: JSON.stringify({ url, schema, projectId, roleId, sessionId, seatId, messageId, turnId, dies }) },
+      encoding: "utf8", timeout: 60_000 });
+  assert.equal(child.signal, "SIGKILL", child.stderr);
+  return messageId;
+}
+const inputState = async (inputId: string) =>
+  (await pool.query("SELECT state FROM session_direct_input WHERE project_id=$1 AND input_id=$2", [projectId, inputId])).rows[0]?.state;
+
+test("killed while interjecting: the words are shown as unconfirmed, and are never sent again by themselves", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("killed-sending", a);
+  const primary = await running(a, "long");
+  const messageId = await crash("sending", a, seatId, `turn-${primary}`);
+  assert.equal(await inputState(messageId), "attempted");
+  const seen = await seats.message(owner, projectId, seatId, messageId);
+  assert.deepEqual([seen.delivery, seen.unconfirmed?.code], [null, "DELIVERY_UNCONFIRMED"]);
+  assert.deepEqual((await seats.unconfirmed(owner, projectId, seatId)).map(value => value.messageId), [messageId]);
+  await seats.deliverHeld(projectId);
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replace" });
+  assert.deepEqual([await inSession(a), await inSession(b)], [["long:processing"], []]);
+});
+
+test("killed after a refusal was saved but before the seat heard of it: the words are sent again", async () => {
+  const a = await session();
+  const seatId = await register("killed-refused", a);
+  const primary = await running(a, "long");
+  const messageId = await crash("refused", a, seatId, `turn-${primary}`);
+  assert.equal(await inputState(messageId), "rejected");
+  assert.ok((await heldSeatProjects(pool)).includes(projectId), "the pump looks at this project");
+  await seats.deliverHeld(projectId);
+  const seen = await seats.message(owner, projectId, seatId, messageId);
+  assert.deepEqual([seen.state, seen.delivery], ["sent", "posted"]);
+  assert.deepEqual(await inSession(a), ["long:processing", "refused and died:queued"]);
+});
+
+test("a second try that fails before anything is sent is not counted as sent", async () => {
+  const a = await session();
+  const seatId = await register("second-try", a);
+  const primary = await running(a, "long"), steered: string[] = [];
+  const turn = { id: `turn-${primary}`, status: "inProgress" as const, completedAtUtc: null };
+  let ready = true;
+  const runtime = { isReady: () => ready, registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) as never, startConversationTurn: async () => turn,
+    // The adapter refuses before writing, then the connection is gone when the same input is tried again.
+    steerTurn: async (): Promise<never> => { ready = false; throw new RuntimeLocalBusyError("busy"); },
+    listTurns: async () => ({ data: [turn], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }) };
+  const binding = { projectId, sessionId: a, roleId, cwd: "/tmp/seat-test", authorizationScope: "project", nativeThreadId: `thread-${a}`,
+    nativeSessionId: `native-${a}`, owner: "evoloop-codex-app-server" as const,
+    resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const } };
+  const direct = new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding,
+    admission: async () => ({ binding, grant: { projectId, sessionId: a, senderActorId: "owner", receiverRoleId: roleId, receiverActorId: "agent",
+      cwd: "/tmp/seat-test", maxTurns: 5, enabled: true, canSteer: true, canStart: true } }) });
+  const message = await say(new SeatService({ ...deps, directInput: direct }), seatId, "not lost");
+  assert.deepEqual([message.state, message.delivery], ["sent", "posted"]);
+  assert.equal(await inputState(message.messageId), "rejected");
+  assert.deepEqual(await inSession(a), ["long:processing", "not lost:queued"]);
+  assert.deepEqual(steered, []);
+});
+
+test("a command refused although the read-only check passed is tried again under a new operation", async () => {
+  const a = await session();
+  const seatId = await register("narrow", a);
+  const service = new SeatService({ ...deps, authority: async () => null, revision: async () => "unchanged" } as unknown as SeatServiceDeps);
+  noGrant.add(a);
+  const message = await say(service, seatId, "through in the end");
+  assert.equal(message.held?.code, "MESSAGE_GRANT_MISSING");
+  noGrant.delete(a);
+  await new Promise(resolve => setTimeout(resolve, 3100));
+  await service.deliverHeld(projectId);
+  assert.equal((await service.message(owner, projectId, seatId, message.messageId)).state, "sent");
+  const memory = service as unknown as { refusals: Map<string, unknown>; complaints: Map<string, unknown> };
+  assert.equal(memory.refusals.has(message.messageId) || memory.complaints.has(message.messageId), false);
 });

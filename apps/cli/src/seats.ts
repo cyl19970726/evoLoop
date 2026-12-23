@@ -10,7 +10,7 @@ export const seatHelp = [
   "seat preview SEAT_UUID --session SESSION_UUID --project UUID (read only: what would move and what the new Session lacks)",
   "seat assign SEAT_UUID --session SESSION_UUID --expected SEQ --reason TEXT --project UUID [--operation UUID] (change the main Session; refused for team.yml members: edit the member's sessionId and team apply)",
   "seat send SEAT_UUID --project UUID (--content TEXT | --file TEXT_FILE | --stdin) [--when interject|queue] [--context-task UUID --context-revision UUID] [--message UUID --operation UUID]",
-  "seat held SEAT_UUID --project UUID; seat message SEAT_UUID MESSAGE_UUID --project UUID",
+  "seat held SEAT_UUID --project UUID (words not sent yet); seat unconfirmed SEAT_UUID --project UUID (interjections nothing has confirmed); seat message SEAT_UUID MESSAGE_UUID --project UUID",
   "seat cancel SEAT_UUID MESSAGE_UUID --version N --reason TEXT --project UUID [--operation UUID] (only words still held)",
   "seat work SEAT_UUID --project UUID [--seq N --cursor CURSOR --limit 1..100] (the Task work of one tenure)",
   "seat plan --project UUID; seat apply --hash SHA256 --project UUID [--operation UUID] (register seats from team.yml and its history; plan writes nothing)",
@@ -88,7 +88,7 @@ export async function seatCommand(cli: SeatCli): Promise<unknown> {
         ...(option("when") ? { whenBusy: option("when") } : {}) });
       return write(`${seat()}/messages`, body, { messageId, operationId });
     }
-    case "held": only(3, projectOnly); return client.get(`${seat()}/messages?state=held`);
+    case "held": case "unconfirmed": only(3, projectOnly); return client.get(`${seat()}/messages?state=${words[1]}`);
     case "message": only(4, projectOnly); return client.get(`${seat()}/messages/${uuid(words[3], "Message")}`);
     case "cancel": {
       only(4, ["project", "version", "reason", "operation"]);

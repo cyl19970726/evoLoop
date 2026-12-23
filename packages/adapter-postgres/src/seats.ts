@@ -1,3 +1,4 @@
+import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -69,6 +70,20 @@ export class PgSeats implements SeatTransaction {
   async heldMessages(seatId: string | null) {
     const r = await this.client.query(`SELECT * FROM agent_seat_message WHERE project_id=$1 AND state='held' AND ($2::uuid IS NULL OR seat_id=$2)
       ORDER BY seat_id,ordered_at,position`, [this.projectId, seatId]);
+    return r.rows.map(message);
+  }
+  async interjection(sessionId: string, inputId: string) {
+    // A refused steer has a message under its own ID exactly when its words were queued instead (see PgDirectInputs).
+    const { rows: [row] } = await this.client.query(`SELECT d.state, d.state='rejected' AND EXISTS(SELECT 1 FROM session_message m
+        WHERE m.project_id=d.project_id AND m.message_id=d.input_id) AS queued
+      FROM session_direct_input d WHERE d.project_id=$1 AND d.session_id=$2 AND d.input_id=$3`, [this.projectId, sessionId, inputId]);
+    return row ? { state: row.state as DirectInputState, queued: row.queued as boolean } : null;
+  }
+  async unconfirmedInterjections(seatId: string | null) {
+    const r = await this.client.query(`SELECT s.* FROM agent_seat_message s JOIN session_direct_input d
+        ON d.project_id=s.project_id AND d.session_id=s.session_id AND d.input_id=s.session_message_id
+      WHERE s.project_id=$1 AND s.state='sent' AND s.delivery='interjected' AND d.state<>'accepted' AND ($2::uuid IS NULL OR s.seat_id=$2)
+      ORDER BY s.seat_id,s.ordered_at,s.position`, [this.projectId, seatId]);
     return r.rows.map(message);
   }
   async work(sessionId: string, from: string | null, to: string | null, before: string | null, limit: number) {
@@ -224,6 +239,10 @@ export class PgSeats implements SeatTransaction {
 
 /** Projects with words still waiting for a seat: what the delivery pump looks at. */
 export async function heldSeatProjects(pool: { query(sql: string): Promise<{ rows: QueryResultRow[] }> }): Promise<string[]> {
-  const r = await pool.query("SELECT DISTINCT project_id FROM agent_seat_message WHERE state='held'");
+  // Held words, and interjections that were refused before the seat could write that down.
+  const r = await pool.query(`SELECT project_id FROM agent_seat_message WHERE state='held'
+    UNION SELECT s.project_id FROM agent_seat_message s JOIN session_direct_input d
+      ON d.project_id=s.project_id AND d.session_id=s.session_id AND d.input_id=s.session_message_id
+    WHERE s.state='sent' AND s.delivery='interjected' AND d.state='rejected'`);
   return r.rows.map(row => row.project_id as string);
 }

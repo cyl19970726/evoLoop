@@ -38,8 +38,8 @@ export function registerSeatRoutes(app: FastifyInstance, service: SeatService): 
   });
   app.get(`${base}/seats/:seatId/messages`, async request => {
     const { projectId, seatId } = one.parse(request.params);
-    z.strictObject({ state: z.literal("held") }).parse(request.query);
-    return service.held(who(request), projectId, seatId);
+    const { state } = z.strictObject({ state: z.enum(["held", "unconfirmed"]) }).parse(request.query);
+    return service[state](who(request), projectId, seatId);
   });
   app.get(`${base}/seats/:seatId/messages/:messageId`, async request => {
     const { projectId, seatId, messageId } = message.parse(request.params);

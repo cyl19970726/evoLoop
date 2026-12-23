@@ -1,10 +1,11 @@
 import { z } from "zod";
+import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
 import type { SessionKey } from "./session-work.js";
 
 /**
  * Agent seats (DEC-072: the chat follows the agent, the Session follows the work). A seat is one resident agent of a Role; it
- * has a current main Session, and an append-only list of who held it. Interface only so far: see docs/architecture/agent-seats.md.
+ * has a current main Session, and an append-only list of who held it. See docs/architecture/agent-seats.md.
  */
 const id = z.uuid();
 const why = z.string().trim().min(1).max(4000);
@@ -152,6 +153,10 @@ export interface SeatReader {
   messageByOperation(operationId: string): Promise<SeatMessageRecord | null>;
   /** In their order; `seatId` null: every seat of the project. */
   heldMessages(seatId: string | null): Promise<SeatMessageRecord[]>;
+  /** What the record of an interjection says now; `queued`: it was refused and its words became an ordinary message. */
+  interjection(sessionId: string, inputId: string): Promise<{ state: DirectInputState; queued: boolean } | null>;
+  /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
+  unconfirmedInterjections(seatId: string | null): Promise<SeatMessageRecord[]>;
   /** Work of a Task done in this Session between the two times, newest first. */
   work(sessionId: string, from: string | null, to: string | null, before: string | null, limit: number): Promise<SeatWorkItem[]>;
   /** Every applied team.yml, oldest first. */
@@ -183,6 +188,9 @@ export interface SeatMessage {
   sessionMessageId: string | null;
   held: SeatBlock | null;
   waiting: { code: SeatWaitCode; reason: string } | null;
+  /** An interjection nothing has confirmed: the agent may or may not have the words. `delivery` is then null. The service
+   * never sends them again by itself; the sender decides, and sends them as a new message. */
+  unconfirmed: { code: "DELIVERY_UNCONFIRMED"; reason: string; actions: string[] } | null;
   version: number; createdAt: string; updatedAt: string;
 }
 

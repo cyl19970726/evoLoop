@@ -7,7 +7,7 @@ import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
-import { seatBlock, WAITING } from "./blocks.js";
+import { seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
 /** Records, in the same transaction as the delivery, that the words went into this Session; it refuses when the seat moved
@@ -15,8 +15,11 @@ import { missingGrants, type SessionGrants } from "./grants.js";
 type Claim = (tx: Pick<Transaction, "seats">) => Promise<void>;
 /** Not a DomainError: the whole transaction rolls back and nothing reaches the operation journal. */
 class SeatStale extends Error {}
-/** The longest a refused delivery waits before the pump asks again when nothing it can see has changed. */
-const MAX_BACKOFF_MS = 60_000;
+/** The longest the pump waits, when nothing it can see has changed, after the read-only check refused; and after a command was
+ * refused, which each new try adds to the journal. */
+const MAX_BACKOFF_MS = 60_000, MAX_COMMAND_BACKOFF_MS = 3_600_000;
+/** What the words themselves are refused for: asking again cannot change it, so the operation stays the same one. */
+const REFUSED_FOR_GOOD = new Set(["CONTEXT_NOT_FOUND", "TASK_REVISION_MISMATCH", "INVALID_REVIEW_NOMINATION", "ALREADY_EXISTS"]);
 
 export interface SeatServiceDeps {
   uow: UnitOfWork;
@@ -30,7 +33,9 @@ export interface SeatServiceDeps {
   /** Absent when this instance runs no runtime: nothing can be interjected. */
   directInput?: {
     capability(principal: Principal, projectId: string, sessionId: string, context?: MessageTaskContext): Promise<DirectInputCapability>;
-    submit(principal: Principal, projectId: string, sessionId: string, command: DirectInputCommand, claim: Claim): Promise<DirectInputReceipt>;
+    submit(principal: Principal, projectId: string, sessionId: string, command: DirectInputCommand,
+      caller: { claim: Claim; sending(): void }): Promise<DirectInputReceipt>;
+    abandon(projectId: string, inputId: string, reason: string): Promise<void>;
     get(principal: Principal, projectId: string, inputId: string): Promise<DirectInputReceipt>;
   } | undefined;
   /** Read on every use: private configuration with the applied team.yml composed in. */
@@ -61,7 +66,7 @@ export class SeatService {
   /** Words being delivered right now; one coordinator owns the database, so this is enough to keep two senders apart. */
   private readonly inFlight = new Map<string, Promise<SeatMessageRecord>>();
   /** Refused deliveries, by message: the pump waits longer each time while what it was refused over stays the same. */
-  private readonly refusals = new Map<string, { fingerprint: string; tries: number; notBefore: number }>();
+  private readonly refusals = new Map<string, { fingerprint: string; tries: number; commands: number; notBefore: number }>();
   private readonly complaints = new Map<string, string>();
   constructor(private readonly deps: SeatServiceDeps) {}
 
@@ -227,6 +232,10 @@ export class SeatService {
 
   private async view(reader: Reader, row: SeatMessageRecord): Promise<SeatMessage> {
     let waiting: SeatMessage["waiting"] = null;
+    // The row says which way the words went; only the interjection's own record says that the runtime took them.
+    const input = row.state === "sent" && row.delivery === "interjected" && row.sessionId && row.sessionMessageId
+      ? await seats(reader).interjection(row.sessionId, row.sessionMessageId) : null;
+    const unconfirmed = input && input.state !== "accepted" ? UNCONFIRMED : null;
     if (row.state === "sent" && row.delivery === "posted" && row.sessionMessageId && row.sessionId) {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
@@ -237,7 +246,7 @@ export class SeatService {
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
-      content: row.content, context: row.context, state: row.state, delivery: row.delivery,
+      content: row.content, context: row.context, state: row.state, delivery: unconfirmed ? null : row.delivery, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
       held: row.state === "held" ? row.held : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
@@ -305,6 +314,10 @@ export class SeatService {
   private async stored(row: SeatMessageRecord): Promise<SeatMessageRecord> {
     return this.deps.uow.read(row.projectId, async reader => await seats(reader).message(row.messageId) ?? notFound("Seat message"));
   }
+  private forget(messageId: string) {
+    this.refusals.delete(messageId);
+    this.complaints.delete(messageId);
+  }
   private complain(row: SeatMessageRecord, error: unknown) {
     const text = message(error);
     // Once per message and cause: the pump comes back every few seconds.
@@ -343,6 +356,7 @@ export class SeatService {
       return saved;
     });
     if (refused && next.state === "held") throw new SeatStale();
+    if (next.state === "sent") this.forget(next.messageId);
     return next;
   }
 
@@ -377,7 +391,7 @@ export class SeatService {
           session ? await reader.countLiveSessionsForRole?.(session.roleId) ?? null : null] };
     });
     const { row, sessionId, targetId } = facts;
-    if (row.state !== "held") return row;
+    if (row.state !== "held") { this.forget(row.messageId); return row; }
     // Posted before the service could record it.
     if (facts.postedTo) return this.save(row, { state: "sent", delivery: "posted", sessionId: facts.postedTo,
       sessionMessageId: targetId, held: null, waitCode: null });
@@ -388,12 +402,15 @@ export class SeatService {
 
     const fingerprint = createHash("sha256").update(JSON.stringify([await this.deps.revision(projectId), sessionId,
       sender.actorId, sender.origin ?? null, ...facts.changes])).digest("hex");
-    const before = this.refusals.get(row.messageId);
+    const last = this.refusals.get(row.messageId), before = last?.fingerprint === fingerprint ? last : undefined;
     // The pump only; a person sending, or a change it can see, asks again at once.
-    if (!principal && before?.fingerprint === fingerprint && Date.now() < before.notBefore) return row;
-    const refuse = async (code: string) => {
-      const tries = before?.fingerprint === fingerprint ? before.tries + 1 : 1;
-      this.refusals.set(row.messageId, { fingerprint, tries, notBefore: Date.now() + Math.min(3000 * 2 ** (tries - 1), MAX_BACKOFF_MS) });
+    if (!principal && before && Date.now() < before.notBefore) return row;
+    const refuse = async (code: string, fromCommand = false) => {
+      const tries = (before?.tries ?? 0) + 1;
+      // The check passed and the command did not: a repeat of that operation would only replay the refusal.
+      const commands = (before?.commands ?? 0) + (fromCommand && !REFUSED_FOR_GOOD.has(code) ? 1 : 0);
+      this.refusals.set(row.messageId, { fingerprint, tries, commands,
+        notBefore: Date.now() + Math.min(3000 * 2 ** (tries - 1), commands ? MAX_COMMAND_BACKOFF_MS : MAX_BACKOFF_MS) });
       return this.hold(row, await this.holdCode(row, projectId, sessionId, code));
     };
     const problem = await this.deps.authority(sender, projectId, sessionId, row.context?.taskId);
@@ -410,15 +427,27 @@ export class SeatService {
         const claim = this.claim(row, sessionId, targetId, "interjected", null);
         // A second try only for an input that was reserved and then proved unsent.
         for (let tries = 0; ; tries++) {
-          try { return await this.settle(row, targetId, await direct.submit(sender, projectId, sessionId, command, claim)); }
+          let sending = false, receipt: DirectInputReceipt;
+          try { receipt = await direct.submit(sender, projectId, sessionId, command, { claim, sending: () => { sending = true; } }); }
           catch (error) {
-            if (!(error instanceof DomainError)) throw error;
+            if (error instanceof SeatStale) throw error;
             // Nothing was reserved, so nothing was sent: queue it below.
-            if ((await this.stored(row)).state !== "sent") break;
-            // Reserved: it counts as sent, unless the refusal proves it never left.
-            if (error.code !== "SESSION_INPUT_BUSY") return this.stored(row);
-            if (tries) return this.settle(row, targetId, { state: "rejected", sessionId });
+            if ((await this.stored(row)).state !== "sent") {
+              if (!(error instanceof DomainError)) throw error;
+              break;
+            }
+            // Proof that nothing left: thrown before the native call, or the adapter refused before writing.
+            const busy = error instanceof DomainError && error.code === "SESSION_INPUT_BUSY";
+            if (sending && !busy) {
+              // It may have arrived. It stays counted as sent, and is shown as unconfirmed until its record says more.
+              this.complain(row, error);
+              return this.stored(row);
+            }
+            if (busy && !tries) continue;
+            await direct.abandon(projectId, targetId, `Not sent: ${message(error)}`.slice(0, 500));
+            return this.settle(row, targetId, { state: "rejected", sessionId });
           }
+          return this.settle(row, targetId, receipt);
         }
       } else if (capability.reasonCode === "NATIVE_STEER_UNAVAILABLE" || capability.reasonCode === "NATIVE_UNAVAILABLE") waitCode = "STEER_UNSUPPORTED";
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
@@ -427,7 +456,7 @@ export class SeatService {
     let result: CommandResult;
     try {
       result = await this.deps.execute(sender, { type: "session.message.post", projectId,
-        operationId: operationFor(projectId, targetId, sessionId, fingerprint), messageId: targetId,
+        operationId: operationFor(projectId, targetId, sessionId, fingerprint, String(before?.commands ?? 0)), messageId: targetId,
         target: { kind: "owned", sessionId }, content: row.content, ...(row.context ? { context: row.context } : {}) },
       this.claim(row, sessionId, targetId, "posted", waitCode));
     } catch (error) {
@@ -435,14 +464,14 @@ export class SeatService {
       throw error;
     }
     if (result.status === "applied") {
-      this.refusals.delete(row.messageId);
+      this.forget(row.messageId);
       this.deps.posted();
       return this.stored(row);
     }
     // An interjection with this ID is already on record, wherever it went: the record says what happened to the words.
     if (result.code === "INPUT_ID_IS_DIRECT_INPUT" && direct)
       return this.settle(row, targetId, await direct.get(sender, projectId, targetId));
-    return refuse(result.code);
+    return refuse(result.code, true);
   }
 
   /** Says what the refusal was about; one that fits none of these says so instead of blaming the team's rules. */
@@ -471,6 +500,7 @@ export class SeatService {
   /** Sends whatever can go now. Run by the pump, and right after a seat changes its Session. */
   async deliverHeld(projectId: string): Promise<void> {
     if (!this.deps.canWrite()) return;
+    await this.settleRefused(projectId);
     const held = await this.deps.uow.read(projectId, reader => seats(reader).heldMessages(null));
     const stopped = new Set<string>();
     for (const row of held) {
@@ -486,6 +516,24 @@ export class SeatService {
       }
     }
   }
+  /** An interjection refused on record before the seat could write it down: its words go back to waiting, or are where the
+   * refusal queued them. One whose outcome is unknown is left alone. */
+  private async settleRefused(projectId: string): Promise<void> {
+    const rows = await this.deps.uow.read(projectId, async reader => {
+      const store = seats(reader), found: Array<{ row: SeatMessageRecord; queued: boolean }> = [];
+      for (const row of await store.unconfirmedInterjections(null)) {
+        const input = await store.interjection(row.sessionId!, row.sessionMessageId!);
+        if (input?.state === "rejected") found.push({ row, queued: input.queued });
+      }
+      return found;
+    });
+    for (const { row, queued } of rows) {
+      try {
+        await this.settle(row, row.sessionMessageId!,
+          { state: "rejected", sessionId: row.sessionId!, ...(queued ? { queuedMessageId: row.sessionMessageId! } : {}) });
+      } catch (error) { if (!(error instanceof SeatStale)) this.complain(row, error); }
+    }
+  }
   /** Delivery after a change that is already saved: its failure must not read as the change's. */
   private async deliverAfter(projectId: string): Promise<void> {
     await this.deliverHeld(projectId).catch(error => console.warn(`Held seat messages were not delivered: ${message(error)}`));
@@ -497,6 +545,16 @@ export class SeatService {
       await seats(reader).get(seatId) ?? notFound("Seat");
       const result: SeatMessage[] = [];
       for (const row of await seats(reader).heldMessages(seatId)) result.push(await this.view(reader, row));
+      return result;
+    });
+  }
+  /** Interjections nothing has confirmed. A Session's timeline shows only accepted ones, so these are read from here. */
+  async unconfirmed(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
+    this.requireMember(principal, projectId);
+    return this.deps.uow.read(projectId, async reader => {
+      await seats(reader).get(seatId) ?? notFound("Seat");
+      const result: SeatMessage[] = [];
+      for (const row of await seats(reader).unconfirmedInterjections(seatId)) result.push(await this.view(reader, row));
       return result;
     });
   }
@@ -525,6 +583,7 @@ export class SeatService {
       await store.updateMessage(next, current.version);
       return next;
     });
+    this.forget(messageId);
     await this.deliverAfter(projectId);
     return this.read(projectId, row);
   }

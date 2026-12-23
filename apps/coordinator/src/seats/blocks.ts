@@ -32,3 +32,6 @@ export const WAITING: Record<SeatWaitCode, string> = {
   STEER_NOT_GRANTED: "你没有向这个会话插话的授权，已经排队，忙完就读。",
   PROVIDER_HELD: "模型额度或登录暂停了，已经排队，恢复后再读。",
 };
+
+export const UNCONFIRMED = { code: "DELIVERY_UNCONFIRMED" as const, reason: "这句插话还没确认对方收到没有。",
+  actions: ["看对方的回应里有没有这句话。", "没有的话可以再发一次；系统不会自己重发。"] };
