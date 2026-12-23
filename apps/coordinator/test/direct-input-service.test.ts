@@ -441,3 +441,13 @@ test("capability: a stopped Session offers no idle start and says it waits for r
   assert.equal((await stopped("message_pending")).reasonCode, "RECOVERY_IN_PROGRESS");
   assert.equal((await stopped("open")).reasonCode, "READY_TO_START");
 });
+
+test("capability: a stopped Session says why even while a retried message holds the short lock", async () => {
+  const lock = new SessionSteerLock();
+  lock.acquire(projectId, sessionId);
+  const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true) } as never;
+  const answer = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }) } as never,
+    lock, runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
+  assert.equal((await answer("blocked")).reasonCode, "RECOVERY_BLOCKED");
+  assert.equal((await answer("open")).reasonCode, "SESSION_INPUT_BUSY");
+});

@@ -102,12 +102,13 @@ export class DirectInputService {
       // The refusal's own message names what is missing (main): it travels with the reason.
       return result(false,null,null,"DIRECT_GRANT_MISSING",error instanceof DomainError?error.message:undefined);
     }
-    if(this.lock.isBusy(projectId,sessionId))return result(false,null,null,"SESSION_INPUT_BUSY");
-    const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
-    if(!capabilities)return result(false,null,null,"NATIVE_CAPABILITY_UNKNOWN");
+    // Before the short lock: a retry of a waiting message takes it for a moment, and a stopped Session is stopped all the same.
     const state=await this.deps.store.inspect(projectId,sessionId,principal.actorId);
     const held=stopped(state);
     if(held)return held;
+    if(this.lock.isBusy(projectId,sessionId))return result(false,null,null,"SESSION_INPUT_BUSY");
+    const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
+    if(!capabilities)return result(false,null,null,"NATIVE_CAPABILITY_UNKNOWN");
     if(state.state==="busy")return result(false,null,null,"SESSION_BUSY");
     if(state.state==="running"){
       // What the runtime cannot do comes first: a grant to steer does not make a runtime without mid-turn input steerable.
