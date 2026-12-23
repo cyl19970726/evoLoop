@@ -33,8 +33,9 @@ const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", t
 const waited = (time: string): string => /^\d/.test(time) ? `等了 ${time}` : `等了${time}`;
 const action = "flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
 
-export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
-  items: Item[]; total: number; now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+/** `stops`: the cards of agents the person can set going, which come first. */
+export function Waiting({ items, stops, now, memberOf, onOpenAgent }: {
+  items: Item[]; stops: ReactNode[]; now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
 }) {
   const online = useLink().state === "online";
   const { id: spaceId } = useSpace(), zone = useZone(), today = dayOf(now, zone);
@@ -54,7 +55,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
         {by && <span>{by}</span>}<span className="text-muted-foreground">{waited(since(waitingSince(item), now))}</span>
       </p>
     );
-    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>进入会话</button></div> : null;
+    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>去聊天</button></div> : null;
     if (item.kind === "other") return (
       <section key={waitingId(item)} aria-label={item.item.title} className="appear flex flex-col overflow-hidden rounded-lg border border-line-strong">
         {head}
@@ -67,15 +68,11 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
       onAnswered={(question, answer) => { remember(spaceId, { id: waitingId(item), question, answer, at: Date.now() }); setPicked(null); redraw(value => value + 1); }} />;
   };
 
+  const total = items.length + stops.length;
   return (
     <section aria-label="等你" className="flex flex-col gap-2">
       {total > 0 && <h2 className="flex items-baseline gap-2 font-semibold">等你<span className="text-label font-normal text-muted-foreground">{total} 件</span></h2>}
-      {receipts.map(item => (
-        <p key={item.id} role="status" className="appear flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-          <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
-          <span className="min-w-0 flex-1 truncate text-text-secondary">{item.question}</span><span className="flex-none font-semibold">{item.answer}</span>
-        </p>
-      ))}
+      {stops.length > 0 && <div className={`grid items-start gap-3.5 ${stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{stops}</div>}
       {large.length > 0 && <div className={`grid items-stretch gap-3.5 ${large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{large.map(card)}</div>}
       {small.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
         {small.map(item => (
@@ -88,6 +85,13 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
           </li>
         ))}
       </ul>}
+      {/* What was answered stays below what still waits, so nothing is pushed down by it. */}
+      {receipts.map(item => (
+        <p key={item.id} role="status" className="appear flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
+          <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
+          <span className="min-w-0 flex-1 truncate text-text-secondary">{item.question}</span><span className="flex-none font-semibold">{item.answer}</span>
+        </p>
+      ))}
     </section>
   );
 }

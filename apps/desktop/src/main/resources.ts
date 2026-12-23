@@ -54,7 +54,7 @@ async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTyp
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
     // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
-    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease === true };
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
     // Not up yet, the runtime cannot say: asked again, like an answer that did not come.
     if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able && able.reasonCode !== "NATIVE_UNAVAILABLE" ? null : undefined;

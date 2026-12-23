@@ -125,7 +125,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
     await page.getByRole("button", { name: "让它接着做" }).first().click();
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     assert.equal((await sent("chat.send")).length, 0);
     await page.evaluate((snapshot: unknown) => (window as any).push("resource:recovery:00000000-0000-4000-8000-000000000200", snapshot), read({ gate: gate("open"), hold: null }));
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
@@ -140,10 +140,10 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
     await release(page);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await page.evaluate("window.lost = false");
     await release(page);
-    await page.getByText("已放行").waitFor({ timeout: 5_000 });
+    await page.getByText("可以接着做了").waitFor({ timeout: 5_000 });
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
     await page.waitForTimeout(500);
     assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
@@ -181,9 +181,9 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate("window.lost = true");
     await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
     await release(page);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await push(page, "operations", []);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ state: "detached", timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ state: "detached", timeout: 5_000 });
     // The reading it asks for a moment later is the one that counts.
     const before = (await sent("resource.refresh")).length;
     await page.waitForFunction((n: number) => (window as any).sent.filter(([name]: [string]) => name === "resource.refresh").length > n, before, { timeout: 8_000 });
@@ -198,7 +198,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate("window.lost = true");
     await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
     await release(page);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "refused", error: { code: "SESSION_BUSY", message: "busy" } }]);
     await page.getByText("还有没结束的运行，现在放不了。").first().waitFor({ timeout: 5_000 });
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
@@ -211,18 +211,18 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await push(page, "link", { state: "offline" });
     await page.evaluate("window.refuse = { code: 'OFFLINE', message: '现在连不上服务，没有发送。' }");
     await release(page);
-    await page.getByText("没放行成：现在连不上服务，没有发送。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("没能让它接着做：现在连不上服务，没有发送。").first().waitFor({ timeout: 5_000 });
     await push(page, "link", { state: "online", chat: true });
-    await page.getByText("没放行成：现在连不上服务，没有发送。").first().waitFor({ state: "detached", timeout: 3_000 });
+    await page.getByText("没能让它接着做：现在连不上服务，没有发送。").first().waitFor({ state: "detached", timeout: 3_000 });
   });
 
   await t.test("once go on was said for the person, the card says released and offers no second go", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
     await release(page);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
-    await page.getByText("已放行").waitFor({ timeout: 3_000 });
+    await page.getByText("可以接着做了").waitFor({ timeout: 3_000 });
     for (const name of ["让它接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name }).count(), 0, name);
     assert.equal((await sent("chat.send")).length, 1);
   });
@@ -242,7 +242,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), clock: "2026-01-01T09:00:00Z" });
     await page.evaluate("window.lost = true");
     await release(page);
-    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await page.clock.fastForward("11:00");
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
     await page.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 5_000 });
@@ -257,7 +257,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await box.fill("打了一半的话");
     await page.getByRole("button", { name: "让它接着做" }).first().click();
-    await page.getByText("已放行").waitFor();
+    await page.getByText("可以接着做了").waitFor();
     const [command] = await sent("command.run"), [said] = await sent("chat.send");
     assert.deepEqual([command.command.type, command.command.expectedVersion, command.command.expectedCauseId], ["runtime.session.recovery.resume", 3, uuid(9)]);
     assert.equal(said.content, "接着刚才停下的地方做完。");
@@ -323,7 +323,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByText("正在发").waitFor();
     assert.equal(await card.getByText("说给它了").count(), 0, "not said before the service has answered");
     await page.evaluate(() => (window as any).answer({ state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }));
-    await card.getByText("没发出去：这个会话已经关了").waitFor();
+    await card.getByText("没发出去：它已经关了").waitFor();
     assert.equal(await card.getByRole("textbox").inputValue(), "放到侧栏里1", "the words are still there");
     await card.getByRole("button", { name: "发给它" }).click();
     await page.evaluate(() => (window as any).answer({ state: "waiting" }));
@@ -379,6 +379,59 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await line.waitFor({ timeout: 5_000 });
     assert.match(await line.innerText(), /没有成功：情况刚变了，看一眼再试/);
     assert.doesNotMatch(await line.innerText(), /session message changed/);
+  });
+
+  // Today with one stopped agent, and a Task under way that is its.
+  const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }]) => ({
+    chat: failedChat(), recovery, resources: {
+      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }),
+      "resource:openWork": read({ tasks, more: false }),
+      "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    }, clock: "2026-01-01T09:00:00Z" });
+  const toToday = async (page: any) => page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+
+  await t.test("today: a stopped agent the person can set going waits for them, at the top, and in the sidebar's number", async t => {
+    const { page, sent } = await open(t, dist, stoppedDay(stopped(true)));
+    await toToday(page);
+    const waiting = page.getByRole("region", { name: "等你" }), card = waiting.getByRole("region", { name: "开发甲停住了" });
+    await card.waitFor({ timeout: 3_000 });
+    assert.match(await card.innerText(), /它停住了/);
+    assert.equal(await page.getByText("没有等你的事").count(), 0);
+    assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
+    await card.getByRole("button", { name: "让它接着做" }).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 3_000 });
+    assert.equal((await sent("command.run"))[0].command.type, "runtime.session.recovery.resume");
+    assert.equal((await sent("chat.send"))[0].content, "接着刚才停下的地方做完。");
+    await card.getByRole("button", { name: "开发甲" }).click();
+    await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today: a stop nobody here can end, or whose reason is not read, draws no tick and says how many are stopped", async t => {
+    for (const [recovery, said] of [
+      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", canRelease: false } }, "模型服务一时没有容量，它暂停着，会自动恢复。"],
+      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法让它接着做，请先升级服务"],
+      [{ gate: gate("blocked"), hold: null, unread: true }, "停住的原因没读到"],
+    ] as const) {
+      const { page } = await open(t, dist, stoppedDay(recovery));
+      await toToday(page);
+      await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      await page.getByText(said).waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByText("没有等你的事").count(), 0);
+      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
+      assert.doesNotMatch(await page.getByRole("navigation", { name: "入口" }).innerText(), /[0-9]/);
+    }
+  });
+
+  await t.test("today: the stopped agent's Task is not said to be under way, and both numbers leave it out", async t => {
+    const other = { id: uuid(301), title: "补一条验收", owner: uuid(101), state: "in_progress" };
+    const { page } = await open(t, dist, stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } },
+      [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, other]));
+    await toToday(page);
+    const doing = page.getByRole("region", { name: "正在做" });
+    await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
+    assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
+    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
   });
 
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
@@ -463,7 +516,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByRole("link", { name: "旧地址" }).click();
     await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: /忙的时候/ }).click();
-    assert.equal((await page.getByRole("menu").innerText()).replace(/\s+/g, " ").trim(), "插话 排队");
+    assert.equal((await page.getByRole("menu").innerText()).replace(/\s+/g, " ").trim(), "马上告诉它 排在后面");
   });
 
   await t.test("a request without options is answered in words", async t => {

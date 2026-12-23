@@ -7,9 +7,9 @@ import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
-import { refusalWords } from "./words";
+import { inPlainWords, refusalWords } from "./words";
 import { stopTitle } from "./rows";
-import { stopLine, stopState, type StopState } from "./stop";
+import { outdated, stopLine, stopState, type StopState } from "./stop";
 
 export interface Hold {
   /** `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
@@ -29,23 +29,23 @@ export interface Hold {
 export interface Stopped { turnId: string; words: string | null; halfDone: boolean }
 
 const refusals: Record<string, string> = {
-  VERSION_CONFLICT: "情况刚变了，看一眼再放行。",
-  RECOVERY_SOURCE_CHANGED: "情况刚变了，看一眼再放行。",
-  RECOVERY_MESSAGE_CHANGED: "情况刚变了，看一眼再放行。",
+  VERSION_CONFLICT: "情况刚变了，看一眼再点。",
+  RECOVERY_SOURCE_CHANGED: "情况刚变了，看一眼再点。",
+  RECOVERY_MESSAGE_CHANGED: "情况刚变了，看一眼再点。",
   SESSION_BUSY: "还有没结束的运行，现在放不了。",
   RUN_UNSETTLED: "还有结果不明的运行，现在放不了。",
   MESSAGE_UNSETTLED: "还有结果不明的消息，现在放不了。",
   RETRY_DECISION_REQUIRED: "这件任务要先决定重不重做。",
   PROFILE_NOT_ACTIVE: "要先确认它的模型配置。",
-  FORBIDDEN: "要统筹放行。",
+  FORBIDDEN: "要统筹来点。",
 };
 
 const short = (words: string) => { const line = words.trim().split("\n")[0]!; return line.length > 24 ? `${line.slice(0, 24)}…` : line; };
 
 function planOf(work: Stopped | null, queued: number): string {
-  if (!work) return queued ? `放行后排着的 ${queued} 句按顺序送出。` : "放行后就能接着发话。";
+  if (!work) return queued ? `点了以后，排着的 ${queued} 句按顺序送出。` : "点了以后就能接着说话。";
   const what = work.words ? `接着做「${short(work.words)}」` : "接着做刚才停下的那件";
-  return queued ? `放行后先送排着的 ${queued} 句，再让它${what}。` : `放行后让它${what}。`;
+  return queued ? `点了以后先送排着的 ${queued} 句，再让它${what}。` : `点了以后让它${what}。`;
 }
 
 /** Null: nothing holds this Session. `held`: what the team says, for the moment before the reason is read. */
@@ -71,7 +71,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   useEffect(() => {
     if (!unsure || checking) return;
     const settle = (trouble: string | null) => setSent(now => now && now.unsure === unsure ? { ...now, unsure: undefined, trouble } : now);
-    if (refused) { settle(refusals[refused.code] ?? `没放行成：${refusalWords(refused)}`); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    if (refused) { settle(refusals[refused.code] ?? `没能让它接着做：${refusalWords(refused)}`); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
     const timer = setTimeout(() => settle(null), 1500);
     return () => clearTimeout(timer);
   }, [unsure, checking, refused, spaceId]);
@@ -96,13 +96,13 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
         // After what already waits: the earlier words keep their order.
         goOn(spaceId, sessionId);
       } else if (reply.ok && reply.value.status === "unconfirmed") {
-        set(false, false, "还没确认放行，正在核对。", reply.value.operationId);
+        set(false, false, "还没确认它收到，正在核对。", reply.value.operationId);
         releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
       }
       else {
         notReleased(spaceId, sessionId);
         const error = !reply.ok ? reply.error : reply.value.status === "rejected" ? reply.value.error : null;
-        set(false, false, error ? refusals[error.code] ?? `没放行成：${refusalWords(error)}` : null);
+        set(false, false, error ? refusals[error.code] ?? `没能让它接着做：${refusalWords(error)}` : null);
       }
       void ask("resource.refresh", { spaceId, ref: { name: "recovery", id: sessionId } });
     })();
@@ -113,7 +113,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const taken = !!said && said.turnId === turn && !(blocked && said.cause !== cause);
   const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
-  const why = stop?.reason ?? (title ? `${title}，会话停着。` : null);
+  const why = stop?.reason ? inPlainWords(stop.reason) : title ? `${title}，它停着。` : null;
   const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
@@ -122,14 +122,15 @@ const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 te
 
 /** Inside the card of the stopped Turn. */
 export function ReleaseInCard({ hold }: { hold: Hold }) {
-  if (hold.state === "released") return <p role="status">已放行，正在按顺序送出。</p>;
+  if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
   // The card says why above this; there is nothing here to press.
   if (hold.state === "provider" || hold.state === "unreleasable") return null;
-  if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能放行。</p>;
+  if (hold.state === "outdated") return <p className="text-warning">{outdated}。</p>;
+  if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能让它接着做。</p>;
   return (
     <div className="flex flex-col gap-2">
       {hold.halfDone && <p className="text-warning">上一步可能已经做了一半。</p>}
-      {hold.state === "unpermitted" ? <p>要统筹放行。</p> : <>
+      {hold.state === "unpermitted" ? <p>要统筹来点“让它接着做”。</p> : <>
         <p>{hold.plan}</p>
         <div className="flex items-center gap-3">
           <button type="button" disabled={hold.releasing} onClick={hold.release} className={button}>让它接着做</button>

@@ -17,9 +17,10 @@ import { refusalWords } from "./agent/words";
 import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
-import { goOnWords, saidGoOn } from "./agent/goOn";
+import { saidGoOn } from "./agent/goOn";
+import { lastStop, stoppedWork, waitingWords } from "./agent/stoppedWork";
 import { useTrust } from "./trust";
-import { useHold, type Stopped } from "./agent/Release";
+import { useHold } from "./agent/Release";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
 import { rowBuilder, type Detail, type Receipt, type Row, type Step, waitReason } from "./agent/rows";
@@ -28,7 +29,7 @@ export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenA
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       {member.chat ? <Chat member={member} target={member.chat} onOpenAgent={onOpenAgent} />
-        : <><PageHead title={member.name} /><Empty words={`${member.name}现在没有会话`} /></>}
+        : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
     </div>
   );
 }
@@ -91,13 +92,9 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou, !!view && view.older !== "end");
   // What reading further up changes, whatever row happens to be on top.
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
-  // Words still waiting to be read do not make an earlier stop old.
-  const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
-  const latestFailure = lastFailure?.kind === "failure" && !busy ? lastFailure.id : null;
+  const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
-  const waitingWords = rows.filter(row => row.kind === "input" && row.entry.state === "pending").length + (view?.outgoing.filter(item => item.state !== "refused").length ?? 0);
-  const hold = useHold(target, sessionId, view?.session === "blocked",
-    stoppedWork(rows, lastFailure?.kind === "failure" ? lastFailure : null), waitingWords);
+  const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop), waitingWords(rows, view?.outgoing ?? []));
   const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />, [latestFailure, hold]);
 
   const actions = useMemo<ChatActions>(() => ({
@@ -179,15 +176,6 @@ function answeredInputs(inputs: readonly NativeInputView[]): Receipt[] {
     const said = input.response && !input.response.by ? input.questions.flatMap(question => input.response!.answers[question.id] ?? []) : [];
     return said.length ? [{ id: input.id, at: input.response!.savedAt, question: input.questions.map(question => question.question).join(" / "), answer: said.map(withoutAdvice).join("、") }] : [];
   });
-}
-
-/** What a release would take up again: the words that started the stopped Turn, not the client's own "go on". */
-function stoppedWork(rows: readonly Row[], failure: Extract<Row, { kind: "failure" }> | null): Stopped | null {
-  if (!failure) return null;
-  const asked = rows.slice(0, rows.indexOf(failure)).findLast(row => row.kind === "input" && row.entry.state !== "pending" && row.entry.body.trim() !== goOnWords);
-  const step = failure.last?.kind === "tool" ? failure.last.state : null;
-  return { turnId: failure.turn.id, words: asked?.kind === "input" ? asked.entry.body : null,
-    halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
 }
 
 function Trouble({ chat }: { chat: Snapshot<ChatView> }) {

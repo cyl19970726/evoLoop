@@ -280,7 +280,7 @@ export class Outbox {
     if (receipt.state === "rejected") { this.put({ ...row, state: "refused", error: { code: "REJECTED", message: receipt.reason ?? "没有被接受。" } }); return; }
     // Written down and nothing more for a minute: whoever was handing it over is gone.
     if (receipt.state === "unknown" || receipt.state !== "accepted" && Date.now() - Date.parse(row.createdAt) > 60_000) {
-      if (row.error?.code !== doubtful) this.put({ ...row, state: "unconfirmed", error: { code: doubtful, message: receipt.reason ?? "插话登记了，没确认它收到。" } });
+      if (row.error?.code !== doubtful) this.put({ ...row, state: "unconfirmed", error: { code: doubtful, message: receipt.reason ?? "这句登记了，没确认它收到。" } });
       this.lookSoon(); return;
     }
     if (receipt.state !== "accepted") { this.put({ ...row, state: "unconfirmed", error: null }); this.lookSoon(); return; }

@@ -5,7 +5,7 @@ import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone } from "../../data/hooks";
 import { Withdraw } from "./Withdraw";
-import { personName } from "./words";
+import { personName, inPlainWords } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
@@ -111,7 +111,7 @@ function Handover({ at, by, reason }: { at: string; by: string; reason: string }
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 换了主会话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
+      <span>{readTime(at, zone)} 从这里起换了一段对话，{personName(by, me)}{reason ? `：${inPlainWords(reason)}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );
@@ -291,7 +291,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state === "unreleasable" ? "它停住了。" : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state === "unreleasable" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
       {latest && hold && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>

@@ -3,7 +3,7 @@ import { ask, useOperations, useSpace } from "../data/hooks";
 import { refusalWords } from "../pages/agent/words";
 
 /** What the person did, by command. One that is not here is called 操作. */
-const names: Partial<Record<string, string>> = { "decision.request.answer": "回答", "session.input.reply": "回复", "session.message.cancel": "撤回消息", "runtime.session.recovery.resume": "放行" };
+const names: Partial<Record<string, string>> = { "decision.request.answer": "回答", "session.input.reply": "回复", "session.message.cancel": "撤回消息", "runtime.session.recovery.resume": "“让它接着做”" };
 
 /** Operations whose answer was lost and that turned out to be refused. The page they were done on may be gone, so this is said below every page. */
 export function Refused() {

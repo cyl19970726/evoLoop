@@ -7,7 +7,7 @@ import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks
 import { ReleaseAboveBox, type Hold } from "./Release";
 import { useTyping } from "./typing";
 
-const modes = { interject: { name: "插话" }, queue: { name: "排队" } } as const;
+const modes = { interject: { name: "马上告诉它" }, queue: { name: "排在后面" } } as const;
 export type Mode = keyof typeof modes;
 
 export function Composer({ target, name, busy, hold, onSent }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void }) {

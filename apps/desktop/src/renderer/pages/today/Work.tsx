@@ -23,9 +23,9 @@ const box = "overflow-hidden rounded-lg border border-border bg-card";
 const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
 const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
 
-export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }: {
-  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work, or stopped, on no Task listed here. */ others: TeamMember[];
-  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, onOpenAgent }: {
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work on no Task listed here. */ others: TeamMember[];
+  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
@@ -34,13 +34,15 @@ export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }
         const facts = detail ? taskFacts(detail) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
+        // Its own record says it is being done; nobody is doing it while its agent is stopped.
+        const status = stoppedRole(task.owner) ? { words: "停住了", dot: "bg-destructive" } : facts ? { words: facts.status.words, dot: toneDot[facts.status.tone] } : null;
         return (
           <li key={task.id} className="border-t border-border first:border-t-0">
             <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
               <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
               <span className="flex min-w-0 flex-1 items-center gap-2 text-label text-text-secondary">
-                {facts && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${toneDot[facts.status.tone]}`} />}
-                <span className="truncate">{[member?.name, facts?.status.words].filter(Boolean).join(" · ")}</span>
+                {status && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${status.dot}`} />}
+                <span className="truncate">{[member?.name, status?.words].filter(Boolean).join(" · ")}</span>
               </span>
               <span role="img" aria-label={facts ? `走到第 ${reached} 步，共 ${facts.steps.length} 步` : "正在读"} className="flex w-[112px] flex-none gap-1">
                 {facts?.steps.map(step => <span key={step.name} title={step.name} className={`h-[5px] min-w-0 flex-1 rounded-full ${bar[step.state]}`} />)}
@@ -51,13 +53,13 @@ export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }
         );
       })}
       {others.map(member => {
-        const state = sessionStates[member.state!];
+        const state = sessionStates.working;
         return (
           <li key={member.id} className="border-t border-border first:border-t-0">
             <button type="button" onClick={() => onOpenAgent(member.id)} className={line}>
               <span className="min-w-0 flex-1 truncate font-semibold">{member.name}</span>
               <span className="flex flex-none items-center gap-2 text-label text-text-secondary">
-                <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${state.dot}`} />{member.state === "blocked" ? "停住了" : state.word}
+                <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${state.dot}`} />{state.word}
               </span>
             </button>
           </li>

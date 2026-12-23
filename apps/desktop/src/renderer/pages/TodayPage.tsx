@@ -3,7 +3,7 @@
  * the goals. A block with no facts behind it is not drawn.
  */
 import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
@@ -16,6 +16,8 @@ import { progressOf, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { answeredHere, Waiting } from "./today/Waiting";
+import { StopCard, StoppedList } from "./today/Stopped";
+import { useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
 function useNow(): number {
@@ -67,8 +69,15 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   // A day that turned without a connection, or with the new day unreadable: the block stays and says so.
   const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
   const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
+  const { stops, readers: stopReaders } = useStops();
+  // Those the person can set going wait for them; the others are only said to stand.
+  const ready = stops.filter(stop => stop.state === "ready" && stop.member.chat), standing = stops.filter(stop => !ready.includes(stop));
+  // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
+  const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   const owners = new Set(underWay.map(task => task.owner));
-  const others = members.filter(member => (member.state === "working" || member.state === "blocked") && !owners.has(member.roleId));
+  const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
+  const doing = underWay.filter(task => !stoppedRole(task.owner)).length + others.length;
+  const teamTrust = useTrust(teamRead);
   const done = finished.map(task => {
     const detail = details.get(task.id);
     return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
@@ -80,33 +89,42 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
+  const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ...answeredToday ? [["今天定过", answeredToday.length]] : []] as Array<[string, number]>;
+  const nothingWaits = !!open && !waiting.length && !ready.length && trust === "fresh";
   const busySide = busy || done.length > 0 || closed?.more === true || closedMissed || closedOld || answeredElsewhere.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="今天">{headDate(now, zone)}</PageHead>
-      {readers}
+      {readers}{stopReaders}
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
           {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? decisions.error?.message : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
           {open && trust === "old" && <Missed what={waiting.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
           {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
-          {open && !waiting.length && trust === "fresh" && (
+          {/* "Nothing waits for you" only with everything known: who is stopped is part of that. */}
+          {nothingWaits && teamTrust === "old" && <Missed what="没读到有没有停住的" />}
+          {nothingWaits && teamTrust === "fresh" && (
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
-              <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
-              <p className="text-heading">没有等你的事</p>
+              {standing.length
+                ? <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-warning text-warning"><AlertTriangle size={18} /></span>
+                  <p className="text-heading">{standing.length} 个停住了</p></>
+                : <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
+                  <p className="text-heading">没有等你的事</p></>}
               <dl className="ml-auto flex gap-8">
-                {[...workWhole ? [["在做", underWay.length + others.filter(member => member.state === "working").length]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ...answeredToday ? [["今天定过", answeredToday.length]] : []].map(([name, count]) =>
+                {numbers.map(([name, count]) =>
                   <div key={name} className="flex flex-col items-end"><dt className="order-2 text-caption text-muted-foreground">{name}</dt><dd className="text-heading tabular-nums">{count}</dd></div>)}
               </dl>
             </div>
           )}
-          <Waiting items={waiting} total={waiting.length} now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
+          <Waiting items={waiting} stops={ready.map(stop => <StopCard key={stop.sessionId} stop={stop} chat={stop.member.chat!} onOpenAgent={onOpenAgent} />)}
+            now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
+          {standing.length > 0 && <Section name="停住了"><StoppedList stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
-              {busy && <Section name="正在做" count={workWhole ? underWay.length + others.length : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} onOpenAgent={onOpenAgent} />}
+              {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} />}
               </Section>}
               {closedMissed && <Section name="今天办完的"><Missed /></Section>}

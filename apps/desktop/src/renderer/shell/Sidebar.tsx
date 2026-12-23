@@ -6,6 +6,7 @@ import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { places, samePlace, type Place } from "./places";
+import { useStops } from "../pages/today/useStops";
 import { sessionStates, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
@@ -37,7 +38,9 @@ const unsentWords = ({ unsent, unreadable }: { unsent: number; unreadable: boole
 export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data);
+  const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
+  // A stop the person can end waits for them like a question does.
+  const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
   const [unsent, setUnsent] = useState<string | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
@@ -46,6 +49,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
       <div className="window-drag -mx-2.5 h-11 flex-none" />
+      {readers}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex h-9 flex-none items-center gap-2 rounded-md px-2.5 text-left font-semibold hover:bg-selected-on-shell">
@@ -69,7 +73,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (
           <Row key={item.kind} here={place.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
-            side={item.kind === "today" && decisions.data ? waitingCount(decisions.data) || undefined : undefined} />
+            side={item.kind === "today" ? forYou || undefined : undefined} />
         ))}
       </nav>
 
