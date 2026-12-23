@@ -2,7 +2,7 @@
 
 这一页回答：客户端怎样连上项目事件流，收到每种帧该做什么，断了怎样接上，谁看得到什么。读者是写客户端的人，和在服务里加新表的人。它在整体里的位置见[桌面客户端](desktop-client.md#3-推送口)。
 
-**状态：接口草案，尚未实现。** 类型在 `packages/contracts/src/project-events.ts`（`@evoloop/contracts/project-events`）。
+**状态：服务这边已实现，还没有客户端在用。** 类型在 `packages/contracts/src/project-events.ts`（`@evoloop/contracts/project-events`）。
 
 ## 1. 先记住一条：两类帧
 
@@ -54,9 +54,9 @@ Accept: text/event-stream
 
 | 帧 | 做什么 |
 | --- | --- |
-| `object.changed` | 本机那一份的版本小于 `revision` 就标过期；正在屏幕上才立刻重读，否则打开时再读。`revision` 为空直接标过期。100 毫秒内同一对象合成一次读 |
+| `object.changed` | 本机那一份的版本小于 `revision` 就标过期；正在屏幕上才立刻重读，否则打开时再读。`revision` 为空表示只有附属内容变了（例如任务的交付、依赖），版本号没涨，直接标过期。100 毫秒内同一对象合成一次读 |
 | `decision.changed` | 重读 `GET /api/projects/:id/decisions-for-me` |
-| `session.state` | 更新列表和页头。值以 `session-work` 快照为准 |
+| `session.state` | 更新列表和页头。第一次打开和收到 `reset` 之后，起始值从 `GET /work-board` 取，算法见第 4 节 |
 | `chat.delta` | 看 `offset`：等于屏上这一条正文的长度就接上；小于就忽略；大于，或者没有这一条，就重读时间线 |
 | `chat.item` | 按 `entry.id` 整条替换，没有就加上 |
 | `chat.turn` | 按 `turn.id` 整个替换 |
@@ -76,6 +76,7 @@ Accept: text/event-stream
 | `message` | `session-messages/:id`。使用者和别的会话发来的话从这里来，不走 `chat.item` |
 | `direct_input` | `sessions/:sessionId/direct-inputs/:id`。插进当前一轮的话 |
 | `run` | `runtime/runs/:id` |
+| `seat` | 席位列表。换了主会话，或留着没送出的话变了。席位登记合入后才会有 |
 | `session` | `session-work/owned:<sessionId>`。会话的设置变了；在做还是闲着看 `session.state` |
 
 **按时间过期的决定**没有事件准时到：到了 `expiresAt` 客户端自己把它从“等你”里拿掉，服务随后会发 `decision.changed`。
@@ -97,7 +98,7 @@ Accept: text/event-stream
 | `working` | 有没结束的 Run，或有正在处理的消息 |
 | `idle` | 以上都不是 |
 
-“正在做”和调度板的 `current` 用同一判断。模型额度暂停不改这个状态，看会话快照。
+“正在做”和调度板的 `current` 用同一判断。起始值这样从 `GET /work-board` 算：`state` 不是 `ready` 就按表里前三条；`health.recoveryGate` 是 `blocked` 就是 `blocked`；`current` 有值就是 `working`；其余是 `idle`。`session-work` 目录里看不出 `blocked`，不要用它算。模型额度暂停不改这个状态，看 `health.providerHeld`。
 
 ## 5. 谁看得到什么
 
@@ -110,7 +111,7 @@ Accept: text/event-stream
 | `decision.changed`，会话里的提问 | 对这个会话有 `session` 权限的身份 |
 | 全部 `chat.*` | `session` 类别，并受 `sessionIds` 限制。内容用时间线同一个投影函数处理 |
 
-没有聊天权限的身份，`ready.chat` 是 `false`，一般对话照旧从时间线接口读。每 30 秒按当前令牌文件重算一次权限；变了就断开。
+没有聊天权限的身份，`ready.chat` 是 `false`，一般对话照旧从时间线接口读。连上时和之后每 30 秒，都按当前令牌文件重算一次权限；变了就断开。令牌文件只会收紧权限：新加的权限和其他接口一样，重启服务才生效。
 
 执行中的 worker 凭据不能连。经 Hub 转发的请求也不能连：Hub 的转发是一问一答，最多等 60 秒，传不了流。
 
@@ -138,51 +139,64 @@ Accept: text/event-stream
 
 没有 `closed` 就断了，按网络断开处理。
 
-## 7. 服务这边（草案）
+## 7. 服务这边
 
-**表。** 迁移 199，只加不改：
+代码在 `apps/coordinator/src/project-events/`，读库在 `packages/adapter-postgres/src/project-events.ts`，表和触发器在迁移 199。
 
-```sql
-CREATE TABLE project_event (
-  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  project_id uuid NOT NULL REFERENCES project(project_id),
-  at timestamptz NOT NULL DEFAULT now(),
-  tx xid8 NOT NULL DEFAULT pg_current_xact_id(),
-  kind text NOT NULL CHECK (kind IN ('object.changed','decision.changed','session.state')),
-  object_type text NOT NULL,
-  object_id uuid NOT NULL,
-  revision integer,
-  state text,
-  session_id uuid,
-  audience text[],          -- 决定请求的提问人和被问人；空表示所有成员
-  UNIQUE (project_id, tx, at, kind, object_type, object_id)  -- 同一事务里同一对象只留一条
-);
-CREATE INDEX project_event_project_seq ON project_event(project_id, seq);
-CREATE TABLE project_event_floor (
-  project_id uuid PRIMARY KEY REFERENCES project(project_id),
-  floor_seq bigint NOT NULL  -- 清理过的最大序号；位置比它小就要重置
-);
-```
+**一行事件。** `project_event` 每行记一个对象：种类、对象类型和 ID、版本、状态、会话、时间、序号。没有标题和正文。决定请求另存提问人和被问人，只用来过滤，不发给客户端。同一事务里同一对象只留一行；版本取最后的。`seatId` 不进表，席位登记合入后读出来时再补。
 
-`seatId` 不进表，读出来时按会话补，席位登记合入后再填。
-
-**怎样保证不漏。** 数据库触发器调用一个公用函数，应用代码不改：
+**怎样保证不漏。** 数据库触发器写事件，应用代码不改：
 
 - 任务、文档一侧，现有的触发器已经把任务、修订、交付、验收、分派、依赖等表的变化写进 `leader_work_change`，在那一张表上接一个触发器就都有了。
-- 决定请求、会话提问、目标、阶段、里程碑、职责、讨论、消息、插话、会话、恢复门、消息处理，各加一个。
-- 加一条测试：列出库里所有带 `project_id` 的表，每张必须写明“会发事件”或“不发，因为……”。以后加新表忘了写，测试就不过。
+- 其余的表各挂一个：决定请求和它的送达、会话提问、目标、阶段、职责、讨论、消息、插话、Run、会话、恢复门、消息处理，还有几张不经过 `leader_work_change` 的任务附属表。
 
-**序号不乱。** 触发器先拿现有的项目级锁（`leader-work:<项目>`）再取序号，同一项目里序号大的不会先提交。
+**加新表时**，带 `project_id` 的表必须二选一，否则 `packages/adapter-postgres/test/project-events.test.ts` 不过：
 
-**恢复过备份的库**，序号可能倒退后又涨过客户端的位置，单看大小认不出。恢复步骤要多一步：把序号往前跳一段，并把 `floor_seq` 设成跳过之后的值，所有旧位置就都会收到 `reset`。
+- 要发事件：挂一个名叫 `project_event_change` 的触发器，或写进 `leader_work_change`。
+- 不发：在那个测试的 `silent` 名单里写上表名和原因。
 
-**读库次数。** 每个项目只有一个循环在读，没人连就停：
+挂触发器用公用函数，四个参数依次是：对象类型、ID 列、版本列、会话列；没有版本或会话就写 `-`。席位表这样挂：
 
-| | 1 个连接 | 10 个连接 |
+```sql
+CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','current_session_id');
+```
+
+- 从属的表（例如席位的历任、留着没送出的话）也报成它所属的对象，版本写 `-`。
+- 新的对象类型要先加进 `projectObjectTypes` 和 `project_event` 的类型约束；`seat` 已经加好。
+- 普通的 `AFTER` 触发器就行，不要做成延迟触发器：延迟触发器会让以后“先回填、再改表”的迁移报错。
+
+**序号不乱，也不加死锁。** 业务表上的触发器只记“谁变了”，不拿锁。到提交那一刻，才拿一把只在这里用的项目锁（`project-event:<项目>`）并分配序号，所以同一项目里序号大的不会先提交。会话状态也在拿到锁之后才读，是提交时的值。
+
+这把锁必须是事务里最后等的东西。只靠“延迟到提交”不够：提交时才查的外键也会等行锁，可能排在它后面。所以分两步：第一步和这些外键检查同一轮，只负责排队；第二步在下一轮，才按固定顺序拿锁、编号。
+
+**写入多花多少。** 本机测试库，落盘打开，中位数：
+
+| | 一次一笔 | 24 笔同时写 |
 | --- | --- | --- |
-| 平时，每秒 | 1 次，看最新序号 | 1 次 |
-| 有新事件时 | 多读一页，发给所有连接 | 同左 |
-| 每个连接刚连上 | 查一次项目，补一段事件 | 各自一次 |
-| 每 30 秒重算权限 | 读一次令牌文件，不读库 | 共用一次 |
+| 建任务（整条命令） | 1.5 → 1.7 毫秒 | 34 → 36 毫秒 |
+| 改会话 | 0.14 → 0.21 毫秒 | 1.2 → 2.2 毫秒 |
+| 写一条消息 | 0.20 → 0.29 毫秒 | 2.6 → 4.0 毫秒 |
 
-这是按设计算的，实现后实测。
+**保留。** 7 天，每 6 小时清一次，和调度事件一起。清到哪里记在 `project_event_floor`，比它旧的位置收到 `reset`。
+
+**恢复备份之后**，启动服务之前执行一次：
+
+```sql
+SELECT project_event_invalidate_positions();
+```
+
+恢复的库里序号倒退了，之后又会涨过客户端手里的位置，单看大小认不出来。这一句把序号往前跳一段，让所有旧位置都收到 `reset`。
+
+**读库次数。** 每个项目只有一个循环在读，没人连就停。实测：
+
+| | 没人连 | 1 个连接 | 10 个连接 |
+| --- | --- | --- | --- |
+| 平时，每秒 | 0 次 | 1 次 | 1 次 |
+| 来一个变化，多读 | — | 2 次 | 2 次 |
+
+每个连接刚连上时另查一次项目；带着位置来的再补读事件，每页两次。每 30 秒重算权限只读令牌文件，所有连接共用一次。
+
+**聊天文字多快到。** 在同一台机器上，用假的原生进程按 App Server 协议吐字，量到客户端收到为止：每 50 毫秒吐一段时，中位 0.8 毫秒，最慢 5.4 毫秒；每 5 毫秒吐一段时，中位 15 毫秒，最慢 31 毫秒，因为 30 毫秒内的文字会并成一帧。真实模型和真实网络的时间另加。
+
+**Claude 会话没有逐字增量。** 它的适配器只给写完的整段，所以客户端收到的是 `chat.item`，不是 `chat.delta`。
