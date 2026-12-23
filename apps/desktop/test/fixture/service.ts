@@ -66,8 +66,6 @@ export interface FakeService {
   loseRequest: boolean;
   /** Refuses the next write with this. */
   refuse: { status: number; code: string; currentVersion?: number } | null;
-  /** The last operation had this result, whatever was answered. */
-  settle(result: Record<string, unknown>): void;
   head: number;
   /** Positions below this one get a reset. */
   floor: number;
@@ -76,6 +74,8 @@ export interface FakeService {
   /** Breaks every open stream without a word, as a lost network does. */
   drop(): void;
   connections(): number;
+  /** The last operation had this result, whatever was answered. */
+  settle(result: Record<string, unknown>): void;
   close(): Promise<void>;
 }
 

@@ -104,8 +104,8 @@ export class Space {
       onArrived: target => this.chats.touchTarget(target), showInput: (target, message) => this.chats.showInput(target, message), isOpen: target => this.chats.isOpen(target),
       ...deps.lookupMs === undefined ? {} : { lookupMs: deps.lookupMs } });
     this.chats = new Chats({ api, store, projectId: info.projectId, link: () => this.link.view, mayRead: () => this.mayRead(), onUnauthenticated,
-      sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
-      ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs", "inMemory"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
+      sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible, ...deps.inMemory ? { inMemory: deps.inMemory } : {},
+      ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
   }
   /** The person opened this project, or went to another. The connection stays. */
