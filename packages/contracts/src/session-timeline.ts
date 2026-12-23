@@ -253,8 +253,8 @@ export type WorkspaceRuntimeUpdate = {
   { kind: 'text-delta'; itemId: string; delta: string; truncated?: boolean } |
   /** More output of a running command. The coordinator keeps only the end of it and removes credentials before any reader sees it. */
   { kind: 'output-delta'; itemId: string; delta: string; truncated?: boolean } |
-  /** More readable reasoning text: `summary` is the provider's summary text, `raw` the native reasoning text. */
-  { kind: 'reasoning-delta'; itemId: string; delta: string; source: 'summary' | 'raw'; truncated?: boolean } |
+  /** More readable reasoning text: `summary` is the provider's summary text, `raw` the native reasoning text, `thinking` Claude's. */
+  { kind: 'reasoning-delta'; itemId: string; delta: string; source: 'summary' | 'raw' | 'thinking'; truncated?: boolean } |
   { kind: 'turn'; turn: WorkspaceTurn } |
   { kind: 'reset'; reason: string });
 export interface WorkspaceLiveRead {
