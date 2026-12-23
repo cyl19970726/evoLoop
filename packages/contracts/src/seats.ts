@@ -188,6 +188,8 @@ export interface SeatMessage {
   sessionMessageId: string | null;
   held: SeatBlock | null;
   waiting: { code: SeatWaitCode; reason: string } | null;
+  /** An interjection this process is delivering right now: neither confirmed nor unconfirmed yet. `delivery` is null. */
+  sending: boolean;
   /** An interjection nothing has confirmed: the agent may or may not have the words. `delivery` is then null. The service
    * never sends them again by itself; the sender decides, and sends them as a new message. */
   unconfirmed: { code: "DELIVERY_UNCONFIRMED"; reason: string; actions: string[] } | null;

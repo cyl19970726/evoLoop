@@ -18,6 +18,7 @@ class SeatStale extends Error {}
 /** The longest the pump waits, when nothing it can see has changed, after the read-only check refused; and after a command was
  * refused, which each new try adds to the journal. */
 const MAX_BACKOFF_MS = 60_000, MAX_COMMAND_BACKOFF_MS = 3_600_000;
+const flightKey = (row: SeatMessageRecord) => `${row.projectId}\u0000${row.messageId}`;
 /** What the words themselves are refused for: asking again cannot change it, so the operation stays the same one. */
 const REFUSED_FOR_GOOD = new Set(["CONTEXT_NOT_FOUND", "TASK_REVISION_MISMATCH", "INVALID_REVIEW_NOMINATION", "ALREADY_EXISTS"]);
 
@@ -232,10 +233,12 @@ export class SeatService {
 
   private async view(reader: Reader, row: SeatMessageRecord): Promise<SeatMessage> {
     let waiting: SeatMessage["waiting"] = null;
+    // Looked at before the record is read: a delivery that ends in between is then still shown as on its way, never as lost.
+    const onItsWay = this.inFlight.has(flightKey(row));
     // The row says which way the words went; only the interjection's own record says that the runtime took them.
     const input = row.state === "sent" && row.delivery === "interjected" && row.sessionId && row.sessionMessageId
       ? await seats(reader).interjection(row.sessionId, row.sessionMessageId) : null;
-    const unconfirmed = input && input.state !== "accepted" ? UNCONFIRMED : null;
+    const open = Boolean(input && input.state !== "accepted"), sending = open && onItsWay, unconfirmed = open && !onItsWay ? UNCONFIRMED : null;
     if (row.state === "sent" && row.delivery === "posted" && row.sessionMessageId && row.sessionId) {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
@@ -246,7 +249,7 @@ export class SeatService {
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
-      content: row.content, context: row.context, state: row.state, delivery: unconfirmed ? null : row.delivery, unconfirmed,
+      content: row.content, context: row.context, state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
       held: row.state === "held" ? row.held : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
@@ -289,7 +292,7 @@ export class SeatService {
   }
 
   private deliver(row: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
-    const key = `${row.projectId}\u0000${row.messageId}`;
+    const key = flightKey(row);
     const running = this.inFlight.get(key);
     if (running) return running;
     const next = this.attempt(row, principal, whenBusy).finally(() => this.inFlight.delete(key));
@@ -405,12 +408,13 @@ export class SeatService {
     const last = this.refusals.get(row.messageId), before = last?.fingerprint === fingerprint ? last : undefined;
     // The pump only; a person sending, or a change it can see, asks again at once.
     if (!principal && before && Date.now() < before.notBefore) return row;
+    let commands = before?.commands ?? 0;
     const refuse = async (code: string, fromCommand = false) => {
       const tries = (before?.tries ?? 0) + 1;
       // The check passed and the command did not: a repeat of that operation would only replay the refusal.
-      const commands = (before?.commands ?? 0) + (fromCommand && !REFUSED_FOR_GOOD.has(code) ? 1 : 0);
-      this.refusals.set(row.messageId, { fingerprint, tries, commands,
-        notBefore: Date.now() + Math.min(3000 * 2 ** (tries - 1), commands ? MAX_COMMAND_BACKOFF_MS : MAX_BACKOFF_MS) });
+      const added = fromCommand && !REFUSED_FOR_GOOD.has(code);
+      this.refusals.set(row.messageId, { fingerprint, tries, commands: commands + (added ? 1 : 0),
+        notBefore: Date.now() + Math.min(3000 * 2 ** (tries - 1), added ? MAX_COMMAND_BACKOFF_MS : MAX_BACKOFF_MS) });
       return this.hold(row, await this.holdCode(row, projectId, sessionId, code));
     };
     const problem = await this.deps.authority(sender, projectId, sessionId, row.context?.taskId);
@@ -453,10 +457,19 @@ export class SeatService {
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
       else if (capability.reasonCode === "PROVIDER_HELD") waitCode = "PROVIDER_HELD";
     }
+    const operation = (number: number) => operationFor(projectId, targetId, sessionId, fingerprint, String(number));
+    // The count of refused operations is lost with the process: step over those already on record, so that an old refusal is
+    // never replayed and waited for again.
+    commands = await this.deps.uow.read(projectId, async reader => {
+      for (let number = commands; ; number++) {
+        const prior = (await reader.getOperation(operation(number)))?.result;
+        if (prior?.status !== "rejected" || REFUSED_FOR_GOOD.has(prior.code)) return number;
+      }
+    });
     let result: CommandResult;
     try {
       result = await this.deps.execute(sender, { type: "session.message.post", projectId,
-        operationId: operationFor(projectId, targetId, sessionId, fingerprint, String(before?.commands ?? 0)), messageId: targetId,
+        operationId: operation(commands), messageId: targetId,
         target: { kind: "owned", sessionId }, content: row.content, ...(row.context ? { context: row.context } : {}) },
       this.claim(row, sessionId, targetId, "posted", waitCode));
     } catch (error) {
@@ -539,30 +552,40 @@ export class SeatService {
     await this.deliverHeld(projectId).catch(error => console.warn(`Held seat messages were not delivered: ${message(error)}`));
   }
 
-  async held(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
+  /** Who reads the words themselves: whoever said them, and whoever may enter the Session they went to, or would go to now. */
+  private mayRead(principal: Principal, row: SeatMessageRecord, seat: SeatRecord): boolean {
+    if (row.senderActorId === principal.actorId) return true;
+    const sessionId = row.state === "sent" ? row.sessionId : seat.currentSessionId;
+    return sessionId ? mayAccessSession(principal, row.projectId, sessionId)
+      : hasPermission(principal, row.projectId, "session") && !principal.sessionIds?.length;
+  }
+  private async views(principal: Principal, projectId: string, seatId: string,
+    rows: (store: SeatReader) => Promise<SeatMessageRecord[]>): Promise<SeatMessage[]> {
     this.requireMember(principal, projectId);
     return this.deps.uow.read(projectId, async reader => {
-      await seats(reader).get(seatId) ?? notFound("Seat");
+      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
       const result: SeatMessage[] = [];
-      for (const row of await seats(reader).heldMessages(seatId)) result.push(await this.view(reader, row));
+      for (const row of await rows(seats(reader))) if (this.mayRead(principal, row, seat)) result.push(await this.view(reader, row));
       return result;
     });
   }
+  async held(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
+    return this.views(principal, projectId, seatId, store => store.heldMessages(seatId));
+  }
   /** Interjections nothing has confirmed. A Session's timeline shows only accepted ones, so these are read from here. */
   async unconfirmed(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
-    this.requireMember(principal, projectId);
-    return this.deps.uow.read(projectId, async reader => {
-      await seats(reader).get(seatId) ?? notFound("Seat");
-      const result: SeatMessage[] = [];
-      for (const row of await seats(reader).unconfirmedInterjections(seatId)) result.push(await this.view(reader, row));
-      return result;
-    });
+    // One still being delivered is on its way, not unconfirmed.
+    return (await this.views(principal, projectId, seatId, store => store.unconfirmedInterjections(seatId)))
+      .filter(message => message.unconfirmed);
   }
   async message(principal: Principal, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> {
     this.requireMember(principal, projectId);
     return this.deps.uow.read(projectId, async reader => {
       const row = await seats(reader).message(messageId);
-      return row && row.seatId === seatId ? this.view(reader, row) : notFound("Seat message");
+      if (!row || row.seatId !== seatId) return notFound("Seat message");
+      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
+      if (!this.mayRead(principal, row, seat)) throw new DomainError("FORBIDDEN", "这个身份无权读这句话。");
+      return this.view(reader, row);
     });
   }
 

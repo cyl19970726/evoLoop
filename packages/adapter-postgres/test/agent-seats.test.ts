@@ -602,3 +602,89 @@ test("a command refused although the read-only check passed is tried again under
   const memory = service as unknown as { refusals: Map<string, unknown>; complaints: Map<string, unknown> };
   assert.equal(memory.refusals.has(message.messageId) || memory.complaints.has(message.messageId), false);
 });
+
+/** The real direct input service over a runtime whose steer does whatever the test says. */
+function steering(sessionId: string, primary: string, steerTurn: () => Promise<{ turnId: string; itemId: string | null }>) {
+  const turn = { id: `turn-${primary}`, status: "inProgress" as const, completedAtUtc: null };
+  const binding = { projectId, sessionId, roleId, cwd: "/tmp/seat-test", authorizationScope: "project", nativeThreadId: `thread-${sessionId}`,
+    nativeSessionId: `native-${sessionId}`, owner: "evoloop-codex-app-server" as const,
+    resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const } };
+  const runtime = { isReady: () => true, registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) as never, startConversationTurn: async () => turn,
+    steerTurn, listTurns: async () => ({ data: [turn], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }) };
+  return new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding,
+    admission: async () => ({ binding, grant: { projectId, sessionId, senderActorId: "owner", receiverRoleId: roleId, receiverActorId: "agent",
+      cwd: "/tmp/seat-test", maxTurns: 5, enabled: true, canSteer: true, canStart: true } }) });
+}
+const someone = (actorId: string, permissions: Principal["permissions"], sessionIds?: string[]): Principal =>
+  ({ actorId, projectIds: [projectId], permissions, identityKind: "human", ...(sessionIds ? { sessionIds } : {}) });
+
+test("words kept or unconfirmed are read by their sender and by whoever may enter that Session", async () => {
+  const a = await session(), elsewhere = await session(), other = await session();
+  const seatId = await register("private", a), otherSeat = await register("private-two", other);
+  noGrant.add(a);
+  const held = await say(seats, seatId, "kept");
+  const service = new SeatService({ ...deps, directInput: steering(other, await running(other, "long"), async () => { throw new Error("no answer"); }) });
+  const lost = await say(service, otherSeat, "perhaps arrived");
+  assert.equal(lost.unconfirmed?.code, "DELIVERY_UNCONFIRMED");
+  const read = async (who: Principal, seat: string, messageId: string, list: "held" | "unconfirmed") => ({
+    listed: (await service[list](who, projectId, seat)).map(value => value.content),
+    one: await service.message(who, projectId, seat, messageId).then(value => value.content, error => (error as DomainError).code) });
+  for (const who of [someone("no-session-right", ["task"]), someone("other-session", ["session"], [elsewhere])]) {
+    assert.deepEqual(await read(who, seatId, held.messageId, "held"), { listed: [], one: "FORBIDDEN" }, who.actorId);
+    assert.deepEqual(await read(who, otherSeat, lost.messageId, "unconfirmed"), { listed: [], one: "FORBIDDEN" }, who.actorId);
+  }
+  // The sender, whatever rights are left to them, and whoever may enter the Session.
+  for (const who of [someone("owner", ["task"]), someone("colleague", ["session"]), someone("narrow", ["session"], [a, other])]) {
+    assert.deepEqual(await read(who, seatId, held.messageId, "held"), { listed: ["kept"], one: "kept" }, who.actorId);
+    assert.deepEqual(await read(who, otherSeat, lost.messageId, "unconfirmed"), { listed: ["perhaps arrived"], one: "perhaps arrived" }, who.actorId);
+  }
+  noGrant.delete(a);
+});
+
+test("refused several times and restarted: old refusals are not waited out again, a new one is", async () => {
+  const a = await session();
+  const seatId = await register("restarted", a);
+  const coordinator = () => new SeatService({ ...deps, authority: async () => null, revision: async () => "unchanged" } as unknown as SeatServiceDeps);
+  const first = coordinator();
+  // Only this seat's Session is refused, so the journal rows counted below are its own.
+  noGrant.clear();
+  noGrant.add(a);
+  const message = await say(first, seatId, "eventually");
+  const refusals = async () => Number((await pool.query(`SELECT count(*) FROM operation_journal WHERE project_id=$1 AND command_type='session.message.post'
+    AND result->>'status'='rejected' AND result->>'code'='MESSAGE_GRANT_MISSING'`, [projectId])).rows[0].count);
+  const before = await refusals();
+  for (let time = 2; time <= 5; time++) {
+    // As if the wait had passed.
+    (first as unknown as { refusals: Map<string, { notBefore: number }> }).refusals.get(message.messageId)!.notBefore = 0;
+    await first.deliverHeld(projectId);
+  }
+  assert.equal(await refusals() - before, 4);
+  const restarted = coordinator();
+  await restarted.deliverHeld(projectId);
+  await restarted.deliverHeld(projectId);
+  assert.equal(await refusals() - before, 5, "one new refusal at once, and the next is waited for");
+  noGrant.delete(a);
+  await coordinator().deliverHeld(projectId);
+  assert.equal((await seats.message(owner, projectId, seatId, message.messageId)).state, "sent");
+});
+
+test("an interjection still on its way is being sent, not unconfirmed", async () => {
+  const a = await session();
+  const seatId = await register("on-its-way", a);
+  let arrive!: (receipt: { turnId: string; itemId: null }) => void, reached!: () => void;
+  const reachedRuntime = new Promise<void>(resolve => { reached = resolve; });
+  const primary = await running(a, "long");
+  const service = new SeatService({ ...deps, directInput: steering(a, primary, () => { reached(); return new Promise(resolve => { arrive = resolve; }); }) });
+  const messageId = randomUUID();
+  const sending = service.send(owner, projectId, seatId, { operationId: randomUUID(), messageId, content: "coming", whenBusy: "interject" });
+  await reachedRuntime;
+  const during = await service.message(owner, projectId, seatId, messageId);
+  assert.deepEqual([during.sending, during.delivery, during.unconfirmed], [true, null, null]);
+  assert.deepEqual(await service.unconfirmed(owner, projectId, seatId), []);
+  // A process that is not delivering it, as after a restart, cannot say that it is on its way.
+  assert.equal((await seats.message(owner, projectId, seatId, messageId)).unconfirmed?.code, "DELIVERY_UNCONFIRMED");
+  arrive({ turnId: `turn-${primary}`, itemId: null });
+  const done = await sending;
+  assert.deepEqual([done.sending, done.delivery, done.unconfirmed], [false, "interjected", null]);
+});
