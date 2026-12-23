@@ -53,6 +53,7 @@ const bridge = `function (given) {
     },
     subscribe: (topic, listener) => {
       const key = keyOf(topic);
+      (window.subscribed ||= []).push(key);
       if (!listeners.has(key)) listeners.set(key, new Set());
       listeners.get(key).add(listener);
       queueMicrotask(() => listener(given.topics[key] === undefined ? given.nothing : given.topics[key]));
@@ -549,6 +550,25 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByText("跟开发甲说的话没发出去，或不知道发到没有，一共 1 段。退出后都会删掉。「另一个项目」用的是同一个登录，也会一起退出。").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "取消" }).click();
     assert.equal((await sent("account.logout")).length, 1);
+  });
+
+  await t.test("today: the rest of a long list opens where it is, and only what comes into view is read", async t => {
+    const tasks = Array.from({ length: 300 }, (_, n) => ({ id: uuid(1000 + n), title: `事项 ${n + 1}`, state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) }));
+    const finished = Array.from({ length: 30 }, (_, n) => ({ ...tasks[n]!, id: uuid(2000 + n), title: `办完 ${n + 1}`, state: "done" }));
+    const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
+    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+    const doing = page.getByRole("region", { name: "正在做" }), done = page.getByRole("region", { name: "今天办完的" });
+    await doing.getByRole("button", { name: "还有 292 件" }).click();
+    await doing.getByText("事项 300", { exact: true }).waitFor({ timeout: 3_000 });
+    const asked = () => page.evaluate(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size);
+    assert.ok(await asked() < 100, `read ${await asked()} of 330`);
+    await doing.getByText("事项 300", { exact: true }).scrollIntoViewIfNeeded();
+    await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${uuid(1299)}`, { timeout: 3_000 });
+    await done.getByRole("button", { name: "还有 6 件" }).click();
+    await done.getByText("办完 30", { exact: true }).waitFor({ timeout: 3_000 });
+    await doing.getByRole("button", { name: "收起" }).click();
+    assert.equal(await doing.getByRole("listitem").count(), 8);
   });
 
   await t.test("today: what could not be read is said, and no number is given for it", async t => {

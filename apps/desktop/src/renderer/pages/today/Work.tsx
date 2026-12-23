@@ -23,7 +23,16 @@ const box = "overflow-hidden rounded-lg border border-border bg-card";
 const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
 const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
 
-export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, onOpenAgent }: {
+/** A row that asks for its Task's record once it comes near the view: a long list opened does not read them all. */
+const whenSeen = (onSeen: () => void) => (element: Element | null) => {
+  if (!element) return;
+  const observer = new IntersectionObserver(([entry]) => { if (entry?.isIntersecting) { observer.disconnect(); onSeen(); } }, { rootMargin: "200px" });
+  observer.observe(element);
+  return () => observer.disconnect();
+};
+
+export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
+  onSeen: (taskId: string) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work on no Task listed here. */ others: TeamMember[];
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
@@ -37,7 +46,7 @@ export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, 
         // Its own record says it is being done; nobody is doing it while its agent is stopped.
         const status = stoppedRole(task.owner) ? { words: "停住了", dot: "bg-destructive" } : facts ? { words: facts.status.words, dot: toneDot[facts.status.tone] } : null;
         return (
-          <li key={task.id} className="border-t border-border first:border-t-0">
+          <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
             <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
               <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
               <span className="flex min-w-0 flex-1 items-center gap-2 text-label text-text-secondary">
@@ -70,11 +79,11 @@ export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, 
 }
 
 /** `used` null: the Task's record is not read yet, so neither word is said. */
-export function Done({ items }: { items: Array<{ id: string; title: string; used: boolean | null }> }) {
+export function Done({ items, onSeen }: { items: Array<{ id: string; title: string; used: boolean | null }>; onSeen: (taskId: string) => void }) {
   return (
     <ul className={`${box} grid min-[1100px]:grid-cols-2 px-2 py-1.5`}>
       {items.map(item => (
-        <li key={item.id} className="flex min-h-[34px] items-center gap-2.5 px-2">
+        <li key={item.id} ref={item.used === null ? whenSeen(() => onSeen(item.id)) : undefined} className="flex min-h-[34px] items-center gap-2.5 px-2">
           {item.used ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
           <span className="min-w-0 flex-1 truncate">{item.title}</span>
           {item.used !== null && <span className="flex-none text-label text-text-secondary">{item.used ? "用过了" : "完成"}</span>}

@@ -2,7 +2,7 @@
  * 今天 (canvas board Today): what waits for the person first, answered where it is; then what is being done, what got finished today, and
  * the goals. A block with no facts behind it is not drawn.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { AlertTriangle, Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
@@ -30,10 +30,13 @@ function useNow(): number {
 /** Rows shown before "还有". The done ones are read one by one to say which were used, so only the newest are. */
 const doingShown = 8, doneShown = 24;
 
-/** Under a list that does not show everything: how many more, or only that there are more. */
-function More({ rest, more }: { rest: number; more: boolean }) {
-  if (!more && rest <= 0) return null;
-  return <p className="text-label text-text-secondary">{more ? "还有更多" : `还有 ${rest} 件`}</p>;
+/** Under a list: opens the rows read and not shown, where they are. `more`: there are further ones that were not read. */
+function More({ rest, more, open, onToggle }: { rest: number; more: boolean; open: boolean; onToggle: () => void }) {
+  const press = "self-start text-label text-text-secondary underline-offset-4 hover:text-foreground hover:underline";
+  return <>
+    {rest > 0 && <button type="button" aria-expanded={open} onClick={onToggle} className={press}>{open ? "收起" : `还有 ${rest} 件`}</button>}
+    {more && (open || rest <= 0) && <p className="text-label text-text-secondary">还有更多</p>}
+  </>;
 }
 
 /** Never read and not going to be for now: without a word, the block would look like there is nothing. */
@@ -62,8 +65,12 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
 
   const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
   const closed = closings && !past ? closings : null;
-  const finished = closed?.tasks.slice(0, doneShown) ?? [];
-  const { details, readers } = useTaskDetails([...underWay.slice(0, doingShown), ...finished].map(task => task.id));
+  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false);
+  // Rows further down that have come into view.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
+  const onSeen = useCallback((id: string) => setSeen(before => before.has(id) ? before : new Set(before).add(id)), []);
+  const finished = (allDone ? closed?.tasks : closed?.tasks.slice(0, doneShown)) ?? [];
+  const { details, readers } = useTaskDetails([...new Set([...[...underWay.slice(0, doingShown), ...closed?.tasks.slice(0, doneShown) ?? []].map(task => task.id), ...seen])]);
   // A number is given only when everything it counts was read.
   const workWhole = !!work && !work.more && !!team && workRead.freshness !== "failed" && teamRead.freshness !== "failed";
   const doneWhole = !!closed && !closed.more && closingsRead.freshness !== "failed";
@@ -127,13 +134,13 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
-                {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} onSeen={onSeen} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {closedMissed && <Section name="今天办完的"><Missed /></Section>}
               {closed && (done.length > 0 || closed.more || closedOld) && <Section name="今天办完的" count={doneWhole ? closed.tasks.length : undefined}>
-                {done.length > 0 && <Done items={done} />}
-                {closedOld ? <Missed what="没读到最新的" /> : <More rest={closed.tasks.length - doneShown} more={closed.more === true} />}
+                {done.length > 0 && <Done items={done} onSeen={onSeen} />}
+                {closedOld ? <Missed what="没读到最新的" /> : <More rest={closed.tasks.length - doneShown} more={closed.more === true} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {answeredElsewhere.length > 0 && <Section name="今天定过的" count={answeredElsewhere.length}>
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
