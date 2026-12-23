@@ -29,7 +29,13 @@ export function dayIn(instant: string, timeZone: string): string {
 }
 
 export interface StageProjectionReview { id: string; adopted: string; rejected: string; gap: string; nextChoice: StageReview["nextChoice"]; createdAt: string }
-export interface StageProjectionTasks { inProgress: number; blocked: number; notStarted: number; closed: number; total: number }
+/**
+ * `closed` and `total` include cancelled Tasks; `cancelled` says how many of them that is, so finished is `closed - cancelled`
+ * and the size of the stage is `total - cancelled`. `usedForReal` (DEC-073): not cancelled, the completion boundary is `used`
+ * and the use happened — closed, or handed over with a good record that still counts. It can include Tasks not yet closed.
+ * A Task with no agreed use never counts as used, however it was closed.
+ */
+export interface StageProjectionTasks { inProgress: number; blocked: number; notStarted: number; closed: number; total: number; cancelled: number; usedForReal: number }
 export interface StageProjectionStage {
   id: string; goalId: string; shortName: string | null; dueOn: string | null; checkMethod: string | null; ladderKeys: string[];
   state: Stage["state"]; status: StageStatus; statusLabel: string; latestReview: StageProjectionReview | null; tasks: StageProjectionTasks;
@@ -44,13 +50,14 @@ export interface StageProjection {
 }
 
 /** One Task as the projection needs it: its work-index phase and state, and its ownership row (undefined/null: no row). */
-export interface StageProjectionTask { taskId: string; phase: string; state: string; link: { stageId: string | null } | null }
+export interface StageProjectionTask { taskId: string; phase: string; state: string; link: { stageId: string | null } | null; usedForReal?: boolean }
 export interface StageProjectionInput {
   asOf: string; timeZone: string; stages: Stage[]; milestones: Map<string, StageMilestone>; reviews: Map<string, StageReview[]>; tasks: StageProjectionTask[];
 }
 
 const RECENT_REVIEW_DAYS = 14;
 type Bucket = "inProgress" | "blocked" | "notStarted" | "closed";
+const emptyCounts = (): StageProjectionTasks => ({ inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0, cancelled: 0, usedForReal: 0 });
 
 /** Closed or cancelled work is `closed`; the work index's `blocked` phase is the Task page's 受阻; a todo Task has not started; the rest is under way. */
 export function taskBucket(task: Pick<StageProjectionTask, "phase" | "state">): Bucket {
@@ -88,8 +95,11 @@ export function deriveStageProjection(input: StageProjectionInput): StageProject
   for (const task of input.tasks) {
     const bucket = taskBucket(task);
     if (task.link?.stageId) {
-      const own = counts.get(task.link.stageId) ?? { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
-      own[bucket] += 1; own.total += 1; counts.set(task.link.stageId, own);
+      const own = counts.get(task.link.stageId) ?? emptyCounts();
+      own[bucket] += 1; own.total += 1;
+      if (task.state === "cancelled" || task.phase === "cancelled") own.cancelled += 1;
+      else if (task.usedForReal) own.usedForReal += 1;
+      counts.set(task.link.stageId, own);
     } else if (bucket !== "closed") {
       if (task.link) declared += 1; else unowned += 1;
     }
@@ -98,7 +108,7 @@ export function deriveStageProjection(input: StageProjectionInput): StageProject
   const rows = input.stages.map(stage => {
     const milestone = input.milestones.get(stage.id) ?? null;
     const review = latestReviewOf(input.reviews.get(stage.id) ?? []);
-    const tasks = counts.get(stage.id) ?? { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 };
+    const tasks = counts.get(stage.id) ?? emptyCounts();
     const dueOn = milestone?.dueOn ?? null;
     const status = statusOf(stage, review, tasks.total, dueOn, today);
     const shortName = milestone?.shortName ?? null;

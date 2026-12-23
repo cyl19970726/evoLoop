@@ -52,7 +52,7 @@
 - 缺一样可以先登记，但派单和开始会被拒：`ACCEPTANCE_ITEM_INCOMPLETE` 写明第几条缺哪样；`normal`、`hard` 缺 `notPass` 是 `NOT_PASS_REQUIRED`。
 - 旧任务和只写一段 `acceptance` 的调用照常可用，不为补条目重开旧任务。
 
-**要有人真用一次才算完成的任务**，`completionBoundary` 写 `used`，登记时一并写 `liveUsePlan`：`{"by": "真用的人的业务身份", "dueAt": "带时区的时间", "where": "在哪用"}`。`by` 不能是做的人。还定不下来就先不写，之后用 `task.liveUse.plan` 补（带 `reason`）。不需要真用的照旧选 `delivered` 或 `merged`；`used` 现在不是默认，也不必为不选它写理由。关闭只凭决定的任务不能用 `used`。
+**要有人真用一次才算完成的任务**，`completionBoundary` 写 `used`，登记时一并写 `liveUsePlan`：`{"by": "真用的人的业务身份", "dueAt": "带时区的时间", "where": "在哪用"}`。`by` 不能是做的人，必须是项目里现有的身份（大小写一致）；`dueAt` 要在以后。还定不下来就先不写，之后用 `task.liveUse.plan` 补（带 `reason`）。不需要真用的照旧选 `delivered` 或 `merged`；`used` 现在不是默认，也不必为不选它写理由。关闭只凭决定的任务不能用 `used`。
 
 ## 来源和验收
 

@@ -27,7 +27,7 @@ import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
-import { currentRound, deliveredPullRequest, judgingObservation, requireGoodLiveUse, saysWhatWasSeen } from "./live-use.js";
+import { currentRound, deliveredPullRequest, judgingObservation, requireGoodLiveUse, saysWhatWasSeen, writeWhatWasSeen } from "./live-use.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -99,7 +99,7 @@ async function requireCurrentPassedRun(tx: Transaction, delivery: Delivery): Pro
   const run = await tx.getRuntimeRun(delivery.runId);
   if (!run || run.projectId !== delivery.projectId || run.taskId !== delivery.taskId ||
       run.state !== "completed" || !delivery.sourceRunVersion || run.version !== delivery.sourceRunVersion)
-    throw new DomainError("DELIVERY_RUN_CHANGED", "current source Run no longer supports this passed Delivery");
+    throw new DomainError("DELIVERY_RUN_CHANGED", "这份交付背后的 Run 已经变了，撑不起“技术检查通过”。要重新交付。");
 }
 /** What moves a Task on when the Delivery someone points at is not the current revision's. Two ways lead to a current Delivery; neither changes what closing needs. */
 function staleDeliveryNext(deliveries: readonly Delivery[], task: Task): string {
@@ -225,8 +225,8 @@ export async function requireMerged(projectId: string, deliveries: readonly PrDe
   const fact = mergeFacts ? await mergeFacts({projectId, ...target}) : { state: "unreadable" as const, detail: "no repository reader is configured for this service" };
   if (fact.state === "merged") return { pullRequest, head, mainCommit: fact.mainCommit };
   if (fact.state === "unreadable")
-    throw new DomainError("MERGE_FACT_UNREADABLE", `the merge of PR #${pullRequest} (head ${head.slice(0, 8)}) could not be read, so the Task cannot close: ${fact.detail}`);
-  throw new DomainError("MERGE_NOT_VERIFIED", `PR #${pullRequest} (head ${head.slice(0, 8)}) is not merged into the main line as the repository shows, so the Task cannot close yet: ${fact.detail}. Say nothing about it being merged; merge it, let the repository be read again, then close.`);
+    throw new DomainError("MERGE_FACT_UNREADABLE", `PR #${pullRequest}（头提交 ${head.slice(0, 8)}）合没合并读不到，任务现在关不了：${fact.detail}`);
+  throw new DomainError("MERGE_NOT_VERIFIED", `仓库里看到 PR #${pullRequest}（头提交 ${head.slice(0, 8)}）还没有合并进主干，任务现在关不了：${fact.detail}。自己说“已合并”不算：合并以后，等仓库读到了再关。`);
 }
 
 /** For `used`: the PR Deliveries, plus the latest one whatever it names, so a report after a PR is refused and one before it is not. */
@@ -669,7 +669,7 @@ export async function applyWorkflow({
         if (proposal?.acceptanceItems && principal.identityKind !== "human") {
           const unsaid = c.conditionResults.filter(item => item.result !== "notChecked" && !saysWhatWasSeen(item.seen)).map(item => item.number);
           if (unsaid.length) throw new DomainError("CONDITION_SEEN_REQUIRED",
-            `第 ${unsaid.join("、")} 条没写实际看到了什么。每条 passed 或 failed 都在 seen 里写这次看到的东西（页面上出现了什么、命令返回了什么）；只写“通过”不算。`);
+            `第 ${unsaid.join("、")} 条没写实际看到了什么。每条 passed 或 failed 都在 seen 里${writeWhatWasSeen}`);
         }
         if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
@@ -720,7 +720,7 @@ export async function applyWorkflow({
       version(task.version, c.expectedVersion);
       if (task.state !== "in_progress") throw new DomainError("INVALID_STATE", "task must be in progress");
       if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state)))
-        throw new DomainError("TASK_BUSY", "resolve the current or uncertain run before closing");
+        throw new DomainError("TASK_BUSY", "还有没结束或结果不明的 Run，先处理掉再关。");
       if (c.acceptanceResult !== "met") throw new DomainError("ACCEPTANCE_UNMET", "task acceptance must be met before closure");
       if (!!c.deliveryId === !!c.decisionId) throw new DomainError("CLOSURE_EVIDENCE_REQUIRED", "choose exactly one Delivery or settled cognition Decision");
       const proposal = await tx.getTaskProposal(task.id);
@@ -730,13 +730,13 @@ export async function applyWorkflow({
         const deliveries = await tx.listDeliveries(task.id);
         const latest = deliveries.at(-1);
         if (!latest || latest.id !== c.deliveryId || latest.taskRevisionId !== task.currentRevisionId)
-          throw new DomainError("STALE_DELIVERY", "close requires latest delivery for the current Task revision. " + staleDeliveryNext(deliveries, task));
+          throw new DomainError("STALE_DELIVERY", "只能按当前这一版任务的最新交付关闭。" + staleDeliveryNext(deliveries, task));
         if (latest.technicalResult !== "passed")
-          throw new DomainError("TECHNICAL_CHECK_FAILED", "latest delivery has not passed technical checks. " + failedDeliveryNext);
+          throw new DomainError("TECHNICAL_CHECK_FAILED", "最新的交付没有通过技术检查。" + failedDeliveryNext);
         if (proposal?.acceptanceMode) await requireCurrentPassedRun(tx, latest);
         const queueAcceptance = await tx.getClaimedQueueAcceptanceForTask?.(task.id) ?? null;
         if (queueAcceptance && latest.runId !== queueAcceptance.runId)
-          throw new DomainError("QUEUE_RUN_MISMATCH", "close requires the current claimed Queue attempt's Delivery");
+          throw new DomainError("QUEUE_RUN_MISMATCH", "要用队列里这次认领对应的那份交付关闭。");
         if (proposal?.flowName) {
           // A pinned Task closes when every required check of its Flow revision used this Delivery; that replaces the single consumer.
           await requireFlowChecksUsed(tx, proposal, latest);
@@ -757,7 +757,7 @@ export async function applyWorkflow({
             (answeredByReview.size ? `第 ${[...answeredByReview].join("、")} 条由架构审核步给结论，不在此列。` : ""));
           if (queueAcceptance) {
             const claimed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id && x.observer === queueAcceptance.consumerId).at(-1);
-            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+            if (claimed?.result !== "used") throw new DomainError("USE_NOT_OBSERVED", "指定的验收人还没有对当前这份交付记过“用过、通过”。");
           }
         } else if (proposal?.useRequired || proposal?.acceptanceMode) {
           // listObservations preserves the service's persistent write order. Evaluate every permitted
@@ -770,14 +770,14 @@ export async function applyWorkflow({
           if (observed?.result !== "used" ||
               (proposal.consumer && observed.observer !== proposal.consumer) ||
               (queueAcceptance && observed.observer !== queueAcceptance.consumerId))
-            throw new DomainError("USE_NOT_OBSERVED", "current delivery lacks declared-consumer use evidence");
+            throw new DomainError("USE_NOT_OBSERVED", "指定的验收人还没有对当前这份交付记过“用过、通过”。");
           if (proposal?.acceptanceMode === "independent_agent" &&
             (!latest.submittedByActorId || observed.observerKind !== "agent" || observed.actorId !== observed.observer ||
               observed.actorId === latest.submittedByActorId))
-            throw new DomainError("SELF_ACCEPTANCE", "current Delivery lacks independent agent use");
+            throw new DomainError("SELF_ACCEPTANCE", "这份交付还缺一个不是作者本人的智能体来验收。");
           if (proposal?.acceptanceMode === "human_required" &&
             (observed.observerKind !== "human" || observed.actorId !== proposal.consumer || observed.observer !== proposal.consumer))
-            throw new DomainError("TRUSTED_HUMAN_REQUIRED", "current Delivery lacks the declared human's use");
+            throw new DomainError("TRUSTED_HUMAN_REQUIRED", "这份交付还缺指定的那个人本人来验收。");
           // A use that left conditions unchecked (the merge, a release) let the gate merge; the Task closes only on a use that checked them all.
           // A person's own acceptance (recorded with a human credential) is their word, whatever its checklist shows.
           const unchecked = uncheckedConditions(observed, new Set());
