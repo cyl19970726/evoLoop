@@ -124,6 +124,7 @@ const WAIT_TEXT:Record<string,string>={
   SESSION_BUSY:'会话正在处理另一项工作，处理完后按顺序送达。',
   MESSAGE_BUDGET_EXHAUSTED:'此发送人与会话的普通回复额度已用完，消息保留待处理。',
   MESSAGE_SUPERSEDED:'它所属的任务运行已按要求停止；发送人需确认或撤回这条消息后才会送达。',
+  RECOVERY_BLOCKED:'会话停住了，要放行；放行后按顺序送达。',
 };
 /**
  * The saved waiting reason for a refused admission: a machine-readable code first, then words a person can read. A missing grant keeps
@@ -343,7 +344,7 @@ export class SessionMessagePump {
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
         }
         catch(error){
-          if(error instanceof DomainError&&['SESSION_BUSY','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
+          if(error instanceof DomainError&&['SESSION_BUSY','RECOVERY_BLOCKED','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
             await this.note(message,dispatchBlockedReason(error));return;
           }
           throw error;

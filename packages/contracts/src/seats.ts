@@ -45,7 +45,7 @@ export interface SeatTenure {
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
   "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
-  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED";
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** In plain words. */
@@ -54,7 +54,7 @@ export interface SeatBlock {
   actions: string[];
 }
 /** Why words already in the Session's queue are not being read yet. */
-export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD";
+export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS";
 
 export interface Seat {
   projectId: string; seatId: string; roleId: string; name: string;

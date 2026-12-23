@@ -17,6 +17,8 @@ const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
   REVIEW_NOMINATION_INVALID: ["这句话里点名架构审核的写法不对，整句没有送出。", "撤回这句话，改好点名那一行和所带的任务后重发。"],
   MESSAGE_ID_TAKEN: ["这句话的编号已经被别的消息用过，没有送出。", "撤回这句话后重发。"],
   DELIVERY_REFUSED: ["系统拒收了这句话，暂时没有送出。", "请实例管理员查看服务记录里的拒收原因。", "或者撤回这句话。"],
+  RECOVERY_BLOCKED: ["会话停住了，要放行。", "放行这个会话，话会按先后顺序自动送过去。", "或者给席位换一个主会话。"],
+  RECOVERY_IN_PROGRESS: ["会话放行后还在恢复中。", "等它恢复好，话会按先后顺序自动送过去。"],
   EARLIER_MESSAGE_HELD: ["前面还有话没送出去，按先后顺序排着。", "先处理前面那一句。"],
   RECIPIENT_UNIDENTIFIED: ["还认不出接手的会话用哪个身份收话，话暂时送不进去。", "把同一职责里不用的旧会话关掉，话会自动送过去。", "或者请实例管理员给接手的会话单独配一个身份。"],
 };
@@ -31,6 +33,8 @@ export const WAITING: Record<SeatWaitCode, string> = {
   STEER_UNSUPPORTED: "对方现在不能中途插话，已经排队，忙完就读。",
   STEER_NOT_GRANTED: "你没有向这个会话插话的授权，已经排队，忙完就读。",
   PROVIDER_HELD: "模型额度或登录暂停了，已经排队，恢复后再读。",
+  RECOVERY_BLOCKED: "会话停住了，要放行；话已经排队，放行后按顺序读。",
+  RECOVERY_IN_PROGRESS: "会话放行后还在恢复中；话已经排队，恢复好就读。",
 };
 
 export const UNCONFIRMED = { code: "DELIVERY_UNCONFIRMED" as const, reason: "这句插话还没确认对方收到没有。",

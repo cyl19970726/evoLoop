@@ -261,6 +261,8 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 ### 排队消息的等待原因和不能收消息的原因
 
+**停住的会话。** 恢复门没开（停住等放行，或放行后还在恢复）时，空闲的 Session 不能直启：能力查询答 `available: false`，`RECOVERY_BLOCKED` 或 `RECOVERY_IN_PROGRESS`；提交在写任何记录之前以同一代码拒绝（409），不会是“结果不明”。排队中的消息写 `RECOVERY_BLOCKED` 原因。
+
 `session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。

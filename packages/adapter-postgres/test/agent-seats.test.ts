@@ -837,3 +837,48 @@ test("words said into a Turn that was already running when the seat took the Ses
   turn.steer = { clientId: inputId, itemId: "steer-1", body: "native input" };
   assert.deepEqual(await engine.chat(seatId), ["2:done, with your words", "2:one more thing"]);
 });
+
+/** A Turn that fails closes the Session's recovery gate, as it does in life. */
+async function fail(messageId: string) {
+  await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',version=version+1,updated_at=now() WHERE message_id=$1", [messageId]);
+  await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
+}
+/** The release a person gives in the Session's page. */
+async function release(sessionId: string) {
+  const { rows: [gate] } = await pool.query("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE session_id=$1", [sessionId]);
+  const result = await workflow.execute(owner, { type: "runtime.session.recovery.resume", projectId, operationId: randomUUID(), sessionId,
+    expectedVersion: gate.version, expectedCauseId: gate.cause_id, resumeMessageId: gate.resume_message_id, reason: "looked", evidenceRef: "test" });
+  assert.equal(result.status, "applied", JSON.stringify(result));
+}
+
+test("words for a stopped Session are kept, say why, and go in order after the release", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("stopped", a);
+  await fail(await running(a, "will fail"));
+  const first = await send(seatId, "first after the stop"), second = await send(seatId, "second after the stop");
+  assert.deepEqual([first.state, first.held?.code], ["held", "RECOVERY_BLOCKED"]);
+  assert.match(first.held!.reason, /停住了，要放行/);
+  assert.equal(second.state, "held");
+  assert.equal((await seats.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked?.code, "RECOVERY_BLOCKED");
+  assert.deepEqual(await inSession(a), ["will fail:failed"]);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual(await inSession(a), ["will fail:failed"]);
+  await release(a);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual(await inSession(a), ["will fail:failed", "first after the stop:queued", "second after the stop:queued"]);
+});
+
+test("words already queued when the Session stopped say they wait for the release", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("queued then stopped", a);
+  const primary = await running(a, "will fail");
+  const said = await send(seatId, "queued before the stop", "queue");
+  assert.equal(said.state, "sent");
+  await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_GRANT_MISSING: an older refusal',version=version+1 WHERE message_id=$1", [said.sessionMessageId]);
+  await fail(primary);
+  const view = await seats.message(owner, projectId, seatId, said.messageId);
+  assert.equal(view.waiting?.code, "RECOVERY_BLOCKED");
+  assert.match(view.waiting!.reason, /停住了，要放行/);
+});

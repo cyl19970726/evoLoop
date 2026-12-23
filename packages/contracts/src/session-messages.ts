@@ -220,6 +220,13 @@ export function sessionSendBlock(state: string | null | undefined, hasNativeThre
     default: return { code: "SESSION_NEEDS_WAKE", reason: "此会话还没有运行记录，需先唤醒（准备）后才能收消息。" };
   }
 }
+/**
+ * Why a Session's recovery gate takes no new ordinary words: stopped until someone releases it, or released and still
+ * recovering. Null when the gate is open.
+ */
+export function recoveryHoldCode(phase: string | null | undefined): "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | null {
+  return !phase || phase === "open" ? null : phase === "blocked" ? "RECOVERY_BLOCKED" : "RECOVERY_IN_PROGRESS";
+}
 /** Machine-readable lead of a saved waiting reason ("CODE: text", also with a full-width colon); null for a free-text reason. */
 export function waitCodeOf(reason: string | null | undefined): string | null {
   const match = /^([A-Z][A-Z0-9_]{2,})\s*[:：]/.exec(reason ?? "");

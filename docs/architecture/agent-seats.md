@@ -57,6 +57,7 @@
 | 忙，这个版本能插话且发送者有插话授权 | 插进当前轮（沿用即时输入，含它“原生拒绝就转排队”） | `interjected` |
 | 忙，插不了，或发送者选了 `queue` | 排队 | `posted`，`waiting.code`：`SESSION_BUSY`、`STEER_UNSUPPORTED`（Claude 会话现在一律是这个）、`STEER_NOT_GRANTED` |
 | 模型额度或登录暂停 | 排队 | `posted`，`PROVIDER_HELD` |
+| 会话停住、等放行，或放行后还在恢复 | 话留在席位名下，放行并恢复后按顺序送 | `state: held`，`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS` |
 | 收不到 | 话留在席位名下 | `state: held` |
 
 | `held.code` | 能做什么 |
@@ -64,6 +65,8 @@
 | `SEAT_NO_SESSION` | 给席位指定主会话 |
 | `SESSION_NEEDS_WAKE`、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_STATE_UNKNOWN` | 等它就绪或核对它；或换主会话 |
 | `SESSION_CLOSING`、`SESSION_CLOSED` | 换主会话。关掉的会话不能重开 |
+| `RECOVERY_BLOCKED` | 会话停住了：在会话页放行，或换主会话 |
+| `RECOVERY_IN_PROGRESS` | 已经放行，等它恢复好 |
 | `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING` | 有权的人开启会话消息或补授权 |
 | `MESSAGE_ROUTE_DENIED` | 团队沟通规则不许直接发：建任务交给统筹，或撤回 |
 | `TASK_MISMATCH` | 带的任务和固定修订对不上：撤回后带对了重发 |
@@ -76,7 +79,7 @@
 
 **正在送与未确认。** 插话一登记就记在那个会话名下，之后才交给运行时。本进程还在送的那条，`sending` 为真、`delivery` 为空，不算未确认。送完仍没结果，或进程在这中间停了，或运行时没给出明确结果时，这句话可能到了也可能没到：`state` 仍是 `sent`，`delivery` 为空，`unconfirmed.code` 是 `DELIVERY_UNCONFIRMED`，带原因和能做什么。时间线不显示没被接受的插话，所以客户端要单独读这一类。服务不自动重发；要不要再发由发话人决定，再发就是一条新消息。之后核对出结果（即时输入的核对接口）时标记随之消失。换主会话不转走它。
 
-给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。`waiting` 只在对方确实还忙或额度暂停时出现。
+给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。`waiting` 只在对方确实还忙、额度暂停，或会话停住（`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS`）时出现；后两种以会话现在的恢复闸为准，不看队列里存着的旧原因。停住以前就已经进了会话队列的话也一样这样写。
 
 留着的话按发送者、按先后自动送出（服务每几秒看一次，换主会话和团队设置生效后立即看一次）；发送者可以先撤回。自动送出时重新核发送者现在的权限和授权。一句话出错只挡住同一席位、同一发送者后面的话，别的照送。
 

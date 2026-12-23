@@ -3,7 +3,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { recoveryHoldCode, sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
@@ -99,7 +99,9 @@ export class SeatService {
     const session = await reader.getRuntimeSession(seat.currentSessionId);
     const blocked = sessionSendBlock(session?.state, !!session?.nativeThreadId);
     if (blocked) return blocked.code;
-    return messagesEnabled ? null : "SESSION_MESSAGES_UNAVAILABLE";
+    if (!messagesEnabled) return "SESSION_MESSAGES_UNAVAILABLE";
+    // A stopped Session would save the words and never read them: they wait here, where their order and reason show.
+    return recoveryHoldCode((await reader.recovery?.getRecoveryGate(seat.currentSessionId))?.phase);
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
@@ -243,8 +245,9 @@ export class SeatService {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
-        const code: SeatWaitCode | null = waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
-          await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null;
+        const code: SeatWaitCode | null = recoveryHoldCode((await reader.recovery?.getRecoveryGate(row.sessionId))?.phase) ??
+          (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
+            await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null);
         if (code) waiting = { code, reason: WAITING[code] };
       }
     }

@@ -1,4 +1,4 @@
-import type { MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { recoveryHoldCode, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -83,12 +83,19 @@ export class DirectInputService {
     try{runtime=this.deps.runtime();if(!this.deps.canWrite()||!runtime.isReady())
       return result(false,null,null,"NATIVE_UNAVAILABLE");}
     catch{return result(false,null,null,"NATIVE_UNAVAILABLE");}
+    // A stopped Session starts no new Turn for anyone: that is the answer whatever this sender may do.
+    const stopped=(state:{state:string;gate?:string|null})=>{
+      const code=state.state==="idle"?recoveryHoldCode(state.gate):null;
+      return code?result(false,null,null,code,code==="RECOVERY_BLOCKED"?"会话停住了，要放行。":"会话放行后还在恢复中。"):null;
+    };
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
     catch(error){
       // Without a grant the reason is still not "no authorization" when the runtime cannot take an addition at all: a Session whose
       // runtime has no mid-turn input (Claude) running a turn is told so, because adding a grant would not change it.
       try{
+        const held=stopped(await this.deps.store.inspect(projectId,sessionId,principal.actorId));
+        if(held)return held;
         const owned=await this.deps.bindingFor(projectId,sessionId);
         const known=runtime.capabilitiesFor?.(owned)??runtime.capabilities?.();
         if(known&&!known.delivery.midTurnInput&&(await this.deps.store.inspect(projectId,sessionId,principal.actorId)).state==="running")
@@ -101,6 +108,8 @@ export class DirectInputService {
     const capabilities=runtime.capabilitiesFor?.(binding)??runtime.capabilities?.();
     if(!capabilities)return result(false,null,null,"NATIVE_CAPABILITY_UNKNOWN");
     const state=await this.deps.store.inspect(projectId,sessionId,principal.actorId);
+    const held=stopped(state);
+    if(held)return held;
     if(state.state==="busy")return result(false,null,null,"SESSION_BUSY");
     if(state.state==="running"){
       // What the runtime cannot do comes first: a grant to steer does not make a runtime without mid-turn input steerable.
