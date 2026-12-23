@@ -59,8 +59,9 @@ const decode=(value:string):Record<string,unknown>=>{
   return parsed as Record<string,unknown>;
 };
 const bounded=(text:string,max=16000)=>text.length>max?text.slice(0,max):text;
+/** Saved words keep their own time; everything else of a Turn follows the latest words it answers. */
 const sentIn=<T extends {sentAt?:string}>(times:ReadonlyMap<string,string>,value:T,turnId:string|null):T=>{
-  const at=turnId?times.get(turnId):undefined;
+  const at=value.sentAt??(turnId?times.get(turnId):undefined);
   return at?{...value,sentAt:at}:value;
 };
 const messageState=(state:SessionMessageRecord['state']):WorkspaceMessage['state']=>
@@ -757,7 +758,7 @@ export class SessionTimelineService {
       raw.inputReference)return null;
     const readable=record.actorId===principal.actorId||hasPermission(principal,scope.projectId,'session');
     const {inputReference:_,...publicInput}=raw;
-    return {...publicInput,body:readable?bounded(record.content):'已接受的即时补充',
+    return {...publicInput,body:readable?bounded(record.content):'已接受的即时补充',sentAt:record.createdAt,
       author:{kind:'actor',id:record.actorId,label:record.actorId},origin:originOf(source),
       truncated:readable&&record.content.length>16000};
   }

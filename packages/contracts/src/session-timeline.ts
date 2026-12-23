@@ -51,10 +51,10 @@ export interface WorkspaceEntryBase {
   origin: WorkspaceOrigin | null;
   occurredAt: string | null;
   /**
-   * When the words this entry belongs to entered the Session (service clock, milliseconds): the saved message itself, or for
-   * the steps and reply of a Turn the message that started it, or the words a seat later said into it. Absent when no saved
-   * words are behind it, and on live frames. A seat's chat places entries by it (`seatEntryTime`), not by the Turn's start,
-   * which some runtimes report to the second only.
+   * When saved words entered the Session (service clock, milliseconds). On the words themselves, their own time; on the steps
+   * and reply of a Turn, the time of the message that started it or of the words a seat later said into it. Absent when no
+   * saved words are behind it, and on live frames. A seat's chat places entries by it (`seatEntryTime`), not by the Turn's
+   * start, which some runtimes report to the second only.
    */
   sentAt?: string;
   observedAt: string;

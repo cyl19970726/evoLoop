@@ -822,7 +822,7 @@ test("what is said right after a change of main Session, and its reply, are in t
   ].sort());
 });
 
-test("words said into a Turn that was already running when the seat took the Session keep that Turn in the chat", async () => {
+test("words said into a Turn that was already running when the seat took the Session keep its reply in the chat, not what was said before", async () => {
   noGrant.clear();
   const engine = fakeEngine(), a = await session(), d = await session();
   const seatId = await register("joined", a);
@@ -835,5 +835,5 @@ test("words said into a Turn that was already running when the seat took the Ses
   assert.equal(said.delivery, "interjected");
   inputId = said.sessionMessageId!;
   turn.steer = { clientId: inputId, itemId: "steer-1", body: "native input" };
-  assert.deepEqual(await engine.chat(seatId), ["2:already under way", "2:done, with your words", "2:one more thing"]);
+  assert.deepEqual(await engine.chat(seatId), ["2:done, with your words", "2:one more thing"]);
 });
