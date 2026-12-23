@@ -31,7 +31,9 @@ async function dial(port: number, path?: string, read = true) {
   await once(socket, "connect");
   if (path) socket.write(`GET ${path} HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Bearer ${token}\r\nconnection: keep-alive\r\n\r\n`);
   const until = async (what: string) => { for (const limit = Date.now() + 2000; !text.includes(what); await new Promise(r => setTimeout(r, 5))) if (Date.now() > limit) throw new Error(`waited 2 s for ${what}; got ${text.slice(-300)}`); };
-  return { text: () => text, ended: () => ended, until, hangUp: () => socket.destroy() };
+  /** The service has let go when it stops; this side hears of it a moment later, after the last of the text. False: still open after two seconds. */
+  const closed = async () => { for (const limit = Date.now() + 2000; !ended && Date.now() < limit;) await new Promise(r => setTimeout(r, 5)); return ended > 0; };
+  return { text: () => text, closed, until, hangUp: () => socket.destroy() };
 }
 /** How long the service took to stop, or Infinity after five seconds (then it is torn down so that the test itself ends). */
 async function stop(app: { close(): PromiseLike<unknown>; server: { closeAllConnections(): void } }): Promise<number> {
@@ -53,12 +55,11 @@ test("two streams of each kind, a long poll, used and never used connections: th
   assert.equal(poll.text(), "", "the long poll is waiting");
   const took = await stop(app);
   assert.ok(took < 5000, `stopping took ${took} ms`);
-  for (const stream of [...project, ...board]) {
-    await stream.until("event: closed");
+  const all = { "project stream": project, "work-board stream": board, "long poll": [poll], "used connection": used, "never used connection": unused };
+  for (const [name, connections] of Object.entries(all)) for (const connection of connections) assert.ok(await connection.closed(), `every connection is hung up: ${name}`);
+  for (const stream of [...project, ...board])
     assert.match(stream.text(), /event: closed\ndata: \{[^\n]*"code":"SHUTTING_DOWN","retry":true[^\n]*\}\n\n/);
-  }
   assert.match(poll.text(), /^HTTP\/1\.1 200 [\s\S]*"items":\[\]/, "the long poll is answered, not cut");
-  for (const connection of [...project, ...board, poll, ...used, ...unused]) assert.ok(connection.ended(), "every connection is hung up");
 });
 
 for (const [name, path] of [["a never used connection", undefined], ["a work-board stream", `${base}/work-board/stream?after=0`], ["a work-board long poll", `${base}/work-board/events?after=0&wait=30`]] as const)
@@ -74,8 +75,7 @@ test("a request in progress is still answered in full, and its connection goes w
   const { app, port } = await start({ getProject: async () => { entered(); await new Promise(r => setTimeout(r, 1000)); return { id: projectId, text: "x".repeat(200_000) }; } });
   const client = await dial(port, base); await inside;
   const took = await stop(app);
-  for (let i = 0; i < 200 && !client.ended(); i++) await new Promise(r => setTimeout(r, 5));
-  client.hangUp();
+  assert.ok(await client.closed(), "the connection is hung up"); client.hangUp();
   assert.ok(took >= 900, `the service waited for the answer (${took} ms)`);
   assert.ok(took < 5000, `and did not keep the connection afterwards (${took} ms)`);
   assert.match(client.text(), /^HTTP\/1\.1 200 /); assert.match(client.text(), /connection: close/i); assert.match(client.text(), /x{200000}"\}$/);
