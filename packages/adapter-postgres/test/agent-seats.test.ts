@@ -11,6 +11,7 @@ import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
 import { heldSeatProjects } from "../src/seats.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
@@ -687,4 +688,34 @@ test("an interjection still on its way is being sent, not unconfirmed", async ()
   arrive({ turnId: `turn-${primary}`, itemId: null });
   const done = await sending;
   assert.deepEqual([done.sending, done.delivery, done.unconfirmed], [false, "interjected", null]);
+});
+
+test("registering, words and succession are events of the seat, and events of its main Session name it", async () => {
+  const a = await session(), b = await session();
+  const since = async (head: number) => (await readProjectEvents(pool, projectId, head, 200)).rows.map(row => row.event);
+  const ofSeat = async (head: number, seatId: string) => (await since(head)).flatMap(event =>
+    event.kind === "object.changed" && event.objectType === "seat" && event.objectId === seatId ? [[event.sessionId, event.seatId]] : []);
+  let head = await projectEventHead(pool, projectId);
+  const seatId = await register("eventful", a);
+  assert.deepEqual(await ofSeat(head, seatId), [[a, seatId]]);
+
+  noGrant.clear();
+  noGrant.add(a);
+  head = await projectEventHead(pool, projectId);
+  await say(seats, seatId, "kept for now");
+  // Only the seat's own row names a Session.
+  assert.ok((await ofSeat(head, seatId)).length > 0);
+  assert.ok((await ofSeat(head, seatId)).every(([session, seat]) => session === null && seat === null));
+  noGrant.delete(a);
+
+  head = await projectEventHead(pool, projectId);
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "next" });
+  assert.ok((await ofSeat(head, seatId)).some(([session, seat]) => session === b && seat === seatId));
+  head = await projectEventHead(pool, projectId);
+  await pool.query("UPDATE runtime_session SET version=version+1 WHERE project_id=$1 AND session_id=ANY($2)", [projectId, [a, b]]);
+  const named = new Map((await since(head)).flatMap(event => event.kind === "object.changed" && event.objectType === "session"
+    ? [[event.objectId, event.seatId] as const] : []));
+  assert.deepEqual([named.get(a), named.get(b)], [null, seatId]);
+  assert.equal((await seatSessions(pool, projectId)).get(b), seatId);
+  assert.equal((await seatSessions(pool, projectId)).get(a), undefined);
 });

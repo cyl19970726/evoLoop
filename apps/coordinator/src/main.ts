@@ -95,6 +95,10 @@ import { readWorkStatuses } from "./orchestration/work-status.js";
 import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
+import { projectEventHead, purgeProjectEvents, readProjectEvents, seatSessions } from "@evoloop/adapter-postgres/project-events";
+import { projectEventRetentionDays } from "@evoloop/contracts/project-events";
+import { ProjectEventHub } from "./project-events/hub.js";
+import { LiveChatFeed } from "./project-events/live.js";
 import { createLeaderWorkIndexReader } from "./work-management/work-index.js";
 import { readPlanningSources } from "./orchestration/planning-sources.js";
 import { managedRuntimeAdmission } from "./orchestration/admission.js";
@@ -878,7 +882,14 @@ const workBoardReads = {
 };
 const schedEventHub = new SchedEventHub({ head: projectId => headSeq(pool, projectId), read: (projectId, after, limit) => readSchedEvents(pool, projectId, { after, limit }) },
   1000, () => reconciliationLog("Work board event stream needs a re-read."));
-const runSchedRetention = () => { if (lease.canWrite()) void purgeSchedEvents(pool, schedEventRetentionDays).catch(() => reconciliationLog("Scheduling event retention needs a re-run.")); };
+const projectEventReads = { head: (projectId: string) => projectEventHead(pool, projectId), read: (projectId: string, after: number, limit: number) => readProjectEvents(pool, projectId, after, limit), seats: (projectId: string) => seatSessions(pool, projectId) };
+const projectEventHub = new ProjectEventHub(projectEventReads, 1000, () => reconciliationLog("Project event stream needs a re-read."));
+const liveChat = new LiveChatFeed(runner ?? undefined);
+const runSchedRetention = () => {
+  if (!lease.canWrite()) return;
+  void purgeSchedEvents(pool, schedEventRetentionDays).catch(() => reconciliationLog("Scheduling event retention needs a re-run."));
+  void purgeProjectEvents(pool, projectEventRetentionDays).catch(() => reconciliationLog("Project event retention needs a re-run."));
+};
 // Also shortly after start: a coordinator that is restarted more often than every 6 hours must still purge.
 const schedRetentionStart = setTimeout(runSchedRetention, 60_000);
 schedRetentionStart.unref();
@@ -1421,6 +1432,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
+  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, readCredentials: currentIdentity },
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
   leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
   clientErrors: createClientErrorStore(pool),
@@ -1609,7 +1621,7 @@ async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop();
     await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
-    await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); }
+    await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
     // stop() only succeeds after the owned child's actual exit is observed.

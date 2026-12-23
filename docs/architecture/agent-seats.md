@@ -2,7 +2,7 @@
 
 这一页回答：使用者跟“一个智能体”聊天时，服务记什么、给哪些接口；换了主会话，聊天怎样连着。读者是做客户端这一页和改这部分服务的开发者。
 
-**状态：服务端和 CLI 已实现**（[DEC-072](../decisions.md#用户已确定的方向)）；客户端的智能体页另做。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。推送事件（`seat` 类）要等推送通道合入后在迁移 201 里挂触发器，**现在还没有**，客户端靠读接口刷新。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
+**状态：服务端和 CLI 已实现**（[DEC-072](../decisions.md#用户已确定的方向)）；客户端的智能体页另做。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
 
 ## 1. 三样东西
 
@@ -122,6 +122,8 @@
 旧会话的原生记录可能读不到：会话关掉后运行时不再读它，工作目录删掉后打不开。这时时间线退回已保存的消息和回复，`limitations` 写明原因；使用者的话在 `pending` 里（状态 `completed`），所以一定要两处合起来读。工具调用和中间过程这时看不到。读者自己没权限时照旧拒绝。
 
 读权限和时间线一致：没有 `session` 类别的身份只看到一般对话。
+
+**什么时候重读。** 事件流里来了 `objectType: seat`、`objectId` 是这个席位的事件（登记、换主会话、话留着、送出或撤回），就重读席位和 `held`、未确认的话。插话从“正在送”变成已接受或未确认，改的是即时输入那一行，来的是 `direct_input` 事件，`objectId` 等于那句话的 `sessionMessageId`，也要重读。事件和聊天帧里的 `seatId` 是读出或发出时以那个会话为主会话的席位；换过主会话后，旧会话的事件 `seatId` 为空。
 
 ### 任务卡
 

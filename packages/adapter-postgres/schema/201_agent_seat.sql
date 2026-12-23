@@ -85,5 +85,11 @@ CREATE TABLE agent_seat_message (
 CREATE INDEX agent_seat_message_held ON agent_seat_message(project_id, seat_id, ordered_at, position) WHERE state = 'held';
 CREATE INDEX agent_seat_message_session ON agent_seat_message(project_id, session_message_id) WHERE session_message_id IS NOT NULL;
 
--- Project events (migration 199, project event stream): tenure changes and held/sent messages are events of kind `seat`.
--- The triggers on agent_seat_tenure and agent_seat_message use the shared function of 199 once it is on main.
+-- Project events (migration 199): registering a seat, a change of its Session, a new tenure and words held or sent all say
+-- "read this seat again". Only the seat's own row names a Session: its current main one.
+CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','current_session_id');
+CREATE TRIGGER project_event_change AFTER INSERT ON agent_seat_tenure
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','-');
+CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat_message
+  FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','-');
