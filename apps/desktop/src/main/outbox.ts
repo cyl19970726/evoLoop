@@ -39,7 +39,7 @@ const doubtful = "DELIVERY_UNCONFIRMED";
 const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIRECT_GRANT_MISSING", "NATIVE_ADMISSION_MISSING", "NATIVE_UNAVAILABLE", "NATIVE_CAPABILITY_UNKNOWN",
   "DIRECT_RUNTIME_UNAVAILABLE", "PROVIDER_HELD", "SESSION_NOT_READY",
   // The Session is stopped until someone releases it, or still recovering: said before anything is written or sent.
-  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
+  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS", "TURN_UNSETTLED"]);
 /** No answer, or an answer that does not say whether it was done. */
 const unclear = (error: unknown): boolean => !(error instanceof ServiceError) || error.status >= 500 || error.status === 408 || error.status === 429;
 

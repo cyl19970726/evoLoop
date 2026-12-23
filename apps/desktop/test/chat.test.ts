@@ -211,6 +211,16 @@ test("a choice the service never heard of is let go after a while, so that it ca
   assert.deepEqual(commands(), []);
 });
 
+test("words refused because the Turn before them is still being checked wait in the queue instead", async t => {
+  const { from, chat, send } = await open(t, 5);
+  from.direct = { mode: "steer", expectedTurnId: "run" };
+  from.refuse = { status: 409, code: "TURN_UNSETTLED" };
+  await send("核对完再看这个");
+  await chat.until(() => outgoing(chat)[0]?.state === "refused" || from.written.length > 0);
+  assert.notEqual(outgoing(chat)[0]?.state, "refused");
+  assert.deepEqual(from.written.map(item => item.body.type), ["session.message.post"]);
+});
+
 test("the answer to a message is lost: it is looked up by its ID and never sent twice", async t => {
   const { from, chat, send } = await open(t, 2);
   from.loseAnswer = true;
