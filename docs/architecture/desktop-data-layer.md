@@ -102,7 +102,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `state` | 意思 | 页面给什么 |
 | --- | --- | --- |
 | `sending` | 正在发 | 照常显示这句话。智能体闲着或能插话时，服务一收下它就进聊天，不经过 `waiting` |
-| `waiting` | 服务收下了，对方还没读；`error` 写原因 | 写原因 |
+| `waiting`，没有 `error` | 服务收下了，还没说它要等什么 | 仍写“正在发”，不说排队，不给撤回。它开了新的一轮时，这句话画在那一轮上面，记录到了也不换位置 |
+| `waiting`，有 `error` | 排着，`error` 写原因；`queued` 为真时在某个会话的队里 | 写“排队中”和原因；能撤的给“撤回” |
 | `unconfirmed` | 可能到了：没等到回答，或发到一半应用关了。正按原操作号查，客户端从不自己重发 | “再发一次” → `chat.retry`，同一个操作号，不会发两遍 |
 | `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
 | `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
@@ -110,6 +111,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 发走以后，这句话和它走的路要先真正写到磁盘上，断电也不会被当成没发过。写不下时：磁盘上没有会在重开后又冒出来的旧字，照发；有，就不发，标成 `refused`。
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
+
+记录里已经有、还没开始读的话（`pending`）同样：服务给了原因、发的时候有一轮在跑、或会话停着，才写“排队中”。
 
 目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因；发话人自己能撤（`chat.withdraw` → 席位的撤回接口，版本变了重读再撤），别人扣着的话按“别人发来”画（`other`）。每次读完席位，写着等待、又不在扣着和没确认两张单子里的话，按编号再问一次。发给这个席位某个会话、还没落定的话（提问卡上说的那句）在席位聊天里也列出来，“改一改”放回正看着的输入框（`chat.edit` 的 `into`）。席位接受了插话（`delivery` 是 `interjected`）时，这句话直接进对话，不再留在下面排队；对话没开着时先记在本机，下次打开时放进去。
 
@@ -179,6 +182,8 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | 钥匙串一时不给读 | 留 | 留 | 留着；可以重试 |
 
 **权限每次连上都核对。** 没连着时权限变了，没人会来说，所以每次连上后问一次 `/api/session`；没问成就按 2、4、8 秒再问。
+
+`account.logout` 不带 `discardUnsent` 时，有没发的话，或这个登录下还有别的项目，就只回答不动手：`unsent` 几段，`with` 是这些话的对象（按本机存的团队名单认得出的），`others` 是会一起退出的项目名。登录失败的原因分开给：令牌里有请求头带不了的字符（`TOKEN_UNREADABLE`），地址没写 `http://` 或 `https://` 且按 `https://` 没通（`ADDRESS_SCHEME`），其余见 `main/client.ts`。
 
 **只认服务自己的拒绝。** 401 要带 `UNAUTHENTICATED`，403 要带 `FORBIDDEN`，才算令牌失效或没权限。中间的代理、占了同一个端口的别的程序说什么都当“连不上”，不退出、不删东西。
 
