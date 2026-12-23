@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
-import type { AppView } from "../../shared/bridge";
+import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { places, samePlace, type Place } from "./places";
-import { sessionStates, waitingForYou } from "./state";
+import { useStops } from "../pages/today/useStops";
+import { stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -20,32 +22,40 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
   );
 }
 
-function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; waiting: Set<string>; here: boolean; onOpen: () => void }) {
+function MemberRow({ member, waiting, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; offline: boolean; here: boolean; onOpen: () => void }) {
   const asks = member.sessionIds.some(id => waiting.has(id));
   // Two things at once: the dot says whether it is working, the words say whether it waits for you.
-  const state = member.state ? sessionStates[member.state] : null;
+  const state = member.state ? stateNow(member.state, offline) : null;
   // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
-  const dot = asks && member.state !== "working" && member.state !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
+  const dot = asks && (offline || member.state !== "working") && member.state !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
   const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
-const unsentWords = ({ unsent, unreadable }: { unsent: number; unreadable: boolean }): string =>
-  [unsent && `还有 ${unsent} 段话没发出去，或不知道发到没有。`, unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", "退出后都会删掉。"].filter(Boolean).join("");
+/** What goes with signing out, said before it is done. */
+const goes = ({ unsent, unreadable, with: names, others }: SignOut): string => [
+  unsent && (names ? `跟${names.join("、")}说的话没发出去，或不知道发到没有，一共 ${unsent} 段。` : `还有 ${unsent} 段话没发出去，或不知道发到没有。`),
+  unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", (unsent || unreadable) && "退出后都会删掉。",
+  others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
 
 export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data);
-  const [unsent, setUnsent] = useState<string | null>(null);
+  const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
+  // With what waits not read, the part that is known would pass for the whole: no number then.
+  const counted = useTrust(decisions) !== "old" && !!decisions.data;
+  // A stop the person can end waits for them like a question does.
+  const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
+  const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
-    if (reply.ok && !reply.value.signedOut) setUnsent(unsentWords(reply.value));
+    if (reply.ok && !reply.value.signedOut) setAsked(reply.value);
   };
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
       <div className="window-drag -mx-2.5 h-11 flex-none" />
+      {readers}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex h-9 flex-none items-center gap-2 rounded-md px-2.5 text-left font-semibold hover:bg-selected-on-shell">
@@ -69,7 +79,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (
           <Row key={item.kind} here={place.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
-            side={item.kind === "today" && decisions.data ? waitingCount(decisions.data) || undefined : undefined} />
+            side={item.kind === "today" && counted ? forYou || undefined : undefined} />
         ))}
       </nav>
 
@@ -77,9 +87,9 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
         <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p className="px-2.5 text-label text-text-secondary">{team.error.message}</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-warning">团队没读到</p>}
         </nav>
       </div>
 
@@ -96,8 +106,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ConfirmDialog open={unsent !== null} title="退出登录？" description={unsent ?? ""} confirmLabel="退出并删掉" danger
-        onConfirm={() => { setUnsent(null); void logout(true); }} onCancel={() => setUnsent(null)} />
+      <ConfirmDialog open={asked !== null} title="退出登录？" description={asked ? goes(asked) : ""} confirmLabel={asked && (asked.unsent || asked.unreadable) ? "退出并删掉" : "一起退出"} danger
+        onConfirm={() => { setAsked(null); void logout(true); }} onCancel={() => setAsked(null)} />
     </aside>
   );
 }

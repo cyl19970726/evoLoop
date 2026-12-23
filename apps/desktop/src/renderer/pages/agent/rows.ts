@@ -2,9 +2,10 @@
  * The conversation as the rows the list draws. Pure: what is on screen follows from the timeline, what the person opened, and what they
  * answered. A row that did not change is the same object as last time, so the list only draws what moved.
  */
+import { serviceWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import type { ChatSegment } from "../../../shared/bridge";
+import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -79,7 +80,8 @@ export function groupSummary(steps: readonly Step[], running: boolean): { words:
 }
 
 export interface Detail { state: "loading" | "failed" | "ready"; input: string | null; output: string | null; error: string | null; message: string | null }
-export interface Receipt { id: string; at: string; question: string; answer: string }
+/** `withdrawn`: words taken back before they got anywhere; `question` is the words. */
+export interface Receipt { id: string; at: string; question: string; answer: string; withdrawn?: true }
 
 /** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
 export interface Stopped { title: string; next: string; retry: boolean }
@@ -112,18 +114,24 @@ export function messageFailure(reason: string | null | undefined): string {
   return category ? stops[category]?.title ?? "" : /[\u4e00-\u9fff]/.test(reason ?? "") ? reason! : "";
 }
 const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
-/** Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. */
-export function waitReason(code: string | null | undefined, reason: string | null | undefined): string {
+/**
+ * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
+ * button to set it going; without one, a reason that asks for the button says only that it stands.
+ */
+export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true): string {
   if (code && waits[code]) return waits[code];
-  const words = (reason ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
-  return /[\u4e00-\u9fff]/.test(words) ? words : "";
+  const said = serviceWords(code, reason);
+  return !releasable && said.includes("让它接着做") ? "它停着" : said;
 }
 
 export type Row =
   | { kind: "handover"; id: string; at: string; by: string; reason: string }
   | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
-  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
+  /** `waits`: a saved message known to be queued, not merely not picked up yet. */
+  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }
+  /** Words just sent, placed where the record will have them: above the Turn they began. */
+  | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
@@ -213,7 +221,9 @@ export function rowBuilder() {
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined) }, entry.occurredAt);
+          // Saved and not picked up yet is not queued: that takes a reason from the service, or a Turn that was running when the words came.
+          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
+            waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
@@ -257,4 +267,36 @@ export function rowBuilder() {
     before = next;
     return result;
   };
+}
+
+const turnOf = (row: Row): string | null => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId
+  : row.kind === "step" ? row.step.turnId : row.kind === "group" ? row.steps[0]!.turnId : row.kind === "failure" ? row.turn.id : null;
+
+/** What the chat had when words just sent were first seen: the Turns, and whether one of them was running. */
+export interface SentAt { turns: ReadonlySet<string>; idle: boolean }
+
+/**
+ * Words sent to an agent with nothing running begin a Turn, and its steps are read before the words are. They stand above it from the start,
+ * where the record will have them, so nothing moves when it arrives. Not above a Turn known to be somebody else's: one with words of its own,
+ * one whose origin names something else, or one that began before these were sent. Then they stay at the end.
+ */
+export function placeSending(rows: readonly Row[], turns: ReadonlyMap<string, WorkspaceTurn>, sending: ReadonlyArray<{ message: OutgoingMessage; at: SentAt }>): { rows: Row[]; left: OutgoingMessage[] } {
+  const placed = [...rows], left: OutgoingMessage[] = [];
+  const spoken = new Set(rows.flatMap(row => row.kind === "input" && row.entry.turnId ? [row.entry.turnId] : []));
+  for (const { message, at } of sending) {
+    const theirs = (id: string): boolean => {
+      const turn = turns.get(id), origin = turn?.origin;
+      // A second of slack: some runtimes say when a Turn began to the second only.
+      return spoken.has(id) || !!origin && !(origin.kind === "message" && origin.id === message.messageId)
+        || !!turn?.startedAt && Date.parse(turn.startedAt) < Date.parse(message.createdAt) - 1000;
+    };
+    const fresh = [...turns.keys()].filter(id => !at.turns.has(id));
+    const place = placed.findIndex(row => {
+      const turn = turnOf(row);
+      return turn ? !at.turns.has(turn) && !theirs(turn) : row.kind === "working" && at.idle && !fresh.some(theirs);
+    });
+    if (place < 0) left.push(message);
+    else placed.splice(place, 0, { kind: "sending", id: `sending:${message.operationId}`, message });
+  }
+  return { rows: placed, left };
 }

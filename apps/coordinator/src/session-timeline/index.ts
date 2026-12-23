@@ -617,6 +617,7 @@ export class SessionTimelineService {
         (readMessages&&!!page.messages.nextCursor)||(readNative&&inputReading.limitations.size>0),
       limitations:[...limitations,...(native?.limitations??[]),...(readNative?[...inputReading.limitations]:[]),
         ...(scope.target.kind==='external'?['Manual handoff records do not prove native delivery or reading']:[])],
+      ...(scope.recordGone?{recordGone:true as const}:{}),
       unsupportedKinds:native?.unsupportedKinds??[],live,
       capabilities:{history:!readNative?!!scope.threadId&&support.history&&
           this.historyAvailability.get(historyKey!)!==false:!!native,

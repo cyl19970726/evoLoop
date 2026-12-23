@@ -124,7 +124,8 @@ test("trying again: 1, 2, 4 seconds, then every 5 while somebody looks and every
 
 test("the release button is for those the service lets release", async () => {
   const me = (more: object) => sources.me.read({ read: async () => ({ principal: { actorId: "a", projectIds: [uuid(1)], permissions: ["session"], identityKind: "human", ...more } }) } as unknown as Api, uuid(1), "");
-  assert.deepEqual(await me({}), { mayRelease: true });
-  assert.deepEqual(await me({ identityKind: "agent", decisions: true }), { mayRelease: true });
-  for (const other of [{ identityKind: "agent" }, { permissions: ["task"] }, { actorId: "worker-1" }, { projectIds: [uuid(2)] }]) assert.deepEqual(await me(other), { mayRelease: false });
+  assert.deepEqual(await me({}), { mayRelease: true, mayMessage: true });
+  assert.deepEqual(await me({ identityKind: "agent", decisions: true }), { mayRelease: true, mayMessage: true });
+  for (const other of [{ identityKind: "agent" }, { actorId: "worker-1" }]) assert.deepEqual(await me(other), { mayRelease: false, mayMessage: true });
+  for (const other of [{ permissions: ["task"] }, { projectIds: [uuid(2)] }]) assert.deepEqual(await me(other), { mayRelease: false, mayMessage: false });
 });

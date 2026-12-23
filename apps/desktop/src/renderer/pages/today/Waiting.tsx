@@ -1,12 +1,16 @@
-/** 等你: the first one or two large, answered where they are; the rest in a row of small ones, brought up with a press. */
-import { useState, type ReactNode } from "react";
+/**
+ * 等你: the first one or two large, answered where they are; the rest in a row of small ones, brought up with a press. While the person is
+ * among them nothing moves: what is done or gone leaves a line in its place, and what arrives comes after everything.
+ */
+import { useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { useLink, useSpace, useZone } from "../../data/hooks";
+import { useLink } from "../../data/hooks";
 import { topicValue, watchTopic } from "../../data/store";
-import { dayOf } from "../../../shared/day";
 import type { AppView } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { Question } from "../agent/Question";
+import { Kept, Line, Place, type Slots } from "./slots";
+import type { Stop } from "./useStops";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
 
 export interface Answered { id: string; question: string; answer: string; at: number }
@@ -16,7 +20,7 @@ export const answeredHere = (spaceId: string): Answered[] => answered.get(spaceI
 
 const app = { kind: "app" } as const;
 let watching = false;
-function remember(spaceId: string, item: Answered): void {
+export function remember(spaceId: string, item: Answered): void {
   // A project signed out of leaves nothing behind.
   if (!watching) {
     watching = true;
@@ -33,20 +37,77 @@ const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", t
 const waited = (time: string): string => /^\d/.test(time) ? `等了 ${time}` : `等了${time}`;
 const action = "flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
 
-export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
-  items: Item[]; total: number; now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+/** Where everything stood when the person came among the cards; `after`: what has arrived since. */
+interface Layout { stops: string[]; large: string[]; small: string[]; after: string[] }
+
+/** A stop whose reason was read since has another id, and is the same card. */
+function followStops(layout: Layout, now: string[]): void {
+  const follow = (id: string): string => now.includes(id) || !id.endsWith(":") ? id : now.find(other => other.startsWith(id)) ?? id;
+  layout.stops = layout.stops.map(follow);
+  layout.after = layout.after.map(follow);
+}
+
+/**
+ * Where the cards stand: as they are, or, with the person among them, as they stood when the person came, with what has arrived since after.
+ * `stops`: the agents the person can set going, whose cards come first; `everyStop`: also those who cannot be any more.
+ */
+export function useCards(items: Item[], slots: Slots, stops: Stop[], everyStop: Stop[], stopSlots: Slots, held: boolean) {
+  const [picked, setPicked] = useState<string | null>(null), [, setRound] = useState(0);
+  const byId = new Map(items.map(item => [waitingId(item), item] as const));
+  const ids = [...byId.keys()];
+  const ordered = slots.order(picked && byId.has(picked) ? [picked, ...ids.filter(id => id !== picked)] : ids);
+  const live: Layout = { large: ordered.slice(0, 2), small: ordered.slice(2).filter(id => byId.has(id)), stops: stopSlots.order(stops.map(stop => stop.id)), after: [] };
+  // The titles and names of what has been here, to say which one is gone.
+  const titles = useRef(new Map<string, string>());
+  for (const item of items) titles.current.set(waitingId(item), waitingTitle(item));
+  for (const stop of everyStop) titles.current.set(stop.id, stop.member.name);
+
+  const frozen = useRef<Layout | null>(null);
+  if (!held) frozen.current = null;
+  else if (!frozen.current) { if (live.stops.length + live.large.length + live.small.length) frozen.current = { ...live, after: [] }; }
+  else {
+    const layout = frozen.current;
+    followStops(layout, live.stops);
+    const known = new Set([...layout.stops, ...layout.large, ...layout.small, ...layout.after]);
+    layout.after = [...layout.after, ...[...live.stops, ...live.large, ...live.small].filter(id => !known.has(id))];
+  }
+  const layout = frozen.current ?? live;
+  const slotsOf = (id: string) => isStop(id) ? stopSlots : slots;
+  const done = (id: string) => !!slotsOf(id).pin(id)?.doneAt;
+  const there = (id: string) => isStop(id) ? everyStop.some(stop => stop.id === id) : byId.has(id);
+  const next = layout.small.filter(id => byId.has(id)).length;
+  return {
+    layout, byId, titles: titles.current, slotsOf, done, next, everyStop, stops, items, held,
+    /** Every large place is done with: the rest come up only when the person asks. */
+    spent: held && next > 0 && layout.large.every(id => done(id) || !there(id)),
+    /** What stands in a place of its own, done or not. */
+    standing: [...layout.stops, ...layout.large, ...layout.after],
+    relayout() {
+      for (const id of [...layout.stops, ...layout.large, ...layout.after]) if (done(id)) slotsOf(id).leave(id);
+      frozen.current = null;
+      setPicked(null);
+      setRound(round => round + 1);
+    },
+    /** Brought up by a press: the one in the first large place takes its place in the row. */
+    bring(id: string) {
+      setPicked(id);
+      const kept = frozen.current, at = kept?.small.indexOf(id) ?? -1;
+      if (kept && at >= 0) { const [first, ...rest] = kept.large; kept.large = [id, ...rest]; kept.small = kept.small.flatMap((other, n) => n !== at ? [other] : first ? [first] : []); }
+    },
+    put(id: string) { if (picked === id) setPicked(null); },
+  };
+}
+
+const isStop = (id: string): boolean => id.startsWith("stop:");
+
+/** `gone`: what to say where a card was and its press did not take it; `said`: what was chosen elsewhere before a press here. */
+export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, onOpenAgent }: {
+  cards: ReturnType<typeof useCards>; region: (element: HTMLElement | null) => (() => void) | undefined; renderStop: (stop: Stop) => ReactNode; gone: (id: string, name: string) => string; said: ReadonlyMap<string, string>;
+  now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
 }) {
   const online = useLink().state === "online";
-  const { id: spaceId } = useSpace(), zone = useZone(), today = dayOf(now, zone);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [, redraw] = useState(0);
-  const chosen = items.find(item => waitingId(item) === picked);
-  const large = chosen ? [chosen, ...items.filter(item => item !== chosen)].slice(0, 2) : items.slice(0, 2);
-  const small = items.filter(item => !large.includes(item));
-  const open = new Set(items.map(waitingId));
-  const receipts = answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today);
-
-  const card = (item: Item, index: number): ReactNode => {
+  const { layout, byId, titles, slotsOf, done, everyStop, stops, items, held, next, spent } = cards;
+  const card = (item: Item): ReactNode => {
     const member = memberOf(waitingSession(item) ?? "");
     const by = member?.name ?? (item.kind === "other" ? kinds[item.item.kind] : null);
     const head = (
@@ -54,7 +115,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
         {by && <span>{by}</span>}<span className="text-muted-foreground">{waited(since(waitingSince(item), now))}</span>
       </p>
     );
-    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>进入会话</button></div> : null;
+    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>去聊天</button></div> : null;
     if (item.kind === "other") return (
       <section key={waitingId(item)} aria-label={item.item.title} className="appear flex flex-col overflow-hidden rounded-lg border border-line-strong">
         {head}
@@ -63,31 +124,45 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
         <p className="mt-auto border-t border-border px-3 py-2 text-label text-warning">要到工作台里处理</p>
       </section>
     );
-    return <Question key={waitingId(item)} pending={item} keys={index === 0} online={online} className="flex flex-col" head={head} foot={foot}
-      onAnswered={(question, answer) => { remember(spaceId, { id: waitingId(item), question, answer, at: Date.now() }); setPicked(null); redraw(value => value + 1); }} />;
+    const id = waitingId(item);
+    return <Question key={id} pending={item} online={online} className="flex flex-1 flex-col" head={head} foot={foot}
+      onPress={(question, answer) => slotsOf(id).press(id, `定了：${answer}`, { question, answer })}
+      onAnswered={() => slotsOf(id).done(id)} onFailed={refused => slotsOf(id).failed(id, refused)} />;
   };
-
+  // A pressed one that is done, or gone, is a line in its own place.
+  const content = (id: string): ReactNode => {
+    const pins = slotsOf(id), pin = pins.pin(id), elsewhere = said.get(id);
+    if (pin?.doneAt) return <Kept line={elsewhere ? `已经定了：${elsewhere}` : pins.line(id)} height={pin.height} doneAt={pin.doneAt} held={held}
+      onLeave={() => { pins.leave(id); cards.put(id); }} />;
+    const stop = everyStop.find(item => item.id === id), item = byId.get(id);
+    if (isStop(id) ? stop : item) return isStop(id) ? renderStop(stop!) : card(item!);
+    return <Line>{gone(id, titles.get(id) ?? "")}</Line>;
+  };
+  const place = (id: string): ReactNode => <Place key={id} held={held} register={slotsOf(id).slot(id)}>{content(id)}</Place>;
+  const shown = layout.stops.length + layout.large.length + layout.small.length + layout.after.length > 0;
+  const total = items.filter(item => !done(waitingId(item))).length + stops.filter(stop => !done(stop.id)).length;
   return (
-    <section aria-label="等你" className="flex flex-col gap-2">
-      {total > 0 && <h2 className="flex items-baseline gap-2 font-semibold">等你<span className="text-label font-normal text-muted-foreground">{total} 件</span></h2>}
-      {receipts.map(item => (
-        <p key={item.id} role="status" className="appear flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-          <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
-          <span className="min-w-0 flex-1 truncate text-text-secondary">{item.question}</span><span className="flex-none font-semibold">{item.answer}</span>
-        </p>
-      ))}
-      {large.length > 0 && <div className={`grid items-stretch gap-3.5 ${large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{large.map(card)}</div>}
-      {small.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
-        {small.map(item => (
-          <li key={waitingId(item)} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
-            <button type="button" onClick={() => setPicked(waitingId(item))} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
-              <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />
-              <span className="min-w-0 flex-1 truncate text-label font-semibold">{waitingTitle(item)}</span>
-              <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>
-            </button>
-          </li>
-        ))}
+    <section ref={region} aria-label="等你" className={`flex flex-col gap-2 ${shown ? "" : "hidden"}`}>
+      <h2 className="flex h-6 items-center gap-2 font-semibold">等你{total > 0 && <span className="text-label font-normal text-muted-foreground">{total} 件</span>}
+        {spent && <button type="button" onClick={cards.relayout} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
+      </h2>
+      {layout.stops.length > 0 && <div className={`grid items-start gap-3.5 ${layout.stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.stops.map(place)}</div>}
+      {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
+      {layout.small.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
+        {layout.small.map(id => {
+          const item = byId.get(id);
+          return (
+            <li key={id} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
+              <button type="button" disabled={!item} onClick={() => cards.bring(id)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
+                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Check size={14} aria-label="不用再等了" className="flex-none text-(--role-green)" />}
+                <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
+                {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
+              </button>
+            </li>
+          );
+        })}
       </ul>}
+      {layout.after.length > 0 && <div className="flex flex-col gap-3.5">{layout.after.map(place)}</div>}
     </section>
   );
 }

@@ -57,6 +57,8 @@ test('a Session whose work directory was removed still shows its saved messages 
       assert.deepEqual(page.entries.map(entry => entry.kind === 'message' && [entry.role, entry.body]), [['assistant', 'At the second step.']]);
       assert.deepEqual(page.pending.map(message => message.body), ['Where did we leave off?']);
       assert.equal(page.capabilities.history, false);
+      // Said as a field, whatever the source: a client does not have to recognise the sentence.
+      assert.equal(page.recordGone, true);
     }
     const page = await service.page(reader, project, key, { limit: 20 });
     assert.ok(page.limitations.some(text => text.includes('工作目录已经不在')));
@@ -90,5 +92,7 @@ test('a closed Session says it is closed instead of asking to check the connecti
     assert.deepEqual(page.pending.map(message => message.body), ['Where did we leave off?']);
     assert.ok(page.limitations.some(text => text.includes('会话已经关闭')));
     assert.equal(page.limitations.some(text => text.includes('check the connection')), false);
+    // Only the runtime refused; the record itself may well be there.
+    assert.equal('recordGone' in page, false);
   } finally { service.close(); }
 }));

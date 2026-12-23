@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
-import type { AppView, Failure, LinkView, Reply, Space as SpaceInfo, Topic } from "../shared/bridge";
+import { chatDraftKey, type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
+import type { TeamView } from "../shared/team";
 import { isLocal, serviceOrigin } from "./address";
 import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
@@ -47,6 +48,12 @@ export interface ClientDeps {
 
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
 const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
+/** Whose boxes and lists hold words that did not get out, by the names the team had when it was last read. */
+function unsentTo(store: Store): string[] {
+  const held = store.unsentKeys(), members = (store.resource("team", "")?.body as TeamView | undefined)?.members ?? [];
+  return members.filter(member => member.chat && held.has(chatDraftKey(member.chat))).map(member => member.name);
+}
+
 
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
 export class Client {
@@ -225,6 +232,9 @@ export class Client {
   async login(address: string, token: string): Promise<Reply<{ spaceId: string }>> {
     const parsed = serviceOrigin(address);
     if ("error" in parsed) return fail(parsed.error);
+    // A header cannot carry these, and the request would read as a connection that failed.
+    token = token.trim();
+    if (!/^[\x20-\x7e]+$/.test(token)) return fail({ code: "TOKEN_UNREADABLE", message: "令牌里有中文、换行或别的认不了的字符，请重新复制。" });
     if (!await this.deps.vault.available()) return fail({ code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串不可用，登录信息没有地方安全保存。" });
     const { origin } = parsed;
     let found: { principal: Principal; projects: Identity["projects"] };
@@ -232,7 +242,8 @@ export class Client {
     catch (error) {
       if (error instanceof ServiceError && error.status === 401) return fail({ code: "UNAUTHENTICATED", message: "令牌不对，服务没有接受。" });
       if (error instanceof StrangerError && error.status < 500) return fail({ code: "NOT_EVOLOOP", message: "这个地址不是 evoLoop 服务。" });
-      if (error instanceof UnreachableError) return fail({ code: "UNREACHABLE", message: "连不上这个地址。" });
+      if (error instanceof UnreachableError) return fail(/^\s*[a-z][a-z0-9+.-]*:\/\//i.test(address) ? { code: "UNREACHABLE", message: "连不上这个地址。" }
+        : { code: "ADDRESS_SCHEME", message: `地址前面没写 http:// 或 https://，按 https:// 试了，没通。请写全${isLocal(origin) ? "，本机的服务一般是 http://" : ""}。` });
       if (error instanceof ServiceError) return fail({ code: "NOT_EVOLOOP", message: "这个地址不是 evoLoop 服务。" });
       return fail(failureOf(error));
     }
@@ -286,16 +297,22 @@ export class Client {
     }
   }
 
-  logout(spaceId: string, discardUnsent: boolean): Promise<Reply<{ signedOut: boolean; unsent: number; unreadable: boolean }>> {
+  /** `confirmed`: the person was told what goes with it, and said yes. */
+  logout(spaceId: string, confirmed: boolean): Promise<Reply<SignOut>> {
     return this.inTurn(async () => {
       const info = this.spaces().find(item => item.id === spaceId);
-      if (!info) return fail<{ signedOut: boolean; unsent: number; unreadable: boolean }>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
+      if (!info) return fail<SignOut>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
       const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => space.store.unsent()),
         // Projects that were taken away, with words that are out of sight.
         ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => unsentInCopy(this.storePath(item.spaceId)))];
       const unsent = words.reduce((sum, item) => sum + item.unsent, 0), unreadable = words.some(item => item.unreadable);
-      if ((unsent || unreadable) && !discardUnsent) return { ok: true as const, value: { signedOut: false, unsent, unreadable } };
+      // One sign-in serves several projects: all of them go, and that is said first.
+      const others = identity.projects.filter(project => project.id !== info.projectId).map(project => project.title);
+      if ((unsent || unreadable || others.length) && !confirmed) {
+        const names = [...new Set([...this.live.values()].filter(space => space.identityId === identity.id).flatMap(space => unsentTo(space.store)))];
+        return { ok: true as const, value: { signedOut: false, unsent, unreadable, ...names.length ? { with: names } : {}, ...others.length ? { others } : {} } };
+      }
       this.forget(identity, null);
       for (const item of this.saved.kept ?? []) if (item.identityId === identity.id) deleteStoreFiles(this.storePath(item.spaceId));
       this.saved.kept = this.saved.kept?.filter(item => item.identityId !== identity.id);

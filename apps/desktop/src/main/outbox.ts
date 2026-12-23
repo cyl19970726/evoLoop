@@ -12,7 +12,9 @@ import type { Store, StoredOutgoing } from "./store";
 /** What is sent for a chat message. `way` null: it was never handed to the network. */
 /** `seat`: said to a seat, and the service picks the Session. `as`: the ID the words have in that Session, when it is another one. */
 /** `taken`: a seat's Session took the words into its running Turn while its chat was closed; they go into it when it is opened. */
-interface ChatRequest { content: string; way: "direct" | "queue" | "seat" | null; interject: boolean; expectedTurnId: string | null; as?: string; taken?: { sessionKey: string; at: string } }
+interface ChatRequest {
+  /** In the Session's queue with a reason to wait. */
+  queued?: boolean; content: string; way: "direct" | "queue" | "seat" | null; interject: boolean; expectedTurnId: string | null; as?: string; taken?: { sessionKey: string; at: string } }
 export interface OutboxDeps {
   api: Api; store: Store; projectId: string; actorId: string;
   mayRead(): boolean;
@@ -107,7 +109,7 @@ export class Outbox {
 
   chat(target: string): OutgoingMessage[] {
     return this.rows.filter(row => row.kind === "chat" && row.target === target && !(row.request as ChatRequest).taken).map(row => ({ operationId: row.operationId, messageId: (row.request as ChatRequest).as ?? row.messageId!,
-      content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error }));
+      content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error, ...(row.request as ChatRequest).queued ? { queued: true as const } : {} }));
   }
   operations(): PendingOperation[] {
     return this.rows.filter(row => row.kind === "command")
@@ -135,7 +137,8 @@ export class Outbox {
       return;
     }
     // Kept by the service: it has it, whatever it is still doing with it.
-    const next: StoredOutgoing = { ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error };
+    const queued = message.state === "sent" && !!message.waiting;
+    const next: StoredOutgoing = { ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as }, queued }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error };
     // Asked again and nothing new: nothing is read again for it, or the asking would set itself off.
     if (JSON.stringify(next) === JSON.stringify(now)) return;
     this.put(next);
@@ -280,7 +283,7 @@ export class Outbox {
     if (receipt.state === "rejected") { this.put({ ...row, state: "refused", error: { code: "REJECTED", message: receipt.reason ?? "没有被接受。" } }); return; }
     // Written down and nothing more for a minute: whoever was handing it over is gone.
     if (receipt.state === "unknown" || receipt.state !== "accepted" && Date.now() - Date.parse(row.createdAt) > 60_000) {
-      if (row.error?.code !== doubtful) this.put({ ...row, state: "unconfirmed", error: { code: doubtful, message: receipt.reason ?? "插话登记了，没确认它收到。" } });
+      if (row.error?.code !== doubtful) this.put({ ...row, state: "unconfirmed", error: { code: doubtful, message: receipt.reason ?? "这句登记了，没确认它收到。" } });
       this.lookSoon(); return;
     }
     if (receipt.state !== "accepted") { this.put({ ...row, state: "unconfirmed", error: null }); this.lookSoon(); return; }

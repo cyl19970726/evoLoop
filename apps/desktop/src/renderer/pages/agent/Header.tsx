@@ -21,9 +21,9 @@ const stretchOf = (entries: readonly WorkspaceEntry[], turns: readonly Workspace
   return { turn: turns.find(turn => turn.id === id) ?? null, entries: id ? entries.filter(entry => entry.turnId === id) : [] };
 };
 
-export function Header({ name, state, asks, asked, stopped, entries, turns }: { name: string; state: ProjectSessionState | null; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
+export function Header({ name, state, offline, asks, asked, stopped, entries, turns }: { name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
   const { turn, entries: own } = stretchOf(entries, turns);
-  const running = !stopped && state === "working" && turn?.state === "running";
+  const running = !offline && !stopped && state === "working" && turn?.state === "running";
   const taskId = turn?.origin?.taskId;
   const rows = own.filter((entry): entry is Step | Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "tool" || entry.kind === "message" && entry.role === "assistant" && entry.body !== "");
   return (
@@ -33,6 +33,7 @@ export function Header({ name, state, asks, asked, stopped, entries, turns }: { 
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
         : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停下了：${stoppedWords(turn).title}`} steps={rows} />
         : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
+        : offline && (state === "working" || state === "starting") ? <Status dot="bg-idle" words="离线" steps={rows} />
         : state ? <Status dot={sessionStates[state].dot} words={sessionStates[state].word} steps={rows} /> : null}
     </PageHead>
   );

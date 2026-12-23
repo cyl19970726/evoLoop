@@ -1,15 +1,18 @@
 /**
- * Something the agent waits for the person to choose. One press answers it; a number key does the same while the person is not in a box.
+ * Something the agent waits for the person to choose. One press answers it. A number key while the focus is in the card only marks a choice:
+ * Enter takes it, and more typing shows it was words, which go to the box with the number.
  * An answer of one's own can be typed where the asker takes one. A request with options takes only those (the service refuses anything
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useOperations, useSpace } from "../../data/hooks";
+import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
+import { useSettles } from "./settle";
 import { refusalWords } from "./words";
 
 export type Pending =
@@ -22,6 +25,7 @@ export const pendingId = (pending: Pending): string => pending.kind === "decisio
 export const askedAbout = (pending: Pending): string => pending.kind === "decision" ? pending.item.title : pending.question.questions[0]?.question ?? "";
 
 interface Part { id: string; title: string; detail: string; /** What the asker says it rests on. */ facts?: string[]; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
+const unsent = "离线，还没送出";
 const advice = /\s*[（(](?:Recommended|推荐|建议)[）)]\s*$/i;
 /** An option as it is shown: what the asker recommends is marked otherwise. */
 export const withoutAdvice = (label: string): string => label.replace(advice, "");
@@ -36,10 +40,12 @@ function partsOf(pending: Pending): Part[] {
     options: (part.options ?? []).map(option => ({ label: option.label, shown: option.label.replace(advice, ""), note: option.description, advised: advice.test(option.label) })) }));
 }
 
-/** `keys`: this card takes the number keys. `onAnswered` gets what was said, for the line that stays behind. */
+/** `onAnswered` gets what was said, for the line that stays behind. */
 /** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
-export function Question({ pending, keys, online, onAnswered, talkTo, head, foot, className = "my-2.5" }: {
-  pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void;
+export function Question({ pending, online, onAnswered, onPress, onFailed, talkTo, head, foot, className = "my-2.5" }: {
+  pending: Pending; online: boolean; onAnswered: (question: string, answer: string) => void;
+  /** `onPress`: it is being sent. `onFailed`: nothing was taken; `refused` when the service turned it down. */
+  onPress?: (question: string, answer: string) => void; onFailed?: (refused: boolean) => void;
   talkTo?: ChatTarget | undefined; head?: ReactNode; foot?: ReactNode; className?: string;
 }) {
   const { id: spaceId } = useSpace();
@@ -47,7 +53,12 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [sending, setSending] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
-  const busy = useRef(false);
+  // A choice marked by its number and not yet taken, and the numbers typed to get there.
+  const [marked, setMarked] = useState<{ part: string; label: string } | null>(null), typed = useRef("");
+  const unmark = () => { typed.current = ""; setMarked(null); };
+  const busy = useRef(false), settles = useSettles();
+  // Turned down, it may be that somebody else answered first.
+  const tooLate = () => lookElsewhere(spaceId, pendingId(pending), parts.map(part => part.title).join(" / "), pending.kind === "turn" ? pending.question.sessionId : null);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
   const [unsure, setUnsure] = useState<string | null>(null);
   const asked = useOperations().find(operation => operation.operationId === unsure);
@@ -56,14 +67,15 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
     if (!unsure || asking) return;
     const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
     // Looked up later and turned down: the card says so, so it is not said a second time below the page.
-    if (refused) { open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    if (refused) { tooLate(); open(refusalWords(refused)); onFailed?.(true); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
     // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
     // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
     void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
-    const timer = setTimeout(() => open("还没确认收到，可以再选一次。"), 6000);
+    const timer = setTimeout(() => { open("还没确认收到，可以再选一次。"); onFailed?.(false); }, 6000);
     return () => clearTimeout(timer);
   }, [unsure, asking, refused, spaceId]);
 
+  useEffect(() => { if (online) setTrouble(said => said === unsent ? null : said); }, [online]);
   const submit = async (answers: Record<string, string>) => {
     if (busy.current || !online) return;
     busy.current = true; setTrouble(null);
@@ -73,48 +85,68 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
       ? { type: "decision.request.answer" as const, requestId: pending.item.id, expectedVersion: pending.item.version, answer: answers[parts[0]!.id]! }
       : { type: "session.input.reply" as const, inputRequestId: pending.question.id, expectedVersion: pending.question.version,
         answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
+    onPress?.(parts.map(part => part.title).join(" / "), said);
     const reply = await ask("command.run", { spaceId, command });
     busy.current = false;
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
     if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
+    if (reply.ok && reply.value.status === "rejected") tooLate();
+    onFailed?.(reply.ok && reply.value.status === "rejected");
     // Nothing was taken: each part is open to be chosen again, by the number keys as well.
     setChosen({});
     setTrouble(!reply.ok ? refusalWords(reply.error) : reply.value.status === "rejected" ? refusalWords(reply.value.error) : null);
   };
   const choose = (part: Part, label: string) => {
+    unmark();
     const next = { ...chosen, [part.id]: label };
     setChosen(next);
     if (parts.every(item => next[item.id] !== undefined)) void submit(next);
   };
 
-  // Number keys, when nothing is being typed. The first part without an answer takes them.
-  const current = useRef<(digit: number) => void>(() => {});
-  current.current = digit => {
-    const part = parts.find(item => chosen[item.id] === undefined);
-    const option = part?.options[digit - 1];
-    if (part && option && !sending) choose(part, option.label);
-  };
-  useEffect(() => {
-    if (!keys) return;
-    const onKey = (event: KeyboardEvent) => {
-      const digit = digitKey(event);
-      if (digit === null) return;
+  // Keys while the focus is in this card, outside its boxes. A number marks for the first part without an answer.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const native = event.nativeEvent, at = event.target as HTMLElement;
+    if (at.matches("input,textarea,select") || native.isComposing || event.repeat) return;
+    const digit = digitKey(native), part = parts.find(item => chosen[item.id] === undefined);
+    const option = digit === null ? undefined : part?.options[digit - 1];
+    if (part && option && !sending) {
       event.preventDefault();
-      current.current(digit);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [keys]);
+      typed.current += event.key;
+      setMarked({ part: part.id, label: option.label });
+      event.currentTarget.focus();
+      return;
+    }
+    if (marked && (event.key === "Escape" || event.key === "Backspace")) { event.preventDefault(); event.stopPropagation(); unmark(); return; }
+    // On another button of the card, Enter and Space are that button's.
+    if (at !== event.currentTarget && (event.key === "Enter" || event.key === " ")) return unmark();
+    if (marked && event.key === "Enter") {
+      event.preventDefault();
+      if (!online) { unmark(); setTrouble(unsent); return; }
+      return choose(parts.find(item => item.id === marked.part)!, marked.label);
+    }
+    const character = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (!(character && (marked || digit !== null)) && !(marked && native.keyCode === 229)) return;
+    const before = typed.current, box = document.querySelector<HTMLTextAreaElement>("textarea[data-composer]");
+    unmark();
+    // With no box on the page the mark is only taken back.
+    if (!box || box.disabled || box.readOnly) return;
+    box.focus();
+    // The key itself then lands after them.
+    if (before) document.execCommand("insertText", false, before);
+  };
 
   return (
-    <section aria-label="需要你选择" aria-busy={sending !== null} className={`appear overflow-hidden rounded-lg border border-line-strong ${className}`}>
+    // A press anywhere on the card puts the focus in it, and its number keys with it.
+    <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
+      className={`appear overflow-clip rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
-      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
+      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
       {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
       {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
-      {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+      {!online && trouble !== unsent && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
         <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} />}
       {foot}
@@ -156,7 +188,7 @@ function Instead({ title, to, online }: { title: string; to: ChatTarget; online:
   );
 }
 
-function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
+function PartView({ part, chosen, marked, disabled, onChoose }: { part: Part; chosen: string | undefined; marked: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
   const [own, setOwn] = useState("");
   // Two short choices stand side by side; more, or longer ones, one below the other.
   const beside = part.options.length === 2 && part.options.every(option => option.shown.length <= 16 && !option.note);
@@ -174,13 +206,14 @@ function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: st
       </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>)}
       <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
         {part.options.map((option, index) => {
-          const picked = chosen === option.label;
+          const picked = chosen === option.label, chosenByKey = marked === option.label;
           return (
-            <button key={option.label} type="button" disabled={disabled} aria-pressed={picked} onClick={() => onChoose(option.label)}
-              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || option.advised && !chosen ? "bg-selected" : ""}`}>
+            <button key={option.label} type="button" disabled={disabled} aria-pressed={picked || chosenByKey} onClick={() => onChoose(option.label)}
+              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
               <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
               <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
               {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}
+              {chosenByKey && <kbd aria-hidden="true" className="flex-none rounded-sm border border-line-strong px-1.5 text-label">⏎</kbd>}
             </button>
           );
         })}

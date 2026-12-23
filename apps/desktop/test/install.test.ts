@@ -221,9 +221,9 @@ test("signing out counts the words of a project that was taken away, and says wh
   await given(from, app, spaceId, true);
   app.stop(); chmodSync(path, 0o000);
   const again = client(t, dir); await again.start();
-  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true } });
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true, others: ["示例项目"] } });
   chmodSync(path, 0o600);
-  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } }, "by now it can be read");
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, others: ["示例项目"] } }, "by now it can be read");
   assert.ok((await again.logout(spaceId, true)).ok); assert.deepEqual(readdirSync(join(dir, "spaces")), []);
 });
 
@@ -385,7 +385,7 @@ test("signing out counts what may not have arrived", async t => {
   from.loseRequest = true;
   assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
-  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, with: ["统筹"] } });
 });
 
 // ---- Room ----------------------------------------------------------------------------------------------------------------------------------------
@@ -442,6 +442,18 @@ test("the person is not at the end of the conversation: nothing leaves the memor
   assert.ok((await request("chat.away", { spaceId, target, away: false })).ok);
   say(100);
   await chat.until(item => bodies(item).at(-1) === "第 100 句" && bodies(item).length <= 60);
+});
+
+test("away from the end for good: there is still a most that is held", async t => {
+  const { from, spaceId, chat, request } = await open(t, 5, { inMemory: { most: 60, keep: 20, awayMost: 90, quietMs: 0 } }), record = from.chats.get(sessionKey)!;
+  assert.ok((await request("chat.away", { spaceId, target, away: true })).ok);
+  for (let n = 5; n < 120; n += 1) {
+    const entry = answer(`a${n}`, "t0", `第 ${n} 句`);
+    record.native.push(entry); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never });
+    if (n % 10 === 0) await pause(10);
+  }
+  await chat.until(item => bodies(item).at(-1) === "第 119 句" && bodies(item).length <= 90);
+  assert.equal(chat.last!.data!.older, "more", "what left can be read again");
 });
 
 test("more comes while a conversation is being read than is held: it is read once more and is whole", async t => {

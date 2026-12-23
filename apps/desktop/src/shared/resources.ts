@@ -51,11 +51,11 @@ export interface ResourceTypes {
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
   /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
-  recovery: { gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null; canRelease: boolean } | null; /** The reason could not be read now. */ unread?: true };
+  recovery: { gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null } | null; /** The reason could not be read now. */ unread?: true };
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
-  me: { mayRelease: boolean };
+  me: { mayRelease: boolean; mayMessage: boolean };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */

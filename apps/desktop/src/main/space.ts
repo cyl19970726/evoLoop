@@ -59,7 +59,7 @@ export interface SpaceDeps {
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
   /** How much of one conversation stays in memory. */
-  inMemory?: { most: number; keep: number; quietMs: number };
+  inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
 }
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];

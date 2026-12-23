@@ -2,7 +2,7 @@ import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import type { Failure, OutgoingMessage } from "../shared/bridge";
+import { chatDraftKey, type ChatTarget, type Failure, type OutgoingMessage } from "../shared/bridge";
 import { steps } from "./schema";
 
 /** What the identity could see when the copy was made. */
@@ -328,6 +328,10 @@ export class Store {
    * What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. Also those in
    * files that could not be opened or read when this copy was: they go when the person signs out.
    */
+  /** The draft keys of the chats that words not yet out belong to. */
+  unsentKeys(): Set<string> {
+    return new Set([...this.drafts().keys(), ...this.outgoing().filter(unsettled).map(row => chatDraftKey(JSON.parse(row.target!) as ChatTarget))]);
+  }
   unsent(): { unsent: number; unreadable: boolean } {
     const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
     const there = unsentIn(this.inMemory ? [this.path, ...moving] : moving);

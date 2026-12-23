@@ -279,6 +279,10 @@ export interface SessionTimelinePage {
   observedAt: string;
   partial: boolean;
   limitations: string[];
+  /** Present only when the native record cannot be opened and waiting will not change that: the Session's work directory was
+   * removed. A read that failed for now (connection, runtime) does not carry it; neither does a closed Session. A client keys
+   * on this, never on the words in `limitations`. */
+  recordGone?: true;
   unsupportedKinds: string[];
   live: WorkspaceLiveRead;
   capabilities: { history: boolean; live: boolean; originalToolDetail: boolean; reason: string | null };

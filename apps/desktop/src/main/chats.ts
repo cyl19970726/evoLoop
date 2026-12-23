@@ -21,12 +21,14 @@ const keptEntries = 5000;
  * A conversation that stays open for days grows. With more than `most` entries in memory the older ones are let go, `keep` stay, and scrolling up brings
  * them back from the local copy. Not while somebody was up there within `quietMs`.
  */
-const inMemory = { most: 3000, keep: 1000, quietMs: 3_600_000 };
+const inMemory = { most: 3000, keep: 1000, quietMs: 3_600_000, awayMost: 20_000 };
 /** So many frames are held while the conversation is being joined. More: they are let go and it is read once more. */
 const mostHeld = 5000;
 /** The place is not known any more: there is more above, and it has to be found again. */
 const lost = "?";
 const historyGone: Failure = { code: "HISTORY_UNAVAILABLE", message: "暂时读不到这段对话的记录。" };
+/** The work directory of the Session was removed: its record will not be read again. A service without the field leaves it looking like a passing failure. */
+const removed = (page: SessionTimelinePage): boolean => page.recordGone === true;
 
 export interface ChatsDeps {
   api: Api; store: Store; projectId: string;
@@ -39,7 +41,7 @@ export interface ChatsDeps {
   /** The timeline was read: the outbox lets go of what it shows. */
   onRead(target: string, log: ChatLog): void;
   visible(): boolean;
-  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number; againMs?: number; inMemory?: typeof inMemory;
+  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number; againMs?: number; inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
 }
 export const targetKey = (sessionKey: string): string => JSON.stringify({ sessionKey });
 export const freshnessOf = (link: LinkView, item: { has: boolean; stale: boolean; reading: boolean; waiting: boolean; error: Failure | null }): Freshness =>
@@ -72,6 +74,7 @@ class Room {
   private readonly retry: Again;
   /** `gone`: what is above was refused or is no longer there. */
   private paging: "no" | "yes" | "failed" | "gone" = "no";
+  private recordRemoved = false;
   private error: Failure | null = null;
   private readTimer: ReturnType<typeof setTimeout> | null = null;
   private readDue = 0;
@@ -147,12 +150,12 @@ class Room {
     for (const key of kept) log.dirty.add(key);
     this.letGo();
   }
-  /** Those looking who are not at the end: what they read is further up, and stays. */
+  /** Those looking who are not at the end: what they read is further up, and stays, up to a most. */
   private readonly away = new Set<string>();
   hold(who: string, away: boolean): void { if (away) this.away.add(who); else this.away.delete(who); }
   private letGo(): void {
-    const { most, keep, quietMs } = this.deps.inMemory ?? inMemory, { log } = this;
-    if (this.closed || this.away.size || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
+    const { most, keep, quietMs, awayMost = inMemory.awayMost } = this.deps.inMemory ?? inMemory, { log } = this;
+    if (this.closed || this.away.size && log.native.length <= awayMost || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
     // Not on disk yet: another time.
     if (log.native.slice(0, -keep).some(entry => log.dirty.has(entryKey(entry)))) return;
     for (const key of log.letGo(keep)) this.places.delete(key);
@@ -200,8 +203,12 @@ class Room {
       if (native) while (this.log.native.length && page.entries.length && !this.log.touches(pages.at(-1)!.entries) && pages.at(-1)!.nextCursor && pages.length < mostCatchUp)
         pages.push(await this.page({ source: "native", cursor: pages.at(-1)!.nextCursor! }));
       if (this.closed) return;
+      this.recordRemoved = removed(page);
       // Without the record nobody knows what is missing: nothing is put after what is here until it can be read.
-      if (!native && page.capabilities.reason && this.log.native.some(entry => entry.nativeItemId)) { failure = historyGone; this.log.mergeSaved(page.pending); }
+      if (!native && page.capabilities.reason && this.log.native.some(entry => entry.nativeItemId)) {
+        this.log.mergeSaved(page.pending);
+        if (!this.recordRemoved) failure = historyGone; else if (!whole) this.join(covered, breaks, false);
+      }
       else {
         if (this.takeEnd(page, pages, native) && whole) this.again = true;
         if (native) this.log.dropGivenUp(halves, pages.flatMap(item => item.entries), page.live, pages.at(-1)!.nextCursor === null);
@@ -270,7 +277,7 @@ class Room {
     if (this.paging === "yes" || this.paging === "gone" || this.closed || !this.hasMore()) return;
     const first = this.log.native[0], place = first && this.places.get(entryKey(first));
     if (this.moreStored && place !== undefined) { this.restore(this.deps.store.entriesBefore(this.key, place, windowSize)); this.changed(); return; }
-    if (!this.deps.mayRead()) return;
+    if (this.cut() || !this.deps.mayRead()) return;
     this.paging = "yes";
     this.changed();
     try {
@@ -278,7 +285,7 @@ class Room {
       if (this.isMessagesOnly()) await this.olderMessages();
       else {
         if (this.olderCursor === lost) await this.findPlace();
-        while (this.olderCursor && this.olderCursor !== lost && this.log.native.length - before < windowSize) {
+        while (this.olderCursor && this.olderCursor !== lost && !this.recordRemoved && this.log.native.length - before < windowSize) {
           let page: SessionTimelinePage;
           try { page = await this.page({ source: "native", cursor: this.olderCursor }); }
           catch (error) {
@@ -286,6 +293,7 @@ class Room {
             await this.findPlace(); continue;
           }
           if (this.closed) return;
+          if (removed(page)) { this.recordRemoved = true; break; }
           // A service that was restarted does not know the places it gave out before.
           if (!page.capabilities.history) { await this.findPlace(); continue; }
           this.takeOlder(page);
@@ -310,6 +318,7 @@ class Room {
     for (let count = 0; count < mostSearch; count += 1) {
       const page: SessionTimelinePage = await this.page({ source: "native", ...cursor ? { cursor } : {} });
       if (this.closed) return;
+      if (removed(page)) { this.recordRemoved = true; return; }
       if (!page.capabilities.history) throw new Error("the record cannot be read now");
       if (!oldest || page.entries.some(entry => entryKey(entry) === entryKey(oldest))) { this.takeOlder(page); return; }
       if (!page.nextCursor) { this.olderCursor = null; return; }
@@ -335,7 +344,9 @@ class Room {
   }
   /** This identity, or this Session, has no native record to read: the conversation is the saved messages and their answers. */
   private isMessagesOnly(): boolean { return !this.log.native.some(entry => entry.nativeItemId); }
-  private hasMore(): boolean { return this.moreStored || this.olderCursor !== null; }
+  private hasMore(): boolean { return this.moreStored || this.olderCursor !== null && !this.cut(); }
+  /** Nothing further up can be had from the service: saved messages alone are still paged. */
+  private cut(): boolean { return this.paging === "gone" || this.recordRemoved && !this.isMessagesOnly(); }
 
   // ---- The event stream ----------------------------------------------------------------------------------------------------------------
 
@@ -409,8 +420,8 @@ class Room {
     const sessionId = this.key.startsWith("owned:") ? this.key.slice("owned:".length) : null;
     return {
       data: shown || outgoing.length ? {
-        title: this.title, segments: [{ sessionKey: this.key, ...this.paging === "gone" ? { unreadable: true as const } : {}, handover: null, entries, turns: [...log.turns.values()] }],
-        older: this.paging === "yes" ? "loading" : this.paging === "failed" ? "failed" : this.paging !== "gone" && more ? "more" : "end",
+        title: this.title, segments: [{ sessionKey: this.key, ...this.paging === "gone" || this.recordRemoved && !this.moreStored && (this.olderCursor !== null || this.isMessagesOnly()) ? { unreadable: true as const } : {}, handover: null, entries, turns: [...log.turns.values()] }],
+        older: this.paging === "yes" ? "loading" : this.paging === "failed" ? "failed" : more ? "more" : "end",
         // Why it waits is in the saved message.
         outgoing: outgoing.map(item => { const saved = log.saved.get(`message:${item.messageId}`); return item.state === "waiting" && saved?.blockedReason ? { ...item, error: { code: saved.blockedCode ?? "WAITING", message: saved.blockedReason } } : item; }),
         session: sessionId === null ? null : deps.sessionState(sessionId),

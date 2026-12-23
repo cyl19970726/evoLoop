@@ -36,6 +36,10 @@ test("why a sign-in fails is told apart: address, encryption, network, not evoLo
   assert.equal(await code("ftp://example.com"), "ADDRESS_INVALID");
   assert.equal(await code("http://service.example.com"), "ADDRESS_INSECURE");
   assert.equal(await code("http://127.0.0.1:9"), "UNREACHABLE");
+  // No http:// or https:// written: that is what there is to say, not that nothing answers.
+  assert.equal(await code("127.0.0.1:9"), "ADDRESS_SCHEME");
+  assert.equal(await code(from.origin, "令牌-中文"), "TOKEN_UNREADABLE");
+  assert.equal(await code(from.origin, "two\nlines"), "TOKEN_UNREADABLE");
   for (const [status, expected] of [[401, "NOT_EVOLOOP"], [404, "NOT_EVOLOOP"], [502, "UNREACHABLE"]] as const) { from.stranger = { status, body: "<html></html>" }; assert.equal(await code(from.origin), expected, String(status)); }
   from.stranger = null;
   from.tokens.set("nobody", { actorId: "nobody", permissions: [], projectIds: [] });
@@ -293,4 +297,16 @@ test("an agent is working from the moment its Turn begins, before the stored sta
   send("completed"); await team.until(() => state() === "idle");
   send("running"); await team.until(() => state() === "working");
   from.drop(); await team.until(() => state() === "idle", "the end may have been missed");
+});
+
+test("signing out says whom unsent words are to, and which other projects go with it", async t => {
+  const from = await service(t), app = client(t, tempDir(t));
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId];
+  const spaceId = await signedIn(app, from), store = app.opened(spaceId)!.store;
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 0, unreadable: false, others: ["另一个项目"] } });
+  store.putResource("team", "", { body: { members: [{ name: "开发甲", chat: { seatId: "s1" } }, { name: "开发乙", chat: { sessionKey: "owned:x" } }] }, version: 1, stale: false });
+  store.setDraft("chat:seat:s1", "草稿"); store.setDraft("chat:owned:x", "另一句");
+  const asked = await app.logout(spaceId, false);
+  assert.deepEqual(asked.ok && [asked.value.unsent, asked.value.with], [2, ["开发甲", "开发乙"]]);
+  assert.equal(app.view().currentId, spaceId);
 });

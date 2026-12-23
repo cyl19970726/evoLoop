@@ -1,4 +1,6 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
+import { unsaidWait, useLate } from "./late";
+import { useSettles } from "./settle";
 import { useState, type ReactNode, useMemo } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -23,7 +25,9 @@ export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure:
 
 function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
   switch (row.kind) {
-    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
+    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
+    // Drawn by the page, which has what its buttons do.
+    case "sending": return null;
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
@@ -53,14 +57,15 @@ export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" |
 
 const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
-function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }) {
+function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw } = useChatActions();
+  const { me, withdraw, held, releasable } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
-  const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
-  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
-  const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
+  // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
+  const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
+  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   if (!mine) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
@@ -76,6 +81,7 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})}
       below={<>
         {media}
+        {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
           <span>排队中{waiting ? `：${waiting}` : ""}</span>
           {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
@@ -94,14 +100,14 @@ const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMem
 
 function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
   useWholeMessage(sessionKey, entry);
-  const running = entry.state === "running";
+  const { offline } = useChatActions(), running = entry.state === "running" && !offline;
   const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
       <Markdown source={entry.body} pictures={pictures} />
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
       {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
-      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null}
+      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
     </article>
   );
 }
@@ -111,7 +117,7 @@ function Handover({ at, by, reason }: { at: string; by: string; reason: string }
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 换了主会话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
+      <span>{readTime(at, zone)} 从这里起换了一段对话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );
@@ -120,9 +126,9 @@ function Handover({ at, by, reason }: { at: string; by: string; reason: string }
 // ---- What it did --------------------------------------------------------------------------------------------------------------------------
 
 function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
-  const { toggle } = useChatActions();
+  const { toggle, offline } = useChatActions();
   const { words, failures } = groupSummary(row.steps, row.running);
-  const now = row.running ? row.steps.findLast(step => step.state === "running") : undefined;
+  const now = row.running && !offline ? row.steps.findLast(step => step.state === "running") : undefined;
   return (
     <div className="flex flex-col items-start gap-1 py-1">
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
@@ -245,7 +251,7 @@ function Plan({ body }: { body: string }) {
 
 function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
   if (entry.kind === "plan") return <Plan body={entry.body} />;
-  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null;
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
   );
@@ -276,10 +282,10 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
   const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
-  const why = stoppedWords(turn), failure = turn.failure;
+  const why = stoppedWords(turn), failure = turn.failure, settles = useSettles();
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
-    <section aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+    <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
       {/* Where it stopped. A last step that did not pass is in the list below already. */}
       {last && !failed(last) && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span><span className="flex-none text-muted-foreground">之后</span></p>}
@@ -291,7 +297,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state === "unreleasable" ? "它停住了。" : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
       {latest && hold && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
@@ -309,6 +315,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
 
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
+  if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}>{receipt.question}</Bubble>;
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />

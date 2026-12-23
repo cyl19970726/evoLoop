@@ -1,7 +1,7 @@
 /**
  * After a release the client says for the person that the stopped work is to be taken up again. The words are owed from the moment the release is
  * asked for, and said once. An answer that did not come is followed here, outside any page: they go out the moment the stop is seen to be gone, not
- * whenever somebody happens to look at this agent again.
+ * whenever somebody happens to look at this agent again. Long after the press they do not go out at all: by then the person says them, or not.
  */
 import type { ChatTarget, PendingOperation, Snapshot, Topic } from "../../../shared/bridge";
 import type { ResourceTypes } from "../../../shared/resources";
@@ -12,12 +12,21 @@ export const goOnWords = "接着刚才停下的地方做完。";
 
 interface Owed {
   spaceId: string; sessionId: string; target: ChatTarget; cause: string;
+  /** The stopped Turn, and when the release was last asked for. */
+  turnId: string; at: number;
   /** The last release asked for that nobody has confirmed. */
   operationId: string | null;
   stop: (() => void) | null;
 }
 const owed = new Map<string, Owed>();
 const keyOf = (spaceId: string, sessionId: string) => `${spaceId}:${sessionId}`;
+/** A computer closed and opened the next day says nothing the person asked for yesterday. */
+const owedFor = 10 * 60_000;
+
+/** The stops whose work was taken up for the person: their cards offer it no more. */
+const said = new Map<string, { turnId: string; cause: string }>(), watchers = new Set<() => void>();
+export const watchSaid = (watcher: () => void): (() => void) => { watchers.add(watcher); return () => { watchers.delete(watcher); }; };
+export const saidFor = (spaceId: string, sessionId: string): { turnId: string; cause: string } | undefined => said.get(keyOf(spaceId, sessionId));
 
 function drop(key: string): Owed | undefined {
   const item = owed.get(key);
@@ -28,18 +37,21 @@ function drop(key: string): Owed | undefined {
 
 /** The release went through. */
 export function goOn(spaceId: string, sessionId: string): void {
-  const item = drop(keyOf(spaceId, sessionId));
-  if (item) void ask("chat.send", { spaceId, target: item.target, content: goOnWords, whenBusy: "queue" });
+  const key = keyOf(spaceId, sessionId), item = drop(key);
+  if (!item || Date.now() - item.at > owedFor) return;
+  said.set(key, { turnId: item.turnId, cause: item.cause });
+  for (const watcher of watchers) watcher();
+  void ask("chat.send", { spaceId, target: item.target, content: goOnWords, whenBusy: "queue" });
 }
 
-/** The person said it themselves, by the button of the stopped Turn's card. */
+/** The person said what comes next themselves, by a button of the stopped Turn's card: go on, or another way. */
 export function saidGoOn(spaceId: string, sessionId: string): void { drop(keyOf(spaceId, sessionId)); }
 
 /** A release is being asked for; its answer decides what becomes of the words. */
-export function oweGoOn(spaceId: string, sessionId: string, target: ChatTarget, cause: string): void {
-  const key = keyOf(spaceId, sessionId), before = owed.get(key);
+export function oweGoOn(spaceId: string, sessionId: string, target: ChatTarget, cause: string, turnId: string): void {
+  const key = keyOf(spaceId, sessionId), before = owed.get(key), at = Date.now();
   before?.stop?.();
-  owed.set(key, before?.cause === cause ? { ...before, stop: null } : { spaceId, sessionId, target, cause, operationId: null, stop: null });
+  owed.set(key, before?.cause === cause ? { ...before, turnId, at, stop: null } : { spaceId, sessionId, target, cause, turnId, at, operationId: null, stop: null });
 }
 
 /** This release did nothing. An earlier one that nobody has confirmed is still followed. */

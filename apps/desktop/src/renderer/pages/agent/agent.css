@@ -9,3 +9,9 @@
 @media (prefers-reduced-motion: reduce) {
   .appear, .running-mark, .writing-mark { animation: none; }
 }
+/* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */
+textarea[data-reading] { caret-color: transparent; }
+/* A card that takes no press yet looks it (pages/agent/settle.ts). */
+[data-settling] :is(button, summary) { opacity: .5; }
+/* A card held at its height (pages/today): what has just been said in it stays in view, though the card is longer now. */
+[data-locked] :is([role=alert], [role=status]) { position: sticky; bottom: 0; background: var(--background); }
