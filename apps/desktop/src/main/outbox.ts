@@ -90,9 +90,10 @@ export class Outbox {
     this.deps.onChanged(row.kind === "chat" ? row.target : null);
     return row;
   }
-  private remove(row: StoredOutgoing): void {
+  /** `again`: not because it is settled, but because the person says the same words again or takes them back. */
+  private remove(row: StoredOutgoing, again = false): void {
     if (this.closed || !this.rows.includes(row) && !this.find(row.operationId)) return;
-    this.deps.store.deleteOutgoing(row.operationId);
+    this.deps.store.deleteOutgoing(row.operationId, again ? row.target : null);
     this.rows = this.rows.filter(item => item.operationId !== row.operationId);
     this.deps.onChanged(row.kind === "chat" ? row.target : null);
   }
@@ -129,7 +130,7 @@ export class Outbox {
     else {
       const target = row.target!, { content, interject } = row.request as ChatRequest;
       const next = this.deps.store.together(() => {
-        this.remove(row);
+        this.remove(row, true);
         return this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null } satisfies ChatRequest, target, state: "sending", error: null });
       });
       void this.deliver(next);
@@ -140,7 +141,7 @@ export class Outbox {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
-    store.together(() => { store.setDraft(draftKey, text); this.remove(row); });
+    store.together(() => { store.setDraft(draftKey, text); this.remove(row, true); });
     return { ok: true, value: { text } };
   }
 

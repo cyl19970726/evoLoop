@@ -1,6 +1,6 @@
 /** What has to hold before somebody lives with it for weeks: power that goes off, words that must not go out twice, room that runs out. */
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
@@ -105,18 +105,36 @@ test("no room while the words move, and then no new file can be made either: the
 });
 
 test("what was set aside cannot be read just now: it is not taken for done, and is found when it can", t => {
-  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  const path = join(tempDir(t), "a.sqlite"), name = `a.sqlite.moving-${Date.now() - 86_400_000}`, aside = join(dirname(path), name), old = new Store(path);
   old.setDraft("chat:x", "写了一半"); old.close();
-  renameSync(path, `${path}.moving-1000`); chmodSync(`${path}.moving-1000`, 0o000);
+  renameSync(path, aside); chmodSync(aside, 0o000);
   const first = new Store(path);
-  assert.equal(first.trouble?.code, "STORAGE_UNREAD"); assert.deepEqual(files(path, "moving"), ["a.sqlite.moving-1000"]);
+  assert.equal(first.trouble?.code, "STORAGE_UNREAD"); assert.deepEqual(files(path, "moving"), [name]);
   first.setDraft("chat:y", "这次写的");
   assert.deepEqual(first.unsent(), { unsent: 1, unreadable: true });
   assert.equal(first.keepOnlyOwnWords(), true, "the words in it are a reason to keep the copy");
-  first.close(); chmodSync(`${path}.moving-1000`, 0o600);
+  first.close(); chmodSync(aside, 0o600);
   const second = new Store(path); t.after(() => second.close());
   assert.equal(second.draft("chat:x"), "写了一半"); assert.equal(second.draft("chat:y"), "这次写的"); assert.equal(second.trouble, null);
   assert.deepEqual(files(path, "moving"), []);
+});
+
+test("what was set aside never can be read: after 60 days it goes from a copy nobody uses, and stays with one in use", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = `a.sqlite.moving-${Date.now() - 61 * 86_400_000}`, young = `a.sqlite.moving-${Date.now() - 59 * 86_400_000}`;
+  for (const name of [old, young]) { writeFileSync(join(dirname(path), name), "x"); chmodSync(join(dirname(path), name), 0o000); }
+  const used = new Store(path); used.deleteUnused();
+  assert.deepEqual(files(path, "moving").sort(), [old, young].sort()); assert.equal(used.trouble?.code, "STORAGE_UNREAD"); used.close();
+  // The project or the token was taken away: from now on this is how it is opened.
+  const kept = new Store(path); t.after(() => kept.close());
+  assert.equal(kept.keepOnlyOwnWords(), true); assert.deepEqual(files(path, "moving"), [young]);
+});
+
+test("the copy in use cannot be read, or is known to be damaged: signing out does not take that for nothing written", t => {
+  const path = join(tempDir(t), "a.sqlite"), store = new Store(path); t.after(() => store.close());
+  assert.deepEqual(store.unsent(), { unsent: 0, unreadable: false });
+  writeFileSync(`${path}.damaged`, ""); assert.deepEqual(store.unsent(), { unsent: 0, unreadable: true }); rmSync(`${path}.damaged`);
+  inside(store).exec("ALTER TABLE outgoing RENAME TO elsewhere");
+  assert.deepEqual(store.unsent(), { unsent: 0, unreadable: true });
 });
 
 test("closed when there is room again: what could not be written before goes to disk", t => {
@@ -256,6 +274,43 @@ test("said again while the disk is full: not sent, because the one that was refu
   await chat.until(item => item.data!.outgoing[0]?.error?.code === "NOT_SENT");
   assert.deepEqual(from.written, []);
   db.exec("PRAGMA query_only = OFF");
+});
+
+for (const by of ["said again", "changed and sent"]) test(`nobody knows whether it was received, the disk is full, and it is ${by}: not sent, because the old one would be back beside it`, async t => {
+  const { dir, from, app, spaceId, chat, request } = await open(t, 5), { store } = app.opened(spaceId)!;
+  from.direct = { mode: "steer", expectedTurnId: "run" }; from.doubt = true;
+  assert.ok((await request("chat.send", { spaceId, target, content: "停一下", whenBusy: "interject" })).ok);
+  const { operationId } = (await chat.until(item => item.data!.outgoing[0]?.error?.code === "DELIVERY_UNCONFIRMED")).data!.outgoing[0]!, went = from.written.length;
+  await pause(40);
+  inside(store).exec("PRAGMA query_only = ON");
+  if (by === "said again") assert.ok((await request("chat.retry", { spaceId, operationId })).ok);
+  else {
+    assert.ok((await request("chat.edit", { spaceId, operationId })).ok);
+    assert.ok((await request("chat.send", { spaceId, target, content: "停一下，先别发", whenBusy: "interject" })).ok);
+  }
+  await chat.until(item => item.data!.outgoing.length === 1 && item.data!.outgoing[0]!.error?.code === "NOT_SENT");
+  assert.equal(from.written.length, went);
+  app.stop();
+  const again = client(t, dir); await again.start();
+  assert.deepEqual(again.opened(spaceId)!.store.outgoing().map(row => row.operationId), [operationId], "only the first one, and only that one went out");
+});
+
+test("it was refused but that could not be written down either, and it is said again: not sent", async t => {
+  const { from, app, spaceId, chat, request } = await open(t, 5), { store } = app.opened(spaceId)!;
+  const write = store.putOutgoing.bind(store);
+  // The disk is full from the moment the answer comes.
+  store.putOutgoing = row => { if (row.state === "refused") inside(store).exec("PRAGMA query_only = ON"); write(row); };
+  from.refuse = { status: 409, code: "NOT_NOW" };
+  assert.ok((await request("chat.send", { spaceId, target, content: "再说一次", whenBusy: "queue" })).ok);
+  const { operationId } = (await chat.until(item => item.data!.outgoing[0]?.state === "refused")).data!.outgoing[0]!;
+  from.refuse = null;
+  assert.ok((await request("chat.retry", { spaceId, operationId })).ok);
+  await chat.until(item => item.data!.outgoing[0]?.error?.code === "NOT_SENT");
+  assert.deepEqual(from.written, []);
+  inside(store).exec("PRAGMA query_only = OFF");
+  // There is room again.
+  assert.ok((await request("chat.retry", { spaceId, operationId: store.outgoing()[0]!.operationId })).ok);
+  await until(() => from.written.length === 1, "it goes out once");
 });
 
 test("the disk is full and a message that arrived cannot be crossed off: the next one goes, because the old one would come back as sent", async t => {

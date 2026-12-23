@@ -144,6 +144,10 @@ export class Store {
   private failedAt = 0;
   /** Set aside, and the words in them are not on disk here yet. */
   private moving: string[] = [];
+  /** Set aside, and what is in them could not be read when this copy was opened. */
+  private unread: string[] = [];
+  /** Messages the person has said again or taken back into the draft, with their chat, and that may still be on disk. */
+  private readonly again = new Map<string, string>();
   private typing: ReturnType<typeof setTimeout> | null = null;
 
   constructor(readonly path: string, private readonly deps: StoreDeps = {}) {
@@ -175,7 +179,7 @@ export class Store {
     for (const file of open) {
       const words = wordsIn(file);
       // All of it at the next start, or it would be taken for done with a part of the words.
-      if (words.notNow !== null) { this.trouble = { code: "STORAGE_UNREAD", message: "以前没发出去的话暂时读不出来，文件还留着，下次打开再找。" }; continue; }
+      if (words.notNow !== null) { this.trouble = { code: "STORAGE_UNREAD", message: "以前没发出去的话暂时读不出来，文件还留着，下次打开再找。" }; this.unread.push(file); continue; }
       this.moving.push(file);
       const drafts = this.drafts(), outgoing = new Set(this.outgoing().map(row => row.operationId));
       for (const [key, text] of words.drafts) if (!drafts.has(key)) this.unwritten.drafts.set(key, text);
@@ -213,7 +217,7 @@ export class Store {
         return done;
       });
       for (const file of this.moving.splice(0)) this.settled(file);
-      this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear();
+      this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear(); this.again.clear();
       if (this.trouble && !this.inMemory && !lasting.has(this.trouble.code) && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.deps.onTrouble?.(null); }
       return value;
     } catch (error) {
@@ -316,6 +320,8 @@ export class Store {
     // What was set aside holds the same, and the words in it were taken over.
     // Words that could not be written are only there: `cleanKept` comes back for it.
     for (const file of setAside(this.path, "broken")) removeFiles(file);
+    // Nobody uses this copy now, so nobody is told about a file that never can be read. It does not stay for ever.
+    for (const file of this.unread) if (setAsideAt(file) < Date.now() - keptDays * 86_400_000) removeFiles(file);
     return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0 || setAside(this.path, "moving").length > 0;
   }
   /**
@@ -325,7 +331,11 @@ export class Store {
   unsent(): { unsent: number; unreadable: boolean } {
     const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
     const there = unsentIn(this.inMemory ? [this.path, ...moving] : moving);
-    return { unsent: here + there.unsent, unreadable: there.unreadable };
+    return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() };
+  }
+  /** Whether what the person wrote can be read here: "nothing found" is no answer when it cannot. */
+  private readable(): boolean {
+    try { for (const table of ["draft", "outgoing"]) this.statement(`SELECT * FROM ${table}`).all(); return this.inMemory || !existsSync(damagedMark(this.path)); } catch { return false; }
   }
   /** What was not opened for this long is not worth its place. `open`: on screen now, whenever that was. */
   deleteUnused(open: ReadonlySet<string> = new Set()): void {
@@ -404,16 +414,20 @@ export class Store {
     return [...rows.values()].filter(row => !kind || row.kind === kind).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.operationId.localeCompare(b.operationId));
   }
   putOutgoing(row: StoredOutgoing): void { this.own(() => this.unwritten.outgoing.set(row.operationId, row)); }
-  deleteOutgoing(operationId: string): void { this.own(() => this.unwritten.outgoing.set(operationId, null)); }
+  /** `againIn`: the person says these words again in this chat, or has them back in its draft. Otherwise the message is settled. */
+  deleteOutgoing(operationId: string, againIn: string | null = null): void {
+    this.own(() => { this.unwritten.outgoing.set(operationId, null); if (againIn) this.again.set(operationId, againIn); });
+  }
   /** Whether what was last said about this operation is on disk. */
   hasWritten(operationId: string): boolean { return !this.inMemory && !this.unwritten.outgoing.has(operationId); }
   /**
-   * Words that are gone here but not on the disk, and that would be back in this chat at the next start as if they had not been sent: the draft, a message
-   * that was refused, or one that had not taken any way. Others come back as sent, whatever became of them. `target` as in its operations, `draftKey` its draft.
+   * Words that are gone here but not on the disk, and would be back in this chat at the next start beside the ones that go out now: the draft, and a message
+   * that is said again. One that arrived may come back too, but the service says then that it did. `target` as in its operations, `draftKey` its draft.
    */
   wouldReturn(target: string, draftKey: string): boolean {
     if (this.unwritten.drafts.get(draftKey) === "" && this.get("SELECT 1 FROM draft WHERE key = ?", draftKey)) return true;
-    return [...this.unwritten.outgoing].some(([id, row]) => !row && this.get("SELECT 1 FROM outgoing WHERE operation_id = ? AND target = ? AND (state = 'refused' OR state = 'sending' AND json_extract(request, '$.way') IS NULL)", id, target));
+    // When it cannot be read it may be there.
+    return [...this.again].some(([id, chat]) => chat === target && this.look(() => this.statement("SELECT 1 FROM outgoing WHERE operation_id = ?").get(id) !== undefined, true));
   }
   private own(note: () => void): void { note(); if (!this.gathering) this.keep(() => undefined, undefined); }
   private writeOutgoing(operationId: string, row: StoredOutgoing | null): void {
