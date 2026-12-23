@@ -87,10 +87,10 @@ test("scrolling up reads on, from the copy first, and still works after the serv
   const second = seeChat(again, spaceId, target), ask = requestHandler(again, async () => undefined);
   assert.equal(bodies(second.last).length, 200, "a window of the copy");
   await second.until(item => item.freshness === "current");
-  const before = from.requests.length;
+  const asked = () => from.requests.filter(path => path.includes("/timeline")).length, before = asked();
   await ask("chat.older", { spaceId, target });
   await second.until(item => bodies(item).length === 250);
-  assert.equal(from.requests.length, before, "what is on this computer is not asked for");
+  assert.equal(asked(), before, "what is on this computer is not asked for");
   await ask("chat.older", { spaceId, target });
   await second.until(item => bodies(item).length >= 400 && item.data!.older === "more", "the place was found again");
   for (let round = 0; round < 5 && second.last!.data!.older !== "end"; round += 1) {

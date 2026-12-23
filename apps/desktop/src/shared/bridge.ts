@@ -42,6 +42,8 @@ export interface AppView {
   waiting: Record<string, number>;
   /** Why the last sign-in ended by itself (the token was refused, the project was taken away). Null after a normal sign-out. */
   notice: (Failure & { origin: string }) | null;
+  /** This computer cannot keep what comes in, or a damaged copy was made anew: said wherever the person is. The chats go on. Null: all is kept. */
+  storage: Failure | null;
 }
 
 /** The connection of one space. */

@@ -4,10 +4,11 @@ import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
 import type { AppView, Failure, LinkView, Reply, Space as SpaceInfo, Topic } from "../shared/bridge";
 import { isLocal, serviceOrigin } from "./address";
-import { Api, failureOf, projectPath, ServiceError, UnreachableError, type Fetch } from "./api";
+import { Again } from "./again";
+import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
 import { Space, type SpaceDeps } from "./space";
-import { deleteStoreFiles, Store, type Permissions } from "./store";
+import { deleteStoreFiles, storageFailure, Store, type Permissions } from "./store";
 import { writePrivate, type Vault } from "./vault";
 
 /** One person or agent on one service: one token, one or more projects. The token itself is only in the vault. */
@@ -41,7 +42,7 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs">>;
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs">> & { calmMs?: number };
 }
 
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
@@ -52,6 +53,9 @@ export class Client {
   /** By identity: whether the keychain gave the token. */
   private readonly tokens = new Map<string, "asked" | "had" | "refused">();
   private readonly waiting = new Map<string, number>();
+  /** By identity: asking the service again what it may see. */
+  private readonly checks = new Map<string, { timer: ReturnType<typeof setTimeout> | null; running: boolean; again: boolean; retry: Again }>();
+  private indexTrouble: Failure | null = null;
   private visible = true;
   private readonly watchers = new Map<symbol, { topic: Topic; send: (message: unknown) => void; leave: (() => void) | null }>();
   /** Opening and closing happen one after the other. */
@@ -68,7 +72,11 @@ export class Client {
     } catch { /* first start, or unreadable: sign in again */ }
     return { version: 1, identities: [], currentId: null };
   }
-  private writeSaved(): void { writePrivate(this.indexPath, JSON.stringify(this.saved, null, 2)); }
+  /** When it cannot be written the client goes on with what it has in memory, and says so. */
+  private writeSaved(): void {
+    try { writePrivate(this.indexPath, JSON.stringify(this.saved, null, 2)); this.indexTrouble = null; }
+    catch (error) { this.indexTrouble = storageFailure(error); }
+  }
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const next = this.turn.then(work, work);
     this.turn = next.catch(() => undefined);
@@ -79,12 +87,13 @@ export class Client {
     return this.saved.identities.flatMap(identity => identity.projects.map(project =>
       ({ id: spaceIdOf(identity.origin, project.id, identity.actorId), origin: identity.origin, projectId: project.id, projectTitle: project.title, actorId: identity.actorId })));
   }
-  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice }; }
+  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage() }; }
+  private storage(): Failure | null { return this.indexTrouble ?? [...this.live.values()].find(space => space.store.trouble)?.store.trouble ?? null; }
 
   // ---- Opening ---------------------------------------------------------------------------------------------------------------
 
   start(): Promise<void> { return this.inTurn(async () => this.settle()); }
-  stop(): void { for (const id of [...this.live.keys()]) this.closeSpace(id); }
+  stop(): void { for (const id of [...this.checks.keys()]) this.uncheck(id); for (const id of [...this.live.keys()]) this.closeSpace(id); }
   /** The computer woke up: no connection from before is trusted. */
   woke(): void { for (const { engine, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had") engine.link.retry(); }
   /** "Try again" by the person: with a locked keychain that means asking the keychain again. */
@@ -128,9 +137,12 @@ export class Client {
   }
   private open(info: SpaceInfo, inFront: boolean): void {
     const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-    mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 });
-    const store = new Store(this.storePath(info.id)), before = store.permissions();
+    // Without the directory the copy cannot be opened either, and says so.
+    try { mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 }); } catch { /* see above */ }
+    const store = new Store(this.storePath(info.id), { onTrouble: () => { if (this.live.get(info.id)?.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs }), before = store.permissions();
+    // Less than before: what is stored goes. More: all of it is read again.
     if (before && narrower(before, identity.permissions)) store.deleteContent();
+    else if (before && JSON.stringify(before) !== JSON.stringify(identity.permissions)) store.markAllStale();
     store.setPermissions(identity.permissions);
     store.deleteUnused();
     const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
@@ -140,11 +152,14 @@ export class Client {
         if (!mine()) return;
         this.publishLink(info.id, view);
         // The service is back: its other projects need not find out by themselves.
-        if (view.state === "online") this.lookedAt(info.origin);
+        if (view.state !== "online") return;
+        this.lookedAt(info.origin);
+        // What this identity may see may have changed while nobody was connected, and nothing tells it now.
+        this.check(identity.id);
       },
       onWaiting: count => { if (count === null) this.waiting.delete(info.id); else this.waiting.set(info.id, count); if (mine()) this.counted(); },
       onRefused: (what, error) => { if (mine()) void this.inTurn(async () => this.refused(identity, info, what, error)); },
-      onPermissionsChanged: () => { if (mine()) void this.inTurn(() => this.recheck(identity.id)); } });
+      onPermissionsChanged: () => { if (mine()) this.check(identity.id); } });
     this.live.set(info.id, { info, identityId: identity.id, engine, store });
     for (const watcher of this.watchers.values()) this.join(watcher, info.id);
     // Signed in already, with a new project: its token is at hand.
@@ -182,6 +197,7 @@ export class Client {
     try { found = await this.identify(new Api({ fetch: this.deps.fetch, origin, token })); }
     catch (error) {
       if (error instanceof ServiceError && error.status === 401) return fail({ code: "UNAUTHENTICATED", message: "令牌不对，服务没有接受。" });
+      if (error instanceof StrangerError && error.status < 500) return fail({ code: "NOT_EVOLOOP", message: "这个地址不是 evoLoop 服务。" });
       if (error instanceof UnreachableError) return fail({ code: "UNREACHABLE", message: "连不上这个地址。" });
       if (error instanceof ServiceError) return fail({ code: "NOT_EVOLOOP", message: "这个地址不是 evoLoop 服务。" });
       return fail(failureOf(error));
@@ -215,7 +231,7 @@ export class Client {
     return { principal, projects: projects.filter(project => project !== null) };
   }
   private closeIdentity(identity: Identity): void {
-    this.tokens.delete(identity.id);
+    this.tokens.delete(identity.id); this.uncheck(identity.id);
     for (const [id, space] of [...this.live]) if (space.identityId === identity.id) this.closeSpace(id);
   }
   /**
@@ -269,20 +285,44 @@ export class Client {
     else { this.dropProjects(saved, projects, true); saved.projects = projects; this.notice = { ...error, origin: saved.origin }; this.writeSaved(); }
     this.settle();
   }
-  /** Asks again what this identity may see. Less than before: what is stored goes. More: all of it is read again. */
+  private uncheck(identityId: string): void { const item = this.checks.get(identityId); if (item?.timer) clearTimeout(item.timer); this.checks.delete(identityId); }
+  /** Asks again, a moment later, what this identity may see: its projects connect at about the same time. */
+  private check(identityId: string, wait = this.deps.tuning?.gatherMs ?? 100): void {
+    let item = this.checks.get(identityId);
+    if (!item) this.checks.set(identityId, item = { timer: null, running: false, again: false, retry: new Again(this.deps.tuning?.againMs) });
+    if (item.running) { item.again = true; return; }
+    if (item.timer) clearTimeout(item.timer);
+    item.timer = setTimeout(() => { item.timer = null; void this.recheck(identityId); }, wait);
+  }
   private async recheck(identityId: string): Promise<void> {
-    const saved = this.saved.identities.find(item => item.id === identityId), held = saved ? await this.deps.vault.load(identityId) : "none";
-    if (!saved || typeof held === "string") return;
-    let found: Awaited<ReturnType<Client["identify"]>>;
-    try { found = await this.identify(new Api({ fetch: this.deps.fetch, origin: saved.origin, token: held.token })); }
-    catch { return; } // the reconnecting stream meets the same answer and deals with it
-    const next = permissionsOf(found.principal);
-    if (!found.projects.length) { this.forget(saved, { code: "FORBIDDEN", message: "这个身份看不到任何项目了。" }); this.settle(); return; }
-    if (JSON.stringify(next) === JSON.stringify(saved.permissions) && JSON.stringify(found.projects) === JSON.stringify(saved.projects)) return;
-    this.dropProjects(saved, found.projects, true);
-    if (!narrower(saved.permissions, next)) for (const space of this.live.values()) if (space.identityId === identityId) space.store.markAllStale();
-    this.closeIdentity(saved);
-    saved.permissions = next; saved.projects = found.projects;
+    const item = this.checks.get(identityId)!, saved = this.saved.identities.find(one => one.id === identityId), mine = () => this.checks.get(identityId) === item;
+    if (!saved) return;
+    item.running = true; item.again = false;
+    const held = await this.deps.vault.load(identityId);
+    if (!mine()) return;
+    // The question is asked outside the turn: changing project and signing out do not wait for it.
+    const found = typeof held === "string" ? null : await this.identify(new Api({ fetch: this.deps.fetch, origin: saved.origin, token: held.token })).catch((error: unknown) => error as Error);
+    if (!mine()) return;
+    item.running = false;
+    if (found === null) return;
+    if (found instanceof Error) {
+      if (found instanceof ServiceError && found.status === 401) void this.inTurn(async () => { if (mine()) { this.forget(saved, { code: found.code, message: "这个令牌不能用了。" }); this.settle(); } });
+      // Without a connection the next one asks.
+      else if ([...this.live.values()].some(space => space.identityId === identityId && space.engine.link.view.state === "online")) this.check(identityId, item.retry.next());
+      return;
+    }
+    item.retry.reset();
+    if (item.again) this.check(identityId);
+    await this.inTurn(async () => { if (mine()) this.allowed(saved, permissionsOf(found.principal), found.projects); });
+  }
+  private allowed(saved: Identity, next: Permissions, projects: Identity["projects"]): void {
+    if (!projects.length) { this.forget(saved, { code: "FORBIDDEN", message: "这个身份看不到任何项目了。" }); this.settle(); return; }
+    const same = JSON.stringify(next) === JSON.stringify(saved.permissions);
+    if (same && JSON.stringify(projects) === JSON.stringify(saved.projects)) return;
+    this.dropProjects(saved, projects, true);
+    // What is open was read under the old permission. A project more, or another title, does not touch the others.
+    if (!same) this.closeIdentity(saved);
+    saved.permissions = next; saved.projects = projects;
     this.writeSaved();
     this.settle();
   }

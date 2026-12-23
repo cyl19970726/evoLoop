@@ -17,17 +17,24 @@ export class NotShownError extends Error {
 export class UnreachableError extends Error {
   readonly failure: Failure = { code: "UNREACHABLE", message: "连不上服务。" };
 }
+/** Something else answered: a proxy in between, or another program on the same port. What it says about the token or the project counts for nothing. */
+export class StrangerError extends UnreachableError {
+  constructor(readonly status: number) { super(`${status} from something else`); }
+}
 export const failureOf = (error: unknown): Failure =>
   error instanceof ServiceError || error instanceof UnreachableError || error instanceof NotShownError ? error.failure : { code: "CLIENT_ERROR", message: "客户端内部出错。" };
 
-/** The service's refusal in words, from its `{ code, message }`. */
-export async function refusal(response: Response): Promise<ServiceError> {
+/** The service's own codes for "not with this token" and "not for you". No other answer with these two numbers is taken for one. */
+const ownCodes: Record<number, string> = { 401: "UNAUTHENTICATED", 403: "FORBIDDEN" };
+/** The service's refusal in words, from its `{ code, message }`; without a code of its own it was not the service that answered. */
+export async function refusal(response: Response): Promise<ServiceError | StrangerError> {
   let body: unknown;
   try { body = await response.json(); } catch { body = null; }
-  const { code, message, currentVersion } = (body && typeof body === "object" ? body : {}) as { code?: unknown; message?: unknown; currentVersion?: unknown };
-  return new ServiceError(response.status, typeof code === "string" ? code : `HTTP_${response.status}`,
-    typeof code === "string" && typeof message === "string" ? message : `服务拒绝了请求（${response.status}）。`,
-    typeof currentVersion === "number" ? currentVersion : null);
+  const { status } = response, { code, message, currentVersion } = (body && typeof body === "object" ? body : {}) as { code?: unknown; message?: unknown; currentVersion?: unknown };
+  // A path this service does not have yet: its only answer without a code.
+  if (status === 404 && code === undefined && typeof message === "string" && /^Route [A-Z]+:/.test(message)) return new ServiceError(404, "HTTP_404", "这个服务还没有这个功能。");
+  if (typeof code !== "string" || !/^[A-Z][A-Z0-9_]*$/.test(code) || ownCodes[status] !== undefined && ownCodes[status] !== code) return new StrangerError(status);
+  return new ServiceError(status, code, typeof message === "string" ? message : `服务拒绝了请求（${status}）。`, typeof currentVersion === "number" ? currentVersion : null);
 }
 
 /**

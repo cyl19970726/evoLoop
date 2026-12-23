@@ -24,6 +24,11 @@ export interface OutboxDeps {
 }
 const sessionIdOf = (target: string): string => (JSON.parse(target) as { sessionKey: string }).sessionKey.slice("owned:".length);
 const notSent: Failure = { code: "NOT_SENT", message: "没有发出去。" };
+const notKept: Failure = { code: "NOT_SENT", message: "本机记不下这条，没有发出去。" };
+/** The project was closed while something was on its way. */
+class Closed extends Error {}
+/** Which way the words go could not be written down. */
+class NotKept extends Error {}
 /** The service has the words and cannot say whether the agent got them (docs/architecture/agent-seats.md uses the same code). Only the person can decide to say them again. */
 const doubtful = "DELIVERY_UNCONFIRMED";
 /** The service answered no before it wrote anything down, because the agent is busy with something else: the message can wait in its queue instead. */
@@ -51,8 +56,29 @@ export class Outbox {
       this.put({ ...row, state: never ? "refused" : "unconfirmed", error: never ? notSent : null });
     }
   }
+  /**
+   * What is on its way stays written down as it is: with a `way` it may have gone out and its result is unknown at the next start, without one it was
+   * never sent, and is not sent any more (`going`).
+   */
   close(): void { this.closed = true; if (this.timer) clearTimeout(this.timer); }
 
+  /**
+   * Waits for an answer of the service. Every waiting between writing words down and handing them to the network goes through here: when the project was
+   * closed meanwhile (another one, signed out, the application ends) nothing goes out any more, because nobody could write down that it did.
+   */
+  private async going<T>(work: Promise<T>): Promise<T> {
+    const value = await work;
+    if (this.closed) throw new Closed();
+    return value;
+  }
+  /** Writes down which way the words go, right before they do. Throws when that cannot be kept: at the next start they would look as if they had never been sent. */
+  private leaving(row: StoredOutgoing): StoredOutgoing {
+    const before = this.deps.store.hasWritten(row.operationId), old = this.find(row.operationId) ?? row;
+    this.put(row);
+    if (!before || this.deps.store.hasWritten(row.operationId)) return row;
+    this.put(old);
+    throw new NotKept();
+  }
   private put(row: StoredOutgoing): StoredOutgoing {
     if (this.closed) return row;
     this.deps.store.putOutgoing(row);
@@ -85,7 +111,7 @@ export class Outbox {
     const operationId = randomUUID(), messageId = randomUUID();
     const request: ChatRequest = { content, way: null, interject, expectedTurnId: null };
     const row: StoredOutgoing = { operationId, kind: "chat", target, messageId, request, state: "sending", error: null, createdAt: new Date().toISOString() };
-    this.deps.store.transaction(() => { this.put(row); this.deps.store.setDraft(draftKey, ""); });
+    this.deps.store.together(() => { this.put(row); this.deps.store.setDraft(draftKey, ""); });
     void this.deliver(row);
     return { operationId, messageId };
   }
@@ -94,14 +120,14 @@ export class Outbox {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "unconfirmed" && row.state !== "refused") return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不需要再发。" } };
     if (!this.deps.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送。" } };
-    if (row.state === "unconfirmed" && row.error?.code !== doubtful) void this.deliver(this.put({ ...row, state: "sending", error: null }));
+    if (row.state === "unconfirmed" && row.error?.code !== doubtful) void this.deliver(this.put({ ...row, state: "sending", error: null }), true);
     else {
       const target = row.target!, { content, interject } = row.request as ChatRequest;
-      this.deps.store.transaction(() => {
+      const next = this.deps.store.together(() => {
         this.remove(row);
-        const next = this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null } satisfies ChatRequest, target, state: "sending", error: null });
-        void this.deliver(next);
+        return this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null } satisfies ChatRequest, target, state: "sending", error: null });
       });
+      void this.deliver(next);
     }
     return { ok: true, value: null };
   }
@@ -109,22 +135,24 @@ export class Outbox {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
-    store.transaction(() => { store.setDraft(draftKey, text); this.remove(row); });
+    store.together(() => { store.setDraft(draftKey, text); this.remove(row); });
     return { ok: true, value: { text } };
   }
 
-  private async deliver(row: StoredOutgoing): Promise<void> {
+  /** `before`: these words may be there already, from an earlier try. */
+  private async deliver(row: StoredOutgoing, before = false): Promise<void> {
     if (this.busyRows.has(row.operationId)) return;
     this.busyRows.add(row.operationId);
     try { await this.tryDeliver(row); }
     catch (error) {
       if (this.closed) return;
-      const now = this.find(row.operationId) ?? row, failure = failureOf(error);
-      if (error instanceof ServiceError && error.status === 401) { this.put({ ...now, state: "unconfirmed" }); this.deps.onUnauthenticated(error.code); return; }
-      const never = (now.request as ChatRequest).way === null;
-      if (never) this.put({ ...now, state: "refused", error: unclear(error) ? notSent : failure });
+      const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept : failureOf(error);
+      if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
+      // Not allowed now says nothing about the time before.
+      else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
       else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookSoon(); }
       else this.put({ ...now, state: "refused", error: failure });
+      if (error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code);
     } finally { this.busyRows.delete(row.operationId); }
   }
   private async tryDeliver(row: StoredOutgoing): Promise<void> {
@@ -134,10 +162,10 @@ export class Outbox {
     if (way === null) {
       way = "queue";
       if (request.interject) {
-        const able = await api.read<DirectInputCapability>(`${base}/direct-input-capability`);
+        const able = await this.going(api.read<DirectInputCapability>(`${base}/direct-input-capability`));
         if (able.available) { way = "direct"; expectedTurnId = able.mode === "steer" ? able.expectedTurnId : null; }
       }
-      now = this.put({ ...now, request: { ...request, way, expectedTurnId } });
+      now = this.leaving({ ...now, request: { ...request, way, expectedTurnId } });
     }
     if (way === "direct") {
       try {
@@ -146,7 +174,7 @@ export class Outbox {
         return;
       } catch (error) {
         // Not written down there under this ID, so the same IDs may take the other way.
-        if (!(error instanceof ServiceError) || !busy.has(error.code)) throw error;
+        if (this.closed || !(error instanceof ServiceError) || !busy.has(error.code)) throw error;
         now = this.put({ ...now, request: { ...request, way: "queue", expectedTurnId: null } });
       }
     }
@@ -159,7 +187,7 @@ export class Outbox {
       try { return await this.deps.api.write<DirectInputReceipt>(path, body, 30_000); }
       catch (error) {
         if (!(error instanceof ServiceError) || error.code !== "SESSION_INPUT_BUSY" || attempt >= 4) throw error;
-        await new Promise(done => setTimeout(done, 300 * (attempt + 1)));
+        await this.going(new Promise(done => setTimeout(done, 300 * (attempt + 1))));
       }
     }
   }
@@ -229,6 +257,7 @@ export class Outbox {
   /** The connection is back: ask about everything whose answer was lost. */
   resumed(): void { this.lookups = 0; this.lookSoon(0); }
   private lookSoon(wait?: number): void {
+    if (this.closed) return;
     if (this.timer) { if (wait !== 0) return; clearTimeout(this.timer); }
     const first = this.deps.lookupMs ?? 2000;
     this.timer = setTimeout(() => { this.timer = null; void this.look(); }, wait ?? Math.min(first * 2 ** this.lookups, 60_000));

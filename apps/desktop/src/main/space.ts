@@ -6,6 +6,7 @@ import { refKey, type ResourceName, type ResourceRef } from "../shared/resources
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -25,6 +26,7 @@ interface Open {
   error: Failure | null;
   timer: ReturnType<typeof setTimeout> | null;
   lastReadAt: number;
+  retry: Again;
 }
 export interface SpaceDeps {
   info: SpaceInfo;
@@ -51,6 +53,8 @@ export interface SpaceDeps {
   frameMs?: number;
   saveMs?: number;
   lookupMs?: number;
+  /** The first wait before a reading that failed is tried again. */
+  againMs?: number;
 }
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
@@ -98,14 +102,14 @@ export class Space {
       ...deps.lookupMs === undefined ? {} : { lookupMs: deps.lookupMs } });
     this.chats = new Chats({ api, store, projectId: info.projectId, link: () => this.link.view, mayRead: () => this.mayRead(), onUnauthenticated,
       sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
-      ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
+      ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
   }
   /** The person opened this project, or went to another. The connection stays. */
   setInFront(inFront: boolean): void {
     if (this.inFront === inFront) return;
     this.inFront = inFront;
-    this.running.clear(); this.reload({ name: "team" });
+    this.running.clear(); this.redraw({ name: "team" });
     if (inFront) this.chats.interrupted();
   }
   /** The window can be seen again. */
@@ -131,7 +135,9 @@ export class Space {
     switch (frame.kind) {
       case "object.changed": case "decision.changed": case "session.state": {
         // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
-        const touched = store.transaction(() => { const refs = this.apply(frame); store.setPosition(frame.seq, frame.at); return refs; });
+        // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
+        const touched = store.keep<ResourceRef[] | null>(() => { const refs = this.apply(frame); store.setPosition(frame.seq, frame.at); return refs; }, null) 
+          ?? [...affectedBy(frame).map(item => item.ref), ...frame.kind === "session.state" ? [{ name: "team" } as const] : []];
         for (const ref of touched) this.touched(ref);
         if (frame.kind === "object.changed" && frame.sessionId && ["message", "direct_input", "run"].includes(frame.objectType)) this.chats.touched(frame.sessionId);
         return;
@@ -145,7 +151,8 @@ export class Space {
         this.chats.frame(frame);
         return;
       case "ready":
-        store.transaction(() => { if (!frame.chat) store.deleteNativeChats(); store.setPosition(frame.head, frame.at); });
+        if (!frame.chat) store.deleteNativeChats();
+        store.setPosition(frame.head, frame.at);
         // Text is not sent again after a break, nor is the end of a Turn.
         this.running.clear();
         this.chats.interrupted();
@@ -155,7 +162,7 @@ export class Space {
         store.setPosition(frame.head, frame.at);
         return;
       case "reset":
-        store.transaction(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); });
+        store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
         for (const item of this.open.values()) this.touched(item.ref);
         return;
       case "closed":
@@ -169,10 +176,9 @@ export class Space {
     const { store } = this.deps, touched: ResourceRef[] = [];
     for (const { ref, version } of affectedBy(event)) if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     if (event.kind === "session.state") {
-      const stored = store.resource("team", "");
-      const next = stored && withSessionState(stored.body as TeamView, event.sessionId, event.state);
-      if (next) { store.patchResource("team", "", next); if (this.open.get("team:")?.reading) touched.push({ name: "team" }); else this.reload({ name: "team" }); }
-      else if (stored) { store.markStale("team", "", null); touched.push({ name: "team" }); }
+      const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
+      if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
+      else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     }
     return touched;
   }
@@ -184,6 +190,7 @@ export class Space {
     this.chats.linkChanged();
     for (const item of this.open.values()) {
       this.emit(item);
+      item.retry.reset();
       if (this.mayRead() && (!item.held || item.held.stale)) this.schedule(item, 0);
     }
   }
@@ -197,7 +204,7 @@ export class Space {
     const key = keyOf(ref);
     let item = this.open.get(key);
     if (!item) {
-      item = { ref, listeners: new Set(), held: null, reading: false, again: false, error: null, timer: null, lastReadAt: 0 };
+      item = { ref, listeners: new Set(), held: null, reading: false, again: false, error: null, timer: null, lastReadAt: 0, retry: new Again(this.deps.againMs) };
       this.open.set(key, item);
       this.load(item);
       this.deps.store.touchResource(ref.name, refKey(ref));
@@ -219,7 +226,13 @@ export class Space {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
     item.held = row && { data: row.body, readAt: row.readAt, stale: row.stale };
   }
-  private reload(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) { this.load(item); this.emit(item); } }
+  private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
+  /** Changed by what is known here, without reading it again. */
+  private patch(ref: ResourceRef, data: unknown): void {
+    this.deps.store.patchResource(ref.name, refKey(ref), data);
+    const item = this.open.get(keyOf(ref));
+    if (item?.held) { item.held = { ...item.held, data }; this.emit(item); }
+  }
 
   private snapshot(item: Open): Snapshot<unknown> {
     const { held, error } = item;
@@ -238,9 +251,11 @@ export class Space {
     this.emit(item);
   }
   private schedule(item: Open, wait: number): void {
-    if (item.reading || item.timer) return;
+    if (item.reading) return;
+    if (item.timer) { if (wait) return; clearTimeout(item.timer); }
     const spaced = item.lastReadAt + (this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs)) - Date.now();
-    item.timer = setTimeout(() => { item.timer = null; void this.read(item); }, wait === 0 ? 0 : Math.max(wait, spaced));
+    // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
+    item.timer = setTimeout(() => { item.timer = null; if (this.mayRead()) void this.read(item); }, wait === 0 ? 0 : Math.max(wait, spaced));
   }
 
   private async read(item: Open): Promise<void> {
@@ -248,7 +263,7 @@ export class Space {
     const live = () => !this.closed && this.open.get(keyOf(ref)) === item;
     item.reading = true; item.again = false; item.lastReadAt = Date.now();
     this.emit(item);
-    let failure: Failure | null = null;
+    let failure: Failure | null = null, final = false;
     try {
       const body = await source.read(api, info.projectId, id);
       if (this.closed) return;
@@ -259,7 +274,9 @@ export class Space {
     } catch (error) {
       if (this.closed) return;
       failure = failureOf(error);
+      if (item.held) item.held.stale = true;
       if (error instanceof ServiceError) {
+        final = [401, 403, 404].includes(error.status);
         if (error.status === 401) { this.deps.onRefused("identity", { code: error.code, message: "这个令牌不能用了。" }); return; }
         // Gone, or no longer for this identity: the copy goes too.
         if (error.status === 403 || error.status === 404) { store.deleteResource(ref.name, id); item.held = null; }
@@ -267,7 +284,8 @@ export class Space {
     }
     item.reading = false; item.error = failure;
     if (!live()) return;
-    if (item.again && !failure) this.schedule(item, this.deps.gatherMs ?? 100);
+    if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
+    else if (!final) this.schedule(item, item.retry.next());
     this.emit(item);
   }
 
@@ -292,7 +310,7 @@ export class Space {
     this.expiry = null;
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
-      if (left.items.length < decisions.items.length) { this.deps.store.patchResource("decisions", "", left); this.reload({ name: "decisions" }); this.touched({ name: "decisions" }); return; }
+      if (left.items.length < decisions.items.length) { this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }); return; }
       const next = Math.min(...left.items.flatMap(item => item.kind === "decision_request" && item.expiresAt ? [Date.parse(item.expiresAt)] : []));
       if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
     }

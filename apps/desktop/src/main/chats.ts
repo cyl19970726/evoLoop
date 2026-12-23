@@ -4,6 +4,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { ChatPatch, ChatPush, ChatView, Failure, Freshness, LinkView, OutgoingMessage, Snapshot } from "../shared/bridge";
 import { entryPatches } from "../shared/chat";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
+import { Again } from "./again";
 import { ChatLog, entryKey } from "./chat-log";
 import type { Store, StoredEntry } from "./store";
 
@@ -16,6 +17,8 @@ const mostCatchUp = 6;
 /** When the service has forgotten the place where the older ones begin, it is looked for from the end, at most this far. */
 const mostSearch = 400;
 const keptEntries = 5000;
+/** So many frames are held while the conversation is being joined. More: they are let go and it is read once more. */
+const mostHeld = 5000;
 /** The place is not known any more: there is more above, and it has to be found again. */
 const lost = "?";
 const historyGone: Failure = { code: "HISTORY_UNAVAILABLE", message: "暂时读不到这段对话的记录。" };
@@ -31,7 +34,7 @@ export interface ChatsDeps {
   /** The timeline was read: the outbox lets go of what it shows. */
   onRead(target: string, log: ChatLog): void;
   visible(): boolean;
-  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number;
+  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number; againMs?: number;
 }
 export const targetKey = (sessionKey: string): string => JSON.stringify({ sessionKey });
 export const freshnessOf = (link: LinkView, item: { has: boolean; stale: boolean; reading: boolean; waiting: boolean; error: Failure | null }): Freshness =>
@@ -53,6 +56,15 @@ class Room {
   private stale = true;
   private reading = false;
   private again = false;
+  /**
+   * What is here reaches without a hole to what the stream brings now. Not so when it was just opened, after a break, and when a piece turned out to
+   * be missing. Until a reading has joined the two, what the stream brings is held apart: put at the end at once, it would look as if it followed.
+   */
+  private joined = false;
+  private held: LiveProjectEvent[] = [];
+  /** Counts the breaks: a reading that was under way during one does not join anything. */
+  private breaks = 0;
+  private readonly retry: Again;
   private paging: "no" | "yes" | "failed" = "no";
   private error: Failure | null = null;
   private readTimer: ReturnType<typeof setTimeout> | null = null;
@@ -63,7 +75,7 @@ class Room {
   private sent: Snapshot<ChatView> | null = null;
   private lastPushAt = 0;
 
-  constructor(readonly key: SessionKey, private readonly deps: ChatsDeps) { this.load(); }
+  constructor(readonly key: SessionKey, private readonly deps: ChatsDeps) { this.retry = new Again(deps.againMs); this.load(); }
 
   private get target(): string { return targetKey(this.key); }
   private path(rest: string): string { return projectPath(this.deps.projectId, `/session-work/${encodeURIComponent(this.key)}/timeline${rest}`); }
@@ -116,10 +128,13 @@ class Room {
       if ("state" in entry && entry.state === "running" && !this.closed) { kept.add(key); continue; }
       entries.push({ key, place: this.places.get(key) ?? null, at: entry.occurredAt, entry });
     }
-    store.transaction(() => {
+    // What cannot be written stays marked and goes with the next time.
+    const written = store.keep(() => {
       store.putChat(this.key, { title: this.title, olderCursor: this.olderCursor, messagesCursor: this.messagesCursor, readAt: this.readAt!, stale: this.stale });
       store.putEntries(this.key, entries, [...log.dirtyTurns].map(id => log.turns.get(id)!).filter(Boolean), [...log.removed]);
-    });
+      return true;
+    }, false);
+    if (!written) return;
     log.dirty.clear(); log.dirtyTurns.clear(); log.removed.clear();
     for (const key of kept) log.dirty.add(key);
   }
@@ -133,11 +148,15 @@ class Room {
     if (this.reading) this.again = true; else this.schedule(this.deps.gatherMs ?? 100);
     this.changed();
   }
-  linkChanged(): void { if (this.deps.mayRead() && (this.stale || this.readAt === null)) this.schedule(0); this.changed(); }
+  /** Something may be missing between what is here and what comes next. */
+  interrupted(): void { this.joined = false; this.breaks += 1; this.touched(); }
+  linkChanged(): void { this.retry.reset(); if (this.deps.mayRead() && (this.stale || this.readAt === null)) this.schedule(0); this.changed(); }
   private schedule(wait: number): void {
-    if (this.reading || this.readTimer || this.closed || !this.deps.mayRead()) return;
+    if (this.reading || this.closed || !this.deps.mayRead()) return;
+    if (this.readTimer) { if (wait) return; clearTimeout(this.readTimer); }
     const spaced = this.lastReadAt + (this.deps.spacingMs ?? 1000) - Date.now();
-    this.readTimer = setTimeout(() => { this.readTimer = null; void this.read(); }, wait === 0 ? 0 : Math.max(wait, spaced));
+    // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
+    this.readTimer = setTimeout(() => { this.readTimer = null; if (this.deps.mayRead()) void this.read(); }, wait === 0 ? 0 : Math.max(wait, spaced));
   }
   private page(query: Record<string, string>): Promise<SessionTimelinePage> {
     return this.deps.api.read<SessionTimelinePage>(this.path(`?${new URLSearchParams({ limit: String(pageSize), ...query })}`));
@@ -146,7 +165,9 @@ class Room {
   private async read(): Promise<void> {
     this.reading = true; this.again = false; this.lastReadAt = Date.now();
     this.changed();
-    let failure: Failure | null = null;
+    let failure: Failure | null = null, final = false;
+    // Held before this reading was asked for: the answer has it. Everything after may be missing in it.
+    const { breaks, joined: whole } = this, covered = this.held.length;
     try {
       const page = await this.page({});
       const pages = [page];
@@ -154,30 +175,52 @@ class Room {
       if (native) while (this.log.native.length && page.entries.length && !this.log.touches(pages.at(-1)!.entries) && pages.at(-1)!.nextCursor && pages.length < mostCatchUp)
         pages.push(await this.page({ source: "native", cursor: pages.at(-1)!.nextCursor! }));
       if (this.closed) return;
-      this.takeEnd(page, pages, native);
-      if (!native && page.capabilities.reason && this.log.native.some(entry => entry.nativeItemId)) failure = historyGone;
+      // Without the record nobody knows what is missing: nothing is put after what is here until it can be read.
+      if (!native && page.capabilities.reason && this.log.native.some(entry => entry.nativeItemId)) { failure = historyGone; this.log.mergeSaved(page.pending); }
+      else {
+        if (this.takeEnd(page, pages, native) && whole) this.again = true;
+        if (!whole) this.join(covered, breaks, native);
+      }
       this.stale = this.again || failure !== null;
       this.readAt = new Date().toISOString();
     } catch (error) {
       if (this.closed) return;
-      failure = failureOf(error);
+      failure = failureOf(error); this.stale = true;
       if (error instanceof ServiceError) {
-        if (error.status === 401) { this.deps.onUnauthenticated(error.code); return; }
-        if (error.status === 403 || error.status === 404) { this.deps.store.deleteChat(this.key); this.log.clear(); this.log.removed.clear(); this.places.clear(); this.readAt = null; }
+        final = [401, 403, 404].includes(error.status);
+        if (error.status === 401) { this.reading = false; this.deps.onUnauthenticated(error.code); return; }
+        if (error.status === 403 || error.status === 404) { this.joined = false; this.held = []; this.deps.store.deleteChat(this.key); this.log.clear(); this.log.removed.clear(); this.places.clear(); this.readAt = null; }
       }
     }
     this.reading = false; this.error = failure;
     if (!failure) this.deps.onRead(this.target, this.log);
-    if (this.again && !failure) this.schedule(this.deps.gatherMs ?? 100);
+    if (!failure) { this.retry.reset(); if (this.again) this.schedule(this.deps.gatherMs ?? 100); }
     // The runtime that keeps the record may be starting: nothing will announce that it can be read again.
-    else if (failure === historyGone) this.readTimer = setTimeout(() => { this.readTimer = null; void this.read(); }, 5000);
+    else if (failure === historyGone) this.schedule(5000);
+    else if (!final) this.schedule(this.retry.next());
     this.changed(); this.saveSoon();
   }
-  private takeEnd(page: SessionTimelinePage, pages: SessionTimelinePage[], native: boolean): void {
+  /** After a reading: what the stream brought meanwhile goes in, in its order. `covered`: so many of them the reading knew already. */
+  private join(covered: number, breaks: number, native: boolean): void {
+    if (this.breaks !== breaks) { this.again = true; return; }
+    const { held } = this;
+    this.held = []; this.joined = true;
+    for (const [index, frame] of held.entries()) {
+      // The reading knew it and did not bring it: it belongs further up than this stretch goes.
+      if (native && index < covered && (frame.kind === "chat.item" ? !this.log.entry(entryKey(frame.entry)) : frame.kind === "chat.turn" && !this.log.turns.has(frame.turn.id))) continue;
+      if (this.apply(frame) || index < covered) continue;
+      this.joined = false; this.held = held.slice(index); this.again = true;
+      return;
+    }
+  }
+  /** True: what was here could not be joined and was let go. */
+  private takeEnd(page: SessionTimelinePage, pages: SessionTimelinePage[], native: boolean): boolean {
     const { log } = this, last = pages.at(-1)!, wasEmpty = !log.native.length;
+    let cut = false;
     this.title = page.sessionTitle;
     if (native && !wasEmpty && page.entries.length && !log.touches(last.entries)) {
       // More was said meanwhile than is read at once: what is here would leave a hole. It can be read again from above.
+      cut = true;
       log.clear(); this.places.clear(); this.moreStored = false;
       this.deps.store.deleteChat(this.key); log.removed.clear();
     }
@@ -189,6 +232,7 @@ class Room {
     for (const item of [...pages].reverse()) log.mergeTurns(item.turns);
     log.mergeSaved(page.pending);
     log.mergeLive(page.live);
+    return cut;
   }
 
   /** One more stretch above: from the local copy, then from the service. */
@@ -266,18 +310,26 @@ class Room {
   // ---- The event stream ----------------------------------------------------------------------------------------------------------------
 
   frame(frame: LiveProjectEvent): void {
+    if (frame.kind === "chat.reset") { this.interrupted(); return; }
+    if (!this.joined) {
+      this.held.push(frame);
+      if (this.held.length > mostHeld) { this.held = []; this.interrupted(); }
+      return;
+    }
+    if (!this.apply(frame)) { this.held = [frame]; this.interrupted(); return; }
+    if (!this.stale && this.deps.link().state === "online") this.readAt = new Date().toISOString();
+    this.changed(); this.saveSoon();
+  }
+  /** False: a piece before it is missing. */
+  private apply(frame: LiveProjectEvent): boolean {
     const { log } = this;
-    if (frame.kind === "chat.reset") { this.touched(); return; }
-    // Nothing to join it to yet: the reading that is on its way, or the one after it, has it.
-    if (this.readAt === null) { if (this.reading) this.again = true; return; }
     if (frame.kind === "chat.item") log.take(frame.entry);
     else if (frame.kind === "chat.turn") {
       log.mergeTurns([frame.turn]);
       // Who said what is settled when a Turn has ended.
       if (frame.turn.state !== "running") this.touched();
-    } else if (!log.append(frame)) { this.touched(); return; }
-    if (!this.stale && this.deps.link().state === "online") this.readAt = new Date().toISOString();
-    this.changed(); this.saveSoon();
+    } else if (frame.kind === "chat.delta") return log.append(frame);
+    return true;
   }
   /** The whole text of an entry the list had cut. */
   whole(entry: WorkspaceEntry): void { if (this.log.entry(entryKey(entry))) { this.log.take(entry); this.changed(); this.saveSoon(); } }
@@ -384,7 +436,7 @@ export class Chats {
   /** A message, direct input or Run of this Session changed. */
   touched(sessionId: string): void { const key = `owned:${sessionId}`, room = this.rooms.get(key); if (room) room.touched(); else this.mark(key); }
   /** Text is not sent again after a break: every conversation has to be compared. */
-  interrupted(): void { this.deps.store.markChatsStale(); this.marked.clear(); for (const room of this.rooms.values()) room.touched(); }
+  interrupted(): void { this.deps.store.markChatsStale(); this.marked.clear(); for (const room of this.rooms.values()) room.interrupted(); }
   linkChanged(): void { for (const room of this.rooms.values()) room.linkChanged(); }
   /** What is sent, or what an agent is doing, changed. */
   changed(target?: string): void { for (const room of this.rooms.values()) if (!target || target === targetKey(room.key)) room.changed(); }

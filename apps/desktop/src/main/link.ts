@@ -1,6 +1,6 @@
 import { projectEventBeatSeconds, projectEventProtocol, type ProjectStreamFrame } from "@evoloop/contracts/project-events";
 import type { Failure, LinkView } from "../shared/bridge";
-import { refusal, ServiceError } from "./api";
+import { refusal, ServiceError, type StrangerError } from "./api";
 import { sseData } from "./sse";
 
 /** What the end of the credential means for the copy on this computer (docs/architecture/project-events.md, section 6). */
@@ -108,7 +108,8 @@ export class Link {
     this.stop();
     this.deps.onRefused(what, what === "identity" ? { code, message: "这个令牌不能用了。" } : { code, message: "这个身份看不到这个项目了。" });
   }
-  private refused(error: ServiceError): Failure {
+  private refused(error: ServiceError | StrangerError): Failure {
+    if (!(error instanceof ServiceError)) return lost;
     if (error.status === 401) this.end("identity", error.code);
     else if (error.status === 403) this.end("project", error.code);
     // A service without the event stream answers with its generic 404; a missing project has the service's own code.

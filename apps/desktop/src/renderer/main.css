@@ -15,3 +15,5 @@
 
 html, body, #root { height: 100%; }
 body { overflow: hidden; user-select: none; }
+/* The window is closed or minimised (main/window.ts): nothing moves for nobody. */
+:root[data-away] *, :root[data-away] *::before, :root[data-away] *::after { animation-play-state: paused !important; }
