@@ -35,7 +35,7 @@ const team = useResource("team");             // 团队里的智能体
 
 有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
 
-`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；额度或登录暂停时页面不给放行按钮），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
+`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；只有 `hold.canRelease` 为真页面才给放行按钮，原因没读到也不给，写闸上记的失败类别），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
 
 读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
@@ -109,9 +109,9 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
 
-目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因，页面暂时不给“撤回”。席位接受了插话（`delivery` 是 `interjected`）时，这句话直接进对话，不再留在下面排队；对话没开着时先记在本机，下次打开时放进去。
+目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因；发话人自己能撤（`chat.withdraw` → 席位的撤回接口，版本变了重读再撤），别人扣着的话按“别人发来”画（`other`）。每次读完席位，写着等待、又不在扣着和没确认两张单子里的话，按编号再问一次。发给这个席位某个会话、还没落定的话（提问卡上说的那句）在席位聊天里也列出来，“改一改”放回正看着的输入框（`chat.edit` 的 `into`）。席位接受了插话（`delivery` 是 `interjected`）时，这句话直接进对话，不再留在下面排队；对话没开着时先记在本机，下次打开时放进去。
 
-席位聊天里每一段只显示那一任期间说的话（[agent-seats.md](agent-seats.md) 的“读聊天”）。服务的实时缓存带着早已结束的轮次，只有正在跑的轮次里还没有发送时间的条目算“正在写”。往上翻时先把最新的、还没读全的那一段读全，更早的段才接在上面。
+席位聊天里每一段只显示那一任期间说的话（[agent-seats.md](agent-seats.md) 的“读聊天”）。服务的实时缓存带着早已结束的轮次，只有正在跑的轮次里还没有发送时间的条目算“正在写”。往上翻时先把最新的、还没读全的那一段读全，更早的段才接在上面；一段读不到（没有权限、已经没有了）就画一行说明，再往上接。连读 10 批都没有可显示的，停在 `older: "paused"`，页面给“接着读更早的”。席位聊天变化时只发变化（`patches`），段数或段的先后变了才整个重发。
 
 ## 5. 其他操作
 
@@ -119,7 +119,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
+项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
 
 `ask` 不抛错，看 `ok`。打开外面的链接用 `ask("external.open", { url })`，只放行 `https:` 和 `mailto:`。
 
