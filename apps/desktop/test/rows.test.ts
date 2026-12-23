@@ -74,3 +74,11 @@ test("why a turn stopped is said in words, and going on is offered only when it 
   assert.equal(waitReason(null, "NEW_CODE: 要先登录"), "要先登录");
   assert.equal(waitReason(null, "NEW_CODE: not ready"), "");
 });
+
+test("a task the chat turns to gets one card, under the words that handed it over, with the changes its turns report", () => {
+  const origin = { kind: "message", id: "m", taskId: "task", taskRevisionId: "rev" };
+  const rows = rowBuilder()([segment([said("i", 0, "input", "去做", { origin } as never), ran("a", 1), said("r", 2, "assistant", "好了"), said("i2", 3, "input", "再看", { turnId: "t2", origin } as never)],
+    [turn("t1", { origin, changes: { files: 3, added: 24, removed: 9 } } as never), turn("t2", { origin } as never)])], closed, [], false);
+  assert.deepEqual(ids(rows), ["i", "task:task", "steps:a", "r", "i2"]);
+  assert.deepEqual(rows[1], { kind: "task", id: "task:task", taskId: "task", files: 3, added: 24, removed: 9 });
+});

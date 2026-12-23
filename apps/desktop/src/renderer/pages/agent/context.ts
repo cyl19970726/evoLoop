@@ -13,6 +13,10 @@ export interface ChatActions {
   readDetail(sessionKey: SessionKey, step: Step): void;
   /** Says something in this chat, as if typed. */
   say(content: string): void;
+  /** The agent whose Session this is, when it is another one than the open chat. */
+  memberOfRole(roleId: string): { id: string; name: string } | null;
+  /** Goes to another agent's chat. */
+  openMember(memberId: string): void;
   /** Takes back a message the agent has not read. */
   withdraw(messageId: string): void;
 }

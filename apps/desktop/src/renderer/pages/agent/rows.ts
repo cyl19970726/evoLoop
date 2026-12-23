@@ -126,6 +126,8 @@ export type Row =
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
   | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
+  /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
+  | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
   | { kind: "working"; id: string };
 
@@ -159,6 +161,20 @@ export function rowBuilder() {
   return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
     const push = (row: Row, at: string | null) => { rows.push(row); times.push(at ? Date.parse(at) : null); };
+    // One card for each Task, where the chat first turns to it.
+    const carded = new Set<string>(), changes = new Map<string, { files: number; added: number; removed: number; turns: number }>();
+    for (const turn of segments.flatMap(segment => segment.turns)) {
+      const taskId = turn.origin?.taskId;
+      if (!taskId || !turn.changes) continue;
+      const sum = changes.get(taskId) ?? { files: 0, added: 0, removed: 0, turns: 0 };
+      changes.set(taskId, { files: sum.files + turn.changes.files, added: sum.added + turn.changes.added, removed: sum.removed + turn.changes.removed, turns: sum.turns + 1 });
+    }
+    const card = (taskId: string, at: string | null) => {
+      carded.add(taskId);
+      const sum = changes.get(taskId);
+      // The same file changed in two Turns would be counted twice, so the files are only counted for one.
+      push({ kind: "task", id: `task:${taskId}`, taskId, files: sum?.turns === 1 ? sum.files : null, added: sum?.added ?? null, removed: sum?.removed ?? null }, at);
+    };
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}`, ...handover }, handover.at);
@@ -180,6 +196,10 @@ export function rowBuilder() {
         group = [];
       };
       segment.entries.forEach((entry, index) => {
+        const taskId = entry.origin?.taskId ?? (entry.turnId ? turns.get(entry.turnId)?.origin?.taskId : null);
+        const brings = !!taskId && !carded.has(taskId) && (isStep(entry) || !silent(entry));
+        const input = entry.kind === "message" && entry.role === "input";
+        if (brings && !input) { flush(); card(taskId!, entry.occurredAt); }
         if (isStep(entry)) {
           if (group.length && group[0]!.turnId !== entry.turnId) flush();
           group.push(entry);
@@ -188,6 +208,8 @@ export function rowBuilder() {
           if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined) }, entry.occurredAt);
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          // The words that handed the Task over come first, the card under them.
+          if (brings && input) card(taskId!, entry.occurredAt);
         }
         if (entry.turnId && lastOf.get(entry.turnId) === index) {
           const turn = turns.get(entry.turnId);

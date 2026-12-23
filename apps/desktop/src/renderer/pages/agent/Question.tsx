@@ -2,8 +2,9 @@
  * Something the agent waits for the person to choose. One press answers it; a number key does the same; an answer of one's own can be
  * typed. A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
+import { ChevronRight } from "lucide-react";
 import { ask, useSpace } from "../../data/hooks";
 
 export type Pending =
@@ -15,12 +16,13 @@ export const pendingId = (pending: Pending): string => pending.kind === "decisio
 /** What is being asked, in a line, for the head of the page. */
 export const askedAbout = (pending: Pending): string => pending.kind === "decision" ? pending.item.title : pending.question.questions[0]?.question ?? "";
 
-interface Part { id: string; title: string; detail: string; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
+interface Part { id: string; title: string; detail: string; /** What the asker says it rests on. */ facts?: string[]; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
 const advice = /\s*[（(](?:Recommended|推荐|建议)[）)]\s*$/i;
 function partsOf(pending: Pending): Part[] {
   if (pending.kind === "decision") {
     const { item } = pending;
-    return [{ id: item.id, title: item.title, detail: item.detail === item.title ? "" : item.detail, other: true,
+    // A request may carry a short wording for its reader: the question in a line and what to look at. The full text stays behind 看详情.
+    return [{ id: item.id, title: item.readerBrief?.question ?? item.title, detail: item.detail === item.title ? "" : item.detail, ...(item.readerBrief ? { facts: item.readerBrief.facts } : {}), other: true,
       options: item.options.map(label => ({ label, shown: label.replace(advice, ""), note: "", advised: advice.test(label) || label === item.defaultAnswer })) }];
   }
   return pending.question.questions.map(part => ({ id: part.id, title: part.question, detail: "", other: part.isOther || !part.options?.length,
@@ -28,7 +30,10 @@ function partsOf(pending: Pending): Part[] {
 }
 
 /** `keys`: this card takes the number keys. `onAnswered` gets what was said, for the line that stays behind. */
-export function Question({ pending, keys, online, onAnswered }: { pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void }) {
+export function Question({ pending, keys, online, onAnswered, head, foot, className = "my-2.5" }: {
+  pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void;
+  head?: ReactNode; foot?: ReactNode; className?: string;
+}) {
   const { id: spaceId } = useSpace();
   const parts = partsOf(pending);
   const [chosen, setChosen] = useState<Record<string, string>>({});
@@ -79,11 +84,14 @@ export function Question({ pending, keys, online, onAnswered }: { pending: Pendi
   }, [keys]);
 
   return (
-    <section aria-label="需要你选择" aria-busy={sending !== null} className="appear my-2.5 overflow-hidden rounded-lg border border-line-strong">
-      {parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}
+    <section aria-label="需要你选择" aria-busy={sending !== null} className={`appear overflow-hidden rounded-lg border border-line-strong ${className}`}>
+      {head}
+      {/* Their own box, so the first part draws no line under the head. */}
+      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
       {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
       {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
       {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+      {foot}
     </section>
   );
 }
@@ -99,7 +107,11 @@ function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: st
         <span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" />
         <span className="min-w-0 flex-1 select-text">{part.title}</span>
       </h3>
-      {part.detail && <p className="select-text px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>}
+      {part.facts?.length ? <ul className="list-disc select-text px-3 pb-2.5 pl-[45px] text-text-secondary">{part.facts.map(fact => <li key={fact}>{fact}</li>)}</ul> : null}
+      {part.detail && (part.facts ? <details className="group/full px-3 pb-2.5 pl-[29px]">
+        <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">看详情<ChevronRight size={12} aria-hidden="true" className="transition-transform duration-150 group-open/full:rotate-90" /></summary>
+        <p className="mt-1.5 select-text whitespace-pre-wrap text-text-secondary">{part.detail}</p>
+      </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>)}
       <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
         {part.options.map((option, index) => {
           const picked = chosen === option.label;

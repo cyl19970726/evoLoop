@@ -1,0 +1,74 @@
+/** 等你: the first one or two large, answered where they are; the rest in a row of small ones, brought up with a press. */
+import { useState, type ReactNode } from "react";
+import { Check } from "lucide-react";
+import { useLink } from "../../data/hooks";
+import type { TeamMember } from "../../../shared/team";
+import { Question } from "../agent/Question";
+import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
+
+export interface Answered { id: string; question: string; answer: string }
+/** What was answered here while the window lives: the line that stays behind. */
+let answered: Answered[] = [];
+/** So the list of the day's answers does not say these a second time. */
+export const answeredHere = (): ReadonlySet<string> => new Set(answered.map(item => item.id));
+
+const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
+const action = "flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
+
+export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
+  items: Item[]; total: number; now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+}) {
+  const online = useLink().state === "online";
+  const [picked, setPicked] = useState<string | null>(null);
+  const [, redraw] = useState(0);
+  const chosen = items.find(item => waitingId(item) === picked);
+  const large = chosen ? [chosen, ...items.filter(item => item !== chosen)].slice(0, 2) : items.slice(0, 2);
+  const small = items.filter(item => !large.includes(item));
+  const open = new Set(items.map(waitingId));
+  const receipts = answered.filter(item => !open.has(item.id));
+
+  const card = (item: Item, index: number): ReactNode => {
+    const member = memberOf(waitingSession(item) ?? "");
+    const by = member?.name ?? (item.kind === "other" ? kinds[item.item.kind] : null);
+    const head = (
+      <p className="flex items-center gap-2 px-3 pt-3 text-label text-text-secondary">
+        {by && <span>{by}</span>}<span className="text-muted-foreground">等了 {since(waitingSince(item), now)}</span>
+      </p>
+    );
+    const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>进入会话</button></div> : null;
+    if (item.kind === "other") return (
+      <section key={waitingId(item)} aria-label={item.item.title} className="appear flex flex-col overflow-hidden rounded-lg border border-line-strong">
+        {head}
+        <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text">{item.item.title}</span></h3>
+        {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{item.item.detail}</p>}
+        <p className="mt-auto border-t border-border px-3 py-2 text-label text-warning">要到工作台里处理</p>
+      </section>
+    );
+    return <Question key={waitingId(item)} pending={item} keys={index === 0} online={online} className="flex flex-col" head={head} foot={foot}
+      onAnswered={(question, answer) => { answered = [...answered, { id: waitingId(item), question, answer }]; setPicked(null); redraw(value => value + 1); }} />;
+  };
+
+  return (
+    <section aria-label="等你" className="flex flex-col gap-2">
+      {total > 0 && <h2 className="flex items-baseline gap-2 font-semibold">等你<span className="text-label font-normal text-muted-foreground">{total} 件</span></h2>}
+      {receipts.map(item => (
+        <p key={item.id} role="status" className="appear flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
+          <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
+          <span className="min-w-0 flex-1 truncate text-text-secondary">{item.question}</span><span className="flex-none font-semibold">{item.answer}</span>
+        </p>
+      ))}
+      {large.length > 0 && <div className={`grid items-stretch gap-3.5 ${large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{large.map(card)}</div>}
+      {small.length > 0 && <ul aria-label="还在等的" className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5">
+        {small.map(item => (
+          <li key={waitingId(item)}>
+            <button type="button" onClick={() => setPicked(waitingId(item))} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
+              <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />
+              <span className="min-w-0 flex-1 truncate text-label font-semibold">{waitingTitle(item)}</span>
+              <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>}
+    </section>
+  );
+}

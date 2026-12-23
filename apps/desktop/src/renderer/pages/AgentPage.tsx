@@ -18,10 +18,10 @@ import { askedAbout, pendingId, Question, type Pending } from "./agent/Question"
 import { Bubble, RowView } from "./agent/RowView";
 import { rowBuilder, type Detail, type Receipt, type Row, type Step } from "./agent/rows";
 
-export function AgentPage({ member }: { member: TeamMember }) {
+export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenAgent: (memberId: string) => void }) {
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      {member.chat ? <Chat member={member} target={member.chat} />
+      {member.chat ? <Chat member={member} target={member.chat} onOpenAgent={onOpenAgent} />
         : <><PageHead title={member.name} /><Empty words={`${member.name}现在没有会话`} /></>}
     </div>
   );
@@ -42,7 +42,8 @@ function kept(name: string) {
 
 const keyOf = (row: Row) => row.id;
 
-function Chat({ member, target }: { member: TeamMember; target: ChatTarget }) {
+function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: ChatTarget; onOpenAgent: (memberId: string) => void }) {
+  const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id;
   const chat = useChat(target), decisions = useResource("decisions").data, link = useLink();
   const name = `${spaceId}:${chatDraftKey(target)}`;
@@ -102,8 +103,10 @@ function Chat({ member, target }: { member: TeamMember; target: ChatTarget }) {
       });
     },
     say: content => void ask("chat.send", { spaceId, target, content }),
+    memberOfRole: roleId => team?.members.find(item => item.roleId === roleId) ?? null,
+    openMember: onOpenAgent,
     withdraw: messageId => void withdraw(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, redraw]);
+  }), [spaceId, space.actorId, name, target, redraw, team, onOpenAgent]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {

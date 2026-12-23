@@ -8,6 +8,7 @@ import { readTime } from "../../shell/state";
 import { useChatActions } from "./context";
 import { Markdown } from "./Markdown";
 import { Media } from "./Media";
+import { TaskCard } from "./TaskCard";
 import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, stoppedWords, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
@@ -26,6 +27,7 @@ function Content({ row, latestFailure, held }: { row: Row; latestFailure: boolea
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
     case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} held={held} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
+    case "task": return <TaskCard row={row} />;
     case "working": return <Working />;
   }
 }
