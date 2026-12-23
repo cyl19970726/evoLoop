@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, type Principal } from '@evoloop/contracts';
 import type { UnitOfWork } from '@evoloop/contracts/ports';
 import { DomainError } from '@evoloop/contracts/ports';
@@ -28,7 +29,14 @@ export interface WorkspaceHistoryOwner {
 type Query = {cursor?:string|undefined; messagesCursor?:string|undefined; limit:number;
   turnId?:string|undefined; itemId?:string|undefined; source?:'native'|'messages'|'both'|undefined};
 type Scope = {projectId:string; key:string; sessionId:string|null; threadId:string|null;
-  nativeSessionId:string|null;target:SessionTarget; title:string; binding:RuntimeBinding|null};
+  nativeSessionId:string|null;target:SessionTarget; title:string; binding:RuntimeBinding|null;
+  /** The Session's work directory no longer exists, so its native record cannot be opened; saved messages and replies still can. */
+  recordGone?:boolean};
+const GONE_RECORD='工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。';
+async function directoryGone(path:string):Promise<boolean>{
+  try{return !(await stat(path)).isDirectory()}
+  catch(error){const code=(error as NodeJS.ErrnoException).code;return code==='ENOENT'||code==='ENOTDIR'}
+}
 type LiveEvent = {seq:number; entry?:WorkspaceEntry; turn?:WorkspaceTurn};
 type LiveState = {generation:string; seq:number; events:LiveEvent[]; entries:Map<string,WorkspaceEntry>;
   turns:Map<string,WorkspaceTurn>; activeTurnId:string|null; terminalTurns:Set<string>;
@@ -322,14 +330,20 @@ export class SessionTimelineService {
     const session=await this.deps.uow.read(projectId,r=>r.getRuntimeSession(target.sessionId));
     if(!session||session.projectId!==projectId||session.id!==target.sessionId)
       throw new DomainError('FORBIDDEN','Owned Session binding is missing');
-    let binding:RuntimeBinding|null=null;
+    let binding:RuntimeBinding|null=null,recordGone=false;
     if(this.deps.runner&&session.nativeThreadId){
-      binding=await this.deps.runner.workspaceBinding(principal,projectId,session.id);
-      if(binding.nativeThreadId!==session.nativeThreadId||binding.nativeSessionId!==session.nativeSessionId)
+      try{binding=await this.deps.runner.workspaceBinding(principal,projectId,session.id)}
+      catch(error){
+        // A removed work directory (a finished worktree) is the only refusal that falls back to what evoLoop saved. A directory
+        // that is still there but no longer authorized stays refused, and the reader's own access was checked above.
+        if(!(error instanceof DomainError&&error.code==='FORBIDDEN')||!await directoryGone(session.cwd))throw error;
+        recordGone=true;
+      }
+      if(binding&&(binding.nativeThreadId!==session.nativeThreadId||binding.nativeSessionId!==session.nativeSessionId))
         throw new DomainError('FORBIDDEN','Native binding changed');
     }
     return {projectId,key,sessionId:session.id,threadId:session.nativeThreadId,nativeSessionId:session.nativeSessionId,
-      target,title:snapshot.session.title,binding};
+      target,title:snapshot.session.title,binding,recordGone};
   }
   /** What this Session's own runtime supports. A routed composite has Codex's live updates and any runtime's history
    * reader, so asking it would report them for a Claude Session too; an unknown or disabled runtime supports neither. */
@@ -486,6 +500,7 @@ export class SessionTimelineService {
     const now=new Date().toISOString();let native:NativeWorkspacePage|null=null;
     const limitations:string[]=fullNative?[]:['完整原生记录需要此 Session 的 Session 权限'];
     if(!readNative){/* source-specific continuation leaves native history untouched */}
+    else if(scope.recordGone)limitations.push(GONE_RECORD);
     else if(scope.sessionId&&scope.threadId&&this.deps.runner){
       try {native=await this.deps.runner.workspaceHistory(principal,projectId,scope.sessionId,{
         ...(nativeCursor?{cursor:nativeCursor}:{}),limit,...(query.turnId?{turnId:query.turnId}:{}),
@@ -586,7 +601,8 @@ export class SessionTimelineService {
    */
   async changes(principal:Principal,projectId:string,key:string,turnId:string):Promise<SessionTurnChanges>{
     const scope=await this.scope(principal,projectId,key);
-    if(!scope.sessionId||!scope.threadId||!this.deps.runner)throw new DomainError('RUNTIME_READ_UNAVAILABLE','Native history unavailable');
+    if(!scope.sessionId||!scope.threadId||!this.deps.runner||scope.recordGone)
+      throw new DomainError('RUNTIME_READ_UNAVAILABLE',scope.recordGone?GONE_RECORD:'Native history unavailable');
     if(!this.mayReadFullNative(principal,projectId,scope.sessionId))
       throw new DomainError('FORBIDDEN','读取这一轮的文件改动需要对此 Session 的 Session 权限。');
     const merged=new Map<string,WorkspaceFileChange>();
@@ -626,7 +642,8 @@ export class SessionTimelineService {
   async item(principal:Principal,projectId:string,key:string,turnId:string,itemId:string,
     workerRunId?:string):Promise<WorkspaceEntry>{
     const scope=await this.scope(principal,projectId,key);
-    if(!scope.sessionId||!scope.threadId||!this.deps.runner)throw new DomainError('RUNTIME_READ_UNAVAILABLE','Native Item unavailable');
+    if(!scope.sessionId||!scope.threadId||!this.deps.runner||scope.recordGone)
+      throw new DomainError('RUNTIME_READ_UNAVAILABLE',scope.recordGone?GONE_RECORD:'Native Item unavailable');
     const associations=await this.sources(projectId,scope.sessionId,[turnId]);
     const source=associations.found.get(turnId)??null;
     const fullNativeReader=this.mayReadFullNative(principal,projectId,scope.sessionId)&&!workerRunId;
