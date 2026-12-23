@@ -84,6 +84,11 @@ export interface MilestoneRow {
   share: number | null;
 }
 
+/** A stage as the reader counts its Tasks: cancelled ones are neither 已关闭 nor in the total (the service's `closed` and `total` hold them). */
+export function withoutCancelled(stage: StageProjectionStage): StageProjectionStage {
+  const cancelled = stage.tasks.cancelled ?? 0;
+  return { ...stage, tasks: { ...stage.tasks, closed: stage.tasks.closed - cancelled, total: stage.tasks.total - cancelled, cancelled: 0 } };
+}
 const openOf = (stage: StageProjectionStage) => stage.tasks.inProgress + stage.tasks.blocked + stage.tasks.notStarted;
 
 function whenOf(stage: StageProjectionStage, today: number | null): MilestoneWhen {
@@ -102,7 +107,8 @@ export function boardRows(projection: StageProjection, deliverables?: ReadonlyMa
   const today = dayNumber(projection.today);
   const { main, folded } = stageRows(projection);
   const most = Math.max(0, ...main.map(openOf));
-  const row = (stage: StageProjectionStage, inMain: boolean): MilestoneRow => {
+  const row = (read: StageProjectionStage, inMain: boolean): MilestoneRow => {
+    const stage = withoutCancelled(read);
     const open = openOf(stage);
     return {
       id: stage.id, name: milestoneName(stage, deliverables?.get(stage.id)), current: isCurrent(projection, stage), status: stage.status, statusLabel: stage.statusLabel,

@@ -13,12 +13,12 @@ import { BriefText, TaskActor } from "./TaskActor";
 import { ReassignmentParty, TaskCurrentResponsibility } from "./TaskCurrentResponsibility";
 import { TaskConditionList } from "./TaskConditionList";
 import { MarkdownBody } from "../../shared/ui/MarkdownBody";
-import { TaskSource, observationHref, whyParagraph } from "./TaskBrief";
+import { TaskSource, observationHref } from "./TaskBrief";
 import { useRevisions } from "./TaskHistoryTab";
 import { useAssignmentHistory } from "./taskAssignmentRead";
 import { completionBoundaryFact } from "./acceptanceConventionPresentation";
 import { latestDeliveryUse, latestTaskReview, unansweredDeliveryKind } from "./taskPagePresentation";
-import { boundarySentence, conditionReviewSummary, firstSentence, isWholeConditionReview, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime, wholeConditionReviewNote,
+import { boundarySentence, whyParagraph, conditionReviewSummary, firstSentence, isWholeConditionReview, matchConditionResults, relayCurrent, relayMarks, relayMarkWords, relayNowWhat, relaySteps, returnCount, shortTime, wholeConditionReviewNote,
   type RelayMark } from "./taskReadingPresentation";
 
 const uuid = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;

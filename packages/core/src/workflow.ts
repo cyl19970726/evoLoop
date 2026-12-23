@@ -797,7 +797,7 @@ export async function applyWorkflow({
         closureEvidence = {deliveryId:latest.id,decisionId:null,sourceInboxId:null,sourceEventId:null,sourceTaskId:null,waitingInboxId:null,handoffDispatchId:null,handoffTaskId:null};
       } else {
         if (proposal?.useRequired || proposal?.acceptanceMode) throw new DomainError("USE_NOT_OBSERVED", "a cognition decision cannot replace required consumer use");
-        if (proposal?.completionBoundary === "used") throw new DomainError("LIVE_USE_MISSING", "a cognition decision cannot replace a record of real use");
+        if (proposal?.completionBoundary === "used") throw new DomainError("LIVE_USE_MISSING", "这件任务要真用过才算完成，凭决定关闭替代不了真用记录。");
         const fact = await tx.getCognitiveClosureFact?.(c.decisionId!);
         if (!fact || fact.projectId !== c.projectId || fact.taskId !== task.id || fact.taskRevisionId !== task.currentRevisionId ||
           fact.purpose !== "cognition" || fact.recipientRoleId !== fact.cognitiveRoleId ||

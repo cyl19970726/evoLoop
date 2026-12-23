@@ -28,13 +28,13 @@ export function sentStartedText({ sent, started }: SentStarted): string {
 /**
  * How a round got into the Session's line, in words (Task c58b83e2). The reader's own identity is "你派发"; the line's controller
  * is "统筹派发"; any other identity that queued it (the requirements Session while the Leader is stopped) is named, "代派";
- * a schedule is named by its title; a return after a failed acceptance is "验收退回后返工". Nothing read: "来源待核对" — never a guess.
+ * a schedule is named by its title; a return is "验收退回后返工", or "打回后返工" when no acceptance sent it back (real use did). Nothing read: "来源待核对" — never a guess.
  */
 export function dispatchLabel(dispatch: RunDispatch | null | undefined, me: string | null): string {
   if (!dispatch) return "来源待核对";
   if (dispatch.source === "task_timing") return "定时到点";
   if (dispatch.source === "schedule") return `日程触发 · ${dispatch.scheduleTitle?.trim() || "日程名待核对"}`;
-  if (dispatch.source === "rework") return "验收退回后返工";
+  if (dispatch.source === "rework") return dispatch.reworkObservationId ? "验收退回后返工" : "打回后返工";
   if (me !== null && dispatch.actorId === me) return "你派发";
   return dispatch.viaController ? "统筹派发" : `${dutyName(dispatch.actorId)} 代派`;
 }

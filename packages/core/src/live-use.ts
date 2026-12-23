@@ -2,12 +2,12 @@
  * Three layers of done (DEC-073), the parts that are not tied to one command: acceptance items and their rendering, the check
  * before dispatch, what was seen, and who may record a real use.
  */
+import { BLOCK_END, BLOCK_HEADING, BLOCK_START, stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
+export { stripAcceptanceBlock };
 import { hasDecisionAuthority, pullRequestUrl, sendsNothingBack, type AcceptanceItem, type ConsumerObservation, type Delivery, type LiveUseRecord, type LiveUseStore, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 
 // Markdown link definitions render as nothing. HTML comments would show: the task page renders with HTML off.
-const BLOCK_START = "[//]: # (evoloop:acceptance)";
-const BLOCK_END = "[//]: # (/evoloop:acceptance)";
 const UNWRITTEN = "（没写）";
 const MAX_ACCEPTANCE = 4000;
 const MAX_CONTENT = 65536;
@@ -24,27 +24,12 @@ export function renderAcceptance(items: readonly AcceptanceItem[], notPass: stri
   return text;
 }
 
-export function stripAcceptanceBlock(content: string): string {
-  const lines = content.split("\n");
-  const kept: string[] = [];
-  let held: string[] | null = null;
-  for (const line of lines) {
-    if (!held && line.trim() === BLOCK_START) held = [line];
-    else if (held) {
-      held.push(line);
-      if (line.trim() === BLOCK_END) held = null;
-    } else kept.push(line);
-  }
-  // An opening marker with no end is the author's own text: keep it.
-  return [...kept, ...held ?? []].join("\n").trimEnd();
-}
-
 /** The body with its generated table rewritten whole. */
 export function contentWithAcceptance(content: string, items: readonly AcceptanceItem[] | undefined, notPass: string | undefined): string {
   if (!items) return content;
   const table = ["| # | 怎么试 | 应该看到 |", "| --- | --- | --- |",
     ...items.map((item, i) => `| ${i + 1} | ${cell(item.how)} | ${cell(item.expect)} |`)].join("\n");
-  const block = [BLOCK_START, "", "## 怎样算完成", "", table, ...notPass ? ["", `什么不算过：${oneLine(notPass)}`] : [], "", BLOCK_END].join("\n");
+  const block = [BLOCK_START, "", BLOCK_HEADING, "", table, ...notPass ? ["", `什么不算过：${oneLine(notPass)}`] : [], "", BLOCK_END].join("\n");
   const body = `${stripAcceptanceBlock(content)}\n\n${block}\n`;
   if (body.length > MAX_CONTENT) throw new DomainError("ACCEPTANCE_ITEMS_TOO_LONG", `正文加验收表超过 ${MAX_CONTENT} 字。`);
   return body;
@@ -65,12 +50,15 @@ export async function assertAcceptanceComplete(reader: Reader, taskId: string): 
     throw new DomainError("NOT_PASS_REQUIRED", "平常的和难的任务还要写“什么不算过”（notPass），不能派也不能开工；是小事就写 taskSize: small。");
 }
 
-/** A verdict says nothing about what was seen: these words, punctuation and spaces aside, at least six characters must be left. */
-const verdictWords = /已验证|验证过|已通过|通过了|通过|符合预期|一切正常|没有问题|没问题|正常|符合|可以|好的|好|见上面|见上|如上|同上|\b(?:ok|okay|pass|passed|good|yes|fine|done|verified|lgtm)\b/g;
+/**
+ * A verdict says nothing about what was seen: stock phrases, punctuation and spaces aside, at least two characters must be left.
+ * Refusing a real short sentence (列表出来了, 返回 200) costs more than letting an empty one through. Longer phrases come first.
+ */
+const verdictWords = /没有任何问题|没有问题了|已经确认过|功能测试全部完成|所有测试通过|全部测试通过|测试已通过|看起来没问题|测试通过|验证通过|全部正常|验收通过|功能正常|全部通过|全部完成|确认无误|已确认|已验证|验证过|已通过|通过了|通过|符合预期|一切正常|没有问题|没问题|正常|符合|可以|好的|好|见上面|见上|如上|同上|\b(?:all tests pass(?:ed)?|looks good|ok|okay|pass|passed|good|yes|fine|done|verified|lgtm)\b/g;
 export const saysWhatWasSeen = (value: string | undefined): boolean =>
-  [...(value ?? "").toLowerCase().replace(verdictWords, "").replace(/[\p{P}\p{S}\s]+/gu, "")].length >= 6;
+  [...(value ?? "").toLowerCase().replace(verdictWords, "").replace(/[\p{P}\p{S}\s]+/gu, "")].length >= 2;
 /** What to write instead, for a record of use and for a condition of an acceptance alike. */
-export const writeWhatWasSeen = "写你看到了什么（页面上出现了什么、命令返回了什么），只写“通过”“好”“见上”不算，也不能少于 6 个字。";
+export const writeWhatWasSeen = "写你看到了什么（页面上出现了什么、命令返回了什么），只写“通过”“好”“见上”不算。";
 
 /** A time as a person reads it. */
 export const beijing = (iso: string): string => `${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric",
@@ -146,5 +134,5 @@ export async function requireGoodLiveUse(reader: Reader, taskId: string, deliver
   if (records.some(record => record.result === "bad"))
     throw new DomainError("LIVE_USE_MISSING", "这份交付真用下来不好，任务在返工；改好重新交付、再真用一次才能关闭。");
   if (!records.some(record => record.result === "good"))
-    throw new DomainError("LIVE_USE_MISSING", "交了，等真用：还没有这份交付的好的真用记录。由约定的使用者用 task.liveUse.record 记过后再关闭。");
+    throw new DomainError("LIVE_USE_MISSING", "交了，等真用：这次交付还没有人记过“好”的真用。约定的使用者记过后才能关闭。\n（智能体用：task.liveUse.record）");
 }

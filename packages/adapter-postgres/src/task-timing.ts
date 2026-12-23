@@ -170,6 +170,19 @@ async function templateFromTask(client: PoolClient, projectId: string, taskId: s
     documentIds: links.rows.map(r => r.document_id), dependencyIds: deps.rows.map(r => r.depends_on_task_id),
     priority: plan.rows[0]?.priority ?? null };
 }
+/**
+ * What the source Task had agreed when it ran, minus its running time, added to the copy's: the last agreement made by then (an earlier one was
+ * put right; a later one is about a use that was missed). A gap that is not after the run would be due at once: a day then.
+ */
+async function copyUseDueAt(client: PoolClient, projectId: string, sourceTaskId: string, firstAt: string, plannedAtUtc: string): Promise<string> {
+  const agreed = (await client.query(`SELECT p.due_at,COALESCE(o.planned_at_utc,$3::timestamptz) AS ran FROM task_live_use_plan p
+    LEFT JOIN task_timing_occurrence o ON o.project_id=p.project_id AND o.task_id=p.task_id
+    WHERE p.project_id=$1 AND p.task_id=$2
+    ORDER BY p.created_at<=COALESCE(o.planned_at_utc,$3::timestamptz) DESC,
+      CASE WHEN p.created_at<=COALESCE(o.planned_at_utc,$3::timestamptz) THEN -p.version ELSE p.version END LIMIT 1`, [projectId, sourceTaskId, firstAt])).rows[0];
+  const gap = agreed ? new Date(agreed.due_at).getTime() - new Date(agreed.ran).getTime() : 0;
+  return new Date(Date.parse(plannedAtUtc) + (gap > 0 ? gap : 86_400_000)).toISOString();
+}
 async function validateTemplate(client: PoolClient, projectId: string, template: Template): Promise<void> {
   if (!uuid.test(template.owner)) throw new TaskTimingConflict("Task owner must be a real Role");
   const role = await client.query(`SELECT state FROM role_definition WHERE project_id=$1 AND role_id=$2 FOR SHARE`, [projectId, template.owner]);
@@ -672,9 +685,10 @@ export class PgTaskTimingStore {
             [projectId,taskId,taskRevisionId,t.stageId,t.consumer,t.useRequired,t.acceptanceMode,t.evidence,t.stopCondition,
               t.acceptanceTarget,t.acceptancePrecondition,nowUtc,t.completionBoundary,t.acceptancePurpose ?? null,
               t.acceptanceItems ? JSON.stringify(t.acceptanceItems) : null,t.notPass ?? null,t.taskSize ?? null]);
-          // A copy keeps who tries it and where; when is the copy's own time.
+          // A copy keeps who tries it and where, and as long after its own running time as the source Task agreed.
           if (t.liveUse) await client.query(`INSERT INTO task_live_use_plan(project_id,task_id,version,by_actor_id,due_at,used_where,actor_id,reason,created_at)
-            VALUES($1,$2,1,$3,$4,$5,$6,$7,$8)`,[projectId,taskId,t.liveUse.by,plannedAtUtc,t.liveUse.where,actorId,reason,nowUtc]);
+            VALUES($1,$2,1,$3,$4,$5,$6,$7,$8)`,[projectId,taskId,t.liveUse.by,
+            await copyUseDueAt(client,projectId,t.sourceTaskId ?? row.root_task_id,iso(row.first_at_utc),plannedAtUtc),t.liveUse.where,actorId,reason,nowUtc]);
           // Ownership side table: a series-made Task is "not part of any stage (schedule routine)" unless its template names a stage.
           {
             const reasonText = t.stageId ? `Task timing series ${row.series_id} template stage` : "不属于阶段（日程例行）";

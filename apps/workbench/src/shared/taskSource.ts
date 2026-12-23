@@ -8,7 +8,7 @@ import { firstReportSentence } from "./readerText";
 
 export type OriginKind = "schedule" | "owner" | "session" | "unread";
 export const originLabels: Readonly<Record<OriginKind | "returned", string>> = {
-  schedule: "定时到点", owner: "你提的", session: "会话发现", returned: "验收退回", unread: "来源未读回",
+  schedule: "定时到点", owner: "你提的", session: "会话发现", returned: "被打回", unread: "来源未读回",
 };
 /** The chip colour for each kind, the same on 今天, the task list and the task page. */
 export const originTones: Readonly<Record<OriginKind | "returned", Tone>> = { schedule: "sky", owner: "violet", session: "teal", returned: "waiting", unread: "idle" };
