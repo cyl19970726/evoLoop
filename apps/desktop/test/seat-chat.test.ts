@@ -277,6 +277,33 @@ test("a stretch that cannot be had says so and the ones above it are still reach
   assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, 0], ["owned:c", false, 1]]);
 });
 
+test("a change in a seat's chat travels as what changed, and adds up to the same chat for everybody looking", () => {
+  const w = world();
+  w.say("owned:old", Array.from({ length: 50 }, (_, n) => said(`a${n}`, 1, `旧的 ${n}`)));
+  w.say("owned:new", [said("b", 11, "新的")]);
+  w.hold(true);
+  const pushes: ChatPush[] = [];
+  let mine: Snapshot<ChatView> | undefined, theirs: Snapshot<ChatView> | undefined;
+  w.chats.watch("seat-1", push => { pushes.push(push); mine = applyChat(mine, push); });
+  const first = mine!.data!.segments[0]!.entries[0];
+  pushes.length = 0;
+  const sent = () => pushes.map(push => push.kind === "patches" ? push.patches.map(patch => patch.op).join(",") : push.kind).join(" ");
+
+  w.outgoing.push({ operationId: "o1", messageId: "m1", content: "等会儿做", createdAt: at(30), state: "waiting", error: null });
+  w.chats.changed(seatTargetKey("seat-1"));
+  assert.equal(sent(), "view");
+  w.say("owned:new", [said("c", 31, "又一句")]);
+  assert.equal(sent(), "view entry");
+  w.chats.changed();
+  assert.equal(sent(), "view entry", "nothing changed: nothing is sent");
+  assert.equal(mine!.data!.segments[0]!.entries[0], first, "what did not change keeps its identity");
+
+  w.chats.watch("seat-1", push => { theirs = applyChat(theirs, push); });
+  w.say("owned:new", [said("d", 32, "两边都有")]);
+  assert.deepEqual(mine!.data, theirs!.data);
+  assert.deepEqual(lines(mine!.data!).at(-1)!.words, ["新的", "又一句", "两边都有"]);
+});
+
 test("the start of a stretch is not taken as read for a time cut to the second, or for words still waiting", () => {
   const changed = "2026-01-01T08:10:00.500Z";
   for (const [name, entries] of [["整秒", [ran("a", "t", 10, "同一秒里说的")]], ["排着的话", [ran("p", "t0", 5, "早先排下的", { state: "pending" }), ran("b", "t", 15, "后面的")]]] as const) {

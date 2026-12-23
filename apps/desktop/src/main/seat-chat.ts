@@ -7,7 +7,7 @@ import type { SeatDetail, SeatMessage, SeatSegment } from "@evoloop/contracts/se
 import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatPatch, ChatPush, ChatSegment, ChatView, OutgoingMessage, Snapshot } from "../shared/bridge";
-import { applyChat } from "../shared/chat";
+import { applyChat, chatPatches } from "../shared/chat";
 import type { ResourceTypes } from "../shared/resources";
 import { projectPath, type Api } from "./api";
 import { targetKey, type Chats } from "./chats";
@@ -245,9 +245,13 @@ class SeatRoom {
     const from = source?.data && source.data.detail.seat.current && head ? head : source;
     return { data, readAt: from?.readAt ?? null, freshness: from?.freshness ?? "checking", error: from?.error ?? null };
   }
+  /** What those looking have now: only what differs from it is sent, so a long chat is not sent over again for each change. */
+  private said: Snapshot<ChatView> | undefined;
   private say(): ChatView | null {
-    const snapshot = this.snapshot();
-    this.tell({ kind: "snapshot", snapshot });
+    const snapshot = this.snapshot(), patches = this.said ? chatPatches(this.said, snapshot) : null;
+    this.said = snapshot;
+    if (!patches) this.tell({ kind: "snapshot", snapshot });
+    else if (patches.length) this.tell({ kind: "patches", patches });
     return snapshot.data;
   }
   private tell(push: ChatPush): void { for (const listener of this.listeners) listener(push); }
@@ -268,12 +272,16 @@ class SeatRoom {
     // A new message of this computer's in the record: its row below has to go.
     const target = seatTargetKey(this.seatId), waiting = new Set(this.deps.outgoing(target).map(item => item.messageId));
     if (patches.some(patch => patch.op === "entry" && waiting.has(idOfMessage(patch.entry) ?? ""))) { this.arrange(); return; }
-    if (patches.length) this.tell({ kind: "patches", patches });
+    if (!patches.length) return;
+    this.said = applyChat(this.said, { kind: "patches", patches });
+    this.tell({ kind: "patches", patches });
   }
 
   watch(listener: (push: ChatPush) => void): () => void {
+    // Those already looking are brought up to date first: everybody then has the same, and the same differences fit all.
+    this.say();
     this.listeners.add(listener);
-    listener({ kind: "snapshot", snapshot: this.snapshot() });
+    listener({ kind: "snapshot", snapshot: this.said! });
     return () => { this.listeners.delete(listener); };
   }
   get watched(): boolean { return this.listeners.size > 0; }
