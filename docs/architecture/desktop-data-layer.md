@@ -79,6 +79,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `sending` | 正在发 | 照常显示这句话。智能体闲着或能插话时，服务一收下它就进聊天，不经过 `waiting` |
 | `waiting` | 服务收下了，对方还没读；`error` 写原因 | 写原因 |
 | `unconfirmed` | 没等到回答，正按原操作号查。客户端从不自己重发 | “再发一次” → `chat.retry`，同一个操作号，不会发两遍 |
+| `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
 | `refused` | 服务没收，什么都没存 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
@@ -109,7 +110,8 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 - `useApp().waiting[spaceId]` 是每个项目等你的件数，没有这一项就是还没读到。Dock 上的数字是各项目相加。
 - 切到另一个项目时，它的连接已经在，从本机一份画起。
-- 断着的连接在三种时候不等间隔，立刻重连：窗口被看到、点“重试”、同一个服务的另一个项目刚连上。
+- 断了以后隔 1、2、4 秒再试，之后窗口看得见时每 5 秒一次；藏着，或电脑没网时，最长 30 秒一次（服务在本机的不看有没有网）。
+- 这几种时候不等间隔，立刻重连：窗口被看到、点“重试”、电脑睡醒、网络恢复、同一个服务的另一个项目刚连上。
 
 多一条连接的开销，量法见 `scripts/cost.ts`：小项目开着，后面加一个真实大小的项目（15 个智能体、600 个任务、2000 篇文档），和只开小项目比，各三次取中位数。
 
@@ -156,7 +158,8 @@ apps/desktop/
   src/renderer/  页面：data/（取数）、shell/（侧栏和页头）、login/、list/（LongList）、pages/（C2 写这里）
   test/          单元测试；fixture/service.ts 是假服务
   scripts/       build.mjs 构建，look.ts 对着假服务开一遍并截图；
-                 stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，cost.ts 量多一条连接的开销
+                 stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，measure.ts 量快慢，
+                 hour.ts 放一小时再回来，cost.ts 量多一条连接的开销；package.mjs 打包
 ```
 
 加一页：`pages/` 写页面，`shell/Shell.tsx` 放进去，`shell/places.ts` 加一行。侧栏只列做好的页。
@@ -170,7 +173,8 @@ apps/desktop/
 | `npm run look --workspace @evoloop/desktop -- 图片目录` | 开真的 Electron 走一遍并截图；用临时目录和假钥匙串，不碰装好的客户端 |
 | `node --import tsx apps/desktop/scripts/stand/stand.ts up 目录` | 起真的协调服务、自己的 PostgreSQL，造两倍于现有实例的数据，约 10 秒。`down` 全部停掉并删除。要 `npm run build` 过，`EVOLOOP_PG_BIN_DIR` 指向 PostgreSQL 18 |
 | `node --import tsx apps/desktop/scripts/walk.ts 目录 图片目录` | 对着它走一遍：换错令牌、登录、发话和插话、退出再开、停一分钟服务、断网打开、退出登录，约 2 分钟 |
-| `npm run start --workspace @evoloop/desktop` | 自己用 |
+| `node apps/desktop/scripts/package.mjs --measure`，再跑 `measure.ts`、`hour.ts` | 用打包后的应用量，用法写在脚本开头 |
+| `npm run start --workspace @evoloop/desktop` | 开发时自己开 |
 
 先跑一次 `npm run build:packages`。
 
@@ -193,7 +197,7 @@ apps/desktop/
 | 放一小时再切回来 | 0.1 秒内有内容，不白屏 | 见下面“放到后台” |
 | 快速滚长聊天 | 不掉帧 | 只画看得见的部分；没变的条目对象不变，不重画 |
 
-**没有轮询。** 变化只从推送来；断线时按 1 到 30 秒退避重连，看到窗口就不等。
+**没有轮询。** 变化只从推送来；断线怎样重连见[第 7 节](#7-几个项目同时登录)。
 
 **长列表。** 聊天和长目录都用 `LongList`（[第 3 节](#3-一段聊天)），只画看得见的和上下各一屏。
 
@@ -209,7 +213,20 @@ apps/desktop/
 
 **现在有的数字**，都只量过几次，不算验收：对真服务，从启动程序到看见上次的内容 六次 342 到 689 毫秒；断网打开六次 342 到 705 毫秒；弄崩页面进程后约 0.1 秒内容回来（假服务）。切换、滚动、放一小时还没量。
 
-## 13. Electron 版本和下载
+## 13. 打包成应用
+
+```bash
+npm run package --workspace @evoloop/desktop
+```
+
+得到 `apps/desktop/release/evoLoop Desktop.app`，约 250 MB，只给同一种芯片的 Mac，可以双击。它和旧客户端 `evoLoop` 的标识、数据目录、钥匙串条目都不同，两个能同时开。
+
+- 做法是把 Electron 自带的应用改名、换图标，再把 `dist/` 放进去，没有另装打包工具。
+- **签名是本机临时签名**，不造证书，不改系统信任。所以每次重打包后，系统可能再问一次能不能读钥匙串；发给别的电脑会被系统拦。
+- 关掉了 Electron 的四个开关：当普通 Node 运行、`NODE_OPTIONS`、`--inspect`、`file:` 页面的额外权限。否则本机的别的程序能借这个应用的身份读钥匙串。
+- `--measure` 只多留 `--inspect`，给量速度的脚本用，不要拿来日常用。
+
+## 14. Electron 版本和下载
 
 用 **45.8.2**（2026-12-18，当前最新稳定版，支持到 2027-04-27）。它自带 Node 24.24，和仓库要求的 Node 24 一致。版本写死，升级单独做。
 
