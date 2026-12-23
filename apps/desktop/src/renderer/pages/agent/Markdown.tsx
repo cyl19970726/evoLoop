@@ -14,12 +14,19 @@ markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
 
 type Token = ReturnType<typeof markdown.parse>[number];
 
-/** The source of each top block, in order. */
-export function blocksOf(source: string): string[] {
+const fileName = (src: string): string => { const last = src.split("/").at(-1) ?? ""; try { return decodeURIComponent(last); } catch { return last; } };
+
+/** A paragraph that only places pictures which are shown under the message anyway. */
+const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): boolean => !!inline?.children?.some(child => child.type === "image") &&
+  inline.children.every(child => child.type === "softbreak" || child.type === "text" && !child.content.trim() || child.type === "image" && shown.has(fileName(String(child.attrGet("src") ?? ""))));
+
+/** The source of each top block, in order; those that only place `shown` pictures are left out. */
+export function blocksOf(source: string, shown: ReadonlySet<string> = new Set()): string[] {
   const lines = source.split("\n"), ranges: Array<[number, number]> = [];
   let depth = 0;
-  for (const token of markdown.parse(source, {})) {
-    if (depth === 0 && token.map && token.nesting >= 0) ranges.push(token.map);
+  const tokens = markdown.parse(source, {});
+  for (const [index, token] of tokens.entries()) {
+    if (depth === 0 && token.map && token.nesting >= 0 && !(token.type === "paragraph_open" && onlyPictures(tokens[index + 1], shown))) ranges.push(token.map);
     depth += token.nesting;
   }
   return ranges.map(([from, to]) => lines.slice(from, to).join("\n"));
@@ -97,10 +104,10 @@ const Block = memo(function Block({ source }: { source: string }) {
   return <>{elements(markdown.parse(source, {}))}</>;
 });
 
-export const Markdown = memo(function Markdown({ source }: { source: string }) {
+export const Markdown = memo(function Markdown({ source, pictures }: { source: string; /** Names of the pictures shown with this message. */ pictures?: ReadonlySet<string> }) {
   return (
     <div className="flex min-w-0 select-text flex-col gap-3 [overflow-wrap:anywhere]">
-      {blocksOf(source).map((block, index) => <Block key={index} source={block} />)}
+      {blocksOf(source, pictures).map((block, index) => <Block key={index} source={block} />)}
     </div>
   );
 });

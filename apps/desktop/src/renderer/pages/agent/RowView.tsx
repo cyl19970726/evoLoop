@@ -1,5 +1,5 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, useMemo } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
@@ -49,6 +49,7 @@ const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 function Input({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
   const { me, withdraw } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
+  const pictures = usePictures(entry);
   const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
   if (!mine) return (
@@ -57,7 +58,7 @@ function Input({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspace
         <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : entry.author.label}
         {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt)}</time>}
       </header>
-      <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} /></div>
+      <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
       {media}
     </section>
   );
@@ -77,12 +78,16 @@ function Input({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspace
   );
 }
 
+/** Names of the pictures shown under a message, so its text does not name them again. */
+const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMemo(() => new Set(media?.filter(item => item.kind === "image" && item.state === "stored").map(item => item.name)), [media]);
+
 function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
   useWholeMessage(sessionKey, entry);
   const running = entry.state === "running";
+  const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
-      <Markdown source={entry.body} />
+      <Markdown source={entry.body} pictures={pictures} />
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
       {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
       {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null}
