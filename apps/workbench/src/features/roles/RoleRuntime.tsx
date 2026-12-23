@@ -9,6 +9,7 @@ import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { FactList, PanelSection, mutedText } from "../../shared/ui/PageParts";
+import { actionTypeLabel } from "../discussions";
 import { presentRoleRuntime, runtimeCommand, runtimeFields, savedRuntimeNotice } from "./roleRuntimePresentation";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
@@ -19,6 +20,9 @@ export function RoleRuntime({ context, roleId }: { context: MutationContext; rol
     if (value.projectId !== context.projectId || value.roleId !== roleId) throw new Error("运行时响应与当前职责不符");
     return value;
   });
+  // What role.yml set, apart from the live view: the models and engine actions are nowhere else on the page.
+  const applied = useProjectQuery(context.projectId, ["role-settings", "runtime"], () => roleClient("", context.projectId).settings(), { retry: false, keepPrevious: true });
+  const settings = applied.data?.items?.find(item => item.roleId === roleId)?.spec ?? null;
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState(false);
   const view: RoleRuntimeView | undefined = read.data;
@@ -27,6 +31,12 @@ export function RoleRuntime({ context, roleId }: { context: MutationContext; rol
   const shown = view ? presentRoleRuntime(view) : null;
   return <PanelSection title="运行时与 skill" action={<Button size="compact" variant="ghost" disabled={read.isFetching} onClick={() => void read.refetch()}>
     <RefreshCw aria-hidden="true" className={read.isFetching ? "animate-spin" : undefined} />{read.isFetching ? "读取中…" : "重新读取"}</Button>}>
+    {settings && <div data-role-settings=""><FactList rows={([
+      ["YAML 设定的 skill", settings.skills?.join("、")],
+      ["YAML 设定的模型", settings.runtime?.models?.join("、")],
+      ["YAML 设定的运行时", settings.runtime?.provider],
+      ["YAML 允许的工程动作", settings.can?.map(action => actionTypeLabel[action]).join("、")],
+    ] as [string, string | undefined][]).filter((row): row is [string, string] => !!row[1])} /></div>}
     {read.isPending && <p className={mutedText} role="status">正在读取运行时与 skill…</p>}
     {!error && notice && <p role="status" className="text-small text-text-secondary">{notice}</p>}
     {error && <Notice tone="error" title="运行时与 skill 暂不可读">{error}{view ? "；下面是上次读回，当前待核对。" : ""}<ErrorDetails error={read.error} /></Notice>}

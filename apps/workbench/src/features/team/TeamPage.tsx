@@ -18,7 +18,7 @@ import { decisionRequestHref } from "../../shared/decisionRequestLink";
 import { href } from "../../shared/routes";
 import { withReturn } from "../../shared/returnLink";
 import { personalHandoffSection, taskSectionHref } from "../../shared/taskNavigation";
-import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection } from "../../shared/ui/pageBlocks";
+import { pageCount, pageHeading, pageLink, pageMuted, pagePanel, pageSection, pageWidth } from "../../shared/ui/pageBlocks";
 import { taskBlockage } from "../../shared/workPresentation";
 import { buildArrangement, identityLook, isLeaderSession, sessionHref, usageTodayBySession, useAgentStatusOf, useCurrentSessionDirectory, useUsageRead, type IdentityLook } from "../sessions";
 import { inboxKeys, readDecisions } from "../workflow";
@@ -28,10 +28,13 @@ import {
   personStateWord, shortQuestion, spanText,  suggestionOf, taskTail, taskWord, taskWordText, taskWordTone, tasksToAskLater, teamDecisions, trialText, 
   type DutyGroup, type Flag, type FlagTarget, type Person, type PersonState,
 } from "./teamModel";
+import { actorText } from "../../shared/actorPresentation";
+import { reachRows } from "./reachModel";
+import { TeamReach } from "./TeamReach";
 import { TeamSpendSection } from "./TeamSpend";
 import { readerName } from "../../shared/readerNames";
 import { teamSpend, usualPhrase } from "../../shared/spendPresentation";
-import { changeDutyLimit, useDutyHistories, useLaterLooks, useMyHandoffs, useReviewNotes, type MyHandoff, type ReviewNote } from "./teamReads";
+import { changeDutyLimit, useDutyHistories, useLaterLooks, useMyHandoffs, useReviewNotes, type MyHandoff, type ReviewNote, useAppliedTeam } from "./teamReads";
 
 const maxTaskPages = 20;
 async function readOpenTasks(projectId: string, signal: AbortSignal) {
@@ -58,6 +61,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const status = useAgentStatusOf(projectId);
   const decisions = useProjectQuery(projectId, inboxKeys.decisions(principal.actorId), () => readDecisions(projectId));
   const handoffs = useMyHandoffs(projectId, principal.actorId, active);
+  const applied = useAppliedTeam(projectId);
   const histories = useDutyHistories(projectId, duties.roles);
   const reviews = useReviewNotes(projectId);
   const teamGroups = useTeamGroups(projectId, Date.now());
@@ -154,6 +158,11 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
       avatarOf: (id, size = 22) => { const group = groups.find(item => item.id === id); if (group) return <DutyAvatar group={group} duties={duties} size={size} />;
         const look = duties.lookOf(id); return <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="card" size={size} />; },
     }} />
+    {applied.data?.spec && <TeamReach projectId={projectId} version={applied.data.version} rows={reachRows(applied.data.spec, {
+      session: id => people.find(person => person.key === `owned:${id}`)?.name ?? null,
+      duty: id => roleTitles.get(id) ?? null,
+      actor: id => actorText(id, principal.actorId),
+    })} />}
   </Frame>;
 }
 
@@ -215,7 +224,7 @@ function DutyAvatar({ group, duties, size = 28, ground = "card", className }: { 
 }
 
 function Frame({ children, busy, reread, meta }: { children: React.ReactNode; busy: boolean; reread(): void; meta?: React.ReactNode }) {
-  return <div data-ui="" data-team-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10">
+  return <div data-ui="" data-team-page="" className={cn(pageWidth, "flex min-w-0 flex-col gap-6 px-4 py-6 compact:gap-9 compact:px-6 compact:py-10")}>
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 tabIndex={-1} className="m-0 text-title font-semibold text-foreground outline-none compact:text-display">团队</h1>

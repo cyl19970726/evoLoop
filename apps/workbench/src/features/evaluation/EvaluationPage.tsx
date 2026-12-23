@@ -19,8 +19,9 @@ import { linkClass, muted } from "./parts";
 import { evaluationHref, evaluationListHref, evaluationRowMeta, frozenTaskTitle } from "./presentation";
 import { diagnosticOf } from "../../shared/errorPresentation";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
-const page = "mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7";
+const page = cn(pageWidth, "flex flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7");
 
 export function EvaluationPage({ context, evaluationId, selectedRevision, taskId, knowledgePageId }: {
   context: MutationContext; evaluationId?: string | undefined; selectedRevision?: string | undefined; refresh: number;

@@ -48,7 +48,7 @@ import { CentreSection, TaskAfterClose, TaskProgressTimeline } from "./TaskProgr
 import { signalLabel, TaskArrangementFacts, TaskAttentionSection, useTaskAttention } from "./TaskArrangement";
 import { TaskFollowUpSummary } from "./TaskFollowUpSummary";
 import { attentionHref, taskAttentionKey } from "./taskAttentionRead";
-import { pageLink, pageMuted } from "../../shared/ui/pageBlocks";
+import { pageLink, pageMuted, readingWidth } from "../../shared/ui/pageBlocks";
 import { timingSummary, useTaskTiming } from "./TaskScheduleSection";
 import { readerNextText } from "../../shared/workPresentation";
 import { currentFollowUpTask } from "./taskFollowUp";
@@ -329,9 +329,9 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
     active && detail?.task.id === id && (!!leaderTask || !selectedRevision && detail.task.state === "in_progress" &&
       detail.proposal?.acceptanceMode === "human_required"));
   const documents = useTaskDocuments(projectId, detail && detail.task.id === id ? detail : { task: { contentDocumentId: "" }, basis: null, links: [], impacts: [] });
-  if (error && !detail) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><ErrorState title="任务读取失败" happened={error} next="可以重新读取；读取失败不代表任务不存在。"
+  if (error && !detail) return <div data-ui="" className={cn(readingWidth, "px-6 pt-6")}><ErrorState title="任务读取失败" happened={error} next="可以重新读取；读取失败不代表任务不存在。"
     action={<Button size="compact" onClick={() => setReadVersion(value => value + 1)}>重新读取</Button>} /></div>;
-  if (!detail || detail.task.id !== id) return <div data-ui="" className="mx-auto w-full max-w-[880px] px-6 pt-6"><LoadingState lines={6} label="正在读取任务…" /></div>;
+  if (!detail || detail.task.id !== id) return <div data-ui="" className={cn(readingWidth, "px-6 pt-6")}><LoadingState lines={6} label="正在读取任务…" /></div>;
   const taskContext = { ...context, blocked: context.blocked || reading || !!error || !!selectedRevision,
     draftScope: `task:${id}`, draftBaseline: detail.revision.id };
   const reader = leaderTask?.reader;
@@ -418,7 +418,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
   const stopCondition = detail.proposal?.stopCondition?.trim();
   const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;
   return <TaskWriteBlock.Provider value={writeBlock}><div ref={page} data-ui="" className={cn(
-    "flex w-full max-w-[880px] flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4",
+    readingWidth, "flex flex-col gap-6 px-10 pb-10 pt-[26px] max-compact:px-4",
     // Let the visible opinion anchor scrolling, not the trail and responsibility text that can wrap above it.
     opinion && "[&>:has(~_[data-task-opinion])]:[overflow-anchor:none]",
   )} data-task-page={id}>

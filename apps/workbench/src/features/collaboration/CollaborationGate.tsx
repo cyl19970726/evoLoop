@@ -1,10 +1,11 @@
 // The old address of 协作回执 (`/collaboration`). The page itself is drawn only where the deployment has the sync switched on
 // (shared/collaborationSwitch.ts). Elsewhere the address still opens, and says in plain words that there is nothing to read here.
 import { lazy, type ComponentProps, type ReactNode } from "react";
-import { Button, EmptyState, ErrorState, LoadingState } from "@evoloop/ui";
+import { Button, EmptyState, ErrorState, LoadingState, cn } from "@evoloop/ui";
 import { useCollaborationSwitch } from "../../shared/collaborationSwitch";
 import { href } from "../../shared/ui/shared";
 import type { CollaborationPanel } from "./CollaborationPanel";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 // The page itself is loaded only where it is drawn.
 const Panel = lazy(() => import("./CollaborationPanel").then(module => ({ default: module.CollaborationPanel })));
@@ -15,7 +16,7 @@ export const collaborationOffReason = "所以这里没有回执可看。项目�
 export function CollaborationGate({ projectId, children }: { projectId: string; children: ReactNode }) {
   const { state, reread, rereading } = useCollaborationSwitch(projectId, true);
   if (state === "on") return <>{children}</>;
-  return <div data-ui="" data-collaboration-gate={state} className="mx-auto flex w-full max-w-[980px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
+  return <div data-ui="" data-collaboration-gate={state} className={cn(pageWidth, "flex flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7")}>
     <h1 tabIndex={-1} className="text-title font-semibold text-foreground outline-none">协作回执</h1>
     {state === "reading" ? <LoadingState lines={2} label="正在读取这个部署开了哪些能力" />
       : state === "off" ? <EmptyState title={collaborationOffTitle} reason={collaborationOffReason}

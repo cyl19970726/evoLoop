@@ -11,6 +11,7 @@ import { RolesView } from "../roles";
 import { ExecutionView } from "../runtime";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { teamViewOf, type TeamSection } from "./teamPresentation";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 const titles = {
   reviews: { label: "组织复盘", detail: "每轮复盘是一份完整文档。报告已保存不等于建议已采纳。" },
@@ -23,7 +24,7 @@ export function TeamWorkspace({ context, refresh, section, sessionId }: { contex
   if (view === "execution") return <ExecutionView context={context} refresh={refresh} sessionId={sessionId} />;
   const current = titles[view];
   const views = [["reviews", "组织复盘"], ["discussions", "分工讨论"]] as const;
-  return <div data-ui="" className="team-workspace mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
+  return <div data-ui="" className={cn(pageWidth, "team-workspace flex flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7")}>
     <header className="flex min-w-0 flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1 className="m-0 text-title font-semibold text-foreground" tabIndex={-1}>{current.label}</h1>

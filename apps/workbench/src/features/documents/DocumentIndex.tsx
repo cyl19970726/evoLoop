@@ -13,7 +13,7 @@ import { readDocumentNarrowLayout, writeDocumentNarrowLayout, type DocumentNarro
 import { ReadingSpaceSwitch } from "../../shared/ui/ReadingSpaceSwitch";
 import { DocumentGroups, useDocumentOverview } from "./DocumentGroups";
 import { countLine, documentCounts } from "./documentGroupModel";
-import { pageMuted, pageStack } from "../../shared/ui/pageBlocks";
+import { pageMuted, pageStack, pageWidth } from "../../shared/ui/pageBlocks";
 import { DocumentTable } from "./DocumentTable";
 import { kindLabel, listConditionsFrom, listQuery } from "./documentPresentation";
 import { currentPath, navigate, onBeforeNavigate, onNavigate, replaceAddressNow, replaceQuietly } from "../../shared/navigation";
@@ -105,7 +105,7 @@ export function DocumentIndex({ context }: { context: MutationContext }) {
       {layoutSwitch}
     </div>
   </div>;
-  return <div data-ui="" className={cn(pageStack, "mx-auto w-full max-w-[1120px] px-4 py-6 compact:px-6 compact:py-10")}>
+  return <div data-ui="" className={cn(pageStack, pageWidth, "px-4 py-6 compact:px-6 compact:py-10")}>
     <header className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
       <h1 tabIndex={-1} className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground outline-none compact:text-display">文档</h1>
       {counts && <span className={cn(pageMuted, "text-small")} data-document-counts="">{countLine(counts)}</span>}
