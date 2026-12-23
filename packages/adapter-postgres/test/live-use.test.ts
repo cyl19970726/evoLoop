@@ -12,7 +12,7 @@ import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { PgLeaderWorkWriter, readLeaderWorkTask } from "../src/work-index.ts";
+import { PgLeaderWorkWriter, readLeaderWorkTask, readTaskStageFacts } from "../src/work-index.ts";
 import { PgResidentQueue } from "../src/queues.ts";
 import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
@@ -366,8 +366,15 @@ async function dependentOn(prerequisite: string) {
 }
 
 test("an unreadable repository hands nothing over; a passed date is listed and told once; dependents learn of a bad use", async () => {
-  const past = () => new Date(Date.now() - 60_000).toISOString();
-  const { taskId, deliveryId, merge } = await accepted(10, { by: user.actorId, dueAt: past(), where: "任务页" });
+  // A date that has since passed: agreed through a service whose clock is still two days back.
+  const earlier = new WorkflowService({ ...deps, clock: { now: () => new Date(Date.now() - 172_800_000).toISOString() } });
+  const agreedEarlier = async (taskId: string, where: string, reason: string) => {
+    const result = await earlier.execute(lead, { type: "task.liveUse.plan", projectId, operationId: randomUUID(), taskId, by: user.actorId,
+      dueAt: new Date(Date.now() - 86_400_000).toISOString(), where, reason } as Command);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+  };
+  const { taskId, deliveryId, merge } = await accepted(10, plan());
+  await agreedEarlier(taskId, "任务页", "约定");
   merge();
   renameSync(dir, `${dir}-away`);
   try {
@@ -376,7 +383,7 @@ test("an unreadable repository hands nothing over; a passed date is listed and t
     assert.match((await read(taskId)).completion!.reason, /读不到/);
     const row = await indexRow(taskId);
     assert.equal(row.phase, "awaiting_close");
-    assert.match(row.nextAction, /completion\.reason/);
+    assert.match(row.nextAction, /打开任务看卡在哪/);
   } finally { renameSync(`${dir}-away`, dir); }
   assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
 
@@ -395,7 +402,7 @@ test("an unreadable repository hands nothing over; a passed date is listed and t
   assert.match(sent[0]!, /到日子该真用了/);
   await reminder().remind(projectId);
   assert.equal(sent[1], sent[0], "after a restart the same message identifier is posted, which the message ledger takes once");
-  await apply({ type: "task.liveUse.plan", taskId, by: user.actorId, dueAt: past(), where: "手机", reason: "改约" });
+  await agreedEarlier(taskId, "手机", "改约");
   await one.remind(projectId);
   assert.notEqual(sent[2]!.split(" ")[0], sent[0]!.split(" ")[0], "a new agreement is a new reminder");
 
@@ -660,7 +667,7 @@ test("the repository is read only for an accepted Task, a plan cannot name the a
   assert.equal(read.includes(40), true);
 
   await refused("LIVE_USE_BY_AUTHOR", { type: "task.liveUse.plan", taskId, by: worker.actorId,
-    dueAt: new Date().toISOString(), where: "任务页", reason: "约作者" });
+    dueAt: plan().dueAt, where: "任务页", reason: "约作者" });
   const blind = new WorkflowService({ ...deps, projectOwner: async () => { throw new Error("integrations file is broken"); } });
   await assert.rejects(blind.execute(user, { ...use(taskId, deliveryId, "good", "看到了"), operationId: randomUUID(), projectId } as Command),
     (error: { code?: string }) => error.code === "PROJECT_OWNER_UNREADABLE");
@@ -702,6 +709,168 @@ test("renaming a daily copy keeps its wording and the line the service added", a
   await rename("改任务页（补做二）");
   const renamed = await task(copy.taskId);
   assert.deepEqual([renamed.acceptance, renamed.content], [before.acceptance, before.content]);
+});
+
+// Found by trying the feature by hand (the first independent trial of `used`).
+const reasonOf = async (taskId: string) => (await read(taskId)).completion!.reason;
+const messageOf = async (data: Record<string, unknown>, principal: Principal = lead) => {
+  const result = await run(data, principal);
+  assert.equal(result.status, "rejected", JSON.stringify(result));
+  return result as { code: string; message: string };
+};
+
+test("between acceptance and the recorded handover the reason says it is being recorded, not that acceptance is pending", async () => {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开" });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  const deliveryId = await deliver(taskId, { artifactRef: "doc://window", artifactRevision: "r1", contentHash: hash("window") });
+  assert.match(await reasonOf(taskId), /^还没交了（验收还没过）$/);
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  assert.equal(await reasonOf(taskId), "验收过了，正在登记“交了”");
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  assert.match(await reasonOf(taskId), /^交了，等真用/);
+});
+
+test("a handed-over Task refuses an edit that would silently void the handover; after a bad use it is editable again", async () => {
+  const { taskId, deliveryId, merge } = await accepted(201, plan());
+  merge();
+  await workflow.recordHandovers(projectId);
+  const edit = async () => { const now = await task(taskId); return { type: "task.update", taskId, expectedVersion: now.version,
+    title: "只改个标题", content: now.content, acceptance: now.acceptance, owner: now.owner, reason: "typo" }; };
+  const refusal = await messageOf(await edit());
+  assert.equal(refusal.code, "REOPEN_REQUIRED", refusal.message);
+  assert.match(refusal.message, /已经交了.*作废.*重开.*真用记完/);
+  assert.match(await reasonOf(taskId), /^交了，等真用/);
+  await apply(use(taskId, deliveryId, "bad", "打开以后是一片空白。"), user);
+  await apply(await edit());
+});
+
+test("a use recorded after the Task changed says so, instead of naming the same Delivery again", async () => {
+  const { taskId, deliveryId, merge } = await accepted(202, plan());
+  merge();
+  await workflow.recordHandovers(projectId);
+  await apply({ type: "task.reopen", taskId, expectedVersion: await version(taskId), reason: "Change it" });
+  await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start again" });
+  const refusal = await messageOf(use(taskId, deliveryId, "good", "任务页最上面有进度线。"), user);
+  assert.equal(refusal.code, "STALE_DELIVERY", refusal.message);
+  assert.match(refusal.message, /任务改过了.*重新交付.*重新验收/);
+  assert.doesNotMatch(refusal.message, new RegExp(deliveryId));
+});
+
+test("an agent's verdict words are not what was seen, in an acceptance or in a record of use; a person's word stands", async () => {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "small", liveUsePlan: { ...plan(), by: checker.actorId } });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  const deliveryId = await deliver(taskId, { artifactRef: "doc://seen", artifactRevision: "r1", contentHash: hash("seen") });
+  for (const empty of ["通过了", "已验证通过", "pass ✓", "见上", "好的，OK。", "没问题，通过"]) {
+    const refusal = await messageOf(accept(taskId, deliveryId, [passed[0], { ...passed[1], seen: empty }]), checker);
+    assert.equal(refusal.code, "CONDITION_SEEN_REQUIRED", `${empty}: ${refusal.message}`);
+    assert.match(refusal.message, /写你看到了什么/);
+  }
+  await apply(accept(taskId, deliveryId), checker);
+  await workflow.recordHandovers(projectId);
+  const refusal = await messageOf(use(taskId, deliveryId, "good", "好"), checker);
+  assert.equal(refusal.code, "CONDITION_SEEN_REQUIRED", refusal.message);
+  assert.match(refusal.message, /写你看到了什么/);
+  await apply(use(taskId, deliveryId, "good", "任务页最上面有进度线，点开有记录"), checker);
+});
+
+test("a use is agreed only with an identity that exists, written exactly, and for a time still to come", async () => {
+  const known = new Set([lead, worker, checker, user].map(principal => principal.actorId));
+  const strict = new WorkflowService({ ...deps, collaborationAuthority: { actorForRole: async () => null, isAuthorizedRoleActor: async () => false,
+    isProjectActor: async (_project, actorId) => known.has(actorId), hasEngineeringActionGrant: async () => false } });
+  const refusedBy = async (data: Record<string, unknown>) => {
+    const result = await strict.execute(lead, { operationId: randomUUID(), ...data, projectId } as Command);
+    assert.equal(result.status, "rejected", JSON.stringify(result));
+    return result as { code: string; message: string };
+  };
+  const taskId = randomUUID(), past = new Date(Date.now() - 60_000).toISOString();
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开" });
+  for (const by of ["nobody", "Person"]) {
+    const refusal = await refusedBy({ type: "task.liveUse.plan", taskId, ...plan(), by, reason: "agree" });
+    assert.equal(refusal.code, "LIVE_USE_NOT_ALLOWED", refusal.message);
+    assert.match(refusal.message, /没有.*身份/);
+  }
+  assert.match((await refusedBy({ type: "task.liveUse.plan", taskId, ...plan(), dueAt: past, reason: "agree" })).message, /时间已经过了.*北京时间/);
+  assert.match((await refusedBy({ ...base(randomUUID()), acceptance: "1. 页面能打开", type: "task.create", liveUsePlan: { ...plan(), by: "nobody" } })).message, /没有.*身份/);
+  assert.match((await refusedBy({ ...base(randomUUID()), acceptance: "1. 页面能打开", type: "task.create", liveUsePlan: { ...plan(), dueAt: past } })).message, /时间已经过了/);
+  const good = await strict.execute(lead, { operationId: randomUUID(), type: "task.liveUse.plan", taskId, ...plan(), reason: "agree", projectId } as Command);
+  assert.equal(good.status, "applied", JSON.stringify(good));
+});
+
+test("what a person reads in the used flow is Chinese: refusals, the reason, the next step", async () => {
+  const taskId = randomUUID(), branch = "words";
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开", liveUsePlan: { ...plan(), dueAt: "2027-03-01T01:30:00.000Z" } });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  git("checkout", "-q", "-b", branch); const head = commit(branch); git("checkout", "-q", "main");
+  const deliveryId = await deliver(taskId, { artifactRef: "https://github.com/owner/repo/pull/203", artifactRevision: head, contentHash: hash(branch) });
+  const unaccepted = await messageOf(use(taskId, deliveryId, "good", "任务页最上面有进度线。"), user);
+  assert.equal(unaccepted.code, "LIVE_USE_NOT_HANDED_OVER");
+  assert.doesNotMatch(unaccepted.message, /[A-Za-z]+ [A-Za-z]+ [A-Za-z]+/, "no English sentence inside");
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const unmerged = await messageOf(await close(taskId, deliveryId));
+  assert.equal(unmerged.code, "MERGE_NOT_VERIFIED", unmerged.message);
+  assert.match(unmerged.message, /PR #203.*还没有合并进主干/);
+  const next = async () => (await indexRow(taskId)).nextAction;
+  assert.doesNotMatch(await next(), /声明消费者|完成边界|completion\.reason|task\.liveUse/);
+  git("merge", "--no-ff", "-q", "-m", `Merge pull request #203 from owner/${branch}`, branch);
+  await workflow.recordHandovers(projectId);
+  assert.match(await reasonOf(taskId), /2027-03-01 09:30（北京时间）/);
+  assert.doesNotMatch(await reasonOf(taskId), /前于|01:30|task\.liveUse/);
+  assert.doesNotMatch(await next(), /声明消费者|完成边界|completion\.reason|task\.liveUse/);
+
+  const dependent = await dependentOn(taskId);
+  await apply(use(taskId, deliveryId, "bad", "打开以后是一片空白。"), user);
+  await apply({ type: "task.start", taskId: dependent, expectedVersion: await version(dependent), reason: "Start" });
+  const blocked = await messageOf({ type: "runtime.run.reserve", runId: randomUUID(), taskId: dependent, sessionId: await freshSession(),
+    expectedVersion: await version(dependent), input: "Do it." });
+  assert.equal(blocked.code, "TASK_DEPENDENCY_BLOCKED", blocked.message);
+  assert.match(blocked.message, /交了/);
+  assert.doesNotMatch(blocked.message, /dependencies/);
+  const started = await task(taskId);
+  const reopen = await messageOf({ type: "task.update", taskId, expectedVersion: started.version, title: started.title, content: started.content,
+    acceptance: "1. 换一条", owner: started.owner, reason: "scope" });
+  assert.equal(reopen.code, "REOPEN_REQUIRED", reopen.message);
+  assert.doesNotMatch(reopen.message, /Return the Task/);
+});
+
+test("the responsible Role is named, not shown as a string of characters", async () => {
+  const unnamed = await started({ completionBoundary: "delivered" });
+  assert.equal((await indexRow(unnamed)).responsible.label, `负责 Role ${roleId}`, "no title registered: the identifier is all there is");
+  const named = randomUUID(), revisionId = randomUUID();
+  await onClient(async client => {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc,trial_started_at_utc)
+      VALUES($1,$2,1,$3,'trial','lead',now(),now()+interval '1 day',now())`, [projectId, named, revisionId]);
+    await client.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+      VALUES($1,$2,$3,1,'trial','{"title":"页面开发"}'::jsonb,'lead','trial',now(),now()+interval '1 day')`, [projectId, named, revisionId]);
+    await client.query("COMMIT");
+  });
+  const taskId = await started({ completionBoundary: "delivered", owner: named });
+  assert.equal((await indexRow(taskId)).responsible.label, "负责人：页面开发");
+});
+
+test("the milestone counts read what was really used from the records: a good use, not a handover or an old closure", async () => {
+  const countedAsUsed = async (taskId: string) => (await readTaskStageFacts(pool, projectId)).find(fact => fact.taskId === taskId)!.usedForReal;
+  const { taskId, deliveryId, merge } = await accepted(204, plan());
+  merge();
+  await workflow.recordHandovers(projectId);
+  assert.equal(await countedAsUsed(taskId), false, "handed over is not yet used");
+  await apply(use(taskId, deliveryId, "good", "任务页最上面有进度线。"), user);
+  assert.equal(await countedAsUsed(taskId), true, "used, not yet closed");
+  await apply(await close(taskId, deliveryId));
+  assert.equal(await countedAsUsed(taskId), true, "used and closed");
+  const bad = await accepted(205, plan());
+  bad.merge();
+  await workflow.recordHandovers(projectId);
+  await apply(use(bad.taskId, bad.deliveryId, "good", "任务页最上面有进度线。"), user);
+  await apply(use(bad.taskId, bad.deliveryId, "bad", "第二次打开是一片空白。"), user);
+  assert.equal(await countedAsUsed(bad.taskId), false, "a bad use takes it back");
+  const old = await started({ completionBoundary: "delivered" });
+  const oldDelivery = await deliver(old, { artifactRef: "doc://old-count", artifactRevision: "r1", contentHash: hash("old-count") });
+  await apply(accept(old, oldDelivery, [{ number: 1, result: "passed" }]), checker);
+  await apply(await close(old, oldDelivery));
+  assert.equal(await countedAsUsed(old), false, "finished without an agreed real use");
 });
 
 /** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */

@@ -1,6 +1,7 @@
 // When the agreed date for a real use comes (DEC-073) the named party is told once per Delivery and agreement. A person without a
 // managed Session is not messaged: the item waits in `GET /live-use` and `work inbox`. Nothing is counted or closed by the date.
 import type { LiveUseWaiting, LiveUseWaitingView } from "@evoloop/contracts";
+import { beijing } from "@evoloop/core";
 import { fixedId } from "../task-attention/recheck.js";
 import type { AttentionPostResult } from "../session-attention/pump.js";
 
@@ -11,7 +12,7 @@ export interface LiveUseReminderDeps {
 }
 
 export const liveUseText = (item: LiveUseWaiting): string =>
-  `【到日子该真用了】任务「${item.title}」（${item.taskId}）已经交了，约你在 ${item.plan!.dueAt} 前于${item.plan!.where}用一次。\n` +
+  `【到日子该真用了】任务「${item.title}」（${item.taskId}）已经交了，约你在 ${beijing(item.plan!.dueAt)} 之前到${item.plan!.where}用一次。\n` +
   "用过后记 task.liveUse.record，写看到了什么；不好就记 bad，任务回原作者返工。过了时间不会自动算过，也不会自动关闭。";
 
 export class LiveUseReminder {

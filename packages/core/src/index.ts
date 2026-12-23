@@ -17,7 +17,8 @@ import { parseQueueHandoff, type QueueHandoff } from "@evoloop/contracts/runtime
 import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
 import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
-import { assertAcceptanceComplete, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
+import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
+export { beijing } from "./live-use.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
@@ -401,6 +402,7 @@ export class WorkflowService {
     await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry);
     if (isLiveUseCommand(command))
       return applyLiveUse({ tx, principal, command, now, projectOwner, nextId: () => this.deps.ids.next(),
+        ...(this.deps.collaborationAuthority && { isProjectActor: this.deps.collaborationAuthority.isProjectActor }),
         ...(this.deps.mergeFacts ? { mergeFacts: this.deps.mergeFacts } : {}) });
     if (command.type.startsWith("task.attention."))
       return applyTaskAttention(tx, command as import("@evoloop/contracts").TaskAttentionCommand,
@@ -448,7 +450,7 @@ export class WorkflowService {
         throw new DomainError("TIMING_AUTHORITY_REQUIRED", "No current scheduling grant covers this Task Role and actor");
       if (command.scope !== "future" && (command.title !== undefined || command.content !== undefined || command.acceptance !== undefined))
         throw new DomainError("TASK_CONTENT_OWNED", "Edit current Task content through task.update and choose its repeat scope");
-      if (command.scope !== "future" && task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "Current Task has already started");
+      if (command.scope !== "future" && task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工，先退回待办。");
       if (command.scope !== "future") await requireNoInflightRun(tx, task.id);
       // Future copies take the items from the Task, so their wording is not edited here and their body keeps the generated table.
       const held = command.scope !== "this" && (command.content !== undefined || command.acceptance !== undefined)
@@ -637,6 +639,10 @@ export class WorkflowService {
           problems.push(new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "notPass（什么不算过）和 acceptanceItems 一起写。"));
         if (command.liveUsePlan && command.completionBoundary !== "used")
           problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "liveUsePlan 只用在 completionBoundary: \"used\" 的任务上。"));
+        if (command.liveUsePlan) {
+          try { await assertAgreedUse(command.projectId, command.liveUsePlan, now, this.deps.collaborationAuthority?.isProjectActor); }
+          catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
+        }
         const collect = async (check: () => void | Promise<unknown>): Promise<void> => {
           try { await check(); } catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
         };
@@ -748,8 +754,11 @@ export class WorkflowService {
         if (command.retentions !== undefined && command.basis === undefined)
           throw new DomainError("INVALID_RETENTION", "Retentions require an explicit basis selection");
         if (command.basis !== undefined && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its fixed inputs");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换固定输入，先退回待办。");
         if (task.state === "done" || task.state === "cancelled") throw new DomainError("INVALID_STATE", "Reopen the Task before changing it");
+        // Any update makes a new revision, and a handover belongs to the revision it was made for: it would be voided without a word.
+        if (task.state === "in_progress" && await tx.liveUse?.handoverInForce(task.id))
+          throw new DomainError("REOPEN_REQUIRED", "这件任务已经交了，改动会让“交了”作废。要改请先重开，或等真用记完。");
         await requireNoInflightRun(tx, task.id);
         requireBody(command.content);
         const documentIds = command.documentIds ?? (await tx.listLinks(task.id)).map(link => link.documentId);
@@ -767,7 +776,7 @@ export class WorkflowService {
           throw new DomainError("REOPEN_REQUIRED", "重新打开任务后再更换固定对照图");
         const domainId = command.domainId === undefined ? prior.domainId ?? null : command.domainId;
         if (domainId !== (prior.domainId ?? null) && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its domain");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换业务领域，先退回待办。");
         if (domainId && domainId !== (prior.domainId ?? null)) {
           const domain = required(await tx.getBusinessDomain(domainId), "Business domain");
           if (domain.state !== "active") throw new DomainError("DOMAIN_RETIRED", "Task requires an active domain");
@@ -797,7 +806,7 @@ export class WorkflowService {
         const boundaryChanged = boundary !== priorBoundary;
         if (boundaryChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "completion boundary changes require Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing its completion boundary");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改完成边界，先重开。");
           if (boundary === "used") liveUseStore(tx);
           if (boundary === "used" && priorProposal && !priorProposal.acceptanceMode && !priorProposal.useRequired)
             throw new DomainError("LIVE_USE_NOT_EXPECTED", "这件任务没有交付验收，不能要求真用。");
@@ -838,7 +847,7 @@ export class WorkflowService {
           command.acceptancePrecondition !== undefined && command.acceptancePrecondition !== (priorProposal?.acceptancePrecondition ?? null);
         if (conventionChanged) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance target and acceptance precondition changes require Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing its acceptance target or acceptance precondition");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改验收对象或验收前提，先重开。");
         }
         if (priorProposal?.acceptanceMode === "human_required" &&
           (acceptanceMode !== "human_required" || asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) &&
@@ -846,11 +855,11 @@ export class WorkflowService {
           throw new DomainError("TRUSTED_HUMAN_REQUIRED", "changing human acceptance requires the current human consumer");
         if (acceptanceMode !== (priorProposal?.acceptanceMode ?? null)) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "acceptance mode changes require Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance mode");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改验收方式，先重开。");
         }
         if (priorProposal?.acceptanceMode && asked.consumer !== undefined && asked.consumer !== priorProposal.consumer) {
           if (!hasDecisionAuthority(principal, command.projectId, "task")) throw new DomainError("FORBIDDEN", "changing the acceptance consumer requires Task decision authority");
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "reopen the Task before changing acceptance consumer");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换验收人，先重开。");
         }
         if (acceptanceMode === "human_required" && !(asked.consumer === null ? "" : asked.consumer ?? priorProposal?.consumer))
           throw new DomainError("ACCEPTANCE_POLICY", "human-required Tasks need the exact human consumer actor");
@@ -858,7 +867,7 @@ export class WorkflowService {
         const stageId = command.stageId === undefined ? priorStageId : command.stageId;
         const stageChanged = stageId !== priorStageId;
         if (stageChanged && task.state !== "todo")
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its stage association");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要换所属阶段，先退回待办。");
         if (command.stageId !== undefined && stageId !== null) {
           const stage = required(await tx.getStage(stageId), "Stage");
           if (stage.state !== "active") throw new DomainError("INVALID_STAGE", "Only an active stage can receive a Task");
@@ -882,7 +891,7 @@ export class WorkflowService {
         if (method !== (prior.method ?? null) && task.state !== "todo")
           throw new DomainError("REOPEN_REQUIRED", method === INTERFACE_TASK_METHOD && affectsInterface === true
             ? `任务已开工，补方法要先退回待办：先 task.reopen，再用 task.update 写 method: ${INTERFACE_TASK_METHOD}。方法属于任务输入，开工后换了它，这一轮的 Run 就交不上。`
-            : "Return the Task to todo before changing its method");
+            : "任务已经开工：要换方法，先退回待办。");
         if (task.state === "in_progress" && (contentChanged || task.acceptance !== acceptance ||
           task.owner !== command.owner || task.kind !== kind || linked.length !== documentIds.length ||
           asked.consumer !== undefined && asked.consumer !== priorProposal?.consumer ||
@@ -890,7 +899,7 @@ export class WorkflowService {
           conventionChanged || purposeChanged ||
           command.evidence !== undefined && command.evidence !== priorProposal?.evidence ||
           command.stopCondition !== undefined && command.stopCondition !== priorProposal?.stopCondition))
-          throw new DomainError("REOPEN_REQUIRED", "Return the Task to todo before changing its execution scope");
+          throw new DomainError("REOPEN_REQUIRED", "任务已经开工：要改要做的事（正文、验收、负责人、关联文档这些），先重开或退回待办。");
         const revisionId = this.deps.ids.next();
         let contentRevisionId = task.contentRevisionId;
         let contentDocumentVersion: number | null = null;
@@ -966,7 +975,7 @@ export class WorkflowService {
         for (const id of documentIds.filter(id => !linked.includes(id))) await tx.insertLink({ projectId: task.projectId,
           id: this.deps.ids.next(), taskId: task.id, documentId: id, actorId, createdAt: now });
         if (command.repeatScope === "this_and_future") {
-          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "Current Task has already started");
+          if (task.state !== "todo") throw new DomainError("REOPEN_REQUIRED", "任务已经开工，先退回待办。");
           if (command.expectedTimingVersion === undefined)
             throw new DomainError("TIMING_VERSION_REQUIRED", "Read the current timing version before editing future Tasks");
           if (!tx.taskTiming?.updateFuture) throw new DomainError("TIMING_UNAVAILABLE", "Future Task template unavailable");
@@ -1427,7 +1436,10 @@ export class WorkflowService {
           records: await reader.liveUse?.listLiveUses(taskId) ?? [],
         } };
       });
-      return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts) };
+      const readyToHandOver = (mergeFacts: import("@evoloop/contracts").MergeFactReader | undefined) => this.deps.uow.read(projectId, reader => assessHandover(reader,
+        { projectId, taskId, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(), ...(mergeFacts && { mergeFacts }) })
+        .then(() => true, error => { if (error instanceof DomainError) return false; throw error; }));
+      return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts, readyToHandOver) };
     }
     const completion = await completionView(projectId, boundary, detail.deliveries ?? [], this.deps.mergeFacts);
     const latest = detail.deliveries?.at(-1);

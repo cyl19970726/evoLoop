@@ -37,10 +37,12 @@ Task `3614a089`。只设计，不含代码和迁移。第二版按需求 Session
 { asOf, today, timeZone,
   stages: [{ id, goalId, shortName | null, dueOn | null, checkMethod | null, ladderKeys,
              state, status, statusLabel, latestReview: { id, adopted, rejected, gap, nextChoice, createdAt } | null,
-             tasks: { inProgress, blocked, notStarted, closed, total } }],
+             tasks: { inProgress, blocked, notStarted, closed, total, cancelled, usedForReal } }],
   tasksNoStage: { unowned, declared },   // 未关闭：没有归属记录的；明确“不属于阶段”的
   currentStageId | null, currentNote | null }
 ```
+
+`closed`、`total` 照旧含已取消的任务；`cancelled` 是其中取消的件数，所以办完几件是 `closed - cancelled`，一共几件是 `total - cancelled`。`usedForReal` 是真用过几件（DEC-073）：没取消、完成边界是 `used`，并且已关闭，或“交了”仍有效且记过好的真用——可能包含还没关闭的，所以不一定小于办完数。没有约定真用的任务（含旧任务）办完了也不算真用过。现算，不存列。
 
 | 内容 | 来源（表/字段） |
 | --- | --- |

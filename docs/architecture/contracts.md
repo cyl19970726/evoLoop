@@ -460,15 +460,16 @@
 - 有条目的任务，`task.update` 传回原样的 `acceptance` 照常通过；传别的文字拒绝（`ACCEPTANCE_ITEMS_OWNED`），要改就改条目，`acceptanceItems: null` 退回一段文字。
 - **缺项拦在开工前，不拦登记。** `task.start`、派给本人或会话队伍、`task.assignment.set`、`runtime.run.reserve`、队列领取前都核一次：缺“怎么试”或“应该看到”返回 `ACCEPTANCE_ITEM_INCOMPLETE`，逐条说第几条缺哪样；`normal`、`hard` 缺 `notPass` 返回 `NOT_PASS_REQUIRED`。没用条目的旧任务不核。
 
-**实际看到什么。** `observation.record` 的 `conditionResults[]` 加 `seen`。有条目的任务，`passed`、`failed` 都要写；不写或只写“通过”一类，返回 `CONDITION_SEEN_REQUIRED`。`notChecked` 和旧任务不要求。用本人身份（`identityKind: human`）记的观察不要求：网页的登记框还没有这一格，要求了本人就记不进去。
+**实际看到什么。** `observation.record` 的 `conditionResults[]` 加 `seen`。有条目的任务，`passed`、`failed` 都要写。去掉“通过 / 好 / OK / pass / 已验证 / 见上”这类话和标点以后剩下不足 6 个字就不收，返回 `CONDITION_SEEN_REQUIRED`；真用记录的 `seen` 用同一个判断（同样不要求本人记的）。`notChecked` 和旧任务不要求。用本人身份（`identityKind: human`）记的观察不要求：网页的登记框还没有这一格，要求了本人就记不进去。
 
 **真用约定和记录。** 两张单独的表，都只追加，不复用验收的使用观察。
 
-- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。每日复制的那一份沿用 `by`、`where`，`dueAt` 取它自己的执行时间。
+- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。经这两条命令约的，`by` 必须是项目里现有的身份（大小写要一致），`dueAt` 要在以后，否则返回 `LIVE_USE_NOT_ALLOWED`。每日复制的那一份由服务写入，沿用 `by`、`where`，`dueAt` 取它自己的执行时间。
 - 记录：`task.liveUse.record` 写 `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result`（`good`、`bad`）。谁用的取认证身份。
 - 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。读 `projectOwners` 出错时拒绝（`PROJECT_OWNER_UNREADABLE`），不退回按决定权认人。
-- 只记当前修订最新的交付（`STALE_DELIVERY`）；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。
+- 只记当前修订最新的交付（`STALE_DELIVERY`）；任务改过、这份交付属于旧修订时，拒绝里说明要重新交付、重新验收；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。
 - 不能记的：给这项任务交过任何一次交付的身份（`LIVE_USE_BY_AUTHOR`）；`task.liveUse.plan` 约到这样的身份当场拒绝。
+- **交了以后不能改任务。** “交了”此刻算数时，`task.update` 一律拒绝（`REOPEN_REQUIRED`）：任何更新都出新修订，会让“交了”悄悄作废。要改先 `task.reopen`，或等真用记完。记了 `bad`、“交了”撤掉以后可以改。
 - `bad`：任务仍是 `in_progress`，阶段回到返工；同一事务里给作者的会话队伍追加返工项（`session_line_entry.rework_live_use_id`）。同一产物、任务没改又交一次，按现有的 `RESUBMIT_REJECTED_ARTIFACT` 拒绝。这次“交了”不再算数。
 
 **等真用期间。** 任务是 `in_progress`，工作阶段 `awaiting_live_use`，显示“交了，等真用”，轮到的人是约定的 `by`。不按阶段停留时长催办。还没约定时（选了 `used` 可以先不写约定）轮到安排的人，下一步写“约谁、什么时候、在哪真用”。
@@ -498,7 +499,7 @@
 
 **其他拒绝码。** `LIVE_USE_NOT_EXPECTED`（任务不是 `used` 档）、`LIVE_USE_NOT_HANDED_OVER`（还没交了）、`LIVE_USE_NOT_ALLOWED`、`LIVE_USE_MISSING`（关闭时没有好的记录）、`STALE_DELIVERY`（记在旧交付上）、`ACCEPTANCE_ITEMS_TOO_LONG`（排出来的 `acceptance` 超过 4000 字或正文超过上限）。
 
-**协调器的检查。** 每 30 秒按项目看一批还没“交了”的 `used` 任务（`recordHandovers`）。合并事实读不到时保持不变，下一轮再看，原因写在任务详情的 `completion.reason`；重复检查不会记第二行，某一件出错不挡其他任务；它只记“交了”，不关闭任务。
+**协调器的检查。** 每 30 秒按项目看一批还没“交了”的 `used` 任务（`recordHandovers`）。合并事实读不到时保持不变，下一轮再看，原因写在任务详情的 `completion.reason`（条件都齐了、这一行还没记上时写“验收过了，正在登记“交了””）；重复检查不会记第二行，某一件出错不挡其他任务；它只记“交了”，不关闭任务。
 
 **迁移 200 和旧数据。** 加三张表、`task_proposal` 四个可空列、`session_line_entry` 一个可空列；把四条 CHECK 换成更宽的（完成条件、变化种类、返工来源、队列放行种类）。不改旧行、不回填。旧任务没有条目，`acceptance` 原样读；完成条件为空或 `delivered`、`merged` 照原来关闭；两张真用表对它们是空的。迁移按号顺序执行，199 必须先于 200 合入。
 

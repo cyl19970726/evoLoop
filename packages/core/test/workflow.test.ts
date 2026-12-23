@@ -1139,7 +1139,7 @@ test("a `merged` Task closes only on the repository's merge fact: refused while 
   const refused = await close();
   assert.equal(refused.status === "rejected" ? refused.code : null, "MERGE_NOT_VERIFIED");
   const message = refused.status === "rejected" ? refused.message : "";
-  assert.match(message, /PR #12/); assert.match(message, /aaaaaaaa/); assert.match(message, /not merged into the main line/);
+  assert.match(message, /PR #12/); assert.match(message, /aaaaaaaa/); assert.match(message, /还没有合并进主干/);
   // The closer says it was merged, in the reason and in the evidence: nothing reads it.
   const claimed = await f.service.execute(principal, { type: "task.close", projectId, operationId: f.operation(), taskId: taskA, expectedVersion: 3,
     deliveryId: f.uow.state.deliveries[0]!.id, acceptanceResult: "met", acceptanceEvidence: "已合并，PR 已经合进主干", reason: "PR #12 已合并" });

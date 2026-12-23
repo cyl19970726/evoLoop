@@ -59,7 +59,7 @@ export function businessNextStep(task: Task, status: WorkTaskStatus): string | n
   if (["requested","dispatching","running"].includes(status.unsettledRunState ?? "") ||
     ["requested","dispatching","running"].includes(status.runState ?? ""))
     return "当前有运行在途；等待实际结果与正式交付，不能依旧交付判断当前验收";
-  if (status.readyForAcceptance) return "当前交付已通过技术检查且声明消费者已记录使用；待负责人核对验收条件";
+  if (status.readyForAcceptance) return "当前交付已通过技术检查且验收人已记录使用；待负责人核对验收条件";
   if (status.deliveryId) return "查看最新交付、使用记录与验收条件；尚未确认验收";
   return null;
 }

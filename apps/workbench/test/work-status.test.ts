@@ -30,7 +30,7 @@ test("cognition label follows formal source and a terminal signed decision, not 
 test("business acceptance hint requires the exact current delivery and declared-consumer use fact",()=>{
   const ready={...base,cognition:false,runState:"completed"};
   assert.equal(businessNextStep(task,{...ready,deliveryId:"delivery",readyForAcceptance:true}),
-    "当前交付已通过技术检查且声明消费者已记录使用；待负责人核对验收条件");
+    "当前交付已通过技术检查且验收人已记录使用；待负责人核对验收条件");
   assert.match(businessNextStep(task,{...ready,deliveryId:"delivery",readyForAcceptance:false})!,/尚未确认验收/);
   assert.doesNotMatch(businessNextStep(task,{...ready,deliveryId:"delivery",readyForAcceptance:false})!,/待负责人核对验收条件/);
   assert.match(businessNextStep({...task,state:"done"},{...base,cognition:false,hasClosure:true})!,/已登记验收/);
