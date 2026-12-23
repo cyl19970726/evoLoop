@@ -334,6 +334,15 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.deepEqual((await sent("operation.dismiss")).map(item => item.operationId), ["lost-1"]);
   });
 
+  await t.test("an operation found refused later is said below the page in Chinese, not in the service's English", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    await push(page, "operations", [{ operationId: "x", type: "session.message.cancel", createdAt: at(1), state: "refused", error: { code: "VERSION_CONFLICT", message: "session message changed" } }]);
+    const line = page.getByRole("alert").filter({ hasText: "撤回消息没有成功" });
+    await line.waitFor({ timeout: 5_000 });
+    assert.match(await line.innerText(), /没有成功：情况刚变了，看一眼再试/);
+    assert.doesNotMatch(await line.innerText(), /session message changed/);
+  });
+
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
     const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
