@@ -129,8 +129,26 @@ export class Outbox {
       return;
     }
     // Kept by the service: it has it, whatever it is still doing with it.
-    this.put({ ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error });
+    const next: StoredOutgoing = { ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error };
+    // Asked again and nothing new: nothing is read again for it, or the asking would set itself off.
+    if (JSON.stringify(next) === JSON.stringify(now)) return;
+    this.put(next);
     if (state === "unconfirmed") this.lookSoon(); else if (this.deps.isOpen(row.target!)) this.deps.onArrived(row.target!);
+  }
+  /**
+   * The seat was read: what waits here and is neither kept there nor unconfirmed there has moved on since it was last asked about, into a
+   * Turn or into a Session's queue. Asked by its ID which.
+   */
+  seatRead(target: string, listed: ReadonlySet<string>): void {
+    for (const row of this.rows) if (row.kind === "chat" && row.target === target && row.state === "waiting" && !(row.request as ChatRequest).taken && !listed.has(row.messageId!)) void this.askSeat(row);
+  }
+  private async askSeat(row: StoredOutgoing): Promise<void> {
+    if (this.closed || this.busyRows.has(row.operationId) || !this.deps.mayRead()) return;
+    this.busyRows.add(row.operationId);
+    try { await this.lookUp(row); }
+    // Not read this time: the next reading of the seat asks again.
+    catch (error) { if (!this.closed && error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code); }
+    finally { this.busyRows.delete(row.operationId); }
   }
   /** A Session's chat is open: what it took while it was closed is put into it. */
   opened(sessionKey: string): void {

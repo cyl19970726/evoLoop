@@ -106,7 +106,7 @@ export class Space {
       sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
       ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     this.seats = new SeatChats({ api, projectId: info.projectId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
-      opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
+      seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
   }
   /** The person opened this project, or went to another. The connection stays. */

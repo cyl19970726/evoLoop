@@ -26,6 +26,8 @@ export interface SeatChatsDeps {
   watchSeat(seatId: string, listener: (snapshot: Snapshot<ResourceTypes["seat"]>) => void): () => void;
   /** What is on its way from this computer to this target. */
   outgoing(target: string): OutgoingMessage[];
+  /** The seat was read; it lists these as kept or unconfirmed. */
+  seatRead(target: string, listed: ReadonlySet<string>): void;
   /** The chat of this Session is being read for a seat's chat. */
   opened(sessionKey: string): void;
   /** Read the seat again. */
@@ -75,7 +77,13 @@ class SeatRoom {
   private readonly leaveSeat: () => void;
 
   constructor(private readonly seatId: string, private readonly deps: SeatChatsDeps) {
-    this.leaveSeat = deps.watchSeat(seatId, snapshot => { this.source = snapshot; this.arrange(); });
+    let readAt: string | null = null;
+    this.leaveSeat = deps.watchSeat(seatId, snapshot => {
+      this.source = snapshot;
+      const data = snapshot.freshness === "current" ? snapshot.data : null;
+      if (data && snapshot.readAt !== readAt) { readAt = snapshot.readAt; deps.seatRead(seatTargetKey(seatId), new Set([...data.held, ...data.unconfirmed].map(message => message.messageId))); }
+      this.arrange();
+    });
   }
 
   /** Newest first. */

@@ -33,7 +33,7 @@ function world() {
     chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); } },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
     outgoing: () => outgoing,
-    refresh: () => undefined, opened: () => undefined,
+    refresh: () => undefined, opened: () => undefined, seatRead: () => undefined,
     shown: (_target, ids) => shown.push(...ids),
   });
   const segment = (seq: number, sessionKey: SessionKey, from: string | null, to: string | null, fromSessionKey: SessionKey | null) =>
@@ -255,13 +255,14 @@ function seated(from: FakeService) {
   from.routes = (method, path, body) => {
     if (path === "/seats") return { status: 200, body: [summary()] };
     if (path === `/seats/${seatId}`) return { status: 200, body: { seat: summary(), segments: [...segments].reverse(), olderSeq: null } };
-    if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [] };
+    if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [...messages.values()].filter(message => message.state === "held") };
     if (path === `/seats/${seatId}/messages` && method === "POST") {
       const taken = state.takes && body!.whenBusy === "interject";
       const saved = { seatId, messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
         held: null, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
       messages.set(body!.messageId, saved);
-      if (!taken) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
+      if (state.holds) Object.assign(saved, { state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null, held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] } });
+      if (!taken && !state.holds) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
       return { status: 200, body: saved };
     }
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
@@ -269,8 +270,14 @@ function seated(from: FakeService) {
   };
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
-  const state = { takes: false };
+  const state = { takes: false, holds: false };
   return { seatId, first, second, chatOf,
+    holds() { state.holds = true; },
+    /** What the seat kept goes into the Turn that runs now. */
+    letGo() {
+      for (const message of messages.values()) if (message.state === "held") Object.assign(message, { state: "sent", delivery: "interjected", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: message.messageId, held: null, updatedAt: minute(31) });
+      from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(602), sessionId: current, seatId, version: 3 } as never);
+    },
     /** A Turn is running and takes what is said into it. */
     takes() { state.takes = true; },
     move() {
@@ -339,6 +346,22 @@ test("words a seat took into a running Turn while nobody looked are in the conve
   const again = seeChat(app, spaceId, target);
   await again.until(item => item.freshness === "current" && item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "发完就走").length === 1, "in the conversation, once, with no waiting row");
   assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+});
+
+test("words the seat kept and later put into a Turn stop waiting here: the seat is asked about them by their ID", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.holds();
+  await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "扣住的话", whenBusy: "interject" });
+  await chat.until(item => item.data!.outgoing[0]?.error?.code === "RECOVERY_BLOCKED", "kept at the seat, with why");
+  seat.letGo();
+  await chat.until(item => item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "扣住的话").length === 1, "in the conversation, once");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+  const asked = () => from.requests.filter(path => /\/seats\/[^/]+\/messages\/[^/?]+$/.test(path)).length;
+  const before = asked();
+  await new Promise(done => setTimeout(done, 400));
+  assert.equal(asked(), before, "nothing left to ask about, and asking does not set off more asking");
 });
 
 const saidToSeat = (from: FakeService) => from.written.filter(item => /\/seats\/[^/]+\/messages$/.test(item.path)).length;
