@@ -18,11 +18,11 @@
     },
     {
       "id": "change",
-      "label": "把发现转成方法与组织调整"
+      "label": "一次只改一处 · 做法、系统或智能体"
     },
     {
       "id": "evaluate",
-      "label": "User Session 复测 · Evocation 据结果采纳"
+      "label": "下一次真事再看 · Evocation 定去留"
     }
   ],
   "nodes": [
@@ -56,47 +56,47 @@
       "col": 2,
       "type": "backend",
       "label": "Evocation 联合复盘",
-      "sublabel": "汇合内外证据与每日BP"
+      "sublabel": "进来的是真事里的毛病"
     },
     {
       "id": "diagnose",
       "lane": "system",
       "col": 3,
       "type": "backend",
-      "label": "区分改进对象",
-      "sublabel": "交接关系／角色方法／产品"
+      "label": "先分范围",
+      "sublabel": "只这一件／一类都会犯"
     },
     {
       "id": "improvement",
       "lane": "system",
       "col": 4,
       "type": "database",
-      "label": "改进任务与资源",
-      "sublabel": "授权内建Task或调整Session"
+      "label": "改一处，三选一",
+      "sublabel": "改做法／改系统／加减智能体"
     },
     {
       "id": "trial",
       "lane": "change",
       "col": 4,
       "type": "backend",
-      "label": "试行方法与分工",
-      "sublabel": "skill、工具、职责与容量"
+      "label": "只改这一处",
+      "sublabel": "授权内建 Task，试行"
     },
     {
       "id": "check",
       "lane": "evaluate",
       "col": 4,
       "type": "security",
-      "label": "User Session 复测",
-      "sublabel": "下一真实任务与用户经历"
+      "label": "下一次真事再看",
+      "sublabel": "User Session 复测"
     },
     {
       "id": "adopt",
       "lane": "evaluate",
       "col": 5,
       "type": "database",
-      "label": "Evocation 判断去留",
-      "sublabel": "有效采用，无效修订或撤回"
+      "label": "Evocation 定去留",
+      "sublabel": "没再出现留下，又出现就撤"
     },
     {
       "id": "staffing",
@@ -140,7 +140,7 @@
       "id": "s4",
       "from": "diagnose",
       "to": "improvement",
-      "label": "比较替代办法",
+      "label": "一类都会犯",
       "role": "main"
     },
     {
@@ -161,7 +161,7 @@
       "id": "s7",
       "from": "check",
       "to": "adopt",
-      "label": "效果决定去留",
+      "label": "看有没有再出现",
       "role": "main"
     },
     {
@@ -201,11 +201,12 @@
     },
     {
       "dot": "emerald",
-      "title": "Evocation可以推动改变",
+      "title": "一次只改一处",
       "items": [
-        "在授权内可形成改进Task、提炼和试用项目skill、准备或调整Session。",
-        "日常依赖与任务顺序和Leader共享，不另建一套相互冲突的任务表。",
-        "不是每次事故都加规则，也不是每次改进都增加常驻Session；按真实收益保留或撤回。"
+        "进来的是真事里的毛病：被退回、交了没真用、用了没效果、真人替它补、使用者说“不是我要的”。",
+        "只这一件：修它就行。一类都会犯：改做法、改系统、加减智能体三选一。",
+        "下一次真事里同样的毛病没再出现才留下；又出现就撤掉，换个改法。",
+        "改进任务与 Leader 共用任务和排期。靠“真用过”认出没真用的、自动送进复盘，尚未实现。"
       ]
     },
     {

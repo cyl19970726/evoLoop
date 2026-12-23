@@ -72,6 +72,14 @@
 
 普通消息和业务 Run 共用同一个槽位，轮流启动。协调服务另有**每 Session 一把进程内短锁**，业务 Run 或普通消息开新一轮、人的即时输入和通知包都要先拿它，只覆盖准入与原生发送，不覆盖整个 Turn，详见[第 3 节](#3-即时输入执行中收到的消息怎样处理)。
 
+### 开工前试能力（尚未实现）
+
+每个智能体开工前，先配能力，再真试一遍；缺能力不派给它（[DEC-075](../decisions.md#用户已确定的方向)）。四步、缺了怎么选、哪些要使用者点头，规则见 [Leader · 开工前先配能力](../product/leader.md#开工前先配能力)。本节只讲运行时这一侧。
+
+**现状。** 职责设定（`role.yml`）能写 `skills`（业务 skill）、`can`（允许授予成员的工程动作类别）和 `runtime`（运行时与模型），合同在 `packages/contracts/src/role-settings.ts`。系统能读引擎报上来的 skill 和工具（`GET /api/projects/:projectId/roles/:roleId/runtime`，`apps/coordinator/src/session-preparation/role-runtime-view.ts`），但只给人看。开工前的检查只查身份、材料、任务有没有变，不查能力；缺能力的 Session 照样会被派活。
+
+**目标。** 引擎自带什么在启动时向运行时读取；试的结果按“职责＋引擎版本＋实例版本”记住，任何一项变了再试；派发前读这份结果，缺能力就拒绝派发并写明缺什么。结果存哪、任务怎样追加能力要求还没定；建议和职责设定的读取放在一起，不另建一套登记。
+
 ### Session 队伍
 
 每个常驻业务 Session 可以有一条队伍（`session_line`、`session_line_entry`、`session_line_event`），按 Leader 派发的先后顺序做完一项再接下一项（DEC-045）。它和旧的批量常驻队列（`resident_queue`）是两套机制，后者原样保留。队伍的对象、命令和通知种类见[领域合同 · Session 队伍](contracts.md#session-队伍)，调度板与事件流见[调度板与调度事件流](contracts.md#调度板与调度事件流)，定时直派见[定时直派](contracts.md#定时直派)。工作进入队伍有两条路：Leader 追加；日程到点后按 Leader 的直派名单直接追加（先选空闲的 Session，没有就选队伍最短的，再按名单顺序；只追加，不立即开始，引擎不新建 Session）。下面只写运行时一侧：轮到时做什么、什么时候停下。
