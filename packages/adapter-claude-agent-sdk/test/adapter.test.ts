@@ -791,6 +791,55 @@ test("a running Turn reports its steps live: text, tool calls completed or faile
   } finally { await h.cleanup(); }
 });
 
+type Update = { kind: string; itemId?: string; delta?: string; source?: string; entry?: { id: string; nativeItemId: string; kind: string; state: string; body?: string; phase?: string; name?: string };
+  turn?: { state: string } };
+/** What a client shows after these updates: one row per entry ID, with the deltas added to it. */
+function screenOf(updates: Update[]): Map<string, NonNullable<Update["entry"]>> {
+  const rows = new Map<string, NonNullable<Update["entry"]>>();
+  for (const update of updates) {
+    if (update.entry) rows.set(update.entry.id, { ...update.entry });
+    const row = update.itemId && [...rows.values()].find(entry => entry.nativeItemId === update.itemId);
+    if (row) row.body += update.delta!;
+  }
+  return rows;
+}
+async function streamedTurn(mode: string) {
+  const h = await setup(mode);
+  try {
+    const binding = await h.adapter.create(h.spec), updates: Update[] = [], operation = randomUUID();
+    h.adapter.onWorkspaceUpdate(event => updates.push(event as unknown as Update));
+    const started = await h.adapter.startTurn(binding, `${marker(operation)}\nDo the task`, operation);
+    const turn = await settled(h.adapter, binding, started.id);
+    return { turn, updates, history: (await h.adapter.readWorkspaceHistory(binding)).entries.slice(1) as unknown as Array<NonNullable<Update["entry"]>> };
+  } finally { await h.cleanup(); }
+}
+
+test("text and thinking arrive as they are written, under the identity the finished step and the history keep", async () => {
+  const { turn, updates, history } = await streamedTurn("stream");
+  assert.equal(turn.status, "completed");
+  assert.deepEqual(updates.filter(u => u.itemId?.startsWith("msg_a")).map(u => [u.kind, u.itemId, u.delta, u.source]), [
+    ["reasoning-delta", "msg_a:0", "read.", "thinking"], ["text-delta", "msg_a:1", "the ", undefined], ["text-delta", "msg_a:1", "task", undefined]]);
+  const first = updates.find(u => u.entry?.nativeItemId === "msg_a:1")!.entry!;
+  assert.deepEqual([first.state, first.body], ["running", "Reading "], "a step appears with its first words");
+  // The whole screen, in order: nothing twice, nothing left running; the answer that broke off is marked and is not in the history.
+  const screen = screenOf(updates);
+  assert.deepEqual([...screen.values()].map(e => [e.nativeItemId.replace(/^toolu_.*/, "tool"), e.state, e.body ?? e.name]), [
+    ["msg_a:0", "completed", "Plan: read."], ["msg_a:1", "completed", "Reading the task"], ["tool", "completed", "Read"],
+    ["msg_b:0", "interrupted", "All is "], ["msg_c:0", "completed", "All is done."]]);
+  assert.deepEqual(history.map(e => [e.id, e.body]), [...screen.values()].filter(e => e.state === "completed").map(e => [e.id, e.body]));
+  assert.equal(history.at(-1)!.phase, "final_answer", "the final answer is the text that was streamed, not a second one");
+  assert.equal(updates.filter(u => u.entry?.nativeItemId === "msg_c:0").length, 2, "its start and its end; a repeat would cut a long answer on the screen back to the 4 KB preview");
+  assert.doesNotMatch(JSON.stringify(updates), /SECRET|secret\.txt|file_path|SUBAGENT|sig-private/, "no tool input, tool result, subagent text or signature");
+});
+
+test("a process that dies in the middle of a sentence leaves nothing running", async () => {
+  const { turn, updates, history } = await streamedTurn("stream-crash");
+  assert.equal(turn.status, "failed");
+  assert.deepEqual([...screenOf(updates).values()].map(e => [e.nativeItemId, e.state, e.body]), [["msg_a:0", "interrupted", "Half a"]]);
+  assert.ok(updates.at(-1)!.turn, "the Turn's end is the last thing reported");
+  assert.deepEqual(history, []);
+});
+
 test("a model probe is one process of its own: answered, refused with its category, or given up, and never a Session", async () => {
   for (const [mode, expected] of [["ok", "passed"], ["auth", "refused"], ["hang", "error"], ["crash", "error"]] as const) {
     const h = await setup(mode);

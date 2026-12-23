@@ -61,7 +61,8 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
 
   app.get("/api/projects/:projectId/events/stream", async (request, reply) => {
     const { projectId } = z.object({ projectId: z.uuid() }).parse(request.params);
-    const { after } = z.object({ after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).parse(request.query);
+    // An empty value would coerce to 0 and replay everything.
+    const { after } = z.object({ after: z.string().regex(/^\d{1,15}$/).transform(Number).optional() }).parse(request.query);
     const admitted = request.principal;
     if (!admitted || request.workerIdentity) throw new DomainError("FORBIDDEN", "执行中的 worker 凭据不能连项目事件流。");
     // The Hub answers one request with one response and gives up after a minute; it cannot carry a stream.
