@@ -1,6 +1,6 @@
 /**
  * The project event stream (DEC-076): GET /api/projects/:projectId/events/stream?after=SEQ, Server-Sent Events.
- * INTERFACE DRAFT, NOT IMPLEMENTED. How a client uses it: docs/architecture/project-events.md.
+ * How a client uses it: docs/architecture/project-events.md.
  *
  * Two classes of frame, and the class decides everything else:
  *  - stored frames (`seq` is a number, also the SSE `id`): a row in project_event, written in the same transaction as the change it reports.
@@ -32,7 +32,7 @@ export interface ObjectChangedEvent extends StoredFrame {
   kind: "object.changed";
   objectType: ProjectObjectType;
   objectId: string;
-  /** The object's `version` when the transaction committed; null when the object has none. Several changes in one transaction give one event. */
+  /** The object's `version` when the transaction committed; null when only something that belongs to it changed. One event per transaction. */
   revision: number | null;
   /** The Session a message, direct input or Run belongs to; null for the others. */
   sessionId: string | null;
