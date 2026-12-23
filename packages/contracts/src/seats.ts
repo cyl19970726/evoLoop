@@ -49,6 +49,8 @@ export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_M
   "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD";
 export interface SeatBlock {
   code: SeatHoldCode;
+  /** Only on a block that comes from a stopped or recovering Session: offer the release exactly when true. */
+  canRelease?: boolean;
   /** In plain words. */
   reason: string;
   /** What someone can do about it, each one sentence. */
@@ -216,7 +218,7 @@ export interface SeatMessage {
   /** Equals `messageId` unless the words were moved to another Session after first being queued. */
   sessionMessageId: string | null;
   held: SeatBlock | null;
-  waiting: { code: SeatWaitCode; reason: string } | null;
+  waiting: { code: SeatWaitCode; reason: string; canRelease?: boolean } | null;
   /** An interjection this process is delivering right now: neither confirmed nor unconfirmed yet. `delivery` is null. */
   sending: boolean;
   /** An interjection nothing has confirmed: the agent may or may not have the words. `delivery` is then null. The service

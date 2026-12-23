@@ -85,7 +85,7 @@ export class DirectInputService {
     catch{return result(false,null,null,"NATIVE_UNAVAILABLE");}
     // A stopped Session starts no new Turn for anyone: that is the answer whatever this sender may do.
     const stopped=(state:{state:string;stop?:RecoveryHold|null})=>
-      state.state==="idle"&&state.stop?result(false,null,null,state.stop.code,state.stop.reason):null;
+      state.state==="idle"&&state.stop?{...result(false,null,null,state.stop.code,state.stop.reason),canRelease:state.stop.canRelease}:null;
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
     catch(error){
