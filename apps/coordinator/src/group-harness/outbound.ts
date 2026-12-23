@@ -74,9 +74,12 @@ export async function submitOutbound(store: OutboundStore, practices: (groupId: 
   const [recent, questions, lastIncoming, book, dailyTodoAllowed, incoming] = await Promise.all([store.passed(request.groupId, { limit: 3 }),
     store.passed(request.groupId, { since: weekAgo, questions: true, limit: 50 }), store.lastIncoming(request.groupId), practices(request.groupId),
     request.kind === "daily_todo" ? store.hadDailyTodo(request.groupId, dayAgo) : Promise.resolve(false), store.incomingSince(request.groupId, weekAgo)]);
-  // A question's replies, oldest first: the incoming messages after the newest one seen when it was asked; when none had been seen, those first
-  // seen after it was asked (never what was already there).
-  const replies = (q: GroupOutbound) => incoming.filter(m => q.seenCursor !== null ? cursorAfter(m.cursor, q.seenCursor) : m.seenAt > q.createdAt).reverse();
+  // A question's replies, oldest first: messages the group assistant read after it asked, and after the newest one seen when it asked. The read
+  // time decides, not when the observer stored them (the Turn's end): what was read before asking, in the same Turn, is not a reply. A message
+  // whose read time is unknown is not a reply: better to let a question through than to stop it wrongly.
+  const asked = (q: GroupOutbound) => Date.parse(q.createdAt);
+  const replies = (q: GroupOutbound) => incoming.filter(m => m.readAt !== null && Date.parse(m.readAt) > asked(q)
+    && (q.seenCursor === null || cursorAfter(m.cursor, q.seenCursor))).reverse();
   const verdict = judge({ text: request.text, kind: request.kind, dailyTodoAllowed, recent: recent.map(o => o.text),
     questions: questions.map(q => ({ text: q.text, replies: replies(q) })), practices: book, owners: settings.owners, tuning: settings.tuning });
   return reply(await store.save({ outboundId: request.outboundId, groupId: request.groupId, sessionId: target.sessionId, text: request.text, kind: request.kind,

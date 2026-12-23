@@ -73,7 +73,8 @@ export const sameQuestion = (a: string, b: string, tuning: GateTuning = DEFAULT_
 /**
  * Whether a question was answered by the side it asked: an owner named with @ (by label) when it names one, otherwise anyone who is not one of
  * the group's owners; and the reply must be about the question — it repeats one of the question's orders or numbers, or, when the question names
- * none, its wording is close enough. A sender the read did not show is nobody; a group with no owners has nobody on either side.
+ * none, its wording is close enough. A reply that is itself a question ("K-9001 是哪个订单？") answers nothing. A sender the read did not show is
+ * nobody; a group with no owners has nobody on either side.
  */
 export function answeredBy(question: string, replies: ReadonlyArray<GateReply>, owners: ReadonlyArray<{ senderId: string; label: string }> = [],
   tuning: GateTuning = DEFAULT_GATE_TUNING): { sender: string; cursor: string } | null {
@@ -83,7 +84,7 @@ export function answeredBy(question: string, replies: ReadonlyArray<GateReply>, 
   const asked = (sender: string | null): sender is string => sender !== null && (named.length ? named.some(owner => owner.senderId === sender) : !ownerIds.has(sender));
   const ids = identifiers(question);
   for (const reply of replies) {
-    if (!asked(reply.sender)) continue;
+    if (!asked(reply.sender) || isQuestion(reply.text)) continue;
     const about = ids.size ? [...identifiers(reply.text)].some(id => ids.has(id)) : similarity(reply.text, question) >= tuning.answerSimilarity;
     if (about) return { sender: reply.sender, cursor: reply.cursor };
   }
@@ -112,7 +113,9 @@ export function judge(input: GateInput): GateVerdict {
   if (codes.length) findings.push({ rule: "error_code", message: `含对方看不懂的英文错误码 ${codes.slice(0, 3).join("、")}：说成对方能做的事（例如“这个号不能用，请换一个”）。` });
   const own = normalize(input.text);
   const tuning = input.tuning ?? DEFAULT_GATE_TUNING;
-  const repeated = input.recent.slice(0, 3).find(previous => normalize(previous) === own || similarity(previous, input.text) >= tuning.repeatSimilarity);
+  // The same words, or close words about the same orders and numbers: a message that differs only in its order number is a new message.
+  const repeated = input.recent.slice(0, 3).find(previous => normalize(previous) === own
+    || (sameSet(identifiers(previous), identifiers(input.text)) && similarity(previous, input.text) >= tuning.repeatSimilarity));
   if (repeated !== undefined) findings.push({ rule: "repeat", message: `跟最近发过的一条几乎一样（「${Array.from(repeated).slice(0, 30).join("")}」）：没有新进展就不发，有进展就写进展。` });
   const question = isQuestion(input.text);
   if (question) {

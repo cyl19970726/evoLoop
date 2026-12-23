@@ -285,12 +285,13 @@ test("send gate: the newest incoming cursor only moves forward, numerically", as
   await outbound.recordIncoming(groups[2]!, [said("9"), said("10", "wxid_hhh", "A-1 我来"), said("8", null)], at(1), keep);
   await outbound.recordIncoming(groups[2]!, [said("7"), said("9", "someone-else", "改写")], at(2), keep);
   assert.equal(await outbound.lastIncoming(groups[2]!), "10");
-  await outbound.recordIncoming(groups[2]!, [said("11", "wxid_agent", "长".repeat(1200))], at(3), keep);
+  await outbound.recordIncoming(groups[2]!, [{ ...said("11", "wxid_agent", "长".repeat(1200)), readAt: "2026-12-21T01:02:03.456+08:00" }], at(3), keep);
   const kept = await outbound.incomingSince(groups[2]!, at(0));
   assert.deepEqual(kept.map(m => [m.cursor, m.sender]), [["11", "wxid_agent"], ["7", "wxid_agent"], ["9", "wxid_agent"], ["8", null], ["10", "wxid_hhh"]],
     "newest seen first; a message read twice keeps its first reading");
   assert.equal(Array.from(kept[0]!.text).length, 1000, "the text is cut to 1000 characters");
   assert.equal(kept[0]!.seenAt, at(3));
+  assert.deepEqual(kept.map(m => m.readAt), ["2026-12-20T17:02:03.456Z", null, null, null, null], "when it was read, when the runtime said; else null");
   assert.deepEqual((await outbound.incomingSince(groups[2]!, at(2))).map(m => m.cursor), ["11", "7"]);
   // A NUL or other control character never loses the round: it is taken out, and the other messages are stored with it.
   await outbound.recordIncoming(groups[2]!, [said("12", "wx\u0000id", "A-1\u0000 扣了\u0007\n30"), said("13", "wxid_agent", "半个\ud800字")], at(4), keep);

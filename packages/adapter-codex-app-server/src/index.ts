@@ -1979,7 +1979,12 @@ export class CodexAppServerAdapter implements RuntimePort {
     const items = result.data.map(entry => {
       const wrapper = object(entry), item = object(wrapper?.item);
       if (wrapper?.turnId !== turnId || !item || !nonempty(item.id) || !nonempty(item.type)) throw new RuntimeProtocolError("item page does not match requested owned turn");
-      return item;
+      // A command's start and end, when the page gives them: the group harness needs when a group read ran (it sits on the entry, not the item).
+      if (item.type !== "commandExecution") return item;
+      const times = Object.fromEntries((["startedAtMs", "completedAtMs"] as const)
+        .filter(key => item[key] === undefined && typeof wrapper[key] === "number" && Number.isSafeInteger(wrapper[key]) && (wrapper[key] as number) > 0)
+        .map(key => [key, wrapper[key]]));
+      return Object.keys(times).length ? { ...item, ...times } : item;
     });
     return { data: items, nextCursor: nonempty(result.nextCursor) ? result.nextCursor : null };
   }

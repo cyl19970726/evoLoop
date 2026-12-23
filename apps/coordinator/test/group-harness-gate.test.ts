@@ -33,6 +33,13 @@ test("a message like one of the last 3 passed is stopped", () => {
   assert.deepEqual(rules("A-1 还在等KYC审核, 预计今晚出结果!", { recent }), ["repeat"], "the same once spacing and punctuation are gone");
   assert.ok(similarity("A-1 还在等 KYC 审核，预计今晚出结果", "A-1 还在等 KYC 审核，预计今晚 8 点出结果") >= 0.8);
   assert.deepEqual(rules("A-1 还在等 KYC 审核，预计今晚 8 点出结果", { recent }), ["repeat"]);
+  // Close words about other orders or numbers are another message: only the same words, or close words about the same orders, repeat.
+  const asked = ["H-8001 要换号吗？我们这边等你确认"];
+  assert.ok(similarity(asked[0]!, "H-8002 要换号吗？我们这边等你确认") >= 0.8, "the two differ only in the order number");
+  assert.deepEqual(rules("H-8002 要换号吗？我们这边等你确认", { recent: asked }), [], "another order: not a repeat");
+  assert.deepEqual(rules("H-8001 要换号吗？我们这边等你确认", { recent: asked }), ["repeat"], "the same words");
+  assert.deepEqual(rules("H-8001 要换号吗? 我们这边等您确认", { recent: asked }), ["repeat"], "close words about the same order");
+  assert.deepEqual(rules("尾号 4421 的卡已退款", { recent: ["尾号 4422 的卡已退款"] }), [], "another tail number");
   assert.deepEqual(rules("A-9 已出卡", { recent }), [], "only the last 3");
   assert.deepEqual(rules("A-1 KYC 已过，卡号已发你邮箱", { recent }), []);
 });
@@ -66,6 +73,7 @@ test("a question counts as answered only when the asked side wrote back about it
   assert.equal(on([r("wxid_agent", "好的收到")]), null, "the asked side wrote, but not about A-1");
   assert.equal(on([r(null, "A-1 扣了")]), null, "a sender the read did not show is nobody");
   assert.deepEqual(on([r("wxid_agent", "好的"), r("wxid_agent", "a1 扣了 30")]), { sender: "wxid_agent", cursor: String(n) });
+  assert.equal(on([r("wxid_agent", "A-1 是哪个订单？"), r("wxid_agent", "A-1 是哪个号吗")]), null, "a reply that only asks back answers nothing");
   assert.deepEqual(on([r("wxid_hhh", "A-1 没扣")], "@HHH A-1 这个号扣款了吗？"), { sender: "wxid_hhh", cursor: String(n) }, "a question to an owner by @label");
   assert.equal(on([r("wxid_agent", "A-1 没扣")], "@HHH A-1 这个号扣款了吗？"), null, "then only that owner answers it");
   assert.equal(answeredBy(asked, [r("wxid_agent", "A-1 扣了")], []), null, "no owners configured: no conclusion, whoever wrote");
@@ -102,13 +110,14 @@ test("the observer remembers the newest group message each group assistant read"
     canWrite: () => true, entries: async () => [entry], now: () => "n", onError: error => { throw error; },
     store: () => ({ unobservedTurns: async () => observed ? [] : [turn], recordObservation: async () => { observed = true; return true; }, cardsAwaitingTask: async () => [],
       markTaskCreated: async () => {}, markDispatch: async () => {}, occurrences: async () => [] }),
-    items: async () => [{ type: "commandExecution", command: "python3 wechat.py read --id g", exitCode: 0,
+    items: async () => [{ type: "commandExecution", command: "python3 wechat.py read --id g", exitCode: 0, startedAtMs: Date.parse("2026-12-21T00:59:00.000Z"),
       aggregatedOutput: JSON.stringify({ events: [{ cursor: 9, direction: "incoming", message: { sender: "a", text: "hi" } }, { cursor: 10, direction: "incoming", message: { sender: "b", text: "ok" } }] }) }],
     principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
     incoming: () => ({ recordIncoming: async (g, messages, at, options) => { seen.push([g, messages, at, options]); } }),
   };
   await new GroupHarnessPump(deps).observe(entry);
-  assert.deepEqual(seen, [[groupId, [{ cursor: "9", sender: "a", text: "hi" }, { cursor: "10", sender: "b", text: "ok" }], "2026-12-21T01:00:00.000Z", { keepText: false }]],
+  const read = "2026-12-21T00:59:00.000Z";
+  assert.deepEqual(seen, [[groupId, [{ cursor: "9", sender: "a", text: "hi", readAt: read }, { cursor: "10", sender: "b", text: "ok", readAt: read }], "2026-12-21T01:00:00.000Z", { keepText: false }]],
     "a group the configuration does not list: only its cursor moves, its messages are not stored");
   observed = false;
   const listed = parse({ groups: [{ groupId, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }] });
@@ -134,7 +143,7 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   const groupId = "50000000-0000-4000-8000-000000000001";
   const saved: Saved[] = [];
   let lastIncoming: string | null = "100";
-  let incoming: Array<{ cursor: string; sender: string | null; text: string; seenAt: string }> = [];
+  let incoming: Array<{ cursor: string; sender: string | null; text: string; seenAt: string; readAt: string | null }> = [];
   const store = {
     target: async (g: string) => g === groupId ? { groupId, sessionId: "s-1", sessionActorId: "assistant", conversationId: "123@chatroom", provider: "wechat", label: "JUN 群", state: "active" } : null,
     outbound: async (id: string) => saved.find(o => o.outboundId === id) ?? null,
@@ -165,7 +174,14 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   await send("o-5", "A-4 已补单，新单号 B-7");
   assert.equal((await send("o-6", "A-1 那个号扣款了没有？")).outbound.verdict, "pass", "not answered yet and no longer among the last 3");
   lastIncoming = "101";
-  incoming = [{ cursor: "101", sender: "wxid_agent", text: "A-1 扣了", seenAt: "2026-12-21T02:30:00.000Z" }];
+  // Read before the question was asked, though stored (and given a newer cursor) only when that Turn ended: not a reply.
+  incoming = [{ cursor: "101", sender: "wxid_agent", text: "A-1 扣了", seenAt: "2026-12-21T02:30:00.000Z", readAt: "2026-12-21T02:00:30.000Z" }];
+  assert.ok(!(await send("o-6b", "A-1 这个号到底扣款了没？")).outbound.rules.includes("answered_question"), "read before the question: no reply");
+  saved.splice(saved.findIndex(o => o.outboundId === "o-6b"), 1);
+  incoming = [{ cursor: "101", sender: "wxid_agent", text: "A-1 扣了", seenAt: "2026-12-21T02:30:00.000Z", readAt: null }];
+  assert.ok(!(await send("o-6c", "A-1 这个号到底扣款了没？")).outbound.rules.includes("answered_question"), "read at an unknown time: no reply");
+  saved.splice(saved.findIndex(o => o.outboundId === "o-6c"), 1);
+  incoming = [{ cursor: "101", sender: "wxid_agent", text: "A-1 扣了", seenAt: "2026-12-21T02:30:00.000Z", readAt: "2026-12-21T02:29:00.000Z" }];
   const again = await send("o-7", "A-1 这个号到底扣款了没？");
   assert.deepEqual([again.outbound.verdict, again.outbound.rules, again.conversationId], ["blocked", ["answered_question"], undefined]);
   assert.match(again.outbound.findings[0]!.message, /来信游标 101/);
@@ -189,9 +205,9 @@ test("enforce: a submitted message is judged with the group's own sent history, 
   lastIncoming = null;
   const blind = await send("o-20", "B-1 这个号扣款了吗？");
   assert.equal(blind.outbound.seenCursor, null);
-  incoming = [{ cursor: "50", sender: "wxid_agent", text: "B-1 扣了", seenAt: "2026-12-20T00:00:00.000Z" }];
+  incoming = [{ cursor: "50", sender: "wxid_agent", text: "B-1 扣了", seenAt: "2026-12-20T00:00:00.000Z", readAt: "2026-12-20T00:00:00.000Z" }];
   assert.ok(!(await send("o-21", "B-1 这个号扣款了没有？")).outbound.rules.includes("answered_question"), "the reply was there before the question");
-  incoming = [{ cursor: "51", sender: "wxid_agent", text: "B-1 扣了", seenAt: new Date(at + 1).toISOString() }, ...incoming];
+  incoming = [{ cursor: "51", sender: "wxid_agent", text: "B-1 扣了", seenAt: new Date(at + 1).toISOString(), readAt: new Date(at + 1).toISOString() }, ...incoming];
   assert.ok((await send("o-22", "B-1 这个号扣款了没有呢？")).outbound.rules.includes("answered_question"), "a reply seen after it answers");
 });
 

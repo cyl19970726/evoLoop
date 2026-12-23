@@ -1888,3 +1888,26 @@ test('defect 3d30f7ac: observeTurnEffort reads the Thread effort and model for a
   assert.deepEqual(await adapter.observeTurnEffort(binding, 'turn-1'), { reasoningEffort: null, model: null }, 'a failed read is not recorded, and does not throw');
   await assert.rejects(adapter.observeTurnEffort(binding, ''), /turn ID required/);
 });
+
+test('listItems gives a command item the start and end its page entry carries, and leaves other items as they are', async () => {
+  const adapter = new CodexAppServerAdapter({expectedVersion:'codex-cli 0.166.0-alpha.6'});
+  const internals=adapter as unknown as Record<string,unknown>;
+  internals.owned=()=>{};
+  internals.request=async(method:string)=>{
+    assert.equal(method,'thread/items/list');
+    return {data:[
+      {turnId:'turn',startedAtMs:1700000000000,completedAtMs:1700000002000,item:{id:'read',type:'commandExecution',command:'wechat.py read',aggregatedOutput:'{}'}},
+      {turnId:'turn',item:{id:'no-times',type:'commandExecution',command:'ls'}},
+      {turnId:'turn',startedAtMs:'soon',completedAtMs:-1,item:{id:'bad-times',type:'commandExecution',command:'ls'}},
+      {turnId:'turn',startedAtMs:1700000000000,item:{id:'answer',type:'agentMessage',text:'ok'}},
+    ],nextCursor:null};
+  };
+  const binding={nativeThreadId:'thread'} as Parameters<typeof adapter.listItems>[0];
+  const items=(await adapter.listItems(binding,'turn')).data as Array<Record<string,unknown>>;
+  assert.deepEqual(items,[
+    {id:'read',type:'commandExecution',command:'wechat.py read',aggregatedOutput:'{}',startedAtMs:1700000000000,completedAtMs:1700000002000},
+    {id:'no-times',type:'commandExecution',command:'ls'},
+    {id:'bad-times',type:'commandExecution',command:'ls'},
+    {id:'answer',type:'agentMessage',text:'ok'},
+  ]);
+});
