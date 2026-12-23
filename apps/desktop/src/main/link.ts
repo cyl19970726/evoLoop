@@ -18,6 +18,8 @@ export interface LinkDeps {
   onView(view: LinkView): void;
   /** Do not come back with this credential. The link has stopped. */
   onRefused(what: Refused, error: Failure): void;
+  /** The longest wait before trying again: short while somebody looks. */
+  longestWaitMs?(): number;
   now?: () => number;
   random?: () => number;
   /** For tests: how long nothing may arrive, and the first wait before trying again. */
@@ -64,9 +66,9 @@ export class Link {
       this.current = null;
       const since = this.view.state === "offline" ? this.view.since : new Date(this.deps.now?.() ?? Date.now()).toISOString();
       this.show({ state: "offline", since, heardAt: this.deps.heardAt(), error });
-      const wait = Math.min((this.deps.firstWaitMs ?? 1000) * 2 ** this.attempt, 30_000);
+      const wait = (this.deps.firstWaitMs ?? 1000) * 2 ** this.attempt * (0.75 + 0.5 * (this.deps.random ?? Math.random)());
       this.attempt = Math.min(this.attempt + 1, 5);
-      this.timer = setTimeout(() => this.connect(), wait * (0.75 + 0.5 * (this.deps.random ?? Math.random)()));
+      this.timer = setTimeout(() => this.connect(), Math.min(wait, this.deps.longestWaitMs?.() ?? 30_000));
     });
   }
 

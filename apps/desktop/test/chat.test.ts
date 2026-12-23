@@ -114,7 +114,8 @@ test("much was said while the client was away: no hole is shown as if it were wh
   assert.deepEqual(shown, Array.from({ length: 1000 - first }, (_, n) => `第 ${first + n} 句`));
   assert.equal(chat.last!.data!.older, "more");
   await request("chat.older", { spaceId, target });
-  await chat.until(item => bodies(item).length > shown.length);
+  // They come a page at a time.
+  await chat.until(item => bodies(item).length > shown.length && item.data!.older !== "loading");
   assert.equal(bodies(chat.last)[0], `第 ${first - 200} 句`);
 });
 

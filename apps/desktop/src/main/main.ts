@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, powerMonitor, safeStorage, session as sessions } from "electron";
+import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage, session as sessions } from "electron";
 import { Client } from "./client";
 import { serveRequests } from "./ipc";
 import { declareScheme, servePages } from "./page";
@@ -33,6 +33,7 @@ else {
     const client = new Client({ dir, vault: new Vault(join(dir, "keys"), keychain),
       // Six connections to one address are the most a session makes. Each event stream has a session of its own, so it never keeps a read waiting.
       fetch: (url, init, lane) => sessions.fromPartition(lane ?? "service").fetch(url, init),
+      network: () => net.isOnline(),
       onWaiting: total => { app.setBadgeCount(total); } });
     Menu.setApplicationMenu(menu());
     serveRequests(client, openOutside);

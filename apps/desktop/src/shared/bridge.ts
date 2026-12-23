@@ -181,6 +181,8 @@ export const requestSchemas = {
   "space.select": z.strictObject({ spaceId }),
   /** "Try again now", without waiting for the next attempt. */
   "link.retry": z.strictObject({ spaceId }),
+  /** Only from main.tsx: Chromium tells the page, not the main process, that the network is there again. */
+  "network.back": z.strictObject({}),
   "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
   "chat.older": z.strictObject({ spaceId, target: chatTarget }),
   /**
@@ -208,6 +210,7 @@ export interface RequestValues {
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;
+  "network.back": null;
   "resource.refresh": null;
   "chat.older": null;
   "chat.entry": WorkspaceEntry;
