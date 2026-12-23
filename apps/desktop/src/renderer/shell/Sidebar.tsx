@@ -26,7 +26,7 @@ function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; wait
   const state = member.state ? sessionStates[member.state] : null;
   // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
   const dot = asks && member.state !== "working" && member.state !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
-  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 ? `${member.sessionIds.length} 个` : state?.word;
+  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
