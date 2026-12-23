@@ -34,8 +34,8 @@ function world() {
     api: { read: async () => { if (earlier instanceof Error) throw earlier; return earlier; } } as never, projectId: "p",
     chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); } },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
-    outgoing: () => outgoing,
-    refresh: () => undefined, opened: () => undefined, seatRead: () => undefined,
+    outgoing: target => target === seatTargetKey("seat-1") ? outgoing : [],
+    refresh: () => undefined, me: "项目所有者", opened: () => undefined, seatRead: () => undefined,
     shown: (_target, ids) => shown.push(...ids),
   });
   const segment = (seq: number, sessionKey: SessionKey, from: string | null, to: string | null, fromSessionKey: SessionKey | null) =>
@@ -303,11 +303,21 @@ function seated(from: FakeService) {
     if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [...messages.values()].filter(message => message.state === "held") };
     if (path === `/seats/${seatId}/messages` && method === "POST") {
       const taken = state.takes && body!.whenBusy === "interject";
-      const saved = { seatId, messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
+      const saved = { seatId, senderActorId: "项目所有者", messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
         held: null, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
       messages.set(body!.messageId, saved);
       if (state.holds) Object.assign(saved, { state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null, held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] } });
       if (!taken && !state.holds) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
+      return { status: 200, body: saved };
+    }
+    const [, taken] = /\/messages\/([^/]+)\/cancel$/.exec(path) ?? [];
+    if (taken && method === "POST") {
+      const saved = messages.get(taken)!;
+      if (saved.state !== "held") return { status: 409, body: { code: "SEAT_MESSAGE_NOT_HELD", message: "这句话已经送进会话，不能在席位这里撤回。" } };
+      // The reason it is held can change between reading and taking back: the version goes up.
+      if (state.shifts) { state.shifts = false; saved.version = (saved.version as number) + 1; }
+      if (body!.expectedVersion !== saved.version) return { status: 409, body: { code: "VERSION_CONFLICT", message: "message changed", currentVersion: saved.version } };
+      Object.assign(saved, { state: "cancelled", held: null, version: (saved.version as number) + 1 });
       return { status: 200, body: saved };
     }
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
@@ -315,9 +325,18 @@ function seated(from: FakeService) {
   };
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
-  const state = { takes: false, holds: false };
+  const state = { takes: false, holds: false, shifts: false };
   return { seatId, first, second, chatOf,
     holds() { state.holds = true; },
+    shifts() { state.shifts = true; },
+    /** Kept at the seat from somewhere else. */
+    keeps(messageId: string, senderActorId: string, content: string) {
+      messages.set(messageId, { seatId, senderActorId, messageId, content, state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null,
+        held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] }, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 });
+      from.emit({ kind: "object.changed", objectType: "message", objectId: messageId, sessionId: current, seatId, version: 1 } as never);
+    },
+    /** It goes in, and nothing has said so yet. */
+    goesQuietly() { for (const message of messages.values()) if (message.state === "held") message.state = "sent"; },
     /** What the seat kept goes into the Turn that runs now. */
     letGo() {
       for (const message of messages.values()) if (message.state === "held") Object.assign(message, { state: "sent", delivery: "interjected", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: message.messageId, held: null, updatedAt: minute(31) });
@@ -407,6 +426,47 @@ test("words the seat kept and later put into a Turn stop waiting here: the seat 
   const before = asked();
   await new Promise(done => setTimeout(done, 400));
   assert.equal(asked(), before, "nothing left to ask about, and asking does not set off more asking");
+});
+
+test("words the seat keeps can be taken back by whoever said them, also when they changed in between", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.holds();
+  await request("chat.send", { spaceId, target, content: "扣住的话", whenBusy: "interject" });
+  await chat.until(item => item.data!.outgoing[0]?.held === true, "offered to be taken back");
+  seat.shifts();
+  const reply = await request("chat.withdraw", { spaceId, seatId: seat.seatId, messageId: chat.last!.data!.outgoing[0]!.messageId });
+  assert.deepEqual(reply, { ok: true, value: null });
+  await chat.until(item => item.data!.outgoing.length === 0, "gone");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+});
+
+test("taking back words that have gone in says why it did not happen, and somebody else's are not drawn as one's own", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.keeps(uuid(700), "另一个人", "别人说的");
+  seat.keeps(uuid(701), "项目所有者", "我在别处说的");
+  await chat.until(item => item.data!.outgoing.length === 2, "both wait here");
+  assert.deepEqual(chat.last!.data!.outgoing.map(item => [item.content, !!item.other, !!item.held]).sort(), [["别人说的", true, false], ["我在别处说的", false, true]].sort());
+  seat.goesQuietly();
+  const reply = await request("chat.withdraw", { spaceId, seatId: seat.seatId, messageId: uuid(701) });
+  assert.equal(!reply.ok && reply.error.code, "SEAT_MESSAGE_NOT_HELD");
+});
+
+test("words to a Session of the seat that were refused are listed in the seat's chat, and can be put back into its box", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  from.refuse = { status: 403, code: "FORBIDDEN" };
+  await request("chat.send", { spaceId, target: { sessionKey: `owned:${seat.first}` }, content: "关于“发布方式”：等一等", whenBusy: "interject", wait: true });
+  await chat.until(item => item.data!.outgoing.some(row => row.state === "refused" && row.content.includes("等一等")), "said here too");
+  const reply = await request("chat.edit", { spaceId, operationId: chat.last!.data!.outgoing[0]!.operationId, into: target });
+  assert.equal(reply.ok, true);
+  const draft = await request("draft.read", { spaceId, key: `chat:seat:${seat.seatId}` });
+  assert.match((draft as { value: { text: string } }).value.text, /等一等/);
+  await chat.until(item => item.data!.outgoing.length === 0);
 });
 
 const saidToSeat = (from: FakeService) => from.written.filter(item => /\/seats\/[^/]+\/messages$/.test(item.path)).length;

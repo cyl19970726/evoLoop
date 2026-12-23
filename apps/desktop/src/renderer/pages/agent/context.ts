@@ -18,7 +18,8 @@ export interface ChatActions {
   /** Goes to another agent's chat. */
   openMember(memberId: string): void;
   /** Takes back a message the agent has not read. */
-  withdraw(messageId: string): void;
+  /** Resolves with what to say when it did not go through. */
+  withdraw(messageId: string): Promise<string | null>;
 }
 export const ChatContext = createContext<ChatActions | null>(null);
 export function useChatActions(): ChatActions {

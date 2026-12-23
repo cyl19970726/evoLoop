@@ -10,7 +10,7 @@ import type { ChatPatch, ChatPush, ChatSegment, ChatView, OutgoingMessage, Snaps
 import { applyChat } from "../shared/chat";
 import type { ResourceTypes } from "../shared/resources";
 import { projectPath, type Api } from "./api";
-import type { Chats } from "./chats";
+import { targetKey, type Chats } from "./chats";
 import { inputIdOf } from "./chat-log";
 import { seatOutcome } from "./seat-send";
 
@@ -20,6 +20,8 @@ const enough = 30;
 export const seatTargetKey = (seatId: string): string => JSON.stringify({ seatId });
 
 export interface SeatChatsDeps {
+  /** Who is signed in: the seat keeps everybody's words. */
+  me: string;
   api: Api; projectId: string;
   chats: Pick<Chats, "watch" | "older">;
   /** The seat as this computer has it, and every later reading. */
@@ -100,6 +102,10 @@ class SeatRoom {
       this.arrange();
     });
   }
+
+  private sessions(): string[] { return [...new Set(this.segments().map(segment => segment.sessionKey))]; }
+  /** Whether what waits to go there is shown here. */
+  has(target: string): boolean { return target === seatTargetKey(this.seatId) || this.sessions().some(key => target === targetKey(key)); }
 
   /** Newest first. */
   private segments(): SeatSegment[] {
@@ -216,17 +222,21 @@ class SeatRoom {
     const done = new Set(here.filter(item => there.has(item.messageId)).map(item => item.messageId));
     if (done.size) this.deps.shown(target, done);
     const kept = new Map<string, SeatMessage>([...data.held, ...data.unconfirmed].map(message => [message.messageId, message]));
+    const takeable = (message: SeatMessage) => message.state === "held" && message.senderActorId === this.deps.me ? { held: true as const } : {};
     const mine = here.filter(item => !done.has(item.messageId)).map(item => {
       const saved = kept.get(item.messageId);
-      return saved && item.state === "waiting" ? { ...item, error: seatOutcome(saved).error } : item;
+      return saved && item.state === "waiting" ? { ...item, error: seatOutcome(saved).error, ...takeable(saved) } : item;
     });
     const listed = new Set(mine.map(item => item.messageId));
     // Said from somewhere else, or long ago: shown as waiting, with the service's reason. Saying them again is not offered from here.
     const others = [...kept.values()].filter(message => !listed.has(message.messageId) && !there.has(message.messageId)).map((message): OutgoingMessage => {
       const { state, error } = seatOutcome(message);
-      return { operationId: message.messageId, messageId: message.messageId, content: message.content, createdAt: message.createdAt, state: state === "sending" ? "sending" : "waiting", error };
+      return { operationId: message.messageId, messageId: message.messageId, content: message.content, createdAt: message.createdAt, state: state === "sending" ? "sending" : "waiting", error,
+        ...takeable(message), ...message.senderActorId === this.deps.me ? {} : { other: true as const } };
     });
-    return [...others, ...mine];
+    // Said to one of its Sessions from this computer, as from the card of a question, and not through yet: the seat's words all the same.
+    const asked = this.sessions().flatMap(key => this.deps.outgoing(targetKey(key))).filter(item => !there.has(item.messageId));
+    return [...others, ...asked, ...mine];
   }
 
   private snapshot(): Snapshot<ChatView> {
@@ -329,6 +339,6 @@ export class SeatChats {
   arrived(target: string): void { for (const seatId of this.rooms.keys()) if (target === seatTargetKey(seatId)) this.deps.refresh(seatId); }
   isOpen(target: string): boolean { return [...this.rooms.keys()].some(seatId => target === seatTargetKey(seatId)); }
   /** What this computer is sending changed; `target` as the outbox writes it. */
-  changed(target?: string): void { for (const [seatId, room] of this.rooms) if (!target || target === seatTargetKey(seatId)) room.changed(); }
+  changed(target?: string): void { for (const room of this.rooms.values()) if (!target || room.has(target)) room.changed(); }
   close(): void { for (const room of this.rooms.values()) room.close(); this.rooms.clear(); }
 }

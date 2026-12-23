@@ -181,6 +181,21 @@ test("said into a running Turn: it stands in the conversation at once, and only 
   assert.equal(bodies(chat.last).filter(body => body === "换个做法").length, 1);
 });
 
+test("words said into a Turn that the record does not name yet are not lost when the conversation has to be read anew", async t => {
+  const { from, chat, send } = await open(t, 5);
+  const record = from.chats.get(sessionKey)!;
+  record.turns.push(turn("run", "running", minute(1))); record.native.push(step("s1", "run"));
+  from.direct = { mode: "steer", expectedTurnId: "run" };
+  await send("换个做法");
+  await chat.until(() => !outgoing(chat).length && bodies(chat.last).includes("换个做法"));
+  record.native = record.native.filter(entry => !entry.nativeItemId?.startsWith("steer-"));
+  for (let n = 100; n < 1100; n += 1) record.native.push(answer(`a${n}`, "t9", `第 ${n} 句`));
+  from.drop();
+  await chat.until(item => bodies(item).includes("第 1099 句") && item.freshness === "current");
+  assert.ok(!bodies(chat.last).includes("第 100 句"), "read anew from the end");
+  assert.equal(bodies(chat.last).filter(body => body === "换个做法").length, 1);
+});
+
 test("the answer to a message is lost: it is looked up by its ID and never sent twice", async t => {
   const { from, chat, send } = await open(t, 2);
   from.loseAnswer = true;

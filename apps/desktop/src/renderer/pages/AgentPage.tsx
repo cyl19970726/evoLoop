@@ -5,13 +5,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, CornerDownRight } from "lucide-react";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../shared/bridge";
 import { sessionsWaitingForYou, stillWaiting, type TeamMember } from "../../shared/team";
 import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../data/hooks";
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
+import { Withdraw, withdrawHeld, withdrawMessage } from "./agent/Withdraw";
 import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
@@ -117,7 +118,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     say: content => void ask("chat.send", { spaceId, target, content }),
     memberOfRole: roleId => team?.members.find(item => item.roleId === roleId) ?? null,
     openMember: onOpenAgent,
-    withdraw: messageId => void withdraw(spaceId, messageId),
+    withdraw: messageId => withdrawMessage(spaceId, messageId),
   }), [spaceId, space.actorId, name, target, redraw, team, onOpenAgent]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
@@ -175,13 +176,6 @@ function stoppedWork(rows: readonly Row[], failure: Extract<Row, { kind: "failur
     halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
 }
 
-/** Taking back a message the agent has not read. The service says when somebody changed it first; then once more at that version. */
-async function withdraw(spaceId: string, messageId: string): Promise<void> {
-  const run = (expectedVersion: number) => ask("command.run", { spaceId, command: { type: "session.message.cancel", messageId, expectedVersion, reason: "使用者撤回" } });
-  const first = await run(1);
-  if (first.ok && first.value.status === "rejected" && first.value.currentVersion !== null) await run(first.value.currentVersion);
-}
-
 function Trouble({ chat }: { chat: Snapshot<ChatView> }) {
   const words = chat.freshness === "failed" ? chat.error?.message : null;
   return words ? <p role="alert" className={`${column} py-2 text-label text-warning`}>{words}</p> : null;
@@ -209,13 +203,23 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   // A saved reason reads "CODE: words": the words are for the person.
   const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? message.error.message : "";
+  const status = unsure ? message.error!.message : `${sendStates[state]}${why ? `：${why}` : ""}`;
+  // Somebody else's words kept here are not drawn as one's own.
+  if (message.other) return (
+    <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
+      <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
+      <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
+      <p role="status" className="px-3 pb-2 text-label text-warning">{status}</p>
+    </section>
+  );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : state === "waiting" || state === "unconfirmed" ? { tone: "queued" as const } : {})}
       below={(state !== "sending" || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-warning"}`}>
-        <span>{unsure ? message.error!.message : `${sendStates[state]}${why ? `：${why}` : ""}`}</span>
+        <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
         {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
-        {state === "waiting" && !("seatId" in target && message.error) && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
+        {message.held && "seatId" in target ? <Withdraw className={action} run={() => withdrawHeld(spaceId, target.seatId, messageId)} />
+          : state === "waiting" && !("seatId" in target && message.error) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
       </p>}>
       {message.content}
     </Bubble>

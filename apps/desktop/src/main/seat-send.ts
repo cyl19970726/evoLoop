@@ -2,9 +2,10 @@
  * Words for a seat (docs/architecture/agent-seats.md, 发话). The service writes them down and then puts them into whichever Session holds
  * the seat; this computer only says them once and asks what became of them.
  */
+import { randomUUID } from "node:crypto";
 import type { SeatMessage } from "@evoloop/contracts/seats";
 import type { ChatTarget, Failure, OutgoingMessage } from "../shared/bridge";
-import { projectPath, type Api } from "./api";
+import { projectPath, ServiceError, type Api } from "./api";
 
 export const seatIdOf = (target: string): string | null => {
   const read = JSON.parse(target) as ChatTarget;
@@ -18,6 +19,16 @@ export const sayToSeat = (api: Api, projectId: string, seatId: string, body: { o
 export const readSeatMessage = (api: Api, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> =>
   api.read<SeatMessage>(path(projectId, seatId, `/${messageId}`));
 
+/** Takes back words the seat still keeps. */
+export async function withdrawFromSeat(api: Api, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> {
+  for (let tries = 1; ; tries += 1) {
+    const now = await readSeatMessage(api, projectId, seatId, messageId);
+    if (now.state === "cancelled") return now;
+    try { return await api.write<SeatMessage>(path(projectId, seatId, `/${messageId}/cancel`), { operationId: randomUUID(), expectedVersion: now.version, reason: "使用者撤回" }); }
+    // It changed in between, as when the reason it is held for changes: read and asked again.
+    catch (error) { if (tries === 3 || !(error instanceof ServiceError) || error.code !== "VERSION_CONFLICT") throw error; }
+  }
+}
 export interface SeatOutcome {
   /** `gone`: withdrawn, nothing left to show. `read`: said into a running Turn and taken. */
   state: OutgoingMessage["state"] | "gone" | "read";

@@ -135,6 +135,11 @@ export class Outbox {
     this.put(next);
     if (state === "unconfirmed") this.lookSoon(); else if (this.deps.isOpen(row.target!)) this.deps.onArrived(row.target!);
   }
+  /** The seat answered about words of its own: a row of them here follows. */
+  heardSeat(target: string, message: SeatMessage): void {
+    const row = this.rows.find(item => item.kind === "chat" && item.target === target && item.messageId === message.messageId);
+    if (row) this.heardFromSeat(row, message);
+  }
   /**
    * The seat was read: what waits here and is neither kept there nor unconfirmed there has moved on since it was last asked about, into a
    * Turn or into a Session's queue. Asked by its ID which.

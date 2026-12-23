@@ -11,6 +11,7 @@ import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
 import { SeatChats, seatTargetKey } from "./seat-chat";
+import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
 import type { Store } from "./store";
 import { withSessionState } from "./team";
@@ -105,7 +106,7 @@ export class Space {
     this.chats = new Chats({ api, store, projectId: info.projectId, link: () => this.link.view, mayRead: () => this.mayRead(), onUnauthenticated,
       sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
       ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
-    this.seats = new SeatChats({ api, projectId: info.projectId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
+    this.seats = new SeatChats({ api, projectId: info.projectId, me: info.actorId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
   }
@@ -355,9 +356,19 @@ export class Space {
     return { ok: true, value: { ...ids, ...this.outbox.standing(ids.operationId) } };
   }
   retry(operationId: string): Reply<null> { return this.outbox.retry(operationId); }
-  edit(operationId: string): Reply<{ text: string }> {
+  edit(operationId: string, into?: ChatTarget): Reply<{ text: string }> {
     const row = this.deps.store.outgoing("chat").find(item => item.operationId === operationId);
-    return this.outbox.edit(operationId, row?.target ? chatDraftKey(JSON.parse(row.target) as ChatTarget) : "");
+    return this.outbox.edit(operationId, into ? chatDraftKey(into) : row?.target ? chatDraftKey(JSON.parse(row.target) as ChatTarget) : "");
+  }
+  async withdraw(seatId: string, messageId: string): Promise<Reply<null>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有撤回。" } };
+    try {
+      this.outbox.heardSeat(seatTargetKey(seatId), await withdrawFromSeat(this.deps.api, this.deps.info.projectId, seatId, messageId));
+      return { ok: true, value: null };
+    } catch (error) {
+      const failure = failureOf(error);
+      return { ok: false, error: failure.code === "VERSION_CONFLICT" ? { ...failure, message: "情况一直在变，再试一次。" } : failure };
+    } finally { this.refresh({ name: "seat", id: seatId }); }
   }
   run(command: { type: string }): Promise<Reply<CommandOutcome>> { return this.outbox.run(command); }
   watchOperations(listener: (operations: PendingOperation[]) => void): () => void {

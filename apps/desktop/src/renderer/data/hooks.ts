@@ -91,7 +91,7 @@ const boxes = new Map<string, { save(): Promise<unknown>; show(text: string): vo
 export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
   const box = boxes.get(`${spaceId}:${chatDraftKey(target)}`);
   await box?.save();
-  const reply = await ask("chat.edit", { spaceId, operationId });
+  const reply = await ask("chat.edit", { spaceId, operationId, into: target });
   if (reply.ok) box?.show(reply.value.text);
 }
 

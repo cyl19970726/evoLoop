@@ -221,8 +221,11 @@ class Room {
     if (native && !wasEmpty && page.entries.length && !log.touches(last.entries)) {
       // More was said meanwhile than is read at once: what is here would leave a hole. It can be read again from above.
       cut = true;
+      // Said into a running Turn from here: the service keeps no message of it that could be read again.
+      const said = [...log.saved.values()].filter(message => message.clientId !== null && message.id === `message:${message.clientId}`);
       log.clear(); this.places.clear(); this.moreStored = false;
       this.deps.store.deleteChat(this.key); log.removed.clear();
+      log.mergeSaved(said);
     }
     const fresh = !log.native.length;
     if (fresh) this.olderCursor = native ? last.nextCursor : page.messagesCursor;

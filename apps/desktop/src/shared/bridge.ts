@@ -100,6 +100,10 @@ export interface ChatSegment {
 }
 /** The person's own words that are not in the timeline yet. They leave this list when their entry appears. */
 export interface OutgoingMessage {
+  /** Kept at the seat, and said by this person: `chat.withdraw` takes it back. */
+  held?: true;
+  /** Somebody else said it: it is shown as theirs, and nothing is offered on it. */
+  other?: true;
   operationId: string;
   messageId: string;
   content: string;
@@ -192,6 +196,8 @@ export const requestSchemas = {
   "network.back": z.strictObject({}),
   "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
   "chat.older": z.strictObject({ spaceId, target: chatTarget }),
+  /** Takes back words the seat still keeps. */
+  "chat.withdraw": z.strictObject({ spaceId, seatId: z.uuid(), messageId: z.uuid() }),
   /**
    * One entry whole: an answer the list has cut (`truncated`), or a step with its input and output (`detail`). Asked of the service each time. The
    * whole text of an answer also takes its place in the chat; what a step read and wrote is only in this answer and is not kept on this computer.
@@ -210,7 +216,8 @@ export const requestSchemas = {
     wait: z.boolean().default(false) }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
   /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
-  "chat.edit": z.strictObject({ spaceId, operationId: z.uuid() }),
+  /** `into`: the chat whose box takes the words, when that is not the one they were sent to. */
+  "chat.edit": z.strictObject({ spaceId, operationId: z.uuid(), into: chatTarget.optional() }),
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes) }) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
   /** An empty text removes the draft. */
@@ -229,6 +236,7 @@ export interface RequestValues {
   "network.back": null;
   "resource.refresh": null;
   "chat.older": null;
+  "chat.withdraw": null;
   "chat.entry": WorkspaceEntry;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */

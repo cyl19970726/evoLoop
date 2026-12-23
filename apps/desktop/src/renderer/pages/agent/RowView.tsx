@@ -4,6 +4,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone } from "../../data/hooks";
+import { Withdraw } from "./Withdraw";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
@@ -75,7 +76,7 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
         {media}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
           <span>排队中{waiting ? `：${waiting}` : ""}</span>
-          {entry.id.startsWith("message:") && <button type="button" className={quietButton} onClick={() => withdraw(entry.id.slice("message:".length))}>撤回</button>}
+          {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
         </p>}
         {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
         {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
