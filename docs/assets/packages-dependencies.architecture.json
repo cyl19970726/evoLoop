@@ -30,8 +30,8 @@
     {
       "id": "wb",
       "type": "frontend",
-      "label": "apps/workbench",
-      "sublabel": "React · TanStack",
+      "label": "workbench · desktop",
+      "sublabel": "两个应用，依赖相同",
       "pos": [
         270,
         40

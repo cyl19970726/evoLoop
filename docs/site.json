@@ -260,6 +260,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/desktop-data-layer.md",
+      "title": "桌面客户端的数据层",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",

@@ -1,0 +1,362 @@
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
+import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
+import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
+import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
+import { isLocal } from "./address";
+import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import { Again } from "./again";
+import { Chats, freshnessOf, targetKey } from "./chats";
+import { Link, type Refused } from "./link";
+import { Outbox } from "./outbox";
+import { affectedBy, sources } from "./resources";
+import type { Store } from "./store";
+import { withSessionState } from "./team";
+
+/** A resource at least one page is looking at. */
+interface Open {
+  ref: ResourceRef;
+  listeners: Set<(snapshot: Snapshot<unknown>) => void>;
+  /** Kept parsed while it is on screen. */
+  held: { data: unknown; readAt: string; stale: boolean } | null;
+  reading: boolean;
+  /** Something changed while it was being read: the answer may be from before. */
+  again: boolean;
+  error: Failure | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  lastReadAt: number;
+  retry: Again;
+}
+export interface SpaceDeps {
+  info: SpaceInfo;
+  api: Api;
+  store: Store;
+  onLink(view: LinkView): void;
+  /** The credential is no longer good for this project, or for anything. */
+  onRefused(what: Refused, error: Failure): void;
+  /** The service says what this identity may see has changed. */
+  onPermissionsChanged(): void;
+  /** How many things wait for this person here. */
+  onWaiting(count: number | null): void;
+  /** Whether this project is the open one. The others keep only the count and the team up to date. */
+  inFront: boolean;
+  /** Whether the window can be seen. */
+  visible(): boolean;
+  /** Whether this computer is on a network at all. */
+  network(): boolean;
+  /** Several events about one object within this time are read once. */
+  gatherMs?: number;
+  /** One resource is not read more often than this, however many events come. */
+  spacingMs?: number;
+  link?: { silenceMs?: number; firstWaitMs?: number };
+  frameMs?: number;
+  saveMs?: number;
+  lookupMs?: number;
+  /** The first wait before a reading that failed is tried again. */
+  againMs?: number;
+}
+/** Kept up to date in every project, open or not. */
+const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
+/** Nobody looks at a project in the background: a few seconds later is soon enough. */
+const backgroundSpacingMs = 5000;
+
+/**
+ * One project as one identity: its connection, its local copy, and what the pages are looking at. Every signed-in project has one. In the
+ * background it follows the stored events only; text that agents write meanwhile is not looked at, and is read when somebody opens the chat.
+ */
+export class Space {
+  readonly link: Link;
+  private readonly open = new Map<string, Open>();
+  private closed = false;
+  /** Until there is a token the copy is shown and the service is asked nothing. */
+  private authorized = false;
+  private inFront: boolean;
+  private readonly chats: Chats;
+  private readonly outbox: Outbox;
+  private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
+  private expiry: ReturnType<typeof setTimeout> | null = null;
+  private counted: number | null | undefined;
+  /** Turns the event stream says are running now, by Session. The stored state follows a second later. */
+  private readonly running = new Map<string, string>();
+  private overlaid: { body: unknown; key: string; shown: unknown } | null = null;
+
+  constructor(private readonly deps: SpaceDeps) {
+    const { api, store, info } = deps;
+    this.inFront = deps.inFront;
+    this.link = new Link({
+      open: (after, signal) => api.request(projectPath(info.projectId, `/events/stream${after === null ? "" : `?after=${after}`}`), { signal, headers: { Accept: "text/event-stream" } }),
+      position: () => store.position(),
+      heardAt: () => store.heardAt(),
+      wants: kind => this.inFront || !kind.startsWith("chat."),
+      onFrame: frame => this.frame(frame),
+      onView: view => { this.linkChanged(view); },
+      onRefused: deps.onRefused,
+      longestWaitMs: () => deps.visible() && (isLocal(info.origin) || deps.network()) ? 5000 : 30_000,
+      ...deps.link,
+    });
+    const onUnauthenticated = (code: string) => { if (!this.closed) deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); };
+    this.outbox = new Outbox({ api, store, projectId: info.projectId, actorId: info.actorId, mayRead: () => this.mayRead(), onUnauthenticated,
+      onChanged: target => { if (target) this.chats?.changed(target); else this.operationsChanged(); },
+      onArrived: target => this.chats.touchTarget(target), showInput: (target, message) => this.chats.showInput(target, message), isOpen: target => this.chats.isOpen(target),
+      ...deps.lookupMs === undefined ? {} : { lookupMs: deps.lookupMs } });
+    this.chats = new Chats({ api, store, projectId: info.projectId, link: () => this.link.view, mayRead: () => this.mayRead(), onUnauthenticated,
+      sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
+      ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
+    for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
+  }
+  /** The person opened this project, or went to another. The connection stays. */
+  setInFront(inFront: boolean): void {
+    if (this.inFront === inFront) return;
+    this.inFront = inFront;
+    this.running.clear(); this.redraw({ name: "team" });
+    if (inFront) this.chats.interrupted();
+  }
+  /** The window can be seen again. */
+  now(): void { this.chats.now(); }
+  start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
+  /** No token could be had. */
+  halt(error: Failure): void { this.link.halt(error); }
+  /** `deleting`: nothing more is written to the copy. */
+  close(deleting = false): void {
+    if (deleting) this.chats.abandon(); else this.chats.close();
+    this.outbox.close();
+    this.closed = true;
+    this.link.stop();
+    if (this.expiry) clearTimeout(this.expiry);
+    for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
+    this.open.clear();
+  }
+
+  // ---- The event stream -------------------------------------------------------------------------------------------------------
+
+  private frame(frame: ProjectStreamFrame): void {
+    const { store } = this.deps;
+    switch (frame.kind) {
+      case "object.changed": case "decision.changed": case "session.state": {
+        // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
+        // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
+        const touched = store.keep<ResourceRef[] | null>(() => { const refs = this.apply(frame); store.setPosition(frame.seq, frame.at); return refs; }, null) 
+          ?? [...affectedBy(frame).map(item => item.ref), ...frame.kind === "session.state" ? [{ name: "team" } as const] : []];
+        for (const ref of touched) this.touched(ref);
+        if (frame.kind === "object.changed" && frame.sessionId && ["message", "direct_input", "run"].includes(frame.objectType)) this.chats.touched(frame.sessionId);
+        return;
+      }
+      case "chat.delta": case "chat.item": case "chat.turn": case "chat.reset":
+        if (!this.inFront) return;
+        if (frame.kind === "chat.turn" && (frame.turn.state === "running" ? this.running.get(frame.sessionId) !== frame.turn.id : this.running.get(frame.sessionId) === frame.turn.id)) {
+          if (frame.turn.state === "running") this.running.set(frame.sessionId, frame.turn.id); else this.running.delete(frame.sessionId);
+          const team = this.open.get("team:"); if (team) this.emit(team);
+        }
+        this.chats.frame(frame);
+        return;
+      case "ready":
+        if (!frame.chat) store.deleteNativeChats();
+        store.setPosition(frame.head, frame.at);
+        // Text is not sent again after a break, nor is the end of a Turn.
+        this.running.clear();
+        this.chats.interrupted();
+        this.outbox.resumed();
+        return;
+      case "beat":
+        store.setPosition(frame.head, frame.at);
+        return;
+      case "reset":
+        store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
+        for (const item of this.open.values()) this.touched(item.ref);
+        return;
+      case "closed":
+        if (frame.code === "PERMISSIONS_CHANGED") this.deps.onPermissionsChanged();
+        return;
+      default: // kinds this client does not know
+    }
+  }
+  /** Writes what one event changes and returns what it made stale. */
+  private apply(event: StoredProjectEvent): ResourceRef[] {
+    const { store } = this.deps, touched: ResourceRef[] = [];
+    for (const { ref, version } of affectedBy(event)) if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
+    if (event.kind === "session.state") {
+      const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
+      if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
+      else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
+    }
+    return touched;
+  }
+
+  private linkChanged(view: LinkView): void {
+    if (this.closed) return;
+    if (view.state !== "online") this.running.clear();
+    this.deps.onLink(view);
+    this.chats.linkChanged();
+    for (const item of this.open.values()) {
+      this.emit(item);
+      item.retry.reset();
+      if (this.mayRead() && (!item.held || item.held.stale)) this.schedule(item, 0);
+    }
+  }
+  /** Reading before the stream is ready could miss a change made in between, so reads wait for it. A service without a stream can still be read. */
+  private mayRead(): boolean { return this.authorized && (this.link.view.state === "online" || this.link.view.state === "stopped"); }
+
+  // ---- What the pages look at ---------------------------------------------------------------------------------------------------
+
+  /** Calls `listener` with the present value before it returns, then with every change. */
+  watch(ref: ResourceRef, listener: (snapshot: Snapshot<unknown>) => void): () => void {
+    const key = keyOf(ref);
+    let item = this.open.get(key);
+    if (!item) {
+      item = { ref, listeners: new Set(), held: null, reading: false, again: false, error: null, timer: null, lastReadAt: 0, retry: new Again(this.deps.againMs) };
+      this.open.set(key, item);
+      this.load(item);
+      this.deps.store.touchResource(ref.name, refKey(ref));
+    }
+    const found = item;
+    found.listeners.add(listener);
+    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
+    listener(this.snapshot(found));
+    return () => {
+      found.listeners.delete(listener);
+      if (found.listeners.size || this.open.get(key) !== found) return;
+      if (found.timer) clearTimeout(found.timer);
+      this.open.delete(key);
+    };
+  }
+  refresh(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item && this.mayRead()) this.schedule(item, 0); }
+
+  private load(item: Open): void {
+    const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
+    item.held = row && { data: row.body, readAt: row.readAt, stale: row.stale };
+  }
+  private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
+  /** Changed by what is known here, without reading it again. */
+  private patch(ref: ResourceRef, data: unknown): void {
+    this.deps.store.patchResource(ref.name, refKey(ref), data);
+    const item = this.open.get(keyOf(ref));
+    if (item?.held) { item.held = { ...item.held, data }; this.emit(item); }
+  }
+
+  private snapshot(item: Open): Snapshot<unknown> {
+    const { held, error } = item;
+    const freshness = freshnessOf(this.link.view, { has: held !== null, stale: held?.stale === true, reading: item.reading, waiting: item.timer !== null, error });
+    return { data: item.ref.name === "team" ? this.team() : held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
+  }
+  private emit(item: Open): void { const snapshot = this.snapshot(item); for (const listener of item.listeners) listener(snapshot); }
+
+  /** Its local copy is out of date. On screen: read it soon. Not on screen: it is read when it is opened. */
+  private touched(ref: ResourceRef): void {
+    const item = this.open.get(keyOf(ref));
+    if (!item) return;
+    if (item.held) item.held.stale = true;
+    if (item.reading) item.again = true;
+    else if (this.mayRead()) this.schedule(item, this.deps.gatherMs ?? 100);
+    this.emit(item);
+  }
+  private schedule(item: Open, wait: number): void {
+    if (item.reading) return;
+    if (item.timer) { if (wait) return; clearTimeout(item.timer); }
+    const spaced = item.lastReadAt + (this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs)) - Date.now();
+    // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
+    item.timer = setTimeout(() => { item.timer = null; if (this.mayRead()) void this.read(item); }, wait === 0 ? 0 : Math.max(wait, spaced));
+  }
+
+  private async read(item: Open): Promise<void> {
+    const { store, api, info } = this.deps, { ref } = item, id = refKey(ref), source = sources[ref.name as ResourceName];
+    const live = () => !this.closed && this.open.get(keyOf(ref)) === item;
+    item.reading = true; item.again = false; item.lastReadAt = Date.now();
+    this.emit(item);
+    let failure: Failure | null = null, final = false;
+    try {
+      const body = await source.read(api, info.projectId, id);
+      if (this.closed) return;
+      // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
+      const version = source.version?.(body as never) ?? null, stale = item.again || !live();
+      const readAt = store.putResource(ref.name, id, { body, version, stale });
+      item.held = { data: body, readAt, stale };
+    } catch (error) {
+      if (this.closed) return;
+      failure = failureOf(error);
+      if (item.held) item.held.stale = true;
+      if (error instanceof ServiceError) {
+        final = [401, 403, 404].includes(error.status);
+        if (error.status === 401) { this.deps.onRefused("identity", { code: error.code, message: "这个令牌不能用了。" }); return; }
+        // Gone, or no longer for this identity: the copy goes too.
+        if (error.status === 403 || error.status === 404) { store.deleteResource(ref.name, id); item.held = null; }
+      }
+    }
+    item.reading = false; item.error = failure;
+    if (!live()) return;
+    if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
+    else if (!final) this.schedule(item, item.retry.next());
+    this.emit(item);
+  }
+
+  // ---- What waits, and who works -------------------------------------------------------------------------------------------------
+
+  private held<T>(name: "decisions" | "team"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
+  /** The team, with those working whose Turn just began. The same object while nothing changed. */
+  private team(): TeamView | null {
+    const body = this.held<TeamView>("team"), key = [...this.running.keys()].join();
+    if (!body || !key) return body;
+    if (this.overlaid?.body !== body || this.overlaid.key !== key) {
+      const members = body.members.map(member => member.sessionId && this.running.has(member.sessionId) && (member.state === "idle" || member.state === "starting") ? { ...member, state: "working" as const } : member);
+      this.overlaid = { body, key, shown: { ...body, members } };
+    }
+    return this.overlaid.shown as TeamView;
+  }
+  private sessionState(sessionId: string): ProjectSessionState | null { return this.team()?.members.find(member => member.sessionId === sessionId)?.state ?? null; }
+  /** A request with a time limit is over at that time, whatever the connection does. */
+  private count(): void {
+    const decisions = this.held<DecisionsForMe>("decisions");
+    if (this.expiry) clearTimeout(this.expiry);
+    this.expiry = null;
+    if (decisions) {
+      const now = new Date(), left = stillWaiting(decisions, now);
+      if (left.items.length < decisions.items.length) { this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }); return; }
+      const next = Math.min(...left.items.flatMap(item => item.kind === "decision_request" && item.expiresAt ? [Date.parse(item.expiresAt)] : []));
+      if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
+    }
+    const count = decisions && waitingCount(decisions);
+    if (count !== this.counted) { this.counted = count; this.deps.onWaiting(count); }
+  }
+
+  // ---- Conversations and operations -----------------------------------------------------------------------------------------------
+
+  watchChat(target: ChatTarget, listener: (push: ChatPush) => void): () => void {
+    if ("sessionKey" in target) return this.chats.watch(target.sessionKey as `owned:${string}`, listener);
+    listener({ kind: "snapshot", snapshot: { data: null, readAt: null, freshness: "failed", error: { code: "NOT_IMPLEMENTED", message: "这个服务还不能按席位对话。" } } });
+    return () => undefined;
+  }
+  older(target: ChatTarget): void { if ("sessionKey" in target) this.chats.older(target.sessionKey); }
+  async media(sessionKey: string, mediaId: string, variant: "thumb" | "original"): Promise<Reply<Picture>> {
+    if (!sessionKey.startsWith("owned:")) return { ok: false, error: { code: "MEDIA_UNAVAILABLE", message: "这段对话的图片不在服务里。" } };
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } };
+    const path = `/sessions/${encodeURIComponent(sessionKey.slice("owned:".length))}/media/${encodeURIComponent(mediaId)}?variant=${variant}`;
+    try { return { ok: true, value: await this.deps.api.picture(projectPath(this.deps.info.projectId, path)) }; }
+    catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  async entry(sessionKey: string, turnId: string, itemId: string): Promise<Reply<WorkspaceEntry>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，全文没有存在这台电脑上。" } };
+    try {
+      const entry = await this.deps.api.read<WorkspaceEntry>(projectPath(this.deps.info.projectId, `/session-work/${encodeURIComponent(sessionKey)}/timeline/items/${encodeURIComponent(itemId)}?${new URLSearchParams({ turnId })}`));
+      if (entry.kind === "message") this.chats.whole(sessionKey, entry);
+      return { ok: true, value: entry };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  send(target: ChatTarget, content: string, whenBusy: "interject" | "queue"): Reply<{ operationId: string; messageId: string }> {
+    if (!("sessionKey" in target) || !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
+    return { ok: true, value: this.outbox.send(targetKey(target.sessionKey), content, whenBusy === "interject", chatDraftKey(target)) };
+  }
+  retry(operationId: string): Reply<null> { return this.outbox.retry(operationId); }
+  edit(operationId: string): Reply<{ text: string }> {
+    const row = this.deps.store.outgoing("chat").find(item => item.operationId === operationId);
+    return this.outbox.edit(operationId, row?.target ? chatDraftKey(JSON.parse(row.target) as ChatTarget) : "");
+  }
+  run(command: { type: string }): Promise<Reply<CommandOutcome>> { return this.outbox.run(command); }
+  watchOperations(listener: (operations: PendingOperation[]) => void): () => void {
+    this.operationListeners.add(listener);
+    listener(this.outbox.operations());
+    return () => { this.operationListeners.delete(listener); };
+  }
+  private operationsChanged(): void { const operations = this.outbox.operations(); for (const listener of this.operationListeners) listener(operations); }
+}
+const keyOf = (ref: ResourceRef): string => `${ref.name}:${refKey(ref)}`;

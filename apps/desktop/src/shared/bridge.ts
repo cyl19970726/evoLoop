@@ -1,0 +1,242 @@
+/**
+ * What a page may ask the main process, and what it gets back. This is the whole surface: the page has no Node, no token and no
+ * network of its own. How to use it from a page: docs/architecture/desktop-data-layer.md; the React hooks are in renderer/data/.
+ *
+ * Every call and subscription names its `spaceId`, so words typed for one project can never reach another after a switch.
+ */
+import { z } from "zod";
+import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { ImageType } from "@evoloop/contracts/session-media";
+import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
+
+// ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
+
+export interface Failure {
+  /** The service's own code when it answered with one; otherwise one of `localCodes`. */
+  code: string;
+  /** One sentence a person can read. */
+  message: string;
+}
+export const localCodes = ["OFFLINE", "UNREACHABLE", "ADDRESS_INVALID", "ADDRESS_INSECURE", "NOT_EVOLOOP", "NO_PROJECT", "KEYCHAIN_UNAVAILABLE",
+  "INVALID_REQUEST", "SPACE_GONE", "NOT_IMPLEMENTED"] as const;
+export type LocalCode = (typeof localCodes)[number];
+export type Reply<T> = { ok: true; value: T } | { ok: false; error: Failure };
+
+// ---- Topics: subscribe, get the present value at once, then every change ---------------------------------------------------------
+
+/** One project on one service as one identity. Everything stored on this computer is kept apart per space. */
+export interface Space {
+  id: string;
+  origin: string;
+  projectId: string;
+  projectTitle: string;
+  actorId: string;
+}
+export interface AppView {
+  spaces: Space[];
+  /** Null: nobody is signed in, show the sign-in page. */
+  currentId: string | null;
+  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: never read on this computer. */
+  waiting: Record<string, number>;
+  /** Why the last sign-in ended by itself (the token was refused, the project was taken away). Null after a normal sign-out. */
+  notice: (Failure & { origin: string }) | null;
+  /** This computer cannot keep what comes in, or a damaged copy was made anew: said wherever the person is. The chats go on. Null: all is kept. */
+  storage: Failure | null;
+}
+
+/** The connection of one space. */
+export type LinkView =
+  /** Making contact: the application was just opened, or the computer woke up. Saved content is already on screen. */
+  | { state: "connecting" }
+  /** `chat` false: this identity gets no streamed text; conversations are read, not streamed. */
+  | { state: "online"; chat: boolean }
+  /**
+   * It keeps trying by itself. `since`: when this client noticed. `heardAt`: the last time anything came from the service, also in an earlier
+   * run, so what is on screen is from then; null when never.
+   */
+  | { state: "offline"; since: string; heardAt: string | null; error: Failure }
+  /** It will not try again by itself: the client is too old, the address goes through the Hub, the service has no event stream. */
+  | { state: "stopped"; error: Failure };
+
+/**
+ * How far to trust what is on screen.
+ *  current   the same as the service, as far as its events tell
+ *  checking  being compared or read again now; keep it on screen
+ *  saved     no connection: what was read at `readAt`
+ *  failed    the last read failed (`error`); `data` is what was read before
+ */
+export type Freshness = "current" | "checking" | "saved" | "failed";
+export interface Snapshot<T> {
+  /** Null: never read on this computer. With `checking` that is a first load; with `saved` there is nothing to show offline. */
+  data: T | null;
+  /** When `data` was read from the service. */
+  readAt: string | null;
+  freshness: Freshness;
+  error: Failure | null;
+}
+
+/** Whom a chat is with. Take it from `TeamMember.chat`; do not build one. */
+export const chatTarget = z.union([
+  z.strictObject({ seatId: z.uuid() }),
+  z.strictObject({ sessionKey: z.string().regex(/^(?:owned|external):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
+]);
+export type ChatTarget = z.infer<typeof chatTarget>;
+/** The draft key of a chat; `chat.send` clears the same one. */
+export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ? `chat:seat:${target.seatId}` : `chat:${target.sessionKey}`;
+
+/** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
+export interface ChatSegment {
+  sessionKey: SessionKey;
+  /** Set where the seat changed its main Session: draw one line above this segment. */
+  handover: { at: string; by: string; reason: string } | null;
+  /** Oldest first, already merged with what is being written now: the body of a running entry grows by itself. */
+  entries: WorkspaceEntry[];
+  /** For folding work into cards: `entry.turnId` points here, and the Task is in `turn.origin`. */
+  turns: WorkspaceTurn[];
+}
+/** The person's own words that are not in the timeline yet. They leave this list when their entry appears. */
+export interface OutgoingMessage {
+  operationId: string;
+  messageId: string;
+  content: string;
+  createdAt: string;
+  /**
+   * sending      on its way
+   * unconfirmed  the answer was lost; it is being looked up by its operation ID. `chat.retry` sends the same operation again, never twice.
+   *              With `error.code` DELIVERY_UNCONFIRMED the service has the words but cannot say whether the agent got them, and will not repeat them:
+   *              `chat.retry` then says them again as a new message (the agent may hear them twice), `chat.edit` takes them back into the draft
+   * refused      the service said no (`error`); nothing was saved there. Offer to edit and send again
+   * waiting      the service has it, the agent has not read it yet (`error` says why, when known)
+   */
+  state: "sending" | "unconfirmed" | "refused" | "waiting";
+  error: Failure | null;
+}
+export interface ChatView {
+  title: string;
+  /** Oldest first. */
+  segments: ChatSegment[];
+  /** Whether there is more above. `chat.older` reads it. */
+  older: "more" | "loading" | "failed" | "end";
+  outgoing: OutgoingMessage[];
+  /** What the agent is doing; null when not known. */
+  session: ProjectSessionState | null;
+}
+/** The first message is always a snapshot. `renderer/data` applies the patches: a page only ever sees the whole view. */
+export type ChatPush =
+  | { kind: "snapshot"; snapshot: Snapshot<ChatView> }
+  /** At most one message per animation frame, however fast the text comes; one a second while the window is hidden. */
+  | { kind: "patches"; patches: ChatPatch[] };
+export type ChatPatch =
+  /** Text to append to one entry. */
+  | { op: "text"; sessionKey: SessionKey; entryId: string; text: string }
+  /** Replaces the entry with this ID. A new one goes before `before`, or at the end. */
+  | { op: "entry"; sessionKey: SessionKey; entry: WorkspaceEntry; before: string | null }
+  /** Older ones, above everything there is. */
+  | { op: "older"; sessionKey: SessionKey; entries: WorkspaceEntry[] }
+  | { op: "turn"; sessionKey: SessionKey; turn: WorkspaceTurn }
+  | { op: "view"; set: Partial<Omit<ChatView, "segments">> }
+  | { op: "snapshot"; set: Omit<Snapshot<never>, "data"> };
+
+/** An operation other than a chat message whose result is not known yet. */
+export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" }
+
+const spaceId = z.string().regex(/^[0-9a-f]{32}$/);
+export const topicSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("app") }),
+  z.strictObject({ kind: z.literal("link"), spaceId }),
+  z.strictObject({ kind: z.literal("resource"), spaceId, ref: resourceRef }),
+  z.strictObject({ kind: z.literal("chat"), spaceId, target: chatTarget }),
+  z.strictObject({ kind: z.literal("operations"), spaceId }),
+]);
+export type Topic = z.infer<typeof topicSchema>;
+export type TopicMessage<T extends Topic> =
+  T extends { kind: "app" } ? AppView
+  : T extends { kind: "link" } ? LinkView
+  : T extends { kind: "resource"; ref: { name: infer N extends ResourceName } } ? Snapshot<ResourceTypes[N]>
+  : T extends { kind: "chat" } ? ChatPush
+  : T extends { kind: "operations" } ? PendingOperation[]
+  : never;
+
+// ---- Requests: one answer each -------------------------------------------------------------------------------------------------
+
+/** The commands a page may send. The main process adds `projectId` and `operationId` and checks the whole against the service's own schema. */
+export const pageCommandTypes = ["decision.request.answer", "session.input.reply", "session.message.cancel"] as const;
+export type PageCommandType = (typeof pageCommandTypes)[number];
+
+export type CommandOutcome =
+  | { status: "applied"; operationId: string; entityId: string }
+  /** The service refused; nothing changed. `currentVersion` when somebody else changed it first: read it again. */
+  | { status: "rejected"; operationId: string; error: Failure; currentVersion: number | null }
+  /** Not known. It stays in the `operations` topic and is looked up by its ID until it is. */
+  | { status: "unconfirmed"; operationId: string };
+
+const text = z.string().trim().min(1).max(16000);
+const draftKey = z.string().min(1).max(200);
+export const requestSchemas = {
+  /** The token goes in here once and never comes back out. On success the new space is already the current one. */
+  "account.login": z.strictObject({ address: z.string().trim().min(1).max(2048), token: z.string().trim().min(1).max(4096) }),
+  /**
+   * Deletes the token and everything stored for this identity on this computer, in all its projects, the person's unsent words included. When there
+   * are such words it does nothing and says how many; ask the person once, then come again with `discardUnsent`.
+   */
+  "account.logout": z.strictObject({ spaceId, discardUnsent: z.boolean().default(false) }),
+  "account.dismissNotice": z.strictObject({}),
+  "space.select": z.strictObject({ spaceId }),
+  /** "Try again now", without waiting for the next attempt. */
+  "link.retry": z.strictObject({ spaceId }),
+  /** Only from main.tsx: Chromium tells the page, not the main process, that the network is there again. */
+  "network.back": z.strictObject({}),
+  "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
+  "chat.older": z.strictObject({ spaceId, target: chatTarget }),
+  /**
+   * One entry whole: an answer the list has cut (`truncated`), or a step with its input and output (`detail`). Asked of the service each time. The
+   * whole text of an answer also takes its place in the chat; what a step read and wrote is only in this answer and is not kept on this computer.
+   */
+  "chat.entry": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), turnId: z.string().min(1).max(256), nativeItemId: z.string().min(1).max(256) }),
+  /**
+   * The bytes of one picture of the chat (`entry.media`, kind "image"). Only PNG, JPEG, GIF and WebP up to the service's own limit; anything else fails.
+   * Asked of the service each time and never stored on this computer: keep it while it is shown.
+   */
+  "chat.media": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), mediaId: z.uuid(), variant: z.enum(["thumb", "original"]) }),
+  /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
+  "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject") }),
+  "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
+  /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
+  "chat.edit": z.strictObject({ spaceId, operationId: z.uuid() }),
+  "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes) }) }),
+  "draft.read": z.strictObject({ spaceId, key: draftKey }),
+  /** An empty text removes the draft. */
+  "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
+  /** Opens an https (or mailto) address in the person's own browser. */
+  "external.open": z.strictObject({ url: z.string().max(4096) }),
+} as const;
+export type RequestName = keyof typeof requestSchemas;
+export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
+export interface RequestValues {
+  "account.login": { spaceId: string };
+  "account.logout": { signedOut: boolean; unsent: number };
+  "account.dismissNotice": null;
+  "space.select": null;
+  "link.retry": null;
+  "network.back": null;
+  "resource.refresh": null;
+  "chat.older": null;
+  "chat.entry": WorkspaceEntry;
+  "chat.media": { mediaType: ImageType; bytes: Uint8Array };
+  "chat.send": { operationId: string; messageId: string };
+  "chat.retry": null;
+  "chat.edit": { text: string };
+  "command.run": CommandOutcome;
+  "draft.read": { text: string };
+  "draft.write": null;
+  "external.open": null;
+}
+
+/** `window.evoloop`, the only thing the preload script puts on the page. */
+export interface DesktopBridge {
+  request<N extends RequestName>(name: N, input: RequestInput<N>): Promise<Reply<RequestValues[N]>>;
+  /** Calls `onMessage` with the present value, then with every change, until the returned function is called. */
+  subscribe<T extends Topic>(topic: T, onMessage: (message: TopicMessage<T>) => void): () => void;
+}
