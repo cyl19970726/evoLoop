@@ -280,12 +280,33 @@ const message = (id: string, text: string, verdict: "pass" | "blocked", minutes:
 
 test("send gate: the newest incoming cursor only moves forward, numerically", async () => {
   assert.ok(cursorAfter("10", "9") && !cursorAfter("9", "10") && cursorAfter("1", null) && !cursorAfter("010", "10"));
-  await outbound.recordIncoming(groups[2]!, ["9", "10", "8"], at(1));
-  await outbound.recordIncoming(groups[2]!, ["7"], at(2));
+  const said = (cursor: string, sender: string | null = "wxid_agent", text = `消息 ${cursor}`) => ({ cursor, sender, text });
+  const keep = { keepText: true };
+  await outbound.recordIncoming(groups[2]!, [said("9"), said("10", "wxid_hhh", "A-1 我来"), said("8", null)], at(1), keep);
+  await outbound.recordIncoming(groups[2]!, [said("7"), said("9", "someone-else", "改写")], at(2), keep);
   assert.equal(await outbound.lastIncoming(groups[2]!), "10");
-  await outbound.recordIncoming(groups[2]!, ["11"], at(3));
+  await outbound.recordIncoming(groups[2]!, [{ ...said("11", "wxid_agent", "长".repeat(1200)), readAt: "2026-12-21T01:02:03.456+08:00" }], at(3), keep);
+  const kept = await outbound.incomingSince(groups[2]!, at(0));
+  assert.deepEqual(kept.map(m => [m.cursor, m.sender]), [["11", "wxid_agent"], ["7", "wxid_agent"], ["9", "wxid_agent"], ["8", null], ["10", "wxid_hhh"]],
+    "newest seen first; a message read twice keeps its first reading");
+  assert.equal(Array.from(kept[0]!.text).length, 1000, "the text is cut to 1000 characters");
+  assert.equal(kept[0]!.seenAt, at(3));
+  assert.deepEqual(kept.map(m => m.readAt), ["2026-12-20T17:02:03.456Z", null, null, null, null], "when it was read, when the runtime said; else null");
+  assert.deepEqual((await outbound.incomingSince(groups[2]!, at(2))).map(m => m.cursor), ["11", "7"]);
+  // A NUL or other control character never loses the round: it is taken out, and the other messages are stored with it.
+  await outbound.recordIncoming(groups[2]!, [said("12", "wx\u0000id", "A-1\u0000 扣了\u0007\n30"), said("13", "wxid_agent", "半个\ud800字")], at(4), keep);
+  const odd = await outbound.incomingSince(groups[2]!, at(4));
+  assert.deepEqual(odd.map(m => [m.cursor, m.sender, m.text]).sort(), [["12", "wxid", "A-1 扣了\n30"], ["13", "wxid_agent", "半个\ufffd字"]]);
+  assert.equal(await outbound.lastIncoming(groups[2]!), "13");
+  // Without keepText (a group the configuration does not list) only the cursor moves.
+  await outbound.recordIncoming(groups[2]!, [said("14", "wxid_agent", "不存")], at(5));
+  assert.deepEqual([await outbound.lastIncoming(groups[2]!), (await outbound.incomingSince(groups[2]!, at(5))).length], ["14", 0]);
+  // Retention: everything seen before the cut is deleted, of this project only.
+  assert.equal(await outbound.pruneIncoming(at(2)), 3, "the three messages first seen at at(1)");
+  assert.deepEqual((await outbound.incomingSince(groups[2]!, at(0))).map(m => m.cursor).sort(), ["11", "12", "13", "7"]);
+  await assert.rejects(pool.query("UPDATE group_incoming_message SET text='x' WHERE project_id=$1", [p]), /immutable/);
   assert.equal(await outbound.lastIncoming(groups[0]!), null, "another group has seen nothing");
-  assert.equal(await outbound.lastIncoming(groups[2]!), "11");
+  assert.equal(await outbound.lastIncoming(groups[2]!), "14");
   assert.deepEqual(await outbound.target(groups[2]!), { groupId: groups[2], sessionId: sessions[2], sessionActorId: "agent", conversationId: "group-2@chatroom", provider: "wechat", label: "群 2", state: "trial" });
 });
 

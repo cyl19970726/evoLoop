@@ -16,6 +16,8 @@ export const trialAttentionThresholdMs: Partial<Record<LeaderWorkTimingStage, {
   running: {stageOverdueMs:null,activityWithoutProgressMs:8*60*60*1000,observationGapMs:30*60*1000},
   awaiting_submission: {stageOverdueMs:60*60*1000,activityWithoutProgressMs:null,observationGapMs:null},
   awaiting_acceptance: {stageOverdueMs:8*60*60*1000,activityWithoutProgressMs:null,observationGapMs:null},
+  // Handed over and waiting for the person to use it: not stalled work, so no overdue notice (DEC-073).
+  awaiting_live_use: {stageOverdueMs:null,activityWithoutProgressMs:null,observationGapMs:null},
   awaiting_publication: {stageOverdueMs:24*60*60*1000,activityWithoutProgressMs:null,observationGapMs:null},
 };
 export function trialAttentionThreshold(phase:LeaderWorkTimingStage):TaskAttentionThreshold | null {

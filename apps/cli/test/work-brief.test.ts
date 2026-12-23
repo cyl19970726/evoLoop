@@ -179,8 +179,11 @@ test("work inbox lists what waits for this identity: handoffs as before, the dec
   const base = `/api/projects/${project}`;
   const request = { kind: "decision_request", id: "req-1", title: "合并请求：是否合入", detail: "请决定", proposedBy: "leader", at: "2026-12-20T05:00:00.000Z", taskId, version: 1 };
   const direct = { taskId, title: "一件等我使用的交付", deliveryId: "delivery-1" };
+  const mine = { taskId, title: "该我用一次", due: true, forYou: true };
   const result = await run(["work", "inbox", "--project", project], {
     [`${base}/handoffs/inbox`]: { items: [{ taskId, state: "assigned" }], nextCursor: null },
+    // Only what is due and for this identity belongs in the inbox.
+    [`${base}/live-use`]: { items: [mine, { ...mine, due: false }, { ...mine, forYou: false }], truncated: false },
     [`${base}/decisions-for-me`]: { items: [request], observedAt: "2026-12-20T05:30:00.000Z" },
     [`${base}/acceptance-relay/mine`]: { items: [], direct: [direct], directComplete: true, directTasksRead: 30 },
   });
@@ -189,8 +192,20 @@ test("work inbox lists what waits for this identity: handoffs as before, the dec
   assert.deepEqual(body.items, [{ taskId, state: "assigned" }], "the handoffs page keeps its keys");
   assert.deepEqual(body.decisionRequests, { state: "ok", items: [request] });
   assert.deepEqual(body.deliveriesToUse, { state: "ok", items: [direct] });
-  assert.deepEqual(body.waiting, { handoffs: 1, decisionRequests: 1, deliveriesToUse: 1, acceptanceRelays: 0 });
-  assert.deepEqual(result.calls, [`${base}/handoffs/inbox`, `${base}/decisions-for-me`, `${base}/acceptance-relay/mine?direct=1`]);
+  assert.deepEqual(body.liveUses, { state: "ok", items: [mine] });
+  assert.deepEqual(body.waiting, { handoffs: 1, decisionRequests: 1, deliveriesToUse: 1, acceptanceRelays: 0, liveUses: 1 });
+  assert.deepEqual(result.calls, [`${base}/handoffs/inbox`, `${base}/decisions-for-me`, `${base}/acceptance-relay/mine?direct=1`, `${base}/live-use`]);
+});
+
+test("work live-use reads everything waiting for real use, and --due keeps what has reached its date", async () => {
+  const path = `/api/projects/${project}/live-use`;
+  const view = { observedAt: "2026-12-23T00:00:00.000Z", items: [{ taskId, due: true }, { taskId, due: false }], truncated: false };
+  const all = await run(["work", "live-use", "--project", project], { [path]: view });
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(JSON.parse(all.stdout).items.length, 2);
+  const due = await run(["work", "live-use", "--due", "--project", project], { [path]: view });
+  assert.deepEqual(JSON.parse(due.stdout).items, [{ taskId, due: true }]);
+  assert.deepEqual(due.calls, [path]);
 });
 
 test("work inbox says which list it could not read: an empty answer is never the answer for a failed read", async () => {
@@ -205,7 +220,8 @@ test("work inbox says which list it could not read: an empty answer is never the
   assert.equal(body.decisionRequests.state, "unread");
   assert.equal(body.deliveriesToUse.state, "unread");
   assert.match(body.deliveriesToUse.reason, /没有读完整/);
-  assert.deepEqual(body.waiting, { handoffs: 0, decisionRequests: null, deliveriesToUse: null, acceptanceRelays: 0 }, "an unread list has no count");
+  assert.equal(body.liveUses.state, "unread");
+  assert.deepEqual(body.waiting, { handoffs: 0, decisionRequests: null, deliveriesToUse: null, acceptanceRelays: 0, liveUses: null }, "an unread list has no count");
   // Options that do not apply are refused before any request.
   const refused = await run(["work", "inbox", "--task", taskId, "--project", project], {});
   assert.equal(refused.code, 2);

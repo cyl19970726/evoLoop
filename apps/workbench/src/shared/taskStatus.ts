@@ -46,6 +46,7 @@ export const phaseStatus: Record<LeaderWorkPhase, StatusPresentation> = withUnre
   awaiting_prerequisite: { tone: "waiting", label: "等前置" },
   awaiting_release: { tone: "waiting", label: "等发布" },
   awaiting_close: { tone: "waiting", label: "等关闭" },
+  awaiting_live_use: { tone: "waiting", label: "交了，等真用" },
   awaiting_assignment: { tone: "waiting", label: "待接手" },
   ready: { tone: "idle", label: "可开始" },
   running: { tone: "progress", label: "运行中" },
@@ -57,10 +58,10 @@ export const phaseStatus: Record<LeaderWorkPhase, StatusPresentation> = withUnre
 /**
  * How urgent a phase is, most urgent first: the order of the phase counts and of the task list's default order
  * (the only place it is written; docs/frontend/pages/tasks.md lists it). 结果未知, 待返工, 受阻, 待验收, 等关闭, 等发布,
- * 等前置, 待交付, 待接手, 可开始, 运行中, 未分派.
+ * 等前置, 待交付, 待接手, 可开始, 运行中, 交了等真用, 未分派.
  */
 export const phaseOrder: readonly LeaderWorkPhase[] = [
-  "unknown", "rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_release", "awaiting_prerequisite", "awaiting_delivery", "awaiting_assignment", "ready", "running", "unassigned",
+  "unknown", "rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_release", "awaiting_prerequisite", "awaiting_delivery", "awaiting_assignment", "ready", "running", "awaiting_live_use", "unassigned",
 ];
 
 /**

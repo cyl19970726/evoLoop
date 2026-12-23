@@ -33,6 +33,18 @@ export async function requireNoHumanHandoff(reader: Reader, taskId: string) {
     fail("TASK_HANDED_OFF", "Release the existing personal handoff before dispatching again");
 }
 
+/** Seats follow their member's new Session in the same transaction. What cannot follow is reported; the team is still applied. */
+async function followSeats(tx: Transaction, input: Parameters<NonNullable<Transaction["seats"]>["followTeam"]>[0]): Promise<string[]> {
+  const seats = tx.seats;
+  if (!seats) return [];
+  try { return await tx.savepoint(() => seats.followTeam(input)); }
+  catch (error) {
+    const why = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+    console.warn(`Seats did not follow the team: ${why}`);
+    return [`席位没有跟着换会话，团队设置已照常生效。请核对各席位的主会话。原因：${why}`];
+  }
+}
+
 /** Route identity comes from the authenticated sender and the target's business binding. */
 export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
   deps: WorkflowDependencies, confirmationEntry?: string) {
@@ -102,7 +114,9 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     }
     const version = c.expectedVersion + 1;
     await store.configure({ projectId, version, spec: c.spec, actorId, at, reason: c.reason });
-    return done(projectId, version);
+    const notices = c.spec ? await followSeats(tx, { spec: c.spec, version, actorId, at, operationId, reason: c.reason }) : [];
+    const applied = done(projectId, version);
+    return notices.length ? { ...applied, result: { ...applied.result, notices } } : applied;
   }
   const task = await tx.getTask(c.taskId) ?? fail("NOT_FOUND", "Task not found");
   const previous = await store.handoff(task.id);
