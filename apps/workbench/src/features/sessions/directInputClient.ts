@@ -23,7 +23,7 @@ function checkedCapability(value: CapabilityResponse): DirectInputCapability {
 const beforeReservation = new Set([
   "DIRECT_GRANT_MISSING", "SESSION_NOT_READY", "SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "MESSAGE_BUDGET_EXHAUSTED",
   "NATIVE_ADMISSION_MISSING", "NATIVE_UNAVAILABLE", "NATIVE_CAPABILITY_UNKNOWN", "DIRECT_RUNTIME_UNAVAILABLE", "PROVIDER_HELD",
-  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS",
+  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS", "TURN_UNSETTLED",
 ]);
 export function explicitlyUnaccepted(error: unknown): boolean {
   if (!(error instanceof ApiError) || !error.detail || typeof error.detail !== "object") return false;

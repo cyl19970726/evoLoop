@@ -4,6 +4,7 @@ import { PersonalHandoff } from "./PersonalHandoff";
 import { personalWork } from "./taskExperience";
 import { TaskBrief } from "./TaskBrief";
 import { TaskAcceptance, TaskReasons, TaskRelay } from "./TaskIntro";
+import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import { latestTaskReview } from "./taskPagePresentation";
 import { TaskVisuals } from "./TaskVisuals";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -413,7 +414,7 @@ export function TaskPage({ context, token, projectId, id, selectedRevision, refr
           {arrangement && Number.isFinite(Date.parse(detail.revision.createdAt)) && <p className={pageMuted} data-task-body-revision="">
             本版任务修订于 <time dateTime={detail.revision.createdAt}>{date(detail.revision.createdAt)}</time>
           </p>}
-          <MarkdownBody source={detail.task.content} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
+          <MarkdownBody source={stripAcceptanceBlock(detail.task.content)} identity={`task-${detail.revision.id}`} projectId={projectId} topHeading={3} refLinks />
         </CentreSection>;
   const stopCondition = detail.proposal?.stopCondition?.trim();
   const hasConditionReview = !!latestTaskReview(detail.observations ?? [])?.conditionReview;

@@ -61,6 +61,7 @@
     "./message-connectors": "./dist/message-connectors.js",
     "./allocation-relations": "./dist/allocation-relations.js",
     "./session-recovery": "./dist/session-recovery.js",
+    "./acceptance-block": "./dist/acceptance-block.js",
     "./acceptance-convention": "./dist/acceptance-convention.js",
     "./delivery-for-me": "./dist/delivery-for-me.js",
     "./host-disk-space": "./dist/host-disk-space.js",

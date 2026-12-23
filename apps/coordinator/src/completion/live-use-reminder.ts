@@ -11,9 +11,11 @@ export interface LiveUseReminderDeps {
   post(projectId: string, sessionId: string, content: string, messageId: string, operationId: string): Promise<AttentionPostResult>;
 }
 
+// People read the first lines; the command and the identifiers an agent needs sit on their own last line.
 export const liveUseText = (item: LiveUseWaiting): string =>
-  `【到日子该真用了】任务「${item.title}」（${item.taskId}）已经交了，约你在 ${beijing(item.plan!.dueAt)}之前到${item.plan!.where}用一次。\n` +
-  "用过后记 task.liveUse.record，写看到了什么；不好就记 bad，任务回原作者返工。过了时间不会自动算过，也不会自动关闭。";
+  `【到日子该真用了】任务「${item.title}」已经交了，约你在 ${beijing(item.plan!.dueAt)}之前到${item.plan!.where}用一次。\n` +
+  "用过后记一条真用记录，写你看到了什么；记成“不好”，任务会退回原作者返工。过了时间不会自动算过，也不会自动关闭。\n" +
+  `（智能体用：task.liveUse.record，taskId ${item.taskId}，deliveryId ${item.deliveryId}；result 填 good 或 bad）`;
 
 export class LiveUseReminder {
   // Only saves the next round a look: the fixed message id is what keeps a restart from sending a second message.

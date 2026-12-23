@@ -4,5 +4,7 @@ export class Again {
   /** `firstMs`: for tests. */
   constructor(private readonly firstMs = 2000) {}
   next(): number { return Math.min(this.firstMs * 2 ** this.failed++, 60_000); }
+  /** The soonest it is tried again when something new came meanwhile. */
+  get soon(): number { return this.firstMs * 2; }
   reset(): void { this.failed = 0; }
 }

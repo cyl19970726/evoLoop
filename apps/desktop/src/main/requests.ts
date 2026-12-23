@@ -35,7 +35,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "network.back": () => { client.networkBack(); return done; },
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
-    "draft.write": input => inSpace(input.spaceId, space => { space.store.setDraft(input.key, input.text); return null; }),
+    "draft.write": input => inSpace(input.spaceId, space => { space.store.typed(input.key, input.text); return null; }),
     "external.open": async input => {
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };
@@ -49,6 +49,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
     "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
+    "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {

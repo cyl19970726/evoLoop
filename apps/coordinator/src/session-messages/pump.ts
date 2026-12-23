@@ -1,6 +1,6 @@
 import type { RecoveryHold } from '@evoloop/contracts/session-messages';
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
-import { sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
+import { WAIT_FOR_UNDATED_TURN, sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
 import { sessionProvider, type RuntimeBinding, type RuntimePage, type RuntimeProvider, type RuntimeTurn } from '@evoloop/contracts/runtime';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
@@ -23,7 +23,6 @@ type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;re
   interruptTurn?(binding:RuntimeBinding,turnId:string):Promise<void>};
 const marker=(operationId:string)=>`[evoloop-message-operation:${operationId}]`;
 const TERMINAL_HISTORY_GRACE_MS=30_000;
-const WAIT_FOR_UNDATED_TURN='等待原生终态核对';
 const object=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 const textOf=(v:unknown):string=>{const x=object(v);if(typeof x?.text==='string')return x.text;
   return Array.isArray(x?.content)?x.content.map(p=>object(p)?.text).filter(p=>typeof p==='string').join('\n'):'';};
@@ -478,7 +477,7 @@ export class SessionMessagePump {
     this.quietTurns.delete(message.id);
     if(!turn.completedAtUtc||!['completed','failed','interrupted'].includes(turn.status)){
       if(message.blockedReason?.startsWith(WAIT_FOR_UNDATED_TURN))
-        await this.deps.service.noteTurnWait(message,turn.id,'等待原生终态核对：原轮次尚未确认结束');
+        await this.deps.service.noteTurnWait(message,turn.id,`${WAIT_FOR_UNDATED_TURN}：原轮次尚未确认结束`);
       if(record.interruptOperationId&&!record.interruptAttemptedAt&&turn.status==='inProgress'){
         if(!runtime.interruptTurn)throw new DomainError('INTERRUPT_UNAVAILABLE','owned native interrupt is unavailable');
         // A Turn may finish after the first page was read. Recheck the exact ID

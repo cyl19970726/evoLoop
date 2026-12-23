@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import type { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import { requestHandler } from "../src/main/requests";
 import { answer, minute, projectId, step, turn, uuid, type FakeService } from "./fixture/service";
@@ -329,9 +330,9 @@ function seated(from: FakeService) {
     if (path === `/seats/${seatId}`) return { status: 200, body: { seat: summary(), segments: [...segments].reverse(), olderSeq: null } };
     if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [...messages.values()].filter(message => message.state === "held") };
     if (path === `/seats/${seatId}/messages` && method === "POST") {
-      const taken = state.takes && body!.whenBusy === "interject";
+      const taken = (state.takes || state.doubts) && body!.whenBusy === "interject";
       const saved = { seatId, senderActorId: "项目所有者", messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
-        held: null, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
+        held: null, waiting: null, sending: false, unconfirmed: state.doubts ? { code: "DELIVERY_UNCONFIRMED", reason: "没确认它收到" } : null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
       messages.set(body!.messageId, saved);
       if (state.holds) Object.assign(saved, { state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null, held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] } });
       if (!taken && !state.holds) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
@@ -352,7 +353,7 @@ function seated(from: FakeService) {
   };
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
-  const state = { takes: false, holds: false, shifts: false };
+  const state = { takes: false, doubts: false, holds: false, shifts: false };
   return { seatId, first, second, chatOf,
     holds() { state.holds = true; },
     shifts() { state.shifts = true; },
@@ -371,6 +372,10 @@ function seated(from: FakeService) {
     },
     /** A Turn is running and takes what is said into it. */
     takes() { state.takes = true; },
+    /** Words said into the Turn are written down, and nobody can say whether they arrived. */
+    doubts() { state.doubts = true; },
+    /** Now it is known: they did. */
+    known() { state.doubts = false; for (const message of messages.values()) message.unconfirmed = null; },
     move() {
       current = second;
       segments = [made(1, first, null, minute(10), null), made(2, second, minute(10), null, `owned:${first}`)];
@@ -538,5 +543,73 @@ test("the application ends before the seat has answered: at the next start it as
   const again = client(t, dir), after = seeChat(again, spaceId, target);
   await again.start();
   await after.until(item => item.freshness === "current" && item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.some(entry => "body" in entry && entry.body === "关掉前说的话"), "there once");
+  assert.equal(saidToSeat(from), 1);
+});
+
+// ---- Taken words, with a full disk, said again, and signing out ------------------------------------------------------------------------------
+
+const until = async (fits: () => boolean, what: string) => { for (const limit = Date.now() + 4000; !fits();) { assert.ok(Date.now() < limit, what); await new Promise(done => setTimeout(done, 3)); } };
+const full = (app: ReturnType<typeof client>, spaceId: string, yes: boolean) => (app.opened(spaceId)!.store as unknown as { db: DatabaseSync }).db.exec(`PRAGMA query_only = ${yes ? "ON" : "OFF"}`);
+const times = (item: ReturnType<typeof seeChat>["last"], body: string) => item!.data!.segments.flatMap(segment => segment.entries).filter(entry => "body" in entry && entry.body === body).length;
+/** Signed in, one seat, nobody looking at its chat. */
+async function away(t: TestContext) {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir), spaceId = await signedIn(app, from), target = { seatId: seat.seatId };
+  const first = seeChat(app, spaceId, target); await first.until(item => item.freshness === "current"); first.leave();
+  const say = async (content: string) => { const reply = await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content, whenBusy: "interject", wait: true }); assert.ok(reply.ok); return reply.value as { operationId: string; state?: string; error?: { code: string } }; };
+  return { dir, from, seat, app, spaceId, target, say, request: requestHandler(app, async () => undefined) };
+}
+
+test("taken words wait here for their chat to be opened: they are not words that were not sent, also after a restart", async t => {
+  const { dir, from, seat, app, spaceId, target, say } = await away(t);
+  seat.takes(); await say("它已经听到的话");
+  assert.equal(app.opened(spaceId)!.store.outgoing("chat").length, 1, "kept for the chat");
+  assert.deepEqual(app.opened(spaceId)!.store.unsent(), { unsent: 0, unreadable: false });
+  app.stop();
+  const again = client(t, dir); await again.start();
+  const chat = seeChat(again, spaceId, target);
+  await chat.until(item => item.freshness === "current" && times(item, "它已经听到的话") === 1, "in the conversation, once");
+  assert.deepEqual(chat.last!.data!.outgoing, []); assert.equal(saidToSeat(from), 1);
+  assert.deepEqual(await again.logout(spaceId, false), { ok: true, value: { signedOut: true, unsent: 0, unreadable: false } }, "nothing to ask about");
+});
+
+test("the disk is full when taken words go into their chat: what is said next goes out, and after a restart they are there once and not said again", async t => {
+  const { dir, from, seat, app, spaceId, target, say } = await away(t);
+  seat.takes(); await say("它已经听到的话");
+  full(app, spaceId, true);
+  const chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current" && times(item, "它已经听到的话") === 1 && item.data!.outgoing.length === 0, "in the conversation");
+  await say("下一句"); assert.equal(saidToSeat(from), 2);
+  app.stop(); chat.leave();
+  const again = client(t, dir); await again.start();
+  const after = seeChat(again, spaceId, target);
+  await after.until(item => item.freshness === "current" && times(item, "它已经听到的话") === 1 && item.data!.outgoing.length === 0, "still once");
+  assert.equal(saidToSeat(from), 2);
+});
+
+test("nobody knows whether a seat got the words, the disk is full, and they are said again: not sent", async t => {
+  const { dir, from, seat, app, spaceId, target, say, request } = await away(t);
+  seat.doubts(); const { operationId, error } = await say("停一下");
+  assert.equal(error?.code, "DELIVERY_UNCONFIRMED"); assert.equal(app.opened(spaceId)!.store.unsent().unsent, 1);
+  full(app, spaceId, true);
+  assert.ok((await request("chat.retry", { spaceId, operationId })).ok);
+  await until(() => app.opened(spaceId)!.store.outgoing("chat")[0]?.error?.code === "NOT_SENT", "it says so");
+  assert.equal(saidToSeat(from), 1);
+  app.stop(); seat.known(); seat.takes();
+  const again = client(t, dir); await again.start();
+  const chat = seeChat(again, spaceId, target);
+  await chat.until(item => item.freshness === "current" && times(item, "停一下") === 1 && item.data!.outgoing.length === 0, "the first one was taken after all");
+  assert.equal(saidToSeat(from), 1);
+});
+
+test("the disk is full and it turns out that the seat did get the words: they cannot be said again, and after a restart they are there once", async t => {
+  const { dir, from, seat, app, spaceId, target, say, request } = await away(t);
+  seat.doubts(); const { operationId } = await say("停一下");
+  full(app, spaceId, true); seat.known(); seat.takes();
+  await until(() => app.opened(spaceId)!.store.outgoing("chat")[0]?.state === "waiting", "asked about");
+  assert.equal((await request("chat.retry", { spaceId, operationId })).ok, false);
+  app.stop();
+  const again = client(t, dir); await again.start();
+  const chat = seeChat(again, spaceId, target);
+  await chat.until(item => item.freshness === "current" && times(item, "停一下") === 1 && item.data!.outgoing.length === 0, "in the conversation, once");
   assert.equal(saidToSeat(from), 1);
 });

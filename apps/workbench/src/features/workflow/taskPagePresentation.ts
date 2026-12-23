@@ -2,7 +2,7 @@
 // step bar, how many completion conditions it lists and what is recorded about them, what happened in order, which open
 // Tasks wait on it, and its milestone as a span of days. Pure, so the page and its tests agree. Every figure comes from a
 // record the page read; what was not read is said as not read, never drawn as 0 or as a made-up state.
-import type { TaskRevision, TaskState } from "@evoloop/contracts";
+import type { LiveUseRecord, TaskRevision, TaskState } from "@evoloop/contracts";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import type { ConsumerObservation, Delivery, TaskClosure } from "@evoloop/contracts/workflow";
 import type { LeaderWorkPhase, LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -147,6 +147,7 @@ export function progressEvents(input: {
   revisions: readonly Pick<TaskRevision, "id" | "version" | "state" | "actorId" | "createdAt">[] | null;
   assignments: readonly TaskSessionAssignment[] | null;
   deliveries: readonly Delivery[]; observations: readonly ConsumerObservation[]; closures: readonly TaskClosure[];
+  uses?: readonly LiveUseRecord[] | undefined;
   agentKey(assignment: TaskSessionAssignment): string;
 }): ProgressEvent[] {
   const events: ProgressEvent[] = [];
@@ -172,6 +173,9 @@ export function progressEvents(input: {
     who: { kind: "actor", actorId: delivery.submittedByActorId ?? delivery.actorId }, text: `交付了第 ${index + 1} 份成果${delivery.technicalResult === "failed" ? "，技术检查未通过" : ""}` }));
   for (const item of input.observations)
     events.push({ key: `observation:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.observer }, text: `验收：${useWord[item.result]}` });
+  for (const item of input.uses ?? [])
+    events.push({ key: `use:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.actorId },
+      text: `在${item.where}真用记了“${item.result === "good" ? "好" : "不好"}”：${item.seen.replace(/[。.！!]+$/u, "")}` });
   for (const item of input.closures)
     events.push({ key: `closure:${item.id}`, at: item.createdAt, who: { kind: "actor", actorId: item.actorId },
       text: item.deliveryId ? "关闭了任务，记录验收已满足" : "关闭了任务（凭决定，没有交付）" });
@@ -180,7 +184,7 @@ export function progressEvents(input: {
   // read 关闭 before 交付 before 验收, which is backwards (a closure cannot precede what it closes). Ties now break
   // by the workflow's own causal order instead; a tie within one kind (e.g. two closures at the same instant)
   // still falls back to the key so the sort stays total and stable.
-  const causalRank: Record<string, number> = { revision: 0, assignment: 1, delivery: 2, observation: 3, closure: 4 };
+  const causalRank: Record<string, number> = { revision: 0, assignment: 1, delivery: 2, observation: 3, use: 4, closure: 5 };
   return events.sort((a, b) => a.at.localeCompare(b.at) || causalRank[a.key.split(":", 1)[0]!]! - causalRank[b.key.split(":", 1)[0]!]! || a.key.localeCompare(b.key));
 }
 

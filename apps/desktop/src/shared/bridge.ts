@@ -145,8 +145,11 @@ export type ChatPatch =
   | { op: "view"; set: Partial<Omit<ChatView, "segments">> }
   | { op: "snapshot"; set: Omit<Snapshot<never>, "data"> };
 
-/** An operation other than a chat message whose result is not known yet. */
-export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" }
+/**
+ * An operation other than a chat message whose result is not known yet, or that turned out to be refused after its answer was lost (`refused`, `error`
+ * says why): the client says so below every page until the person has seen it (`operation.dismiss`).
+ */
+export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" | "refused"; error: Failure | null }
 
 const spaceId = z.string().regex(/^[0-9a-f]{32}$/);
 export const topicSchema = z.discriminatedUnion("kind", [
@@ -185,7 +188,8 @@ export const requestSchemas = {
   "account.login": z.strictObject({ address: z.string().trim().min(1).max(2048), token: z.string().trim().min(1).max(4096) }),
   /**
    * Deletes the token and everything stored for this identity on this computer, in all its projects, the person's unsent words included. When there
-   * are such words it does nothing and says how many; ask the person once, then come again with `discardUnsent`.
+   * are such words, or some of which nobody knows whether they arrived, it does nothing and says how many
+   * (`unreadable`: and that there may be more, in a file that cannot be read now); ask the person once, then come again with `discardUnsent`.
    */
   "account.logout": z.strictObject({ spaceId, discardUnsent: z.boolean().default(false) }),
   "account.dismissNotice": z.strictObject({}),
@@ -218,9 +222,11 @@ export const requestSchemas = {
   /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
   /** `into`: the chat whose box takes the words, when that is not the one they were sent to. */
   "chat.edit": z.strictObject({ spaceId, operationId: z.uuid(), into: chatTarget.optional() }),
+  /** The person has seen that an operation was refused: it leaves the `operations` topic. */
+  "operation.dismiss": z.strictObject({ spaceId, operationId: z.uuid() }),
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes) }) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
-  /** An empty text removes the draft. */
+  /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
@@ -229,7 +235,7 @@ export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
 export interface RequestValues {
   "account.login": { spaceId: string };
-  "account.logout": { signedOut: boolean; unsent: number };
+  "account.logout": { signedOut: boolean; unsent: number; unreadable: boolean };
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;
@@ -243,6 +249,7 @@ export interface RequestValues {
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
   "chat.edit": { text: string };
+  "operation.dismiss": null;
   "command.run": CommandOutcome;
   "draft.read": { text: string };
   "draft.write": null;

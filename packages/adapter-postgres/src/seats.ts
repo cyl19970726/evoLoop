@@ -1,4 +1,4 @@
-import { readRecoveryHold } from "./session-recovery.js";
+import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
@@ -134,6 +134,26 @@ export class PgSeats implements SeatTransaction {
     const r = await this.client.query("SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed' ORDER BY session_id",
       [this.projectId]);
     return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
+  }
+  unsettled(sessionId: string) {
+    return readUnsettledTurn(this.client, this.projectId, sessionId);
+  }
+  async retrying(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message WHERE project_id=$1 AND session_id=$2
+      AND state='queued' AND retry_at IS NOT NULL) AS retrying`, [this.projectId, sessionId]);
+    return r.rows[0].retrying as boolean;
+  }
+  async otherProvider(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM runtime_session here JOIN runtime_session other
+        ON other.project_id=here.project_id AND other.role_id=here.role_id AND other.runtime_provider<>here.runtime_provider
+      WHERE here.project_id=$1 AND here.session_id=$2 AND other.state='ready'
+        AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=other.project_id AND h.provider=other.runtime_provider
+          AND h.state='held')
+        AND NOT EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=other.project_id AND g.session_id=other.session_id
+          AND g.phase<>'open')
+        AND NOT EXISTS(SELECT 1 FROM agent_seat a WHERE a.project_id=other.project_id AND a.current_session_id=other.session_id)) AS found`,
+      [this.projectId, sessionId]);
+    return r.rows[0].found as boolean;
   }
   recoveryHold(sessionId: string) {
     return readRecoveryHold(this.client, this.projectId, sessionId);

@@ -80,7 +80,8 @@ export class Page {
     await this.call("Input.insertText", { text });
   }
   async press(name: string): Promise<void> {
-    const at = await this.read<{ x: number; y: number }>(`(() => { const box = [...document.querySelectorAll("button, [role=menuitem]")].find(item => item.innerText.trim().startsWith(${JSON.stringify(name)})).getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+    const at = await this.read<{ x: number; y: number } | undefined>(`(() => { const box = [...document.querySelectorAll("button, [role=menuitem]")].find(item => item.innerText.trim().startsWith(${JSON.stringify(name)}) || item.getAttribute("aria-label") === ${JSON.stringify(name)})?.getBoundingClientRect(); return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+    if (!at) throw new Error(`there is no button "${name}"`);
     for (const type of ["mousePressed", "mouseReleased"]) await this.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
   }
   async picture(file: string): Promise<void> { await wait(250); writeFileSync(file, Buffer.from((await this.call("Page.captureScreenshot", { format: "png" })).data, "base64")); console.log(file); }

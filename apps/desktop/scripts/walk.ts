@@ -24,9 +24,9 @@ const send = async (page: Page, text: string) => { await page.type("textarea", t
 const opened = async (text: string): Promise<[Page, number]> => { const from = clock(), page = await Page.open(data); await page.until(text, 10); return [page, Math.round(clock() - from)]; };
 
 let page = await Page.open(data);
-/** The last thing said is an answer, and the head of the page says the agent is idle. */
-const done = async () => {
-  for (let tries = 0; !await page.read(`[...${chat}.querySelectorAll("[data-row]")].at(-1).innerText.startsWith("收到。") && document.querySelector("main").innerText.slice(0, 20).includes("空闲")`); tries += 1) {
+/** These words stand in the conversation, the last thing after them is an answer, and the head of the page does not say that the agent is doing something. */
+const done = async (said: string) => {
+  for (let tries = 0; !await page.read(`(rows => rows.at(-1).startsWith("收到。") && rows.includes(${JSON.stringify(said)}))([...${chat}.querySelectorAll("[data-row]")].map(row => row.innerText.trim())) && document.querySelector("main").innerText.split("\\n").slice(0, 3).join().includes("正在") === false`); tries += 1) {
     if (tries > 600) throw new Error("it never finished"); await wait(50);
   }
 };
@@ -59,7 +59,7 @@ try {
   await page.until("这句是插进去的");
   await page.picture(join(out, "4-插话.png"));
   await page.until("收到。", 30);
-  await done();
+  await done("这句是插进去的");
   const lines = await page.read<string[]>(`[...${chat}.querySelectorAll("[data-row]")].slice(-20).map(row => row.innerText.trim().slice(0, 24))`);
   say(`发话和插话：答完了。最后几行：${JSON.stringify(lines)}`);
   await page.type("textarea", "写了一半，没发"); await wait(600);
@@ -74,7 +74,7 @@ try {
   // The coordinator goes away for a minute while the client is open, and says something new after it is back.
   service("stop");
   await page.until("正在重新连接"); await wait(11_000); await page.until("离线，内容截至");
-  say(`服务停了：侧栏说 ${JSON.stringify(await page.read(`document.querySelector("aside [role=status]").innerText.split("\\n")[0]`))}，聊天还在，发送按钮${await page.read(`[...document.querySelectorAll("button")].find(item => item.innerText === "发送").disabled`) ? "按不了" : "还能按"}`);
+  say(`服务停了：侧栏说 ${JSON.stringify(await page.read(`document.querySelector("aside [role=status]").innerText.split("\\n")[0]`))}，聊天还在，发送按钮${await page.read(`[...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "发送").disabled`) ? "按不了" : "还能按"}`);
   await page.picture(join(out, "5-服务停了.png"));
   await wait(49_000);
   service("start");
@@ -82,7 +82,7 @@ try {
   for (; await page.read(`!!document.querySelector("aside [role=status]")`);) await wait(20);
   say(`停了一分钟再起：${Math.round(clock() - back)} ms 后接上，没有报错`);
   await send(page, "重启以后说的"); await page.until("重启以后说的");
-  await done();
+  await done("重启以后说的");
   say(`重启以后发话：${JSON.stringify(await page.read(`[...${chat}.querySelectorAll("[data-row]")].slice(-5).map(row => row.innerText.trim().slice(0, 24))`))}`);
   // Places in a conversation given out before the restart mean nothing to the new process.
   await page.press("统筹"); await page.until("第 19999 段");
@@ -93,7 +93,7 @@ try {
   service("stop");
   [page, took] = await opened("第 1 个要你定的事");
   await page.press("统筹"); await page.until("第 19999 段"); await page.until("离线，内容截至");
-  say(`断网打开：${took} ms 后看到上次的内容，${JSON.stringify(await page.read(`document.querySelector("main [role=status]").innerText`))}`);
+  say(`断网打开：${took} ms 后看到上次的内容，${JSON.stringify(await page.read(`document.querySelector("aside [role=status]").innerText.split("\\n")[0]`))}`);
   await page.picture(join(out, "6-断网打开.png"));
   service("start");
   await page.read("1"); for (; await page.read(`!!document.querySelector("aside [role=status]")`);) await wait(20);

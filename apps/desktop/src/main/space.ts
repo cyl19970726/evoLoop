@@ -27,6 +27,7 @@ interface Open {
   again: boolean;
   error: Failure | null;
   timer: ReturnType<typeof setTimeout> | null;
+  due: number;
   lastReadAt: number;
   retry: Again;
 }
@@ -57,6 +58,8 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
+  /** How much of one conversation stays in memory. */
+  inMemory?: { most: number; keep: number; quietMs: number };
 }
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
@@ -104,7 +107,7 @@ export class Space {
       onArrived: target => { this.chats.touchTarget(target); this.seats.arrived(target); }, showInput: (target, message) => this.chats.showInput(target, message), isOpen: target => this.chats.isOpen(target) || this.seats.isOpen(target),
       ...deps.lookupMs === undefined ? {} : { lookupMs: deps.lookupMs } });
     this.chats = new Chats({ api, store, projectId: info.projectId, link: () => this.link.view, mayRead: () => this.mayRead(), onUnauthenticated,
-      sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
+      sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible, ...deps.inMemory ? { inMemory: deps.inMemory } : {},
       ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     this.seats = new SeatChats({ api, projectId: info.projectId, me: info.actorId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
@@ -210,7 +213,7 @@ export class Space {
     const key = keyOf(ref);
     let item = this.open.get(key);
     if (!item) {
-      item = { ref, listeners: new Set(), held: null, reading: false, again: false, error: null, timer: null, lastReadAt: 0, retry: new Again(this.deps.againMs) };
+      item = { ref, listeners: new Set(), held: null, reading: false, again: false, error: null, timer: null, due: 0, lastReadAt: 0, retry: new Again(this.deps.againMs) };
       this.open.set(key, item);
       this.load(item);
       this.deps.store.touchResource(ref.name, refKey(ref));
@@ -256,12 +259,15 @@ export class Space {
     else if (this.mayRead()) this.schedule(item, this.deps.gatherMs ?? 100);
     this.emit(item);
   }
-  private schedule(item: Open, wait: number): void {
+  /** `retry`: the next try after one that failed, which keeps its own time. */
+  private schedule(item: Open, wait: number, retry = false): void {
     if (item.reading) return;
-    if (item.timer) { if (wait) return; clearTimeout(item.timer); }
-    const spaced = item.lastReadAt + (this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs)) - Date.now();
+    // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
+    const spacing = this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
+    if (item.timer) { if (item.due <= due) return; clearTimeout(item.timer); }
+    item.due = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
-    item.timer = setTimeout(() => { item.timer = null; if (this.mayRead()) void this.read(item); }, wait === 0 ? 0 : Math.max(wait, spaced));
+    item.timer = setTimeout(() => { item.timer = null; if (this.mayRead()) void this.read(item); }, due - now);
   }
 
   private async read(item: Open): Promise<void> {
@@ -291,7 +297,7 @@ export class Space {
     item.reading = false; item.error = failure;
     if (!live()) return;
     if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
-    else if (!final) this.schedule(item, item.retry.next());
+    else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
   }
 
@@ -376,6 +382,9 @@ export class Space {
     listener(this.outbox.operations());
     return () => { this.operationListeners.delete(listener); };
   }
+  dismiss(operationId: string): void { this.outbox.dismiss(operationId); }
+  /** The conversations on screen. */
+  openChats(): Set<string> { return this.chats.open(); }
   private operationsChanged(): void { const operations = this.outbox.operations(); for (const listener of this.operationListeners) listener(operations); }
 }
 const keyOf = (ref: ResourceRef): string => `${ref.name}:${refKey(ref)}`;

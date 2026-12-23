@@ -76,6 +76,8 @@ export interface FakeService {
   /** Breaks every open stream without a word, as a lost network does. */
   drop(): void;
   connections(): number;
+  /** The last operation had this result, whatever was answered. */
+  settle(result: Record<string, unknown>): void;
   close(): Promise<void>;
 }
 
@@ -139,6 +141,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const who = service.tokens.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
     if (!who) return answer(401, { code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (url.pathname === "/api/session") {
+      await service.hold.get("/api/session");
       const failing = service.broken.get("/api/session");
       return failing ? answer(failing.status, { code: failing.code, message: "测试里让它失败。" }) : answer(200, { principal: who, capabilities: {} });
     }
@@ -214,6 +217,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       service.send({ kind: "chat.delta", at: now(), sessionId: sessionKey.slice("owned:".length), sessionKey: sessionKey as never, seatId: null, turnId: entry.turnId!, entryId: entry.id, channel: "text", offset: entry.body.length, text });
     },
     send(frame, project = projectId) { if (!service.mute) for (const [res, id] of streams) if (id === project) write(res, frame); },
+    settle(result) { const [last] = [...operations.keys()].slice(-1); operations.set(last!, { operationId: last, ...result }); },
     drop() { for (const res of streams.keys()) res.destroy(); streams.clear(); },
     connections: () => streams.size,
     close: () => new Promise(done => { server.closeAllConnections(); server.close(() => done()); }),
