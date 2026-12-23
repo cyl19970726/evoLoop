@@ -22,8 +22,9 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
 
 function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; waiting: Set<string>; here: boolean; onOpen: () => void }) {
   const asks = member.sessionIds.some(id => waiting.has(id));
-  const state = asks ? waitingForYou : member.state ? sessionStates[member.state] : null;
-  const side = asks ? waitingForYou.word : member.sessionIds.length > 1 ? `${member.sessionIds.length} 个` : state?.word;
+  // Two things at once: the dot says whether it is working, the words say whether it waits for you.
+  const state = member.state ? sessionStates[member.state] : null;
+  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 ? `${member.sessionIds.length} 个` : state?.word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state?.dot ?? "bg-idle"}`} />} />;
 }

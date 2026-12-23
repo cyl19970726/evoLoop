@@ -45,7 +45,10 @@ export async function readTeam(api: Api, projectId: string): Promise<TeamView> {
 export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: WorkBoardSession[]): TeamView {
   const states = new Map(board.map(session => [session.sessionId, stateOnBoard(session)]));
   const members: TeamMember[] = [];
-  for (const role of roles) {
+  // The list keeps one order: the lead first, the others as they were registered. The service lists roles by their random IDs.
+  const lead = (role: RoleRecord) => role.proposal.templateKey === "lead" ? 0 : 1;
+  const ordered = [...roles].sort((a, b) => lead(a) - lead(b) || String(a.createdAtUtc ?? "").localeCompare(String(b.createdAtUtc ?? "")) || a.id.localeCompare(b.id));
+  for (const role of ordered) {
     if (role.state !== "active" && role.state !== "trial") continue;
     const open = sessions
       .filter(session => session.target.kind === "owned" && session.runtimeState !== "closed" && session.roles.some(item => item.id === role.id))
