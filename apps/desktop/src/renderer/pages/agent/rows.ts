@@ -119,6 +119,7 @@ export function waitReason(code: string | null | undefined, reason: string | nul
 
 export type Row =
   | { kind: "handover"; id: string; at: string; by: string; reason: string }
+  | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
   | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
@@ -181,6 +182,7 @@ export function rowBuilder() {
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover }, handover.at);
+      if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
       const lastOf = new Map<string, number>();
       segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });

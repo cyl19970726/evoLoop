@@ -88,6 +88,8 @@ export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ?
 
 /** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
 export interface ChatSegment {
+  /** A stretch of a seat's chat whose Session cannot be read: the older ones follow all the same. */
+  unreadable?: boolean;
   sessionKey: SessionKey;
   /** Set where the seat changed its main Session: draw one line above this segment. */
   handover: { at: string; by: string; reason: string } | null;
@@ -117,8 +119,8 @@ export interface ChatView {
   title: string;
   /** Oldest first. */
   segments: ChatSegment[];
-  /** Whether there is more above. `chat.older` reads it. */
-  older: "more" | "loading" | "failed" | "end";
+  /** Whether there is more above. `chat.older` reads it. `paused`: much was read with nothing to show, and it goes on when asked. */
+  older: "more" | "loading" | "failed" | "paused" | "end";
   outgoing: OutgoingMessage[];
   /** What the agent is doing; null when not known. */
   session: ProjectSessionState | null;

@@ -27,6 +27,7 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
+    case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;

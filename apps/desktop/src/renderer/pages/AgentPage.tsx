@@ -140,6 +140,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
               before={<>
                 <div aria-hidden="true" className="grow" />
                 {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
+                {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}

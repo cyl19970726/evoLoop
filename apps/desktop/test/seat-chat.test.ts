@@ -23,7 +23,9 @@ function world() {
   };
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
   const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>();
-  const reading = (key: SessionKey): Snapshot<ChatView> => unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
+  const gone = new Map<string, Snapshot<ChatView>["freshness"]>();
+  const reading = (key: SessionKey): Snapshot<ChatView> => gone.has(key) ? { data: null, readAt: null, freshness: gone.get(key)!, error: gone.get(key) === "failed" ? { code: "FORBIDDEN", message: "不能读这个会话。" } : null }
+    : unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
   const tell = (key: SessionKey) => { for (const listener of room(key).listeners) listener({ kind: "snapshot", snapshot: reading(key) }); };
   let seat: ResourceTypes["seat"] | null = null;
   /** What a reading of older stretches answers; thrown when it is an error. */
@@ -42,6 +44,8 @@ function world() {
   return {
     chats, outgoing, shown, asked, pushed: () => pushed!.data!,
     unread: (key: SessionKey) => { unread.add(key); },
+    /** Nothing of this Session can be had: refused, or not on this computer while offline. */
+    lost: (key: SessionKey, freshness: "failed" | "saved") => { gone.set(key, freshness); tell(key); },
     /** What the Session's chat now holds, in place of what it held. */
     put: (key: SessionKey, entries: never[], older: ChatView["older"] = "end") => { const found = room(key); unread.delete(key); found.view = { ...found.view, older, segments: [{ ...found.view.segments[0]!, entries }] }; tell(key); },
     /** The stretches as the service would give them, newest first. */
@@ -201,6 +205,8 @@ test("after two changes of Session nothing of the stretch in the middle is skipp
   w.chats.older("seat-1");
   // The middle one has not been read: nothing older than it may be put under it.
   assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
+  w.chats.older("seat-1");
+  assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
   w.put("owned:b", [ran("b2", "tb", 15, "中间的后半")], "more");
   assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
   w.chats.older("seat-1");
@@ -230,6 +236,45 @@ test("a batch with nothing of this stretch in it is read past: more is asked unt
   w.put("owned:b", [ran("b", "tb", 15, "这一任的话"), ran("w", "tw", 30, "更早一点的别的活")], "more");
   await new Promise(done => setImmediate(done));
   assert.deepEqual(w.asked, ["owned:b", "owned:b"]);
+});
+
+test("ten readings with nothing of the stretch in them, and the reading stops until it is asked for again", async () => {
+  const w = world(), other = (n: number) => ran(`o${n}`, `to${n}`, 30, "离任以后的别的活");
+  const batch = (count: number) => w.put("owned:b", Array.from({ length: count }, (_, n) => other(count - n)), "more");
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  batch(1);
+  w.held([w.segment(2, "owned:c", at(20), null, "owned:b"), w.segment(1, "owned:b", at(10), at(20), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  for (let n = 2; n <= 14; n += 1) {
+    batch(n);
+    await new Promise(done => setImmediate(done));
+    // The page, seeing that there is more, asks as well: that does not start the count again.
+    if (w.pushed().older === "more") w.chats.older("seat-1");
+  }
+  assert.equal(w.pushed().older, "paused");
+  const asked = w.asked.length;
+  assert.ok(asked >= 10 && asked <= 14, `asked ${asked} times`);
+  batch(15);
+  await new Promise(done => setImmediate(done));
+  assert.equal(w.asked.length, asked, "nothing is read while paused");
+  w.chats.older("seat-1");
+  assert.equal(w.asked.length, asked + 1);
+  assert.equal(w.pushed().older, "more");
+});
+
+test("a stretch that cannot be had says so and the ones above it are still reached; offline is not a reading", () => {
+  const w = world();
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+  w.lost("owned:b", "saved");
+  w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  assert.notEqual(w.pushed().older, "loading", "offline: nothing is being read");
+  w.lost("owned:b", "failed");
+  w.chats.older("seat-1");
+  assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, 0], ["owned:c", false, 1]]);
 });
 
 test("the start of a stretch is not taken as read for a time cut to the second, or for words still waiting", () => {
