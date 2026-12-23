@@ -57,7 +57,8 @@
 | 忙，这个版本能插话且发送者有插话授权 | 插进当前轮（沿用即时输入，含它“原生拒绝就转排队”） | `interjected` |
 | 忙，插不了，或发送者选了 `queue` | 排队 | `posted`，`waiting.code`：`SESSION_BUSY`、`STEER_UNSUPPORTED`（Claude 会话现在一律是这个）、`STEER_NOT_GRANTED` |
 | 模型额度或登录暂停 | 排队 | `posted`，`PROVIDER_HELD` |
-| 会话停住、等放行，或放行后还在恢复 | 话留在席位名下，放行并恢复后按顺序送 | `state: held`，`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS` |
+| 会话停住或还在恢复，而有一轮正在跑，能插话 | 插进当前轮 | `interjected` |
+| 会话停住或还在恢复（插不进当前轮，或没有轮次在跑） | 话留在席位名下，恢复后按顺序送 | `state: held`，`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS`、`PROVIDER_HELD` |
 | 收不到 | 话留在席位名下 | `state: held` |
 
 | `held.code` | 能做什么 |
@@ -65,8 +66,9 @@
 | `SEAT_NO_SESSION` | 给席位指定主会话 |
 | `SESSION_NEEDS_WAKE`、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_STATE_UNKNOWN` | 等它就绪或核对它；或换主会话 |
 | `SESSION_CLOSING`、`SESSION_CLOSED` | 换主会话。关掉的会话不能重开 |
-| `RECOVERY_BLOCKED` | 会话停住了：在会话页放行，或换主会话 |
-| `RECOVERY_IN_PROGRESS` | 已经放行，等它恢复好 |
+| `RECOVERY_BLOCKED` | 会话停住了：在会话页放行，或换主会话。限流停住的会自己恢复，`reason` 会这样写、不叫人放行 |
+| `RECOVERY_IN_PROGRESS` | 已经放行在恢复，或在等交付验收（`reason` 分开写） |
+| `PROVIDER_HELD` | 停住且模型额度用完或登录失效：先处理额度或登录，这时放行会话没有用 |
 | `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING` | 有权的人开启会话消息或补授权 |
 | `MESSAGE_ROUTE_DENIED` | 团队沟通规则不许直接发：建任务交给统筹，或撤回 |
 | `TASK_MISMATCH` | 带的任务和固定修订对不上：撤回后带对了重发 |
