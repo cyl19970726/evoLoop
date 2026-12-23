@@ -3,11 +3,18 @@
  * A program that answers as `codex app-server` does and never asks a model anything: for trying the client against a real coordinator.
  * How long a thread's history is comes from the name of its directory: `talk-20000` has 20,000 items, ten to a Turn; `steps-800` is Turns of 400 steps.
  * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing.
+ *
+ * Words in a message that make a Turn do something else than the usual three steps:
+ *   慢慢说  a long Turn, to try saying more while it works.
+ *   发张图  an answer with two pictures, drawn here by the program.
+ *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
+ *           `runtime.nativeUserInputRoles` (integrations.json).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { FEATURE_METHODS, USED_NOTIFICATIONS, USED_REQUESTS } from "../../../../packages/adapter-codex-app-server/dist/protocol-surface.js";
 
 const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
@@ -61,6 +68,46 @@ const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd,
 const settings = thread => ({ thread: shown(thread), model: thread.model, modelProvider: "openai", cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
+
+/** A made-up sign-in screen of a phone, its button off the screen or on it, as a PNG. */
+const screen = cut => {
+  const width = 330, height = 470, raw = Buffer.alloc((width * 3 + 1) * height);
+  const paint = (x, y) => {
+    const inside = (a, b, c, d) => x >= a && x < c && y >= b && y < d;
+    if (inside(24, 30, 120, 40)) return [30, 32, 38];
+    if (inside(24, 90, 80, 112)) return [20, 22, 26];
+    for (const top of [150, 215]) if (inside(24, top, 306, top + 40)) return inside(26, top + 2, 304, top + 38) ? [255, 255, 255] : [207, 211, 218];
+    if (inside(24, 270, 90, 280)) return [47, 98, 201];
+    return (cut ? inside(110, 440, width, height) : inside(24, 400, 306, 438)) ? [27, 29, 33] : [255, 255, 255];
+  };
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) raw.set(paint(x, y), y * (width * 3 + 1) + 1 + x * 3);
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buffer => { let c = 0xffffffff; for (const byte of buffer) c = table[(c ^ byte) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4); head.writeUInt32BE(data.length); tail.writeUInt32BE(crc(body)); return Buffer.concat([head, body, tail]); };
+  const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+};
+/** Questions asked of the client, by request id, until it answers. */
+const asked = new Map();
+let lastAsked = 1000;
+const question = (threadId, turnId) => new Promise(done => {
+  const id = lastAsked += 1; asked.set(id, done);
+  send({ id, method: "item/tool/requestUserInput", params: { threadId, turnId, itemId: `ask-${randomUUID()}`, isBlocking: true, questions: [{ id: "where", header: "位置", question: "设置页的搜索框放在哪里", isOther: true,
+    options: [{ label: "页面顶部，始终可见 (Recommended)", description: "" }, { label: "页头右侧，点击后展开", description: "" }] }] } });
+});
+/** The Turns a keyword asks for. False when the message has none. */
+async function special(thread, turnId, text, item) {
+  const say = (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); };
+  if (text.includes("发张图")) {
+    writeFileSync(join(thread.cwd, "before.png"), screen(true)); writeFileSync(join(thread.cwd, "after.png"), screen(false));
+    say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
+  } else if (text.includes("让我选")) {
+    say("搜索框的位置会影响页头高度，需要你定：", "commentary");
+    const reply = await question(thread.id, turnId);
+    say(`好，按“${(reply?.answers?.where?.answers?.[0] ?? "没有选").replace(" (Recommended)", "")}”做。`);
+  } else return false;
+  return true;
+}
 /** One Turn: it reads, runs three steps, and answers in growing text. `慢慢说` in the message makes it a long one. */
 async function run(thread, turnId, input, clientId) {
   const { id: threadId } = thread, now = () => Math.floor(Date.now() / 1000), startedAt = now(), active = thread.active;
@@ -70,6 +117,11 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/started", params: { threadId, turn: turn({}) } });
   active.say(input, clientId);
   const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
+  if (await special(thread, turnId, text, item)) {
+    thread.active = null;
+    send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
+    return;
+  }
   for (let n = 0; n < (slow ? 12 : 3) && !active.stop; n += 1) {
     const command = { type: "commandExecution", id: `run-${randomUUID()}`, command: `npm test -- --part ${n}`, cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
     item("item/started", command); await pause(slow ? 500 : 60);
@@ -117,7 +169,8 @@ const methods = {
   "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
 };
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
+  if (!method && asked.has(id)) { asked.get(id)(result); asked.delete(id); }
   if (id === undefined || !method) continue;
   try { if (!methods[method]) throw { code: -32601, message: `unknown method ${method}` }; send({ id, result: methods[method](params ?? {}) }); }
   catch (error) { send({ id, error: { code: error.code ?? -32603, message: String(error.message ?? error) } }); }
