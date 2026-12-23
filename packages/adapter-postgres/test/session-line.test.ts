@@ -1372,3 +1372,20 @@ test("a task-scoped message is saved with its basis and the dispatcher refuses i
   const saved = await uow.read(p, reader => reader.decisionRequests?.getDecisionRequest(requestId));
   assert.deepEqual(saved?.recipientSubjects, [decisionPrincipals[1]!.decisionSubject]);
 });
+
+test("a project in the identity file that the database does not have is reported, and the next project's line and queues are still read", async () => {
+  const { ResidentQueuePump } = await import("../../../apps/coordinator/src/resident-queue/pump.ts");
+  const missing = randomUUID(), read: string[] = [], errors: Array<[string, string | undefined]> = [];
+  const watched = new Proxy(workflow, { get(target, key) {
+    const value = Reflect.get(target, key);
+    if (typeof value !== "function") return value;
+    return (...args: unknown[]) => { if (key === "listSessionLines" || key === "listResidentQueues") read.push(`${key} ${args[1] === p ? "present" : "missing"}`);
+      return value.apply(target, args); };
+  } });
+  const deps = { workflow: watched, credentials: async () => [{ ...lead, projectIds: [missing, p] }], enabled: async () => true, canWrite: () => true, pollIntervalMs: 1000,
+    onError: (error: unknown, projectId?: string) => { errors.push([(error as { code: string }).code, projectId]); } };
+  await new SessionLinePump({ ...deps, recipientActorId: async () => "worker" }).tick();
+  await new ResidentQueuePump(deps).tick();
+  assert.deepEqual(read, ["listSessionLines missing", "listSessionLines present", "listResidentQueues missing", "listResidentQueues present"]);
+  assert.deepEqual(errors, [["NOT_FOUND", missing], ["NOT_FOUND", missing]]);
+});

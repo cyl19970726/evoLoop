@@ -65,12 +65,27 @@ export async function assertAcceptanceComplete(reader: Reader, taskId: string): 
     throw new DomainError("NOT_PASS_REQUIRED", "平常的和难的任务还要写“什么不算过”（notPass），不能派也不能开工；是小事就写 taskSize: small。");
 }
 
-/** A verdict word says nothing about what was seen. */
-const bareVerdicts = new Set(["通过", "已通过", "过", "过了", "pass", "passed", "ok", "okay", "good", "yes", "正常", "没问题", "可以", "符合", "符合预期", "一切正常", "好", "好的"]);
-export function saysWhatWasSeen(value: string | undefined): boolean {
-  if (!value) return false;
-  const bare = value.toLowerCase().replace(/[\s。．.!！,，、;；]+/g, "");
-  return !!bare && !bareVerdicts.has(bare);
+/** A verdict says nothing about what was seen: these words, punctuation and spaces aside, at least six characters must be left. */
+const verdictWords = /已验证|验证过|已通过|通过了|通过|符合预期|一切正常|没有问题|没问题|正常|符合|可以|好的|好|见上面|见上|如上|同上|\b(?:ok|okay|pass|passed|good|yes|fine|done|verified|lgtm)\b/g;
+export const saysWhatWasSeen = (value: string | undefined): boolean =>
+  [...(value ?? "").toLowerCase().replace(verdictWords, "").replace(/[\p{P}\p{S}\s]+/gu, "")].length >= 6;
+/** What to write instead, for a record of use and for a condition of an acceptance alike. */
+export const writeWhatWasSeen = "写你看到了什么（页面上出现了什么、命令返回了什么），只写“通过”“好”“见上”不算，也不能少于 6 个字。";
+
+/** A time as a person reads it. */
+export const beijing = (iso: string): string => `${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric",
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date(iso))}（北京时间）`;
+
+/**
+ * Who is agreed to use it must be an identity that exists, written exactly (another case is another name), and the date must
+ * still be to come. Without a way to look identities up (unit fixtures) only the date is checked.
+ */
+export async function assertAgreedUse(projectId: string, plan: { by: string; dueAt: string }, now: string,
+  isProjectActor: ((projectId: string, actorId: string) => Promise<boolean>) | undefined): Promise<void> {
+  if (isProjectActor && !await isProjectActor(projectId, plan.by))
+    throw new DomainError("LIVE_USE_NOT_ALLOWED", `项目里没有叫“${plan.by}”的身份（大小写也要一致）。约一个现有的身份。`);
+  if (Date.parse(plan.dueAt) <= Date.parse(now))
+    throw new DomainError("LIVE_USE_NOT_ALLOWED", `约的时间已经过了（${beijing(plan.dueAt)}），写一个以后的时间。`);
 }
 
 /** Whether any Delivery of the Task named a pull request: then `used` also needs it on the main line. */

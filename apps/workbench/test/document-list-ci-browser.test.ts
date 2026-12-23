@@ -43,6 +43,16 @@ test("document list: order, server filters, search and the address", { skip }, a
   const search = (page: Awaited<ReturnType<typeof open>>["page"]) => page.locator('[aria-label="搜索文档"]:visible').first();
   const kind = (page: Awaited<ReturnType<typeof open>>["page"]) => page.locator('[aria-label="文档类型筛选"]:visible').first();
   const query = (page: Awaited<ReturnType<typeof open>>["page"]) => new URL(page.url()).search;
+  // Another type or search is another list: the page shows 正在读取文档 until the server answers, never the last list's rows. When the
+  // answer looks like what was there before (the same one row), only the answer itself says the new list is on screen: wait for the
+  // request that carries every condition, then for the table to stop being busy, then read it.
+  const answered = async (page: Awaited<ReturnType<typeof open>>["page"], conditions: string[], change: () => Promise<unknown>) => {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/projects/${projectId}/documents`)
+      && conditions.every(condition => new URL(r.url()).search.includes(condition)));
+    await change();
+    await response;
+    await page.locator('section[aria-label="过程文档"][aria-busy="false"]').waitFor();
+  };
 
   const { page, requests } = await open(1440, 900);
   // Newest change first: the fixture's documents are one hour apart in list order; every row carries its time.
@@ -76,8 +86,8 @@ test("document list: order, server filters, search and the address", { skip }, a
   await page.waitForFunction(() => location.search === "?view=time&q=%E5%AF%B9%E8%B4%A6");
   assert.ok(requests.some(request => request.includes("search=%E5%AF%B9%E8%B4%A6")), "the search reached the server");
   assert.equal(requests.filter(request => request.includes("search=")).length, 1, "typing is sent once it rests, not per letter");
-  await kind(page).selectOption("spec");
-  await page.waitForFunction(() => location.search.startsWith("?view=time&kind=spec&q="));
+  await answered(page, ["kind=spec", "search=%E5%AF%B9%E8%B4%A6"], () => kind(page).selectOption("spec"));
+  assert.ok(query(page).startsWith("?view=time&kind=spec&q="), query(page));
   assert.deepEqual(await titles(page), ["对账规则"], "type and search together: the intersection");
   await kind(page).selectOption("brief");
   await page.getByLabel("过程文档").getByText("没有符合条件的文档").waitFor();

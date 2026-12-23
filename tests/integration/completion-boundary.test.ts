@@ -94,7 +94,7 @@ test("a `merged` Task closes only after its PR is merged into the repository's m
   other("remote", "set-url", "origin", "https://github.com/other/repo.git");
   // Not merged: refused, readable; the readback says not met.
   const message = refused(await close(), "MERGE_NOT_VERIFIED");
-  assert.match(message, /PR #12/); assert.match(message, new RegExp(headSha.slice(0, 8))); assert.match(message, /not merged into the main line/);
+  assert.match(message, /PR #12/); assert.match(message, new RegExp(headSha.slice(0, 8))); assert.match(message, /还没有合并进主干/);
   const before = (await service.getTask(owner, projectId, taskId)).completion;
   assert.deepEqual([before?.boundary, before?.met, before?.pullRequest], ["merged", false, 12]);
   // The closer's claim counts for nothing.

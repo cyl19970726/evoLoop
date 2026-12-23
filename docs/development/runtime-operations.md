@@ -580,6 +580,8 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 **推送。** `GET /api/projects/P/work-board/stream`（SSE）和 `GET .../work-board/events?after=N&wait=S`（长轮询）都经进程内一个共享读取者：每个项目一个循环，只在至少有一个订阅者时才存在，每秒先读一次最新序号，只有变了才读新事件并分发给所有订阅者；没人打开页面时没有定时器，也没有查询。
 
+**停服务时的连接。** 协调器收到停止信号后不等客户端自己挂断：两个事件流先收到一帧 `closed` 再断开，不读数据的客户端两秒后切断；长轮询（`work-board/events?wait=`、`timeline/updates`）立刻按“没有新内容”回答；空闲的和还没发过请求的连接直接断开。正在处理的普通请求照旧等到答完，它的连接随答复一起关。
+
 **性能预算怎样读回。**
 - 写入：`packages/adapter-postgres/test/leader-notice-packets.test.ts` 里有两个写入用例。单连接用例插入 200 条消息，分别开着和关掉事件触发器，打印每条耗时（本机一次：0.40 ms 对 0.31 ms）。并发用例用 8 个写入者各做 40 次“一个事务一次插入”，打印开着触发器和项目级 advisory 锁时的 p50、p95 与每秒提交数（本机一次：p50 0.95 ms、p95 3.25 ms、5771 次/秒；关掉触发器 p50 0.92 ms、p95 2.60 ms、6729 次/秒）。锁一直持有到提交，所以长事务会让同项目的其他写入排队：这个测量只覆盖短事务，正式实例上的锁等待要在真实负载下读 `pg_locks`/`pg_stat_activity` 的 advisory 锁等待。正式实例上可对同一张表临时 `ALTER TABLE ... DISABLE TRIGGER sched_event_message_ins` 在测试库复测，不要在正式库上关。
 - 尾部读取和快照：对正式实例各执行 20 次 `work events --after 当前序号` 和 `work board`，取 p95 并与 100 毫秒预算对比；一次读取的耗时可用 `time` 包住 CLI 得到（含 CLI 启动，只作上限）。

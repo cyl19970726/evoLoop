@@ -176,6 +176,14 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
     assert.equal(await frame.locator("body").evaluate(() => scrollY), 0);
     assert.equal(await frame.locator("#end").evaluate(el => el === document.activeElement), true);
   }
+  // An anchor clicked while the frame's measured height is behind its content (the report has just reflowed and its new height is on the
+  // way) still moves the page: it is not dropped because it lies below the last measured height (CI run 51398917770, attempt 1).
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.evaluate(() => { const frame = document.querySelector<HTMLIFrameElement>("iframe[data-report-frame]")!; frame.style.height = `${frame.clientHeight - 120}px`; });
+  await frame.getByRole("link", { name: "跳到末段" }).click();
+  await page.waitForFunction(() => scrollY > 1000);
+  const reach = await iframe.boundingBox();
+  assert.ok(reach && reach.y + reach.height > 0 && reach.y + reach.height <= 900, `the page moves as far as the frame reaches: ${JSON.stringify(reach)}`);
   assert.ok(reads.includes(fixedId) && reads.includes(`${fixedId}:original`) && !reads.includes(`${currentId}:original`), `fixed revision reads: ${reads.join(", ")}`);
   assert.deepEqual(errors, []);
   const back = page.locator(".document-reading-backlinks").getByRole("link", { name: /^返回/ });

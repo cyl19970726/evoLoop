@@ -93,9 +93,9 @@ test("all seven states, the task counts agree with the database, and the folded 
   for (const id of [proposed, noTasks, running, overdue, undated]) assert.ok(!["achieved", "partially_achieved", "not_achieved"].includes(status(id)) && byId.get(id)!.latestReview === null, id);
   assert.equal(byId.get(achieved)!.latestReview?.adopted, "做成了");
   // Counts: the projection against a direct count of the tables (the two numbers an acceptance reader writes down).
-  assert.deepEqual(byId.get(running)!.tasks, { inProgress: 2, blocked: 1, notStarted: 1, closed: 1, total: 5 });
-  assert.deepEqual(byId.get(overdue)!.tasks, { inProgress: 1, blocked: 0, notStarted: 0, closed: 0, total: 1 });
-  assert.deepEqual(byId.get(noTasks)!.tasks, { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0 }, "a stage with no task says total 0, not 'unowned'");
+  assert.deepEqual(byId.get(running)!.tasks, { inProgress: 2, blocked: 1, notStarted: 1, closed: 1, total: 5, cancelled: 1, usedForReal: 0 });
+  assert.deepEqual(byId.get(overdue)!.tasks, { inProgress: 1, blocked: 0, notStarted: 0, closed: 0, total: 1, cancelled: 0, usedForReal: 0 });
+  assert.deepEqual(byId.get(noTasks)!.tasks, { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0, cancelled: 0, usedForReal: 0 }, "a stage with no task says total 0, not 'unowned'");
   const counted = await f.pool.query("SELECT stage_id,count(*)::int AS n FROM task_stage WHERE stage_id IS NOT NULL GROUP BY stage_id");
   for (const row of counted.rows) assert.equal(byId.get(row.stage_id)!.tasks.total, row.n, `database count for ${row.stage_id}`);
   assert.deepEqual(view.tasksNoStage, { unowned: 3, declared: 1 }, "blocker + two plain open tasks have no row; the closed one is in neither");

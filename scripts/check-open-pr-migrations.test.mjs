@@ -91,16 +91,65 @@ test("open migration inventory includes a conflict beyond PR 200 and refuses an 
   assert.throws(() => read(true), /清单数量不符/);
 });
 
-test("large file lists require the full file count from the same head", () => {
-  const files = Array.from({length: 101}, (_, i) => ({path: `src/file-${i}`}));
-  const headRefOid = "a".repeat(40);
-  const response = JSON.parse(page([pr(7, "large", [])]));
-  Object.assign(response.data.repository.pullRequests.nodes[0], {headRefOid, changedFiles: 101, files: {nodes: files.slice(0, 100)}});
-  const read = detail => readOpenPrState({repo: "o/r", exec(file, args) {
+const HEAD = "a".repeat(40);
+/** The inventory page as GitHub sends it for a large PR: the true count, and only the first 100 paths. */
+function largeInventory(prs) {
+  const response = JSON.parse(page(prs.map(item => ({ ...item, files: [] }))));
+  response.data.repository.pullRequests.nodes.forEach((node, i) =>
+    Object.assign(node, { headRefOid: HEAD, changedFiles: prs[i].files.length, files: { nodes: prs[i].files.slice(0, 100) } }));
+  return response;
+}
+/** One page of one PR's files, 100 at a time, the way the per-PR query answers. */
+function filesPage(files, after = 0, extra = {}) {
+  const end = after + 100;
+  return { data: { repository: { pullRequest: { headRefOid: HEAD, changedFiles: files.length,
+    files: { pageInfo: { hasNextPage: end < files.length, endCursor: String(end) }, nodes: files.slice(after, end) }, ...extra } } } };
+}
+const argValue = (args, name) => args.find(arg => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+/** 250 files with the migration pair past the 100th: GitHub's one-shot lists never reach it. */
+const largeFiles = number => Array.from({ length: 250 }, (_, i) => ({ path: i === 150 ? `${M}/${number}_big.mjs` : i === 151 ? `${S}/${number}_big.sql` : `src/file-${i}` }));
+
+test("a PR with more than 100 files is read page by page, so its migration past the 100th is seen", () => {
+  const big = pr(7, "large", []);
+  big.files = largeFiles("111");
+  const prs = [big, pr(8, "small", pair("111", "small"))];
+  const asked = [];
+  const read = (answer = {}) => readOpenPrState({ repo: "o/r", exec(file, args) {
     if (file === "git") return "";
-    return JSON.stringify(args[0] === "api" ? response : {files, changedFiles: 101, headRefOid, ...detail});
-  }});
-  assert.deepEqual(read({}).prs[0].files, files);
-  assert.throws(() => read({files: files.slice(0, 100)}), /清单不完整/);
-  assert.throws(() => read({headRefOid: "b".repeat(40)}), /已变化/);
+    // `gh pr view --json files` stops at 100 whatever the PR holds.
+    if (args[0] === "pr") return JSON.stringify({ files: big.files.slice(0, 100), changedFiles: 250, headRefOid: HEAD });
+    if (argValue(args, "number") === undefined) return JSON.stringify(largeInventory(prs));
+    const after = Number(argValue(args, "after") ?? 0);
+    asked.push(after);
+    return JSON.stringify(filesPage(answer.files ?? big.files, after, answer.extra?.(after)));
+  } });
+  const state = read();
+  assert.equal(state.prs[0].files.length, 250);
+  assert.deepEqual(asked, [0, 100, 200]);
+  assert.deepEqual(openPrMigrationConflicts(state).conflicts.map(item => [item.number, item.prs.map(p => p.number)]), [["111", [7, 8]]]);
+  // Reading it all loosens nothing: a short or repeated list, or a PR that moved between two pages, is still refused.
+  assert.throws(() => read({ files: big.files.slice(0, 249), extra: () => ({ changedFiles: 250 }) }), /清单不完整/);
+  assert.throws(() => read({ files: [...big.files.slice(0, 249), big.files[0]] }), /清单不完整/);
+  assert.throws(() => read({ extra: after => after === 200 ? { headRefOid: "b".repeat(40) } : {} }), /已变化/);
+  assert.throws(() => read({ extra: after => after === 100 ? { changedFiles: 251 } : {} }), /已变化/);
+  assert.throws(() => read({ extra: after => ({ files: { pageInfo: { hasNextPage: true, endCursor: "same" }, nodes: big.files.slice(after, after + 100) } }) }), /分页不完整/);
+});
+
+test("the command, with --pr and with --local, reads past 100 files of an open PR", () => {
+  const bin = mkdtempSync(join(tmpdir(), "gh-")), data = join(bin, "answers.json");
+  const big = pr(7, "large", []);
+  big.files = largeFiles("900");
+  writeFileSync(data, JSON.stringify({ inventory: largeInventory([big]), pages: { 0: filesPage(big.files, 0), 100: filesPage(big.files, 100), 200: filesPage(big.files, 200) },
+    view: { files: big.files.slice(0, 100), changedFiles: 250, headRefOid: HEAD } }));
+  writeFileSync(join(bin, "gh"), `#!${process.execPath}
+const answers = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(data)}, "utf8"));
+const args = process.argv.slice(2), value = name => args.find(arg => arg.startsWith(name + "="))?.slice(name.length + 1);
+const out = args[0] === "pr" ? answers.view : value("number") === undefined ? answers.inventory : answers.pages[value("after") ?? 0];
+process.stdout.write(JSON.stringify(out));
+`); chmodSync(join(bin, "gh"), 0o755);
+  for (const [args, says] of [[["--pr", "7"], /with #7 \(1 open PRs read\)\. Next free number: 901/], [["--local"], /Next free number: 901/]]) {
+    const result = spawnSync(process.execPath, ["scripts/check-open-pr-migrations.mjs", "--base", "HEAD", ...args], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(result.status, 0, `${args.join(" ")}: ${result.stderr}`);
+    assert.match(result.stdout, says);
+  }
 });
