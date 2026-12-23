@@ -1,6 +1,6 @@
 /**
  * A service of one's own to try the client against: a real coordinator on a real PostgreSQL, a stand-in for the Codex program, and made-up data twice the
- * size of the largest instance (15 agents, 600 tasks, 2000 documents, one chat of 20,000 items, one with Turns of 400 steps), and a second small project.
+ * size of the largest instance (15 agents, 600 tasks with 300 under way, 2000 documents, one chat of 20,000 items, one with Turns of 400 steps), and a second small project.
  *   node --import tsx apps/desktop/scripts/stand/stand.ts up|stop|start|down <directory outside the repository>
  * `up` makes and fills it (some minutes), `stop` and `start` are for the coordinator alone, `down` stops everything and deletes the directory.
  * EVOLOOP_PG_BIN_DIR is a PostgreSQL 18 bin directory. The address is printed; the tokens are only in <directory>/tokens.json.
@@ -115,12 +115,20 @@ async function up(): Promise<void> {
   // Saying something straight into a Turn asks for the Role and its Session to know each other, which needs the Session to be there.
   const get = (path: string) => fetch(`${read<Stand>("stand.json").origin}/api/projects/${path}`, { headers: { authorization: `Bearer ${tokens.owner}` } }).then(reply => reply.json()) as Promise<any>;
   for (const projectId of projects) for (let tries = 0; !(await get(`${projectId}/work-board`)).sessions.every((session: { state: string }) => session.state === "ready"); tries += 1) { if (tries > 300) throw new Error("the Sessions did not start"); await wait(100); }
-  for (const { projectId, sessionId } of agents) {
+  for (const { name, projectId, sessionId } of agents) {
     const roleId = roles.get(sessionId)!, found = await get(`${projectId}/roles/${roleId}`);
     await send(projectId, { type: "role.bindSession", roleId, expectedVersion: found.role?.version ?? found.version, sessionId, note: "造的数据" });
+    // Every resident agent has a seat, so its chat is the seat's.
+    const reply = await fetch(`${read<Stand>("stand.json").origin}/api/projects/${projectId}/seats`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
+      body: JSON.stringify({ operationId: randomUUID(), seatId: randomUUID(), roleId, name, sessionId, reason: "造的数据" }) });
+    if (!reply.ok) throw new Error(`seat ${name}: ${await reply.text()}`);
   }
   const lead = roles.get(agents[0]!.sessionId)!;
-  await many(599, n => task(big, `第 ${n + 1} 件事：${["把导出改对", "补一条验收", "看一遍旧数据", "写给新人的说明"][n % 4]}`, lead));
+  await many(599, async n => {
+    const taskId = randomUUID();
+    await task(big, `第 ${n + 1} 件事：${["把导出改对", "补一条验收", "看一遍旧数据", "写给新人的说明"][n % 4]}`, lead, taskId);
+    if (n < 300) await send(big, { type: "task.start", taskId, expectedVersion: 1, reason: "造的数据" });
+  });
   await many(2000, n => send(big, { type: "document.create", documentId: randomUUID(), title: `第 ${n + 1} 篇`, body: `# 第 ${n + 1} 篇\n\n${"造的正文，占一点地方。\n\n".repeat(5 + n % 60)}` }));
   await many(12, n => command(tokens.leader, n < 8 ? big : small, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: owner, subject: `第 ${n + 1} 个要你定的事`, question: "要不要这么做？", options: ["要", "不要"], ...(n < 8 ? { sessionId: agents[n]!.sessionId } : {}) }));
   secret("agents.json", agents);
