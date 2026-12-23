@@ -12,7 +12,7 @@ export interface LiveUseReminderDeps {
 }
 
 export const liveUseText = (item: LiveUseWaiting): string =>
-  `【到日子该真用了】任务「${item.title}」（${item.taskId}）已经交了，约你在 ${beijing(item.plan!.dueAt)} 之前到${item.plan!.where}用一次。\n` +
+  `【到日子该真用了】任务「${item.title}」（${item.taskId}）已经交了，约你在 ${beijing(item.plan!.dueAt)}之前到${item.plan!.where}用一次。\n` +
   "用过后记 task.liveUse.record，写看到了什么；不好就记 bad，任务回原作者返工。过了时间不会自动算过，也不会自动关闭。";
 
 export class LiveUseReminder {

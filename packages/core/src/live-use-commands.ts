@@ -147,7 +147,7 @@ export async function usedCompletionView(projectId: string, deliveries: readonly
   };
   const reason = met ? "真用过"
     : bad ? "真用下来不好，返工中：改好重新交付，交了以后再真用一次"
-    : liveUse.handedOver ? `交了，等真用：${plan ? `约了 ${plan.by}，在 ${beijing(plan.dueAt)} 之前到${plan.where}用一次` : "约谁、什么时候、在哪真用还没定"}`
+    : liveUse.handedOver ? `交了，等真用：${plan ? `约了 ${plan.by}，在 ${beijing(plan.dueAt)}之前到${plan.where}用一次` : "约谁、什么时候、在哪真用还没定"}`
     : await unhanded();
   return { boundary: "used", met, pullRequest: merge?.pullRequest ?? null, head: merge?.head ?? null, fact: merge?.fact ?? null, reason,
     handedOver: liveUse.handedOver, liveUse: { plan, records: liveUse.records } };

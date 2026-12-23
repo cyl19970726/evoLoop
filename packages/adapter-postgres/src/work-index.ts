@@ -537,7 +537,7 @@ function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: s
   if (phase === "rework" && row.live_use_bad === true)
     return "真用下来不好：按真用记录里看到的改（原 PR 已合并就开新 PR），在原任务重新交付，独立验收后再真用一次";
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
-  return `验收人对当前交付没有通过，不需要再验收；在原任务安排返工并重新交付，新交付登记后才回到待验收`;
+  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；在原任务安排返工并重新交付，新交付登记后才回到待验收`;
 }
 /** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
 function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
