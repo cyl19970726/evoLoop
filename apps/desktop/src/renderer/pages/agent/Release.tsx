@@ -5,13 +5,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { ask, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { goOn, notReleased, oweGoOn, releaseUnconfirmed } from "./goOn";
 import { refusalWords } from "./words";
 import { stopTitle } from "./rows";
 import { stopLine, stopState, type StopState } from "./stop";
-
-/** What the client says for the person after releasing, so that the stopped work is taken up again. */
-export const goOnWords = "接着刚才停下的地方做完。";
 
 export interface Hold {
   /** `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to. */
@@ -50,16 +48,13 @@ function planOf(work: Stopped | null, queued: number): string {
   return queued ? `放行后先送排着的 ${queued} 句，再让它${what}。` : `放行后让它${what}。`;
 }
 
-/** A release asked for and not confirmed, by Session: the words that take the work up again are still to be said. */
-const unsaid = new Map<string, string>();
-
 /** Null: nothing holds this Session. `held`: what the team says, for the moment before the reason is read. */
 export function useHold(target: ChatTarget, sessionId: string | null, held: boolean, work: Stopped | null, queued: number): Hold | null {
   const { id: spaceId } = useSpace();
   const recovery = useResourceIf("recovery", sessionId).data;
   const gate: SessionRecoveryGate | null = recovery?.gate ?? null, stop = recovery?.hold ?? null;
   const mayRelease = useResource("me").data?.mayRelease;
-  const [sent, setSent] = useState<{ cause: string; turn: string | null; releasing: boolean; done: boolean; trouble: string | null } | null>(null);
+  const [sent, setSent] = useState<{ cause: string; turn: string | null; releasing: boolean; done: boolean; trouble: string | null; unsure?: string } | null>(null);
   const busy = useRef(false);
   const cause = gate?.causeId ?? null;
   const blocked = gate ? gate.phase === "blocked" : held;
@@ -69,22 +64,22 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   // The team's word can arrive before the reason it stands on has been read again.
   useEffect(() => { if (held && sessionId) void ask("resource.refresh", { spaceId, ref: { name: "recovery", id: sessionId } }); }, [held, sessionId, spaceId]);
 
-  const phase = recovery ? gate?.phase ?? "open" : null;
+  // Once the release is no longer asked about, "checking" is not said any more: it can be pressed again.
+  const unsure = sent?.unsure, operations = useOperations();
+  const checking = operations.some(operation => operation.operationId === unsure && (operation.state === "sending" || operation.state === "unconfirmed"));
   useEffect(() => {
-    const key = `${spaceId}:${sessionId}`;
-    if (!phase || !unsaid.has(key)) return;
-    // Stopped again for something else: that stop has its own card.
-    if (phase === "blocked") { if (cause !== unsaid.get(key)) unsaid.delete(key); return; }
-    unsaid.delete(key);
-    void ask("chat.send", { spaceId, target, content: goOnWords, whenBusy: "queue" });
-  }, [phase, cause, spaceId, sessionId, target]);
+    if (!unsure || checking) return;
+    const timer = setTimeout(() => setSent(now => now && now.unsure === unsure ? { ...now, unsure: undefined, trouble: null } : now), 1500);
+    return () => clearTimeout(timer);
+  }, [unsure, checking]);
 
   const releaseRef = useRef(() => {});
   releaseRef.current = () => {
     if (busy.current || !gate || !cause || !sessionId) return;
     busy.current = true;
-    const set = (releasing: boolean, done: boolean, trouble: string | null) => setSent({ cause, turn, releasing, done, trouble });
+    const set = (releasing: boolean, done: boolean, trouble: string | null, unsure?: string) => setSent({ cause, turn, releasing, done, trouble, unsure });
     set(true, false, null);
+    if (work) oweGoOn(spaceId, sessionId, target, cause);
     void (async () => {
       const reply = await ask("command.run", { spaceId, command: { type: "runtime.session.recovery.resume", sessionId, expectedVersion: gate.version, expectedCauseId: cause,
         resumeMessageId: gate.resumeMessageId, evidenceRef: `desktop-release:${cause}`, reason: "使用者在客户端放行" } });
@@ -92,12 +87,13 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
       if (reply.ok && reply.value.status === "applied") {
         set(false, true, null);
         // After what already waits: the earlier words keep their order.
-        if (work) void ask("chat.send", { spaceId, target, content: goOnWords, whenBusy: "queue" });
+        goOn(spaceId, sessionId);
       } else if (reply.ok && reply.value.status === "unconfirmed") {
-        if (work) unsaid.set(`${spaceId}:${sessionId}`, cause);
-        set(false, false, "还没确认放行，正在核对。");
+        set(false, false, "还没确认放行，正在核对。", reply.value.operationId);
+        releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
       }
       else {
+        notReleased(spaceId, sessionId);
         const error = !reply.ok ? reply.error : reply.value.status === "rejected" ? reply.value.error : null;
         set(false, false, error ? refusals[error.code] ?? `没放行成：${refusalWords(error)}` : null);
       }

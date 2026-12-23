@@ -17,7 +17,8 @@ import { refusalWords } from "./agent/words";
 import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
-import { goOnWords, useHold, type Stopped } from "./agent/Release";
+import { goOnWords, saidGoOn } from "./agent/goOn";
+import { useHold, type Stopped } from "./agent/Release";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
 import { rowBuilder, type Detail, type Receipt, type Row, type Step, waitReason } from "./agent/rows";
@@ -118,12 +119,15 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
           : { state: "failed", ...none, message: reply.ok ? "服务没有给出这一步的内容。" : reply.error.message });
       });
     },
-    say: content => void ask("chat.send", { spaceId, target, content }),
+    say: content => {
+      if (content === goOnWords && sessionId) saidGoOn(spaceId, sessionId);
+      void ask("chat.send", { spaceId, target, content });
+    },
     // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return member.roleId === roleId ? member : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, redraw, team, onOpenAgent]);
+  }), [spaceId, space.actorId, name, target, sessionId, redraw, team, onOpenAgent]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {

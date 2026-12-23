@@ -39,7 +39,7 @@ const bridge = `function (given) {
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
     "external.open": () => null,
-    "command.run": () => window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
+    "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
@@ -130,6 +130,67 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate((snapshot: unknown) => (window as any).push("resource:recovery:00000000-0000-4000-8000-000000000200", snapshot), read({ gate: gate("open"), hold: null }));
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
+  });
+
+  const recoveryKey = `resource:recovery:${sessionId}`;
+  const push = (page: any, key: string, message: unknown) => page.evaluate(([k, m]: [string, unknown]) => (window as any).push(k, m), [key, message]);
+  const release = (page: any) => page.getByRole("button", { name: "让它接着做" }).first().click();
+
+  await t.test("a second press that goes through after an unanswered one says go on once", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    await release(page);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.evaluate("window.lost = false");
+    await release(page);
+    await page.getByText("已放行").waitFor({ timeout: 5_000 });
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.waitForTimeout(500);
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
+  });
+
+  await t.test("a release whose answer comes after the stop is gone says go on right then, once", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.slow = true");
+    await release(page);
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    // With the stop gone the card of the failed Turn has its own buttons.
+    await page.getByRole("button", { name: "换一种办法" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0, "not before the release has been answered");
+    await page.evaluate(`window.answerCommand({ status: "unconfirmed", operationId: "lost-1" })`);
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 2_000 });
+    await push(page, recoveryKey, { ...read({ gate: gate("open"), hold: null }), readAt: at(58) });
+    await page.waitForTimeout(300);
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
+  });
+
+  await t.test("saying go on by the card while a release is still unanswered is not said again", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.slow = true");
+    await release(page);
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.getByRole("button", { name: "换一种办法" }).waitFor({ timeout: 5_000 });
+    await release(page);
+    await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
+    await page.waitForTimeout(500);
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
+  });
+
+  await t.test("a release the service never heard of: checking is no longer said, and a later release by somebody else says nothing", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
+    await release(page);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await push(page, "operations", []);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ state: "detached", timeout: 5_000 });
+    // The reading it asks for a moment later is the one that counts.
+    const before = (await sent("resource.refresh")).length;
+    await page.waitForFunction((n: number) => (window as any).sent.filter(([name]: [string]) => name === "resource.refresh").length > n, before, { timeout: 8_000 });
+    await push(page, recoveryKey, { ...read(stopped(true)), readAt: at(58) });
+    await push(page, recoveryKey, { ...read({ gate: gate("open"), hold: null }), readAt: at(57) });
+    await page.waitForTimeout(500);
+    assert.equal((await sent("chat.send")).length, 0);
   });
 
   await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
