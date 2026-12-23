@@ -16,7 +16,7 @@ import type {
   TaskProposal,
   TaskRevision,
 } from "@evoloop/contracts";
-import { DomainError } from "@evoloop/contracts/ports";
+import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { failedDeliveryNext } from "@evoloop/contracts/acceptance-convention";
 import { ArtifactReferenceError, parseArtifactReference } from "@evoloop/contracts/artifact-reference";
 import type { Transaction } from "@evoloop/contracts/ports";
@@ -27,6 +27,7 @@ import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
+import { deliveredPullRequest, requireGoodLiveUse, saysWhatWasSeen, sinceBadUse } from "./live-use.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -72,6 +73,8 @@ export interface WorkflowContext {
   mergeFacts?: MergeFactReader;
   /** Judge a `task.close` by every check it makes, then stop before anything is written. */
   checkOnly?: boolean;
+  /** With `checkOnly` on `task.close`: everything but the record of real use, which is what "handed over" means. */
+  handoverCheck?: boolean;
 }
 const found = <T>(value: T | null, kind: string): T => {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} not found`);
@@ -212,17 +215,30 @@ function mergeTarget(latest: PrDelivery | undefined, boundUrl: string | null) {
   return {repository, pullRequest: Number(pathname.split("/").at(-1)), head: latest.artifactRevision.toLowerCase()};
 }
 
-async function requireMerged(projectId: string, deliveries: readonly PrDelivery[], mergeFacts: MergeFactReader | undefined): Promise<void> {
+export async function requireMerged(projectId: string, deliveries: readonly PrDelivery[], mergeFacts: MergeFactReader | undefined):
+  Promise<{ pullRequest: number; head: string; mainCommit: string }> {
   const binding = pullRequestBinding(deliveries);
   if (binding.problem) throw new DomainError(binding.conflict ? "TASK_PR_MISMATCH" : "MERGE_NOT_VERIFIABLE", binding.problem);
   const target = mergeTarget(deliveries.at(-1), binding.url);
   if (!target) throw new DomainError("MERGE_NOT_VERIFIABLE", "最新交付缺少可核对的绑定 PR 地址或完整提交。");
   const {pullRequest, head} = target;
   const fact = mergeFacts ? await mergeFacts({projectId, ...target}) : { state: "unreadable" as const, detail: "no repository reader is configured for this service" };
-  if (fact.state === "merged") return;
+  if (fact.state === "merged") return { pullRequest, head, mainCommit: fact.mainCommit };
   if (fact.state === "unreadable")
     throw new DomainError("MERGE_FACT_UNREADABLE", `the merge of PR #${pullRequest} (head ${head.slice(0, 8)}) could not be read, so the Task cannot close: ${fact.detail}`);
   throw new DomainError("MERGE_NOT_VERIFIED", `PR #${pullRequest} (head ${head.slice(0, 8)}) is not merged into the main line as the repository shows, so the Task cannot close yet: ${fact.detail}. Say nothing about it being merged; merge it, let the repository be read again, then close.`);
+}
+
+/** For `used`: the PR Deliveries, plus the latest one whatever it names, so a report after a PR is refused and one before it is not. */
+const prDeliveries = <T extends PrDelivery>(deliveries: readonly T[]): T[] =>
+  deliveries.filter((delivery, i) => i === deliveries.length - 1 || deliveredPullRequest([delivery]));
+
+/** What a `used` Task must have on the main line: the current round's PR Deliveries, or none when the round delivered no PR. */
+export async function usedMergeDeliveries<T extends PrDelivery & { id: string }>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
+  const round = await sinceBadUse(reader, taskId, deliveries);
+  // Right after a bad use the round is empty: the Delivery that was found bad still stands for what there is to read.
+  const current = round.length ? round : deliveries.slice(-1);
+  return deliveredPullRequest(current) ? prDeliveries(current) : [];
 }
 
 /** The number of the PR a Delivery's artifact names (`https://github.com/<owner>/<repo>/pull/483`, `…/pull/483/files`, or `#483`), or null. */
@@ -261,6 +277,7 @@ export async function applyWorkflow({
   subjectsFor,
   methodResultReview,
   projectOwner,
+  handoverCheck,
 }: WorkflowContext): Promise<WorkflowOutcome> {
   const actorId = principal.actorId;
   switch (c.type) {
@@ -559,7 +576,7 @@ export async function applyWorkflow({
       const task = found(await tx.getTask(c.taskId), "task");
       if (task.state !== "in_progress") throw new DomainError("INVALID_STATE", "consumer observation requires in-progress task");
       const proposal = await tx.getTaskProposal(task.id);
-      if (proposal?.completionBoundary === "merged" && c.result === "used" &&
+      if ((proposal?.completionBoundary === "merged" || proposal?.completionBoundary === "used") && c.result === "used" &&
           (delivery.taskRevisionId !== task.currentRevisionId || (await tx.listDeliveries(task.id)).at(-1)?.id !== delivery.id))
         throw new DomainError("STALE_DELIVERY", "请在当前任务修订的最新交付上核对 PR 和完整提交后登记验收。" + staleDeliveryNext(await tx.listDeliveries(task.id), task));
       if (proposal?.acceptanceMode && c.result === "used" && delivery.technicalResult === "passed")
@@ -648,6 +665,12 @@ export async function applyWorkflow({
         const conditions = acceptanceConditions(reviewed.acceptance);
         if (conditions.length !== c.conditionResults.length || c.conditionResults.some((item, i) => item.number !== i + 1))
           throw new DomainError("CONDITION_RESULTS_MISMATCH", "Record each condition in order from the Delivery's Task revision");
+        // A Task with acceptance items keeps what was seen, passes included. A person's own record stands as given.
+        if (proposal?.acceptanceItems && principal.identityKind !== "human") {
+          const unsaid = c.conditionResults.filter(item => item.result !== "notChecked" && !saysWhatWasSeen(item.seen)).map(item => item.number);
+          if (unsaid.length) throw new DomainError("CONDITION_SEEN_REQUIRED",
+            `第 ${unsaid.join("、")} 条没写实际看到了什么。每条 passed 或 failed 都在 seen 里写这次看到的东西（页面上出现了什么、命令返回了什么）；只写“通过”不算。`);
+        }
         if (!c.verdict) refuseWaitingForReviewAsFailure(proposal, reviewed.acceptance, c.conditionResults);
         conditionReview = { taskRevisionId: reviewed.id, format: "perCondition",
           ...(c.outsideConditions ? { outsideConditions: true as const } : {}),
@@ -761,9 +784,17 @@ export async function applyWorkflow({
         }
         // The completion boundary comes after the delivery and use checks: `merged` adds one condition, it replaces none.
         if (proposal?.completionBoundary === "merged") await requireMerged(c.projectId, deliveries, mergeFacts);
+        // `used` (DEC-073): merged when the Task ever delivered a PR, then a good record of real use. The handover check is this
+        // same rule without that last step.
+        if (proposal?.completionBoundary === "used") {
+          const toMerge = await usedMergeDeliveries(tx, task.id, deliveries);
+          if (toMerge.length) await requireMerged(c.projectId, toMerge, mergeFacts);
+          if (!handoverCheck) await requireGoodLiveUse(tx, task.id, latest.id);
+        }
         closureEvidence = {deliveryId:latest.id,decisionId:null,sourceInboxId:null,sourceEventId:null,sourceTaskId:null,waitingInboxId:null,handoffDispatchId:null,handoffTaskId:null};
       } else {
         if (proposal?.useRequired || proposal?.acceptanceMode) throw new DomainError("USE_NOT_OBSERVED", "a cognition decision cannot replace required consumer use");
+        if (proposal?.completionBoundary === "used") throw new DomainError("LIVE_USE_MISSING", "a cognition decision cannot replace a record of real use");
         const fact = await tx.getCognitiveClosureFact?.(c.decisionId!);
         if (!fact || fact.projectId !== c.projectId || fact.taskId !== task.id || fact.taskRevisionId !== task.currentRevisionId ||
           fact.purpose !== "cognition" || fact.recipientRoleId !== fact.cognitiveRoleId ||

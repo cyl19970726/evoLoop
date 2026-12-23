@@ -1,3 +1,4 @@
+import { assertAcceptanceComplete } from "./live-use.js";
 import { sendsNothingBack, type ConsumerObservation, type Delivery, type Principal, type RuntimeRunRecord, type Task } from "@evoloop/contracts";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
@@ -81,7 +82,7 @@ async function isTaskAnswerContinuation(tx: Transaction, task: Task, conflict: T
 }
 
 function isReworkInternalStep(entry: SessionLineEntry | null, operationId: string): boolean {
-  if (!entry || entry.source !== "rework" || !entry.reworkObservationId || !entry.reworkDeliveryId) return false;
+  if (!entry || entry.source !== "rework" || !(entry.reworkObservationId || entry.reworkLiveUseId) || !entry.reworkDeliveryId) return false;
   return entry.state === "starting" && (
     (entry.step === "assign" && operationId === entry.assignOperationId) ||
     (entry.step === "start" && [entry.reassignOperationId, entry.startOperationId, entry.reserveOperationId].includes(operationId))
@@ -93,6 +94,7 @@ function isReworkInternalStep(entry: SessionLineEntry | null, operationId: strin
  * entry created from a failed consumer observation may proceed.
  */
 export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, operationId: string): Promise<void> {
+  await assertAcceptanceComplete(tx, task.id);
   const conflict = await taskDispatchConflict(tx, task);
   if (!conflict.delivery && !conflict.run) return;
   const reworkEntry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
@@ -109,6 +111,7 @@ export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, o
 /** The guarded reserve entry's only additional allowance: one still-current fixed Task-answer continuation. */
 export async function assertRunReserveAvailable(tx: Transaction, task: Task, operationId: string,
   continuation: TaskAnswerContinuation): Promise<void> {
+  await assertAcceptanceComplete(tx, task.id);
   const conflict = await taskDispatchConflict(tx, task);
   if (!conflict.delivery && !conflict.run) return;
   if (await isTaskAnswerContinuation(tx, task, conflict, continuation)) return;
@@ -152,6 +155,14 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
   // A Flow verdict (要改 / 不通过) was checked against the step's members when it was recorded.
   if (!proposal?.consumer || proposal.consumer !== observation.observer && !observation.reviewVerdict &&
       !(await flowRecipients(tx, proposal, delivery.id)).includes(observation.observer)) return null;
+  return appendRework(tx, task, delivery,
+    { observationId: observation.id, liveUseId: null, actorId: observation.actorId, reason: observation.reason }, now, nextId);
+}
+
+/** The internal line entry that hands one Delivery back to its author, for a failed observation or a `bad` real use. */
+export async function appendRework(tx: Transaction, task: Task, delivery: Delivery,
+  source: { observationId: string | null; liveUseId: string | null; actorId: string; reason: string },
+  now: string, nextId: () => string): Promise<SessionLineEntry | null> {
   if (!delivery.runId) return null;
   const sourceRun = await tx.getRuntimeRun(delivery.runId);
   if (!sourceRun || sourceRun.projectId !== task.projectId || sourceRun.taskId !== task.id) return null;
@@ -163,8 +174,9 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
   if (!line) return null;
   const live = await lines.getLiveSessionLineEntryForTask(task.id);
   if (live) return live.source === "rework" && live.reworkDeliveryId === delivery.id ? live : null;
+  // One entry per Delivery and per kind of source: a Delivery an observation once sent back can still be sent back by a use.
   const existing = (await lines.listSessionLineEntries(session.id, true))
-    .find(entry => entry.source === "rework" && entry.reworkDeliveryId === delivery.id);
+    .find(entry => entry.source === "rework" && entry.reworkDeliveryId === delivery.id && !entry.reworkLiveUseId === !source.liveUseId);
   if (existing) return existing;
   const entry = await lines.insertSessionLineEntry({
     projectId: task.projectId,
@@ -183,9 +195,10 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
     suspendReason: null,
     withdrawnReason: null,
     source: "rework",
-    sourceActorId: observation.actorId,
-    reworkObservationId: observation.id,
+    sourceActorId: source.actorId,
+    reworkObservationId: source.observationId,
     reworkDeliveryId: delivery.id,
+    ...(source.liveUseId && { reworkLiveUseId: source.liveUseId }),
     scheduleId: null,
     releaseRule: "run_end",
     runId: null,
@@ -203,12 +216,12 @@ export async function appendObservationRework(input: ObservationReworkInput): Pr
     kind: "entry.appended",
     detail: {
       source: "rework",
-      reworkObservationId: observation.id,
+      ...(source.liveUseId ? { reworkLiveUseId: source.liveUseId } : { reworkObservationId: source.observationId }),
       reworkDeliveryId: delivery.id,
       position: entry.position,
-      reason: observation.reason,
+      reason: source.reason,
     },
-    actorId: observation.actorId,
+    actorId: source.actorId,
     at: now,
   });
   return entry;

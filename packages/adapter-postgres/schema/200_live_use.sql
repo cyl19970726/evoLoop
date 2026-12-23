@@ -67,6 +67,33 @@ CREATE TRIGGER task_handover_immutable BEFORE UPDATE OR DELETE ON task_handover 
 CREATE TRIGGER task_live_use_plan_immutable BEFORE UPDATE OR DELETE ON task_live_use_plan FOR EACH ROW EXECUTE FUNCTION immutable_workflow_history();
 CREATE TRIGGER task_live_use_immutable BEFORE UPDATE OR DELETE ON task_live_use FOR EACH ROW EXECUTE FUNCTION immutable_workflow_history();
 
+-- The one definition of "handed over now", shared by the work index, the dependency gate and the queue: the latest Delivery of the
+-- Task's current revision has a handover, no `bad` use, and no later `failed` observation that a later `used` did not answer.
+CREATE FUNCTION task_handed_over_delivery(project uuid, task_ref uuid) RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT h.delivery_id FROM task k
+    JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id FROM delivery d
+        JOIN task_revision r ON r.project_id=d.project_id AND r.task_id=d.task_id AND r.revision_id=d.task_revision_id
+        WHERE d.project_id=k.project_id AND d.task_id=k.task_id ORDER BY r.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1) latest
+      ON latest.task_revision_id=k.current_revision_id
+    JOIN task_handover h ON h.project_id=k.project_id AND h.delivery_id=latest.delivery_id
+  WHERE k.project_id=project AND k.task_id=task_ref AND k.state='in_progress'
+    AND NOT EXISTS (SELECT 1 FROM task_live_use u WHERE u.project_id=k.project_id AND u.delivery_id=h.delivery_id AND u.result='bad')
+    AND NOT EXISTS (SELECT 1 FROM consumer_observation o
+      WHERE o.project_id=k.project_id AND o.delivery_id=h.delivery_id AND o.result='failed' AND o.created_at>h.handed_over_at
+        AND NOT EXISTS (SELECT 1 FROM consumer_observation n
+          WHERE n.project_id=o.project_id AND n.delivery_id=o.delivery_id AND n.result='used' AND n.sequence>o.sequence))
+$$;
+
+-- Whether a prerequisite no longer holds its dependent back for being handed over. A `bad` use blocks dependents that have not
+-- started; one that already started keeps going.
+CREATE FUNCTION task_prerequisite_handed_over(project uuid, dependent uuid, prerequisite uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT task_handed_over_delivery(project,prerequisite) IS NOT NULL OR EXISTS (
+    SELECT 1 FROM task d
+      JOIN task pre ON pre.project_id=d.project_id AND pre.task_id=prerequisite AND pre.state='in_progress'
+      JOIN task_live_use u ON u.project_id=d.project_id AND u.task_id=pre.task_id AND u.result='bad'
+    WHERE d.project_id=project AND d.task_id=dependent AND d.state='in_progress')
+$$;
+
 -- The Leader work index sees a handover and a use as changes of the Task (and of the Tasks that wait for it).
 ALTER TABLE leader_work_change DROP CONSTRAINT leader_work_change_entity_kind_check;
 ALTER TABLE leader_work_change ADD CONSTRAINT leader_work_change_entity_kind_check

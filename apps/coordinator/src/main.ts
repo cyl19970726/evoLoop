@@ -33,6 +33,7 @@ import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
 import { gitMergeFacts } from "./completion/merge-facts.js";
+import { HandoverPump } from "./completion/handover-pump.js";
 import { CloseReadyPump } from "./completion/close-ready-pump.js";
 import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
@@ -917,6 +918,10 @@ const closeReadyPump = new CloseReadyPump({
   onlyClosingLeft: (projectId, taskId) => onlyClosingLeft(pool, projectId, taskId), refusal: (projectId, taskId, deliveryId) => service.closeRefusal(projectId, taskId, deliveryId),
   record: (projectId, item) => recordCloseReady(pool, projectId, item),
   canWrite: lease.canWrite, pollIntervalMs: 60_000, onError: () => console.error("Close-ready evaluation needs source reconciliation.") });
+const handoverPump = new HandoverPump({
+  projects: async () => (await pool.query<{ project_id: string }>("SELECT project_id FROM project ORDER BY project_id")).rows.map(row => row.project_id),
+  record: (projectId, after) => service.recordHandovers(projectId, after),
+  canWrite: lease.canWrite, pollIntervalMs: 30_000, onError: () => console.error("Handover check needs source reconciliation.") });
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
@@ -1587,7 +1592,7 @@ const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.e
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop();
+  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
     messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); }
   finally {
@@ -1599,7 +1604,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

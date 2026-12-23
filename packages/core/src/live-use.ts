@@ -1,0 +1,101 @@
+/**
+ * Three layers of done (DEC-073), the parts that are not tied to one command: acceptance items and their rendering, the check
+ * before dispatch, what was seen, and who may record a real use.
+ */
+import { pullRequestUrl, type AcceptanceItem, type Delivery, type LiveUseStore } from "@evoloop/contracts";
+import { DomainError, type Reader } from "@evoloop/contracts/ports";
+
+// Markdown link definitions render as nothing. HTML comments would show: the task page renders with HTML off.
+const BLOCK_START = "[//]: # (evoloop:acceptance)";
+const BLOCK_END = "[//]: # (/evoloop:acceptance)";
+const UNWRITTEN = "（没写）";
+const MAX_ACCEPTANCE = 4000;
+const MAX_CONTENT = 65536;
+
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+const cell = (value: string | undefined): string => oneLine(value ?? UNWRITTEN).replaceAll("|", "\\|");
+
+/** The items as the numbered conditions `acceptance` already holds, so per-condition results keep their numbers. */
+export function renderAcceptance(items: readonly AcceptanceItem[], notPass: string | undefined): string {
+  const list = items.map((item, i) => `${i + 1}. 怎么试：${oneLine(item.how ?? UNWRITTEN)}；应该看到：${oneLine(item.expect ?? UNWRITTEN)}`).join("\n");
+  const text = notPass ? `${list}\n\n什么不算过：${oneLine(notPass)}` : list;
+  if (text.length > MAX_ACCEPTANCE)
+    throw new DomainError("ACCEPTANCE_ITEMS_TOO_LONG", `验收条目排出来有 ${text.length} 字，超过 ${MAX_ACCEPTANCE}。把每条写短，细节放正文。`);
+  return text;
+}
+
+export function stripAcceptanceBlock(content: string): string {
+  const lines = content.split("\n");
+  const kept: string[] = [];
+  let held: string[] | null = null;
+  for (const line of lines) {
+    if (!held && line.trim() === BLOCK_START) held = [line];
+    else if (held) {
+      held.push(line);
+      if (line.trim() === BLOCK_END) held = null;
+    } else kept.push(line);
+  }
+  // An opening marker with no end is the author's own text: keep it.
+  return [...kept, ...held ?? []].join("\n").trimEnd();
+}
+
+/** The body with its generated table rewritten whole. */
+export function contentWithAcceptance(content: string, items: readonly AcceptanceItem[] | undefined, notPass: string | undefined): string {
+  if (!items) return content;
+  const table = ["| # | 怎么试 | 应该看到 |", "| --- | --- | --- |",
+    ...items.map((item, i) => `| ${i + 1} | ${cell(item.how)} | ${cell(item.expect)} |`)].join("\n");
+  const block = [BLOCK_START, "", "## 怎样算完成", "", table, ...notPass ? ["", `什么不算过：${oneLine(notPass)}`] : [], "", BLOCK_END].join("\n");
+  const body = `${stripAcceptanceBlock(content)}\n\n${block}\n`;
+  if (body.length > MAX_CONTENT) throw new DomainError("ACCEPTANCE_ITEMS_TOO_LONG", `正文加验收表超过 ${MAX_CONTENT} 字。`);
+  return body;
+}
+
+/** Refuses to dispatch or start a Task whose items are not written out; says which item lacks which side. A Task without items passes. */
+export async function assertAcceptanceComplete(reader: Reader, taskId: string): Promise<void> {
+  const proposal = await reader.getTaskProposal(taskId);
+  const items = proposal?.acceptanceItems;
+  if (!items) return;
+  const gaps = items.flatMap((item, i) => {
+    const lacking = [...item.how ? [] : ["怎么试"], ...item.expect ? [] : ["应该看到"]];
+    return lacking.length ? [`第 ${i + 1} 条缺“${lacking.join("”和“")}”`] : [];
+  });
+  if (gaps.length)
+    throw new DomainError("ACCEPTANCE_ITEM_INCOMPLETE", `验收条目还没写全，不能派也不能开工：${gaps.join("；")}。用 task.update 的 acceptanceItems 补上。`);
+  if ((proposal.taskSize ?? "normal") !== "small" && !proposal.notPass)
+    throw new DomainError("NOT_PASS_REQUIRED", "平常的和难的任务还要写“什么不算过”（notPass），不能派也不能开工；是小事就写 taskSize: small。");
+}
+
+/** A verdict word says nothing about what was seen. */
+const bareVerdicts = new Set(["通过", "已通过", "过", "过了", "pass", "passed", "ok", "okay", "good", "yes", "正常", "没问题", "可以", "符合", "符合预期", "一切正常", "好", "好的"]);
+export function saysWhatWasSeen(value: string | undefined): boolean {
+  if (!value) return false;
+  const bare = value.toLowerCase().replace(/[\s。．.!！,，、;；]+/g, "");
+  return !!bare && !bareVerdicts.has(bare);
+}
+
+/** Whether any Delivery of the Task named a pull request: then `used` also needs it on the main line. */
+export const deliveredPullRequest = (deliveries: readonly Pick<Delivery, "artifactRef">[]): boolean =>
+  deliveries.some(delivery => !!pullRequestUrl(delivery.artifactRef) || /^#\d{1,9}$/.test(delivery.artifactRef.trim()));
+
+/**
+ * The Deliveries of the current round of a `used` Task: those after the last one that was used and found bad. The bad one's
+ * pull request is merged already, so its fix arrives as a new one; one round keeps one pull request, as a `merged` Task does.
+ */
+export async function sinceBadUse<T extends Pick<Delivery, "id">>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
+  const bad = new Set((await reader.liveUse?.listLiveUses(taskId) ?? []).filter(use => use.result === "bad").map(use => use.deliveryId));
+  return deliveries.slice(deliveries.reduce((from, delivery, i) => bad.has(delivery.id) ? i + 1 : from, 0));
+}
+
+export function liveUseStore(reader: Reader): LiveUseStore {
+  if (!reader.liveUse) throw new DomainError("LIVE_USE_UNAVAILABLE", "this store keeps no handovers or live-use records");
+  return reader.liveUse;
+}
+
+/** What `used` adds to closing: a good record of real use on this Delivery, and no bad one. */
+export async function requireGoodLiveUse(reader: Reader, taskId: string, deliveryId: string): Promise<void> {
+  const records = (await liveUseStore(reader).listLiveUses(taskId)).filter(record => record.deliveryId === deliveryId);
+  if (records.some(record => record.result === "bad"))
+    throw new DomainError("LIVE_USE_MISSING", "这份交付真用下来不好，任务在返工；改好重新交付、再真用一次才能关闭。");
+  if (!records.some(record => record.result === "good"))
+    throw new DomainError("LIVE_USE_MISSING", "交了，等真用：还没有这份交付的好的真用记录。由约定的使用者用 task.liveUse.record 记过后再关闭。");
+}

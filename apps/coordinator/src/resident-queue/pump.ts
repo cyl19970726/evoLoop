@@ -76,9 +76,18 @@ export class ResidentQueuePump {
     const run=await this.deps.workflow.getRuntimeRun(lead,queue.projectId,last.runId);
     if(!terminal.has(run.state))return;
     const detail=await this.deps.workflow.getTask(lead,queue.projectId,entry.taskId);
-    const task=detail.task;if(task.state!=="done")return;
+    const task=detail.task;
     const latest=[...(detail.deliveries??[])].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).at(-1);
     if(!latest||latest.runId!==last.runId||latest.technicalResult!=="passed")return;
+    // A `used` Task that is handed over leaves the queue: it waits for its use, the next item does not wait for that (DEC-073).
+    if(task.state!=="done"){
+      if(detail.completion?.handedOver?.deliveryId!==latest.id)return;
+      const operationId=queueIntentId("release",queue.projectId,queue.id,entry.id,last.runId,latest.id);
+      const released=await this.deps.workflow.execute(lead,{type:"queue.release",projectId:queue.projectId,
+        queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,operationId});
+      if(released.status==="rejected")this.deps.onError(new Error(`queue release ${released.code}`));
+      return;
+    }
     const closure=[...(detail.closures??[])].filter(x=>x.taskRevisionId===task.currentRevisionId&&
       x.acceptanceResult==="met"&&x.deliveryId===latest.id)
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).at(-1);

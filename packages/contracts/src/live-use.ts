@@ -1,7 +1,6 @@
 /**
  * Three layers of done (DEC-073): acceptance items, the `used` completion boundary, "handed over" and live use.
- * Interface only: these commands are not in `commandSchema` yet, and `completionBoundarySchema` has no `used` yet, so nothing
- * here changes what the service accepts. The design and the rules are in docs/architecture/contracts.md.
+ * The rules are in docs/architecture/contracts.md.
  */
 import { z } from "zod";
 
@@ -76,6 +75,24 @@ export interface TaskLiveUseView {
   plan: LiveUsePlan | null;
   /** Oldest first, over all Deliveries. */
   records: LiveUseRecord[];
+}
+
+/** The store behind a `used` Task. Optional on a Reader: a store without it cannot take such a Task. */
+export interface LiveUseStore {
+  getLiveUsePlan(taskId: string): Promise<(LiveUsePlan & { version: number }) | null>;
+  appendLiveUsePlan(entry: LiveUsePlan & { projectId: string; taskId: string; version: number; actorId: string; reason: string; createdAt: string }): Promise<void>;
+  /** The handover that counts now: on the latest Delivery of the current revision, with nothing that sent it back since. */
+  handoverInForce(taskId: string): Promise<TaskHandover | null>;
+  /** The handover row of one Delivery, in force or not. */
+  getHandover(deliveryId: string): Promise<TaskHandover | null>;
+  insertHandover(value: TaskHandover): Promise<void>;
+  /** Oldest first, over all Deliveries. */
+  listLiveUses(taskId: string): Promise<LiveUseRecord[]>;
+  insertLiveUse(value: LiveUseRecord): Promise<void>;
+  /** Open `used` Tasks whose latest Delivery passed and has no handover yet: what the periodic check looks at. */
+  handoverCandidates(limit: number, after: string | null): Promise<string[]>;
+  /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
+  acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
 }
 
 /** New refusal codes. `STALE_DELIVERY` and `ACCEPTANCE_PRECONDITION_CONFLICT` are the existing ones. */

@@ -174,7 +174,9 @@ export class PgResidentQueue {
     await this.client.query('SELECT session_recovery_slot_lock($1,$2)',[this.projectId,e.sessionId]);
     const gate=await this.client.query('SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2 FOR UPDATE',[this.projectId,e.sessionId]);
     if(gate.rows[0]?.phase!=='open')throw new DomainError('SESSION_RECOVERY_REQUIRED','Session recovery gate blocks a new queue claim');
-    const deps=await this.client.query(`SELECT d.entry_id,d.state,c.release_kind FROM resident_queue_entry d LEFT JOIN resident_queue_claim c ON c.project_id=d.project_id AND c.queue_id=d.queue_id AND c.entry_id=d.entry_id WHERE d.project_id=$1 AND d.queue_id=$2 AND d.entry_id=ANY($3::uuid[])`,[this.projectId,queueId,e.dependsOn]);
+    const deps=await this.client.query(`SELECT d.entry_id,d.state,CASE WHEN c.release_kind='handed_over' AND EXISTS(SELECT 1 FROM task t WHERE t.project_id=c.project_id AND t.task_id=c.task_id
+      AND (t.state='done' OR task_handed_over_delivery(t.project_id,t.task_id) IS NOT NULL)) THEN 'accepted' ELSE c.release_kind END AS release_kind
+      FROM resident_queue_entry d LEFT JOIN resident_queue_claim c ON c.project_id=d.project_id AND c.queue_id=d.queue_id AND c.entry_id=d.entry_id WHERE d.project_id=$1 AND d.queue_id=$2 AND d.entry_id=ANY($3::uuid[])`,[this.projectId,queueId,e.dependsOn]);
     if(deps.rows.length!==e.dependsOn.length||deps.rows.some(x=>x.state!=='released'||x.release_kind!=='accepted')){await this.holdResidentQueueEntry(queueId,entryId,'dependency','prerequisite not accepted');return null;}
     try{await this.assertQueueVacant(e.taskId,e.sessionId);}catch(error){
       if(error instanceof Error&&error.message==='QUEUE_OCCUPIED'){
@@ -225,11 +227,20 @@ export class PgResidentQueue {
       LEFT JOIN LATERAL (SELECT p.consumer,p.acceptance_mode FROM task_proposal p JOIN task_revision pr ON pr.project_id=p.project_id AND pr.task_id=p.task_id AND pr.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY pr.version DESC LIMIT 1) p ON true
       LEFT JOIN LATERAL (SELECT observation_id,result FROM consumer_observation o WHERE o.project_id=d.project_id AND o.delivery_id=d.delivery_id AND o.observer=$3 ORDER BY o.sequence DESC LIMIT 1) o ON true
       WHERE t.project_id=$1 AND t.task_id=$2 AND t.state='done' AND d.delivery_id=(SELECT delivery_id FROM delivery x WHERE x.project_id=t.project_id AND x.task_id=t.task_id ORDER BY x.created_at DESC,x.delivery_id DESC LIMIT 1)`,[this.projectId,e.taskId,e.consumerId,last.runId]);
-    const x=r.rows[0];if(!x||(x.acceptance_mode&&(!e.useRequired||x.task_consumer&&x.task_consumer!==e.consumerId||
+    const x=r.rows[0];if(!x)return this.releaseHandedOver(claimId,e,last.runId);
+    if((x.acceptance_mode&&(!e.useRequired||x.task_consumer&&x.task_consumer!==e.consumerId||
       run.rows[0].state!=='completed'||x.source_run_version!==run.rows[0].version))||
       (e.useRequired&&(!x.observation_id||x.result!=='used')))return false;
     if(await this.input(this.client,this.projectId,e.taskId)!==e.sourceInputJson)return false;
     await this.client.query("UPDATE resident_queue_claim SET release_kind='accepted',released_at=now(),delivery_id=$3,observation_id=$4,closure_id=$5 WHERE project_id=$1 AND claim_id=$2",[this.projectId,claimId,x.delivery_id,x.observation_id??null,x.closure_id]);
+    await this.client.query("UPDATE resident_queue_entry SET state='released',version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3",[this.projectId,e.queueId,e.id]);return true;
+  }
+  /** A `used` Task that is handed over waits for its use outside the queue: the next item does not wait for it (DEC-073). */
+  private async releaseHandedOver(claimId:string,e:ResidentQueueEntry,runId:string):Promise<boolean>{
+    const handed=(await this.client.query(`SELECT d.delivery_id FROM delivery d WHERE d.project_id=$1 AND d.run_id=$3
+      AND d.delivery_id=task_handed_over_delivery($1,$2)`,[this.projectId,e.taskId,runId])).rows[0];
+    if(!handed||await this.input(this.client,this.projectId,e.taskId)!==e.sourceInputJson)return false;
+    await this.client.query("UPDATE resident_queue_claim SET release_kind='handed_over',released_at=now(),delivery_id=$3 WHERE project_id=$1 AND claim_id=$2",[this.projectId,claimId,handed.delivery_id]);
     await this.client.query("UPDATE resident_queue_entry SET state='released',version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3",[this.projectId,e.queueId,e.id]);return true;
   }
   async releaseResidentQueueBounded(claimId:string,decisionId:string,actor:string,reason:string,nextResponsibility:string):Promise<boolean>{

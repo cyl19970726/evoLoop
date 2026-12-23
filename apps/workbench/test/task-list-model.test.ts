@@ -171,7 +171,7 @@ test("tab links keep the list view and the verified agent return, and drop the r
 
 test("default order follows the urgency list, and within a phase the longest-waiting task comes first", async () => {
   const { phaseOrder } = await import("../src/shared/taskStatus.ts");
-  assert.deepEqual([...phaseOrder], ["unknown", "rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_release", "awaiting_prerequisite", "awaiting_delivery", "awaiting_assignment", "ready", "running", "unassigned"]);
+  assert.deepEqual([...phaseOrder], ["unknown", "rework", "blocked", "awaiting_acceptance", "awaiting_close", "awaiting_release", "awaiting_prerequisite", "awaiting_delivery", "awaiting_assignment", "ready", "running", "awaiting_live_use", "unassigned"]);
   const items = phaseOrder.map((phase, index) => task(`p${index}`));
   const projections = Object.fromEntries(items.map((item, index) => [item.id, projection(item, { phase: phaseOrder[index]! })]));
   assert.deepEqual(sortTasks([...items].reverse(), "default", projections).map(item => item.id), items.map(item => item.id));
