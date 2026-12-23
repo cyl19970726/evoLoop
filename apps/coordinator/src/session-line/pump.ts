@@ -190,8 +190,13 @@ export class SessionLinePump {
     const detail = await wf.getTask(lead, projectId, entry.taskId);
     const task = detail.task;
     // A rework entry carries the delivery and observation that sent the Task back; the texts to the Session quote them.
-    const rework = (d: typeof detail): ReworkSource | null => entry.source !== "rework" || !entry.reworkDeliveryId || !entry.reworkObservationId ? null
-      : { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId, observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null };
+    const rework = (d: typeof detail): ReworkSource | null => {
+      if (entry.source !== "rework" || !entry.reworkDeliveryId) return null;
+      if (entry.reworkLiveUseId) return { deliveryId: entry.reworkDeliveryId, observationId: null, observation: null,
+        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null } };
+      return entry.reworkObservationId ? { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId,
+        observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null } : null;
+    };
     const recipient = async () => {
       const actor = await this.deps.recipientActorId(projectId, entry.sessionId);
       return entry.pinnedActorId && actor !== entry.pinnedActorId

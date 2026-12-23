@@ -1,0 +1,157 @@
+# 席位和聊天
+
+这一页回答：使用者跟“一个智能体”聊天时，服务记什么、给哪些接口；换了主会话，聊天怎样连着。读者是做客户端这一页和改这部分服务的开发者。
+
+**状态：服务端和 CLI 已实现**（[DEC-072](../decisions.md#用户已确定的方向)）；客户端的智能体页另做。类型在 `packages/contracts/src/seats.ts`，从 `@evoloop/contracts/seats` 导入，代码在 `apps/coordinator/src/seats/`。装上这版不会自动登记任何席位。席位的变化走[项目事件流](project-events.md)。为什么这样做见[桌面客户端](desktop-client.md#8-智能体的聊天接在哪)。
+
+## 1. 三样东西
+
+| 东西 | 是什么 |
+| --- | --- |
+| 席位 | 项目里一个常驻的智能体：职责（`roleId`）加席位名。一个职责有几个席位就是几个智能体 |
+| 任期 | 这个席位的主会话先后是谁。只追加：第几任、哪个会话、从何时起、谁换的、为什么。“到何时”就是下一任的起点 |
+| 发给席位的话 | 使用者说的话。先记在席位名下，再送进当前主会话；送不进去就留着（`held`），写明原因和能做什么 |
+
+```text
+使用者 ──发给席位──▶ 服务 ──找当前主会话──▶ 插进正在进行的一轮（插得了时）
+                       │                   或 进这个会话的消息队列
+                       └─ 送不进去：话留在席位名下，条件满足后按顺序送出
+读聊天：席位 ──▶ 任期（新到旧）──▶ 每段读这个会话的现有时间线
+```
+
+## 2. 表（迁移 201，只新增）
+
+| 表 | 列 | 约束 |
+| --- | --- | --- |
+| `agent_seat` | `project_id, seat_id, role_id, name, current_seq, current_session_id, operation_id, create_reason, created_by, created_at` | 项目内 `name` 唯一；一个会话同时只当一个席位的主会话 |
+| `agent_seat_tenure` | `project_id, seat_id, seq, session_id, started_at, actor_id, reason, source, team_version, operation_id, transfers, missing_grants` | 主键含 `seq`；触发器拒绝改和删 |
+| `agent_seat_message` | `project_id, seat_id, message_id, operation_id, sender_actor_id, sender_origin, content, context_task_id, context_task_revision_id, when_busy, state, delivery, session_id, session_message_id, held_code, held, wait_code, ordered_at, position, version, created_at, updated_at` | 项目内 `operation_id` 唯一；正文和发送者写入后服务不再改；按 `ordered_at`、`position` 排先后 |
+
+要按会话找席位（例如推送事件带 `seatId`）：现任用 `agent_seat.current_session_id`，历任用 `agent_seat_tenure.session_id`。
+
+## 3. 接口
+
+都在 `/api/projects/:projectId` 下。写接口按 `operationId` 幂等：同号同内容返回原结果，同号不同内容拒绝。“同内容”指请求的每一项：登记比席位、名字、职责、会话和理由；换主会话比会话和理由；发话比正文、任务上下文和 `whenBusy`。结果未知时按消息 ID 或席位读回。
+
+| 方法与路径 | 做什么 | 返回 | CLI |
+| --- | --- | --- | --- |
+| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句 | `SeatSummary[]` | `seat list` |
+| `GET /seats/:seatId?beforeSeq=&limit=` | 一个席位和它的分段 | `SeatDetail` | `seat show` |
+| `POST /seats` | 登记席位 | `SeatDetail` | `seat register` |
+| `GET /seats/:seatId/succession?sessionId=` | 换主会话前预览：哪些话会转、缺哪些授权 | `SeatSuccessionPreview` | `seat preview` |
+| `POST /seats/:seatId/tenures` | 换主会话 | `SeatDetail`（最新一段带 `handover`） | `seat assign` |
+| `POST /seats/:seatId/messages` | 发给席位 | `SeatMessage` | `seat send` |
+| `GET /seats/:seatId/messages?state=held` | 还没送出的话 | `SeatMessage[]` | `seat held` |
+| `GET /seats/:seatId/messages?state=unconfirmed` | 插话了但没确认对方收到 | `SeatMessage[]` | `seat unconfirmed` |
+| `GET /seats/:seatId/messages/:messageId` | 读回一句 | `SeatMessage` | `seat message` |
+| `POST /seats/:seatId/messages/:messageId/cancel` | 撤回还没送出的话 | `SeatMessage` | `seat cancel` |
+| `GET /seats/:seatId/work?seq=&cursor=` | 一段任期里为任务做的活 | `SeatWorkPage` | `seat work` |
+| `GET /seat-plan` | 按 `team.yml` 预览席位，不写 | `SeatPlan` | `seat plan` |
+| `POST /seat-plan` | 按同一个哈希写入 | `SeatPlan` | `seat apply --hash` |
+
+### 发给席位
+
+| 当前主会话 | 结果 | `delivery` / 原因 |
+| --- | --- | --- |
+| 闲着，能收 | 进消息队列，马上起一轮 | `posted` |
+| 忙，这个版本能插话且发送者有插话授权 | 插进当前轮（沿用即时输入，含它“原生拒绝就转排队”） | `interjected` |
+| 忙，插不了，或发送者选了 `queue` | 排队 | `posted`，`waiting.code`：`SESSION_BUSY`、`STEER_UNSUPPORTED`（Claude 会话现在一律是这个）、`STEER_NOT_GRANTED` |
+| 模型额度或登录暂停 | 排队 | `posted`，`PROVIDER_HELD` |
+| 收不到 | 话留在席位名下 | `state: held` |
+
+| `held.code` | 能做什么 |
+| --- | --- |
+| `SEAT_NO_SESSION` | 给席位指定主会话 |
+| `SESSION_NEEDS_WAKE`、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_STATE_UNKNOWN` | 等它就绪或核对它；或换主会话 |
+| `SESSION_CLOSING`、`SESSION_CLOSED` | 换主会话。关掉的会话不能重开 |
+| `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING` | 有权的人开启会话消息或补授权 |
+| `MESSAGE_ROUTE_DENIED` | 团队沟通规则不许直接发：建任务交给统筹，或撤回 |
+| `TASK_MISMATCH` | 带的任务和固定修订对不上：撤回后带对了重发 |
+| `REVIEW_NOMINATION_INVALID` | 统筹或需求身份点名架构审核的写法不对：撤回改好重发 |
+| `MESSAGE_ID_TAKEN` | 消息编号被别的消息用过：撤回后重发 |
+| `DELIVERY_REFUSED` | 不在上面几类的拒收；服务记录里有拒收码 |
+| `RECIPIENT_UNIDENTIFIED` | 认不出接手的会话用哪个身份收话（常见：同一职责还有别的会话没关）；关掉不用的旧会话，或给它单独配身份 |
+| `SENDER_UNAVAILABLE` | 发送者的身份已读不到或已没有写权限，重发 |
+| `EARLIER_MESSAGE_HELD` | 同一发送者前面还有话没送出 |
+
+**正在送与未确认。** 插话一登记就记在那个会话名下，之后才交给运行时。本进程还在送的那条，`sending` 为真、`delivery` 为空，不算未确认。送完仍没结果，或进程在这中间停了，或运行时没给出明确结果时，这句话可能到了也可能没到：`state` 仍是 `sent`，`delivery` 为空，`unconfirmed.code` 是 `DELIVERY_UNCONFIRMED`，带原因和能做什么。时间线不显示没被接受的插话，所以客户端要单独读这一类。服务不自动重发；要不要再发由发话人决定，再发就是一条新消息。之后核对出结果（即时输入的核对接口）时标记随之消失。换主会话不转走它。
+
+给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。`waiting` 只在对方确实还忙或额度暂停时出现。
+
+留着的话按发送者、按先后自动送出（服务每几秒看一次，换主会话和团队设置生效后立即看一次）；发送者可以先撤回。自动送出时重新核发送者现在的权限和授权。一句话出错只挡住同一席位、同一发送者后面的话，别的照送。
+
+经席位发的话和网页入口走同样的检查，包括架构审核点名。
+
+### 送出时怎样不走错
+
+| 可能撞上的事 | 做法 |
+| --- | --- |
+| 正在送，主会话换了，或发送者撤回了 | “送到了哪个会话”和投递写在同一个事务里（插话写在即时输入的登记事务里）；那一刻席位主会话变了、或这句话变了，整个事务回滚，重读再投。撤回和投递谁先提交算谁的 |
+| 进程在发消息时停了 | 记账和消息要么都在，要么都不在，所以话不会进了会话却仍记成留着；之后换主会话照常跟着转 |
+| 插话登记后进程停了，或结果未知 | 显示未确认，不自动重发（见上） |
+| 插话登记后能证明没发出去：被运行时直接拒掉，或在交给运行时之前就出错 | 原编号作废，话换一个消息号排队。拒绝已经记下而席位还没写上时进程停了，投递轮询补写 |
+| 预检过了，命令本身仍拒绝 | 下次尝试用新的操作号，间隔加倍、最长一小时（每次尝试日志多一行）；进程重启后跳过日志里已记的旧拒绝，不重放、不为它们再等；带错任务、点名写错这类改不了的拒绝沿用原操作号 |
+| 一句话长时间送不出去 | 先做和网页入口一样的只读预检，不过就只留着，不产生命令，操作日志不增行；同一拒绝最长隔一分钟再问，配置、身份、团队设置或会话状态一变立刻再试 |
+| 同一投递重复执行 | 操作号由消息号、目标会话、上述状态和被命令拒过几次推出，都没变就是同一次操作 |
+
+### 换主会话
+
+新会话要同项目、同职责、没在关闭、不是别的席位的主会话。一个事务里写任期，并把旧会话里还在排队的消息转走。
+
+| 旧会话里的消息 | 处理 |
+| --- | --- |
+| 排队中，是人或智能体发的 | 原消息撤下，同样的话记到席位名下再送进新会话，发送者不变；任期里记新旧消息号 |
+| 正在处理、结果未知 | 留下（`IN_PROGRESS`） |
+| 停 Run 后等发送者确认、正在被插话带走 | 留下（`SUPERSEDED`、`INTERJECTING`） |
+| 别的机制在按消息号记账（结果通知、决定回送、验收转交、会话队列确认、外部平台） | 留下（`SYSTEM_OWNED`） |
+
+授权不随换会话增加。新会话缺的列在 `missingGrants`，每条写明要改哪里：旧会话有而它没有的发消息、插话、开轮、结果通知收件、限定会话的身份，以及收话身份（`recipient`，`actorId` 为空）。转过去的话如果缺这些，就留在席位名下，补上后自动送出。
+
+**团队成员的席位只跟 `team.yml`。** 席位名和某个成员同名时，换主会话只能改成员的 `sessionId` 再 `team apply`，授权自然跟着；`seat assign` 和 `seat preview` 拒绝（`SEAT_FOLLOWS_TEAM`）。`team apply` 的同一个事务里自动记一任（`source: team`）并转消息；转不了的（职责不一致、会话已是别的席位的主会话、有话留在旧会话、这一步出错）写进返回的 `notices` 和服务记录，不会让 `team apply` 失败。某个席位出错只回退它自己，别的席位照跟。没有 `team.yml` 的项目才用 `seat assign`。
+
+### 读聊天
+
+1. `GET /seats/:seatId` 拿分段，新的在前。
+2. 第一段用现有 `GET …/session-work/{sessionKey}/timeline` 翻页；`entries` 和 `pending`（已保存的消息）按时间合在一起，只显示 `inSeatSegment(段, 时间)` 为真的条目。时间取这一轮的开始时间，没有轮次时取条目的 `occurredAt`。
+3. 翻到头，或条目已早于 `from`，接着翻下一段。
+4. `handover` 不为空的段，在它最早一条下面画一行交接标记；`transfers` 里的 `fromMessageId` 在旧段里不显示（新段里有它的新消息）。
+5. `held` 和未确认的话单独读，显示在最下面。
+
+第一任的 `from` 为空：登记前的历史也算它的聊天。以后每一任从接手时起，接手前给它的交接说明不混进来。
+
+旧会话的原生记录可能读不到：会话关掉后运行时不再读它，工作目录删掉后打不开。这时时间线退回已保存的消息和回复，`limitations` 写明原因；使用者的话在 `pending` 里（状态 `completed`），所以一定要两处合起来读。工具调用和中间过程这时看不到。读者自己没权限时照旧拒绝。
+
+读权限和时间线一致：没有 `session` 类别的身份只看到一般对话。
+
+**什么时候重读。** 事件流里来了 `objectType: seat`、`objectId` 是这个席位的事件（登记、换主会话、话留着、送出或撤回），就重读席位和 `held`、未确认的话。插话从“正在送”变成已接受或未确认，改的是即时输入那一行，来的是 `direct_input` 事件，`objectId` 等于那句话的 `sessionMessageId`，也要重读。事件和聊天帧里的 `seatId` 是读出或发出时以那个会话为主会话的席位；换过主会话后，旧会话的事件 `seatId` 为空。
+
+### 任务卡
+
+一次 Run 就是一轮，Run 记着任务和固定修订，时间线的 `turns[].origin` 已带 `taskId`。`/work` 再给标题和状态，并把带任务上下文的消息起的轮次也算进来（时间线上这类轮次的 `origin.taskId` 现在是空的）。客户端按 `turnId` 折卡。
+
+折不了的：既不是 Run、消息也没带任务的后续轮次。这要记“会话是谁为哪件活开的”，不在这一批。使用者在任务轮次里插的话不要折进卡里。
+
+## 4. 谁能做什么
+
+| 动作 | 要什么 |
+| --- | --- |
+| 登记席位、预览和换主会话、读和写 `seat-plan` | `management` 类别加决定权（同 `team.configure`） |
+| 发给席位 | `session` 类别；身份限定了 `sessionIds` 时要含当前主会话 |
+| 撤回留着的话 | 只有发送者 |
+| 读席位、分段、任务卡 | 项目成员 |
+| 读话的原文：留着的话、未确认的话、单条读取 | 发话人本人；或有会话权限且能进该会话的人。留着的话按席位当前主会话认，已送的按送去的会话认。列表只给读得到的；单条读不到是 `FORBIDDEN` |
+| 读聊天正文 | 现有时间线规则 |
+
+拒绝且什么都不保存的错误码：`FORBIDDEN`、`NOT_FOUND`、`SEAT_NAME_TAKEN`、`SEAT_ROLE_MISMATCH`、`SEAT_SESSION_TAKEN`、`SEAT_SESSION_UNUSABLE`、`SEAT_CHANGED`（带当前任期号）、`SEAT_MESSAGE_CONFLICT`、`SEAT_MESSAGE_NOT_HELD`、`SEAT_PLAN_CHANGED`、`SEAT_FOLLOWS_TEAM`，以及现有的 `OPERATION_REUSED`、`VERSION_CONFLICT`。
+
+## 5. 现有团队怎样得到席位
+
+装上这版不会自动登记任何席位。
+
+1. `seat plan`：每个 `team.yml` 成员提议一个同名席位；从历次团队修订里读出这个成员先后绑过哪些会话，作历任（`source: history`），这样以前换过会话的聊天也连得上。没被任何席位认领的就绪会话列出来。
+2. 看过后 `seat apply --hash`。团队在这之间改过就拒绝（`SEAT_PLAN_CHANGED`），重新预览。
+3. 没用 `team.yml` 的项目，用 `seat register --role --name --session` 逐个登记。
+
+## 6. 这一批不做
+
+使用者自己开的会话、重开关掉的会话、`openedBy`、发给席位时带附件（普通消息本来不带附件，只有即时输入带）。

@@ -79,6 +79,7 @@ because("history or evidence of an object whose own row, written in the same tra
 because("append-only log or index another reader owns", `operation_journal outbox_event outbox_delivery outbox_delivery_attempt sched_event sched_event_floor
   session_observation_change session_observation_head runtime_record_event session_start_event schedule_dispatch_log`);
 because("the event table itself", "project_event project_event_floor");
+because("group messages a group assistant read, kept only for the send gate's \"already answered\" rule and deleted after the retention days; no page shows them and an event would copy their text", "group_incoming_message");
 because("project setup; the desktop client reads it when it connects", `project team_revision flow_revision loop_policy_revision project_member_name_revision
   business_domain business_domain_revision resident_queue resident_queue_revision resident_queue_budget_revision resident_queue_release_decision
   resident_queue_stop_decision resident_queue_unhold_decision schedule_definition schedule_revision schedule_decision schedule_dispatch_policy
@@ -107,6 +108,10 @@ test("every table with a project says whether it writes an event", async () => {
   assert.deepEqual(rows.filter(r => !r.writes && !silent[r.name]).map(r => r.name), [], "tables nobody decided about");
   assert.deepEqual(rows.filter(r => r.writes && silent[r.name]).map(r => r.name), [], "tables listed as silent that write events");
   assert.deepEqual(Object.keys(silent).filter(name => !rows.some(r => r.name === name)), [], "listed tables that do not exist");
+  // DEC-073 (migration 200): "handed over", the agreed use and each record of use feed leader_work_change, so they reach the stream
+  // as changes of their Task. They have no project_event_change trigger of their own; live-use.test.ts checks the events.
+  const liveUse = ["task_handover", "task_live_use", "task_live_use_plan"];
+  assert.deepEqual(rows.filter(r => liveUse.includes(r.name)).map(r => [r.name, r.writes]), liveUse.map(name => [name, true]));
 });
 
 test("a Task and its Document: one event per object and transaction, with the version, and none for work that rolled back", async () => {
