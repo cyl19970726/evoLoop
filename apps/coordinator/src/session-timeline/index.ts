@@ -59,6 +59,11 @@ const decode=(value:string):Record<string,unknown>=>{
   return parsed as Record<string,unknown>;
 };
 const bounded=(text:string,max=16000)=>text.length>max?text.slice(0,max):text;
+/** Saved words keep their own time; everything else of a Turn follows the latest words it answers. */
+const sentIn=<T extends {sentAt?:string}>(times:ReadonlyMap<string,string>,value:T,turnId:string|null):T=>{
+  const at=value.sentAt??(turnId?times.get(turnId):undefined);
+  return at?{...value,sentAt:at}:value;
+};
 const messageState=(state:SessionMessageRecord['state']):WorkspaceMessage['state']=>
   state==='queued'||state==='manual_pending'?'pending':state==='processing'?'running':
   state==='replied'||state==='completed_without_reply'?'completed':state==='failed'?'failed':
@@ -77,7 +82,7 @@ export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:Ses
   clientId:null,state:messageState(m.state),turnId,nativeItemId:null,nativeKind:null,
   author:{kind:'actor',id:m.senderActorId,label:m.senderActorId},
   origin:{kind:'message',id:m.id,taskId:m.context?.taskId??null,taskRevisionId:m.context?.taskRevisionId??null,
-    initiatingActorId:m.senderActorId},occurredAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
+    initiatingActorId:m.senderActorId},occurredAt:m.createdAt,sentAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
   order:{kind:'saved-message',key:`message:${m.id}`,position:null,generation:null},
   ...(m.state==='queued'&&m.blockedReason?{blockedReason:m.blockedReason.slice(0,600),blockedCode:waitCodeOf(m.blockedReason)}:{}),
   ...(outcomeOf(m)?{outcome:outcomeOf(m)!}:{}),
@@ -437,13 +442,29 @@ export class SessionTimelineService {
         author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})};
     });
     const observation=await this.turnObservation(scope);
-    let outEntries=entries,outTurns=live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
+    const times=await this.wordTimes(scope,turns,associations);
+    let outEntries:WorkspaceEntry[]=entries,outTurns=live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
     if(this.deps.enrich&&this.mayReadFullNative(principal,scope.projectId,scope.sessionId)){
       const more=await this.deps.enrich.enrich({projectId:scope.projectId,sessionId:scope.sessionId,title:scope.title,entries,turns:outTurns,pages:null})
         .catch(()=>null);
       if(more){outEntries=more.entries;outTurns=more.turns}
     }
-    return {...live,entries:outEntries,turns:outTurns,limitations:[...live.limitations,...read.limitations]};
+    return {...live,entries:outEntries.map(entry=>sentIn(times,entry,entry.turnId)),turns:outTurns.map(turn=>sentIn(times,turn,turn.id)),
+      limitations:[...live.limitations,...read.limitations]};
+  }
+  /** When the words each Turn answers entered this Session: the saved message that started it, or later words a seat said into it. */
+  private async wordTimes(scope:Scope,turnIds:string[],
+    associations:{found:ReadonlyMap<string,NativeInputSource>;messages:ReadonlyMap<string,SessionMessageRecord>}):Promise<Map<string,string>>{
+    const times=new Map<string,string>();
+    for(const [turnId,source] of associations.found){
+      const message=source.kind==='message'?associations.messages.get(source.messageId):undefined;
+      if(message)times.set(turnId,message.createdAt);
+    }
+    const sessionId=scope.sessionId;
+    if(!sessionId||!turnIds.length)return times;
+    const said=await this.deps.uow.read(scope.projectId,async r=>r.seats?.interjectedAt(sessionId,turnIds)??new Map<string,string>());
+    for(const [turnId,at] of said){const known=times.get(turnId);if(!known||known<at)times.set(turnId,at)}
+    return times;
   }
   /** The Session's saved native observation, read only for its per-Turn usage. */
   private async turnObservation(scope:Scope):Promise<NativeObservationRecord|null>{
@@ -574,7 +595,9 @@ export class SessionTimelineService {
       const message=associations.messages.get(source.messageId);
       if(message)pendingById.set(message.id,messageEntry(message,turnId));
     }
-    const pending=[...pendingById.values()];
+    const times=await this.wordTimes(scope,[...new Set([...entries,...turns.map(turn=>({turnId:turn.id})),...pendingById.values()]
+      .flatMap(value=>value.turnId?[value.turnId]:[]))],associations);
+    const pending=[...pendingById.values()].map(entry=>sentIn(times,entry,entry.turnId));
     // Recheck project observation and the exact owned binding after asynchronous native and PG reads.
     const current=await this.scope(principal,projectId,key);
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
@@ -586,7 +609,8 @@ export class SessionTimelineService {
         pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest'}).catch(()=>null);
       if(more){outEntries=more.entries;outTurns=more.turns}
     }
-    return {sessionKey:key,sessionTitle:scope.title,entries:outEntries,pending,turns:outTurns,
+    return {sessionKey:key,sessionTitle:scope.title,entries:outEntries.map(entry=>sentIn(times,entry,entry.turnId)),pending,
+      turns:outTurns.map(turn=>sentIn(times,turn,turn.id)),
       nextCursor:readNative?this.token(native?.nextCursor??null,nativeFence):null,
       messagesCursor:readMessages?this.token(page.messages.nextCursor,messageFence):null,
       observedAt:native?.observedAt??now,partial:(readNative&&(!native||native.partial||!!native.nextCursor))||
@@ -669,13 +693,14 @@ export class SessionTimelineService {
     if(current.threadId!==scope.threadId||current.nativeSessionId!==scope.nativeSessionId)
       throw new DomainError('FORBIDDEN','Session binding changed during Item read');
     if(raw.kind==='tool'&&!detail)throw new DomainError('FORBIDDEN','Original tool detail requires project review access');
-    if(raw.kind==='message'&&raw.role==='assistant')return {...raw,origin:originOf(source),
-      author:{kind:'session',id:scope.sessionId,label:scope.title}};
+    const times=await this.wordTimes(scope,[turnId],associations),sent=(entry:WorkspaceEntry)=>sentIn(times,entry,turnId);
+    if(raw.kind==='message'&&raw.role==='assistant')return sent({...raw,origin:originOf(source),
+      author:{kind:'session',id:scope.sessionId,label:scope.title}});
     if(raw.kind==='message'&&raw.role==='input'&&associations.ambiguous.has(turnId))
-      return nativeInputNotice(raw,'multiple-sources');
-    if(raw.kind==='message'&&raw.role==='input')return this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''))??
-      this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,binding);
-    return {...safeEntry(raw,detail),origin:originOf(source)};
+      return sent(nativeInputNotice(raw,'multiple-sources'));
+    if(raw.kind==='message'&&raw.role==='input')return sent(this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''))??
+      this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,binding));
+    return sent({...safeEntry(raw,detail),origin:originOf(source)});
   }
   private async directBindings(principal:Principal,scope:Scope,entries:WorkspaceEntry[],
     read:InputRead):Promise<Map<string,DirectInputRecord>>{
@@ -737,7 +762,7 @@ export class SessionTimelineService {
       raw.inputReference)return null;
     const readable=record.actorId===principal.actorId||hasPermission(principal,scope.projectId,'session');
     const {inputReference:_,...publicInput}=raw;
-    return {...publicInput,body:readable?bounded(record.content):'已接受的即时补充',
+    return {...publicInput,body:readable?bounded(record.content):'已接受的即时补充',sentAt:record.createdAt,
       author:{kind:'actor',id:record.actorId,label:record.actorId},origin:originOf(source),
       truncated:readable&&record.content.length>16000};
   }

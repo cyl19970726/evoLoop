@@ -6,8 +6,8 @@ import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@ev
 import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
-  SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
-import { seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
+  SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage, SeatBlock } from "@evoloop/contracts/seats";
+import { noSessionForRestricted, recoveryBlock, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
 /** Records, in the same transaction as the delivery, that the words went into this Session; it refuses when the seat moved
@@ -52,10 +52,11 @@ export interface SeatServiceDeps {
 }
 
 const sessionKey = (sessionId: string) => `owned:${sessionId}` as const;
-const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _transfers, missingGrants: _missing, ...tenure }: SeatTenureRecord): SeatTenure => tenure;
+const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _transfers, missingGrants: _missing, againAt: _again, freeFrom: _free,
+  ...tenure }: SeatTenureRecord): SeatTenure => tenure;
 const seats = (reader: Reader): SeatReader => reader.seats ?? unavailable();
-function unavailable(): never { throw new DomainError("CAPABILITY_UNAVAILABLE", "Seat storage is unavailable"); }
-const notFound = (label: string): never => { throw new DomainError("NOT_FOUND", `${label} not found`); };
+function unavailable(): never { throw new DomainError("CAPABILITY_UNAVAILABLE", "这个实例的席位功能暂时用不了。"); }
+const notFound = (label: string): never => { throw new DomainError("NOT_FOUND", `找不到${label}。`); };
 /** The same words to the same Session, with nothing changed, are the same operation: a repeat adds no journal row. */
 function operationFor(...parts: string[]) {
   const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
@@ -72,7 +73,7 @@ export class SeatService {
   constructor(private readonly deps: SeatServiceDeps) {}
 
   private requireMember(principal: Principal, projectId: string) {
-    if (!isProjectMember(principal, projectId)) throw new DomainError("FORBIDDEN", "Project membership is required");
+    if (!isProjectMember(principal, projectId)) throw new DomainError("FORBIDDEN", "只有本项目的成员能用席位。");
   }
   private requireManage(principal: Principal, projectId: string) {
     this.requireWrite();
@@ -80,13 +81,13 @@ export class SeatService {
       throw new DomainError("FORBIDDEN", "登记席位或换主会话需要本项目的管理决定权限。");
   }
   private requireWrite() {
-    if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "This service cannot write now");
+    if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "服务现在不能写入，稍后再试。");
   }
   /** What the next Session lacks: grants the previous one had, and an identity to receive messages as. */
   private async gaps(config: SessionGrants, identities: AuthConfig, projectId: string, previous: string, next: string): Promise<SeatGrantGap[]> {
     const gaps = missingGrants(config, identities, projectId, previous, next);
     if (!await this.deps.signer(projectId, next)) gaps.unshift({ kind: "recipient", actorId: null, source: config.fromTeam ? "team" : "private",
-      fix: `关掉同一职责里不用的旧会话，或由实例管理员为会话 ${next} 单独配置收话身份（team.yml 的成员，或私有配置 runtime.materialCli 里带 sessionId 的一项）。` });
+      fix: "关掉同一职责里不用的旧会话，或请实例管理员给接手的会话单独配一个收话身份。" });
     return gaps;
   }
   private transaction<T>(projectId: string, action: (tx: Parameters<Parameters<UnitOfWork["transaction"]>[1]>[0], store: SeatTransaction) => Promise<T>) {
@@ -101,13 +102,24 @@ export class SeatService {
     if (blocked) return blocked.code;
     return messagesEnabled ? null : "SESSION_MESSAGES_UNAVAILABLE";
   }
+  /**
+   * The Session is stopped or recovering: it would save the words and start no Turn for them, so they wait at the seat, where
+   * their order and reason show. A Turn running now can still be spoken into.
+   */
+  private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
+    const held = await seats(reader).recoveryHold(sessionId);
+    return held ? recoveryBlock(held) : null;
+  }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
     const role = await reader.getRole(seat.roleId);
     const block = await this.sessionBlock(reader, seat, messagesEnabled);
+    // While a Turn runs, words can join it: the seat is not blocked yet. One whose outcome is unknown runs nothing.
+    const stopped = !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
+      ? await this.stopped(reader, seat.currentSessionId) : null;
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
-      sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : null,
+      sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : stopped,
       heldCount: held.filter(value => value.seatId === seat.seatId).length };
   }
 
@@ -127,7 +139,7 @@ export class SeatService {
     this.requireMember(principal, projectId);
     const config = await this.deps.grants(projectId), identities = await this.deps.identities();
     return this.deps.uow.read(projectId, async reader => {
-      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
+      const seat = await seats(reader).get(seatId) ?? notFound("这个席位");
       // One newer tenure closes the newest segment's window; one older names the predecessor of the oldest.
       const rows = await seats(reader).tenures(seatId, page.beforeSeq === undefined ? null : page.beforeSeq + 1, page.limit + 2);
       const newer = page.beforeSeq !== undefined && rows[0]?.seq === page.beforeSeq ? rows.shift() : undefined;
@@ -136,8 +148,9 @@ export class SeatService {
         ? await this.gaps(config, identities, projectId, rows[1].sessionId, shown[0].sessionId) : null;
       const segments: SeatSegment[] = shown.map((tenure, index) => {
         const next = index ? shown[index - 1] : newer, previous = rows[index + 1];
-        return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : null,
-          to: next?.startedAt ?? null,
+        // The first tenure takes the Session's earlier history, except what it held as another seat's.
+        return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : tenure.freeFrom,
+          to: next?.startedAt ?? null, againFrom: tenure.againAt,
           handover: previous ? { at: tenure.startedAt, by: tenure.by, reason: tenure.reason,
             fromSessionKey: sessionKey(previous.sessionId), toSessionKey: sessionKey(tenure.sessionId), transfers: tenure.transfers,
             missingGrants: !index && newest ? newest : tenure.missingGrants } : null };
@@ -155,7 +168,7 @@ export class SeatService {
     throw new DomainError("SEAT_FOLLOWS_TEAM", "这个席位是团队成员：换主会话请在 team.yml 里改该成员的 sessionId，再 team apply。");
   }
   private async usableSession(reader: Reader, store: SeatReader, roleId: string, sessionId: string, seatId: string) {
-    const session = await reader.getRuntimeSession(sessionId) ?? notFound("Session");
+    const session = await reader.getRuntimeSession(sessionId) ?? notFound("这个会话");
     if (session.roleId !== roleId) throw new DomainError("SEAT_ROLE_MISMATCH", "这个会话属于另一个职责。");
     if (session.state === "closing" || session.state === "closed") throw new DomainError("SEAT_SESSION_UNUSABLE", "这个会话已经关闭或正在关闭。");
     const holder = (await store.list()).find(seat => seat.currentSessionId === sessionId && seat.seatId !== seatId);
@@ -171,12 +184,12 @@ export class SeatService {
       if (prior) {
         if (prior.seatId !== request.seatId || prior.name !== request.name || prior.roleId !== request.roleId ||
           prior.createdReason !== request.reason || (await store.tenureByOperation(request.operationId))?.sessionId !== request.sessionId)
-          throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different seat");
+          throw new DomainError("OPERATION_REUSED", "这个操作编号已经用在另一个席位上了。");
         return;
       }
-      if (!await tx.getRole(request.roleId)) notFound("Role");
+      if (!await tx.getRole(request.roleId)) notFound("这个职责");
       const existing = await store.list();
-      if (existing.some(seat => seat.seatId === request.seatId)) throw new DomainError("ALREADY_EXISTS", "Seat ID is already used");
+      if (existing.some(seat => seat.seatId === request.seatId)) throw new DomainError("ALREADY_EXISTS", "这个席位编号已经用过了。");
       if (existing.some(seat => seat.name === request.name)) throw new DomainError("SEAT_NAME_TAKEN", "这个项目里已经有同名席位。");
       const member = await this.teamMember(store, request.name);
       if (member && member.roleId !== request.roleId) throw new DomainError("SEAT_ROLE_MISMATCH", "team.yml 里这位成员属于另一个职责。");
@@ -196,7 +209,7 @@ export class SeatService {
     this.requireManage(principal, projectId);
     const config = await this.deps.grants(projectId), identities = await this.deps.identities();
     return this.deps.uow.read(projectId, async reader => {
-      const store = seats(reader), seat = await store.get(seatId) ?? notFound("Seat");
+      const store = seats(reader), seat = await store.get(seatId) ?? notFound("这个席位");
       if (await this.teamMember(store, seat.name)) this.followsTeam();
       await this.usableSession(reader, store, seat.roleId, sessionId, seatId);
       const previous = seat.currentSessionId;
@@ -215,10 +228,10 @@ export class SeatService {
       const prior = await store.tenureByOperation(request.operationId);
       if (prior) {
         if (prior.seatId !== seatId || prior.sessionId !== request.sessionId || prior.reason !== request.reason)
-          throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different change");
+          throw new DomainError("OPERATION_REUSED", "这个操作编号已经用在另一次换人上了。");
         return;
       }
-      const seat = await store.get(seatId) ?? notFound("Seat");
+      const seat = await store.get(seatId) ?? notFound("这个席位");
       if (await this.teamMember(store, seat.name)) this.followsTeam();
       if (seat.currentSeq !== request.expectedSeq) throw new DomainError("SEAT_CHANGED", "席位的主会话已经变过，请重新读取后再换。");
       if (seat.currentSessionId === request.sessionId) throw new DomainError("SEAT_SESSION_UNUSABLE", "这个会话已经是该席位的主会话。");
@@ -243,9 +256,11 @@ export class SeatService {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
-        const code: SeatWaitCode | null = waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
-          await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null;
-        if (code) waiting = { code, reason: WAITING[code] };
+        const stopped = await seats(reader).recoveryHold(row.sessionId);
+        const code: SeatWaitCode | null = stopped?.code ??
+          (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
+            await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null);
+        if (code) waiting = { code, reason: stopped ? `${stopped.reason}话已经排队，恢复后按先后顺序读。` : WAITING[code] };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
@@ -262,7 +277,7 @@ export class SeatService {
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
     const saved = await this.transaction(projectId, async (tx, store) => {
-      const seat = await store.get(seatId) ?? notFound("Seat");
+      const seat = await store.get(seatId) ?? notFound("这个席位");
       if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
         throw new DomainError("FORBIDDEN", "这个身份无权给该会话发消息。");
       const prior = await store.message(request.messageId) ?? await store.messageByOperation(request.operationId);
@@ -273,7 +288,7 @@ export class SeatService {
         return { row: prior, fresh: false };
       }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
-      if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("Task revision");
+      if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("这个任务版本");
       const at = this.deps.now();
       const row: SeatMessageRecord = { projectId, seatId, messageId: request.messageId, operationId: request.operationId,
         senderActorId: principal.actorId, senderOrigin: principal.origin ?? null, content: request.content,
@@ -282,13 +297,32 @@ export class SeatService {
       await store.insertMessage(row);
       return { row, fresh: true };
     });
-    // The words are saved. A repeat of a saved request only reports where they are.
-    if (!saved.fresh) return this.read(projectId, saved.row);
+    // The words are saved. A repeat of a saved request reports where they are, after any delivery of them still under way.
+    if (!saved.fresh) {
+      await this.inFlight.get(flightKey(saved.row))?.catch(() => undefined);
+      const now = await this.stored(saved.row);
+      // Saved with nothing said about them yet: the first request has not got to delivering. Deliver, so both get one answer.
+      if (now.state !== "held" || now.held) return this.read(projectId, now);
+    }
     // A failure from here on is not a failure to send the request: the words are kept and the pump tries again.
-    return this.read(projectId, await this.deliver(saved.row, principal, request.whenBusy).catch(error => {
+    return this.read(projectId, await this.inOrder(saved.row, principal).catch(error => {
       this.complain(saved.row, error);
       return this.stored(saved.row);
     }));
+  }
+
+  /**
+   * One sender's words to one seat go in the order said: send what still waits ahead, then these. Words sent together
+   * therefore all leave at once; only words behind words that cannot go are kept.
+   */
+  private async inOrder(row: SeatMessageRecord, principal: Principal): Promise<SeatMessageRecord> {
+    const lane = (await this.deps.uow.read(row.projectId, reader => seats(reader).heldMessages(row.seatId)))
+      .filter(value => value.senderActorId === row.senderActorId);
+    for (const ahead of lane.slice(0, Math.max(lane.findIndex(value => value.messageId === row.messageId), 0))) {
+      const sent = await this.deliver(ahead, principal, ahead.whenBusy).catch(error => { this.complain(ahead, error); return null; });
+      if (!sent || sent.state === "held") break;
+    }
+    return this.deliver(row, principal, row.whenBusy);
   }
 
   private deliver(row: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
@@ -302,7 +336,7 @@ export class SeatService {
 
   private async save(row: SeatMessageRecord, change: Partial<SeatMessageRecord>): Promise<SeatMessageRecord> {
     return this.transaction(row.projectId, async (_tx, store) => {
-      const current = await store.message(row.messageId) ?? notFound("Seat message");
+      const current = await store.message(row.messageId) ?? notFound("这句话");
       // Cancelled or moved meanwhile: what happened then stands.
       if (current.version !== row.version) return current;
       const next = { ...current, ...change, version: current.version + 1, updatedAt: this.deps.now() };
@@ -310,12 +344,17 @@ export class SeatService {
       return next;
     });
   }
+  /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
+  private keep(row: SeatMessageRecord, block: SeatBlock) {
+    return row.held?.code === block.code && row.held.reason === block.reason ? Promise.resolve(row)
+      : this.save(row, { held: block, waitCode: null });
+  }
   private hold(row: SeatMessageRecord, code: SeatHoldCode) {
     return row.held?.code === code ? Promise.resolve(row) : this.save(row, { held: seatBlock(code), waitCode: null });
   }
 
   private async stored(row: SeatMessageRecord): Promise<SeatMessageRecord> {
-    return this.deps.uow.read(row.projectId, async reader => await seats(reader).message(row.messageId) ?? notFound("Seat message"));
+    return this.deps.uow.read(row.projectId, async reader => await seats(reader).message(row.messageId) ?? notFound("这句话"));
   }
   private forget(messageId: string) {
     this.refusals.delete(messageId);
@@ -345,7 +384,7 @@ export class SeatService {
     receipt: Pick<DirectInputReceipt, "state" | "sessionId" | "queuedMessageId">): Promise<SeatMessageRecord> {
     const refused = receipt.state === "rejected" && !receipt.queuedMessageId;
     const next = await this.transaction(row.projectId, async (_tx, store) => {
-      const current = await store.message(row.messageId) ?? notFound("Seat message");
+      const current = await store.message(row.messageId) ?? notFound("这句话");
       // Moved to a successor or withdrawn meanwhile: what happened then stands.
       if (current.state === "cancelled" || (current.sessionMessageId ?? current.messageId) !== targetId) return current;
       // Accepted, or its outcome is not known yet: either way it must not be sent a second time.
@@ -377,8 +416,8 @@ export class SeatService {
     const config = await this.deps.grants(projectId);
     const facts = await this.deps.uow.read(projectId, async reader => {
       const store = seats(reader);
-      const row = await store.message(input.messageId) ?? notFound("Seat message");
-      const seat = await store.get(row.seatId) ?? notFound("Seat");
+      const row = await store.message(input.messageId) ?? notFound("这句话");
+      const seat = await store.get(row.seatId) ?? notFound("这个席位");
       // Words of one sender to one seat keep their order.
       const queue = (await store.heldMessages(row.seatId)).filter(value => value.senderActorId === row.senderActorId);
       const earlier = queue.findIndex(value => value.messageId === row.messageId) > 0;
@@ -387,7 +426,8 @@ export class SeatService {
       const targetId = row.sessionMessageId ?? row.messageId;
       const posted = await reader.sessionMessages?.getSessionMessage(targetId);
       const session = sessionId ? await reader.getRuntimeSession(sessionId) : null;
-      return { row, sessionId, targetId, block, earlier, busy: sessionId ? await store.busy(sessionId) : false,
+      const stopped = !block && sessionId ? await this.stopped(reader, sessionId) : null;
+      return { row, sessionId, targetId, block, stopped, earlier, busy: sessionId ? await store.busy(sessionId) : false,
         postedTo: posted?.target.kind === "owned" && posted.senderActorId === row.senderActorId && posted.content === row.content
           ? posted.target.sessionId : null,
         changes: [(await reader.team?.current())?.version ?? null, session?.state ?? null, session?.version ?? null,
@@ -395,6 +435,9 @@ export class SeatService {
     });
     const { row, sessionId, targetId } = facts;
     if (row.state !== "held") { this.forget(row.messageId); return row; }
+    // Words of an identity limited to some Sessions, for a seat with none: say now what would keep them from ever going.
+    if (!sessionId && principal?.sessionIds?.length)
+      return row.held?.code === "SEAT_NO_SESSION" ? row : this.save(row, { held: noSessionForRestricted(), waitCode: null });
     // Posted before the service could record it.
     if (facts.postedTo) return this.save(row, { state: "sent", delivery: "posted", sessionId: facts.postedTo,
       sessionMessageId: targetId, held: null, waitCode: null });
@@ -402,6 +445,12 @@ export class SeatService {
     if (facts.block || !sessionId) return this.hold(row, facts.block ?? "SEAT_NO_SESSION");
     const sender = principal ?? await this.senderPrincipal(row, sessionId, config.hubGrant);
     if (!sender || !mayAccessSession(sender, projectId, sessionId)) return this.hold(row, "SENDER_UNAVAILABLE");
+
+    let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
+    const direct = this.deps.directInput;
+    // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
+    const mayJoin = facts.busy && !!direct && whenBusy === "interject" && targetId === row.messageId;
+    if (facts.stopped && !mayJoin) return this.keep(row, facts.stopped);
 
     const fingerprint = createHash("sha256").update(JSON.stringify([await this.deps.revision(projectId), sessionId,
       sender.actorId, sender.origin ?? null, ...facts.changes])).digest("hex");
@@ -420,10 +469,7 @@ export class SeatService {
     const problem = await this.deps.authority(sender, projectId, sessionId, row.context?.taskId);
     if (problem) return refuse(problem.code);
 
-    let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
-    const direct = this.deps.directInput;
-    // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
-    if (facts.busy && direct && whenBusy === "interject" && targetId === row.messageId) {
+    if (mayJoin && direct) {
       const capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
       if (capability.available && capability.mode === "steer") {
         const command = { inputId: targetId, operationId: row.operationId, content: row.content,
@@ -457,6 +503,8 @@ export class SeatService {
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
       else if (capability.reasonCode === "PROVIDER_HELD") waitCode = "PROVIDER_HELD";
     }
+    // It could not join the running Turn, and no new Turn starts until the Session has recovered.
+    if (facts.stopped) return this.keep(row, facts.stopped);
     const operation = (number: number) => operationFor(projectId, targetId, sessionId, fingerprint, String(number));
     // The count of refused operations is lost with the process: step over those already on record, so that an old refusal is
     // never replayed and waited for again.
@@ -563,7 +611,7 @@ export class SeatService {
     rows: (store: SeatReader) => Promise<SeatMessageRecord[]>): Promise<SeatMessage[]> {
     this.requireMember(principal, projectId);
     return this.deps.uow.read(projectId, async reader => {
-      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
+      const seat = await seats(reader).get(seatId) ?? notFound("这个席位");
       const result: SeatMessage[] = [];
       for (const row of await rows(seats(reader))) if (this.mayRead(principal, row, seat)) result.push(await this.view(reader, row));
       return result;
@@ -582,8 +630,8 @@ export class SeatService {
     this.requireMember(principal, projectId);
     return this.deps.uow.read(projectId, async reader => {
       const row = await seats(reader).message(messageId);
-      if (!row || row.seatId !== seatId) return notFound("Seat message");
-      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
+      if (!row || row.seatId !== seatId) return notFound("这句话");
+      const seat = await seats(reader).get(seatId) ?? notFound("这个席位");
       if (!this.mayRead(principal, row, seat)) throw new DomainError("FORBIDDEN", "这个身份无权读这句话。");
       return this.view(reader, row);
     });
@@ -594,7 +642,7 @@ export class SeatService {
     this.requireWrite();
     const row = await this.transaction(projectId, async (_tx, store) => {
       const current = await store.message(messageId);
-      if (!current || current.seatId !== seatId) return notFound("Seat message");
+      if (!current || current.seatId !== seatId) return notFound("这句话");
       if (current.senderActorId !== principal.actorId || !hasPermission(principal, projectId, "session"))
         throw new DomainError("FORBIDDEN", "只有发话人可以撤回还没送出的话。");
       if (current.state === "cancelled") return current;
@@ -615,13 +663,13 @@ export class SeatService {
   async work(principal: Principal, projectId: string, seatId: string, query: { seq?: number | undefined; cursor?: string | undefined; limit: number }): Promise<SeatWorkPage> {
     this.requireMember(principal, projectId);
     return this.deps.uow.read(projectId, async reader => {
-      const store = seats(reader), seat = await store.get(seatId) ?? notFound("Seat");
+      const store = seats(reader), seat = await store.get(seatId) ?? notFound("这个席位");
       const seq = query.seq ?? seat.currentSeq;
       if (!seq) return { items: [], nextCursor: null };
       const rows = await store.tenures(seatId, seq + 2, 2);
-      const tenure = rows.find(value => value.seq === seq) ?? notFound("Seat tenure");
+      const tenure = rows.find(value => value.seq === seq) ?? notFound("这一段任期");
       const next = rows.find(value => value.seq === seq + 1);
-      const items = await store.work(tenure.sessionId, seq === 1 ? null : tenure.startedAt, next?.startedAt ?? null, query.cursor ?? null, query.limit + 1);
+      const items = await store.work(tenure.sessionId, seq === 1 ? tenure.freeFrom : tenure.startedAt, next?.startedAt ?? null, query.cursor ?? null, query.limit + 1);
       const shown = items.slice(0, query.limit), last = shown.at(-1);
       return { items: shown, nextCursor: items.length > query.limit && last ? `${last.at}|${last.id}` : null };
     });

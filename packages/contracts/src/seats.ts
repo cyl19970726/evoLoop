@@ -1,3 +1,4 @@
+import type { RecoveryHold } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
@@ -45,7 +46,7 @@ export interface SeatTenure {
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
   "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
-  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED";
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** In plain words. */
@@ -54,7 +55,7 @@ export interface SeatBlock {
   actions: string[];
 }
 /** Why words already in the Session's queue are not being read yet. */
-export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD";
+export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS";
 
 export interface Seat {
   projectId: string; seatId: string; roleId: string; name: string;
@@ -98,6 +99,8 @@ export interface SeatHandover {
 export interface SeatSegment {
   seq: number; sessionKey: SessionKey;
   from: string | null; to: string | null;
+  /** Where a later stretch of this same Session, in this seat or another, begins; null if there is none. */
+  againFrom: string | null;
   handover: SeatHandover | null;
 }
 export interface SeatDetail {
@@ -108,13 +111,27 @@ export interface SeatDetail {
   olderSeq: number | null;
 }
 /**
- * Whether something at `at` belongs to the segment. `at` is the start time of the entry's Turn, so a reply that finishes after
- * the change stays with the question; an entry without a Turn uses its own time. No time at all: keep it.
+ * When an entry counts as said, for `inSeatSegment`: the time its words entered the Session; without saved words behind it,
+ * the start of its Turn (so a reply that finishes after the change stays with the question), else its own time.
+ * Use it together with `inSeatSegment`, always as a pair: a client does not compare times itself.
  */
-export function inSeatSegment(segment: Pick<SeatSegment, "from" | "to">, at: string | null): boolean {
+export function seatEntryTime(entry: { sentAt?: string; occurredAt: string | null },
+  turn?: { sentAt?: string; startedAt: string | null } | null): string | null {
+  return entry.sentAt ?? turn?.sentAt ?? turn?.startedAt ?? entry.occurredAt;
+}
+/**
+ * Whether something at `at` (from `seatEntryTime`) belongs to the segment. No time at all: keep it. A time with no fraction
+ * may have been cut to the second by the runtime, so it stands for that whole second: a segment keeps it when the two
+ * overlap, and where a later stretch of the same Session begins within that second, the later one alone keeps it.
+ * `at` comes from `seatEntryTime`; use the two as a pair and do not compare times yourself. A segment from a service
+ * that does not yet send `againFrom` counts as having none.
+ */
+export function inSeatSegment(segment: Pick<SeatSegment, "from" | "to" | "againFrom">, at: string | null): boolean {
   if (at === null) return true;
-  const time = Date.parse(at);
-  return (segment.from === null || time >= Date.parse(segment.from)) && (segment.to === null || time < Date.parse(segment.to));
+  const time = Date.parse(at), latest = time % 1000 === 0 ? time + 999 : time;
+  if (segment.from !== null && latest < Date.parse(segment.from)) return false;
+  if (segment.to !== null && time >= Date.parse(segment.to)) return false;
+  return segment.againFrom == null || latest < Date.parse(segment.againFrom);
 }
 
 export interface SeatSuccessionPreview {
@@ -128,7 +145,13 @@ export interface SeatRecord {
   projectId: string; seatId: string; roleId: string; name: string; currentSeq: number; currentSessionId: string | null;
   operationId: string; createdReason: string | null; createdBy: string; createdAt: string;
 }
-export interface SeatTenureRecord extends SeatTenure { seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[] }
+export interface SeatTenureRecord extends SeatTenure {
+  seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[];
+  /** Where the next stretch of the same Session, in this seat or another, begins. */
+  againAt: string | null;
+  /** When the Session, before this tenure, stopped being another seat's main Session; null if it never was one. */
+  freeFrom: string | null;
+}
 export interface SeatMessageRecord {
   projectId: string; seatId: string; messageId: string; operationId: string; senderActorId: string; senderOrigin: "hub" | null;
   content: string; context: MessageTaskContext | null; whenBusy: "interject" | "queue";
@@ -155,6 +178,12 @@ export interface SeatReader {
   heldMessages(seatId: string | null): Promise<SeatMessageRecord[]>;
   /** What the record of an interjection says now; `queued`: it was refused and its words became an ordinary message. */
   interjection(sessionId: string, inputId: string): Promise<{ state: DirectInputState; queued: boolean } | null>;
+  /** Per Turn of a Session, when a seat last said words into it that the runtime accepted. */
+  interjectedAt(sessionId: string, turnIds: string[]): Promise<Map<string, string>>;
+  /** A Turn is under way for certain: unlike `busy`, a Turn whose outcome is unknown does not count. */
+  running(sessionId: string): Promise<boolean>;
+  /** Why the Session starts no new Turn now; null when nothing stops it. */
+  recoveryHold(sessionId: string): Promise<RecoveryHold | null>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
   unconfirmedInterjections(seatId: string | null): Promise<SeatMessageRecord[]>;
   /** Work of a Task done in this Session between the two times, newest first. */
