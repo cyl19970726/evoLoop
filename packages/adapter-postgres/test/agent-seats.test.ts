@@ -882,3 +882,23 @@ test("words already queued when the Session stopped say they wait for the releas
   assert.equal(view.waiting?.code, "RECOVERY_BLOCKED");
   assert.match(view.waiting!.reason, /停住了，要放行/);
 });
+
+test("a Session that was another seat's starts in the new seat's chat only from when it left that seat", async () => {
+  noGrant.clear();
+  const engine = fakeEngine(), x = await session(), y = await session();
+  const first = await register("moved on", x);
+  await tell(first, "for the first seat");
+  await engine.answer(x);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await assign(first, y, 1);
+  engine.start(x, "native-between", "own work of x");
+  const second = await register("took over", x);
+  await tell(second, "for the second seat");
+  await engine.answer(x);
+  assert.deepEqual(await engine.chat(second), ["1:for the second seat", "1:own work of x", "1:re for the second seat"]);
+  assert.deepEqual(await engine.chat(first), ["1:for the first seat", "1:re for the first seat"]);
+  const segment = (await seats.detail(owner, projectId, second, { limit: 5 })).segments[0]!;
+  assert.equal(segment.from, (await seats.detail(owner, projectId, first, { limit: 5 })).segments[1]!.to);
+  assert.deepEqual(Object.keys((await seats.list(owner, projectId)).find(seat => seat.seatId === second)!.current!).sort(),
+    ["by", "reason", "seq", "sessionId", "source", "startedAt", "teamVersion"]);
+});

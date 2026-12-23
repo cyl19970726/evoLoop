@@ -52,7 +52,8 @@ export interface SeatServiceDeps {
 }
 
 const sessionKey = (sessionId: string) => `owned:${sessionId}` as const;
-const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _transfers, missingGrants: _missing, ...tenure }: SeatTenureRecord): SeatTenure => tenure;
+const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _transfers, missingGrants: _missing, againAt: _again, freeFrom: _free,
+  ...tenure }: SeatTenureRecord): SeatTenure => tenure;
 const seats = (reader: Reader): SeatReader => reader.seats ?? unavailable();
 function unavailable(): never { throw new DomainError("CAPABILITY_UNAVAILABLE", "Seat storage is unavailable"); }
 const notFound = (label: string): never => { throw new DomainError("NOT_FOUND", `${label} not found`); };
@@ -138,7 +139,8 @@ export class SeatService {
         ? await this.gaps(config, identities, projectId, rows[1].sessionId, shown[0].sessionId) : null;
       const segments: SeatSegment[] = shown.map((tenure, index) => {
         const next = index ? shown[index - 1] : newer, previous = rows[index + 1];
-        return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : null,
+        // The first tenure takes the Session's earlier history, except what it held as another seat's.
+        return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : tenure.freeFrom,
           to: next?.startedAt ?? null, againFrom: tenure.againAt,
           handover: previous ? { at: tenure.startedAt, by: tenure.by, reason: tenure.reason,
             fromSessionKey: sessionKey(previous.sessionId), toSessionKey: sessionKey(tenure.sessionId), transfers: tenure.transfers,
@@ -624,7 +626,7 @@ export class SeatService {
       const rows = await store.tenures(seatId, seq + 2, 2);
       const tenure = rows.find(value => value.seq === seq) ?? notFound("Seat tenure");
       const next = rows.find(value => value.seq === seq + 1);
-      const items = await store.work(tenure.sessionId, seq === 1 ? null : tenure.startedAt, next?.startedAt ?? null, query.cursor ?? null, query.limit + 1);
+      const items = await store.work(tenure.sessionId, seq === 1 ? tenure.freeFrom : tenure.startedAt, next?.startedAt ?? null, query.cursor ?? null, query.limit + 1);
       const shown = items.slice(0, query.limit), last = shown.at(-1);
       return { items: shown, nextCursor: items.length > query.limit && last ? `${last.at}|${last.id}` : null };
     });

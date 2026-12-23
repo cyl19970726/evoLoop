@@ -12,7 +12,8 @@ const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seat
   createdAt: iso(r.created_at) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
-  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null });
+  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null,
+  freeFrom: r.seq === 1 && r.since ? iso(r.since) : null });
 const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.project_id, seatId: r.seat_id, messageId: r.message_id,
   operationId: r.operation_id, senderActorId: r.sender_actor_id, senderOrigin: r.sender_origin, content: r.content,
   context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
@@ -41,10 +42,22 @@ export class PgSeats implements SeatTransaction {
     return r.rows[0] ? seat(r.rows[0]) : null;
   }
   async tenures(seatId: string, beforeSeq: number | null, limit: number) {
-    const r = await this.client.query(`SELECT t.*,(SELECT min(n.started_at) FROM agent_seat_tenure n
-          WHERE n.project_id=t.project_id AND n.seat_id=t.seat_id AND n.session_id=t.session_id AND n.seq>t.seq) AS again_at
-      FROM agent_seat_tenure t WHERE t.project_id=$1 AND t.seat_id=$2 AND ($3::integer IS NULL OR t.seq<$3)
-      ORDER BY t.seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
+    // `since`: where a tenure's stretch of its Session begins. A later one starts when it was taken; a first one takes the Session's
+    // earlier history, except what it held as another seat's, so it begins when the Session last left one (null: never held).
+    const r = await this.client.query(`WITH held AS (
+        SELECT h.seat_id,h.seq,h.session_id,h.started_at,n.started_at AS ended_at FROM agent_seat_tenure h
+          LEFT JOIN agent_seat_tenure n ON n.project_id=h.project_id AND n.seat_id=h.seat_id AND n.seq=h.seq+1
+         WHERE h.project_id=$1 AND h.session_id IN (SELECT session_id FROM agent_seat_tenure WHERE project_id=$1 AND seat_id=$2)
+      ), stretch AS (
+        SELECT h.seat_id,h.seq,h.session_id,h.started_at,CASE WHEN h.seq>1 THEN h.started_at ELSE
+            (SELECT max(least(coalesce(o.ended_at,h.started_at),h.started_at)) FROM held o
+              WHERE o.session_id=h.session_id AND o.seat_id<>h.seat_id AND o.started_at<h.started_at) END AS since
+          FROM held h
+      )
+      SELECT t.*,(SELECT s.since FROM stretch s WHERE s.seat_id=t.seat_id AND s.seq=t.seq) AS since,
+          (SELECT min(s.since) FROM stretch s WHERE s.session_id=t.session_id AND s.started_at>t.started_at) AS again_at
+        FROM agent_seat_tenure t WHERE t.project_id=$1 AND t.seat_id=$2 AND ($3::integer IS NULL OR t.seq<$3)
+        ORDER BY t.seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
     return r.rows.map(tenure);
   }
   async tenureByOperation(operationId: string) {

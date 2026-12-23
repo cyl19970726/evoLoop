@@ -98,7 +98,7 @@ export interface SeatHandover {
 export interface SeatSegment {
   seq: number; sessionKey: SessionKey;
   from: string | null; to: string | null;
-  /** When the seat next took this same Session again; null if it never did. */
+  /** Where a later stretch of this same Session, in this seat or another, begins; null if there is none. */
   againFrom: string | null;
   handover: SeatHandover | null;
 }
@@ -120,7 +120,7 @@ export function seatEntryTime(entry: { sentAt?: string; occurredAt: string | nul
 /**
  * Whether something at `at` (from `seatEntryTime`) belongs to the segment. No time at all: keep it. A time with no fraction
  * may have been cut to the second by the runtime, so it stands for that whole second: a segment keeps it when the two
- * overlap, and where the same Session comes back within that second, the later segment alone keeps it.
+ * overlap, and where a later stretch of the same Session begins within that second, the later one alone keeps it.
  */
 export function inSeatSegment(segment: Pick<SeatSegment, "from" | "to" | "againFrom">, at: string | null): boolean {
   if (at === null) return true;
@@ -143,8 +143,10 @@ export interface SeatRecord {
 }
 export interface SeatTenureRecord extends SeatTenure {
   seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[];
-  /** Start of the seat's next tenure of the same Session. */
+  /** Where the next stretch of the same Session, in this seat or another, begins. */
   againAt: string | null;
+  /** When the Session, before this tenure, stopped being another seat's main Session; null if it never was one. */
+  freeFrom: string | null;
 }
 export interface SeatMessageRecord {
   projectId: string; seatId: string; messageId: string; operationId: string; senderActorId: string; senderOrigin: "hub" | null;
