@@ -1,3 +1,4 @@
+import { seatOutcome } from "../src/main/seat-send";
 import assert from "node:assert/strict";
 import type { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
@@ -648,4 +649,10 @@ test("the disk is full and it turns out that the seat did get the words: they ca
   const chat = seeChat(again, spaceId, target);
   await chat.until(item => item.freshness === "current" && times(item, "停一下") === 1 && item.data!.outgoing.length === 0, "in the conversation, once");
   assert.equal(saidToSeat(from), 1);
+});
+
+test("why words in a Session's queue are not read yet comes with them", () => {
+  const sent = { state: "sent", delivery: "posted", sessionKey: "owned:s", sessionMessageId: "m", held: null, unconfirmed: null, sending: false };
+  assert.deepEqual(seatOutcome({ ...sent, waiting: { code: "SESSION_BUSY", reason: "对方正忙。" } } as never).error, { code: "SESSION_BUSY", message: "对方正忙。" });
+  assert.equal(seatOutcome({ ...sent, waiting: null } as never).error, null);
 });

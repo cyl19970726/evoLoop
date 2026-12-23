@@ -102,6 +102,8 @@ export interface ChatSegment {
 export interface OutgoingMessage {
   /** Kept at the seat, and said by this person: `chat.withdraw` takes it back. */
   held?: true;
+  /** In a Session's queue, not read yet: `error` says why, and `session.message.cancel` takes it back. */
+  queued?: true;
   /** Somebody else said it: it is shown as theirs, and nothing is offered on it. */
   other?: true;
   operationId: string;

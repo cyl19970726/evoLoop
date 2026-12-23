@@ -42,5 +42,7 @@ export function seatOutcome(message: SeatMessage): SeatOutcome {
   if (message.unconfirmed) return { state: "unconfirmed", error: { code: message.unconfirmed.code, message: message.unconfirmed.reason }, as };
   if (message.sending) return { state: "sending", error: null, as };
   if (message.state === "sent" && message.delivery === "interjected") return { state: "read", error: null, as };
-  return { state: "waiting", error: message.held ? { code: message.held.code, message: message.held.reason } : null, as };
+  // Why it is not read yet: kept for the seat, or waiting in the queue of the Session it was posted to.
+  const why = message.held ?? message.waiting;
+  return { state: "waiting", error: why ? { code: why.code, message: why.reason } : null, as };
 }

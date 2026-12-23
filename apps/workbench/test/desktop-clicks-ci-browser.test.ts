@@ -499,6 +499,36 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByText("离线，这句还没发").waitFor({ state: "detached", timeout: 3_000 });
   });
 
+  await t.test("words just sent are not said to be queued, and stand above the steps of the Turn they begin", async t => {
+    const messageId = uuid(71), going = { operationId: messageId, messageId, content: "看一下导出", createdAt: at(30), state: "waiting", error: null };
+    const before = [words("q", "看一下"), step(1)];
+    const { page } = await open(t, dist, { chat: chatOf(before, [turn()]) });
+    await page.getByText("看一下", { exact: true }).waitFor();
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [going] })) });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...before, { ...step(2, "t2"), state: "running", durationMs: null }],
+      [turn(), turn({ id: "t2", state: "running", startedAt: at(31), completedAt: null })], { outgoing: [going], session: "working" })) });
+    await page.getByText("step 2").first().waitFor({ timeout: 3_000 });
+    const top = async (text: string) => (await page.getByRole("main").getByText(text, { exact: true }).last().boundingBox())!.y;
+    assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
+    await page.getByText("正在发").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("排队中").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
+    // The service says why it waits: now it is queued.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [{ ...going, queued: true, error: { code: "SESSION_BUSY", message: "x" } }] })) });
+    await page.getByText("排队中：对方正忙").waitFor({ timeout: 3_000 });
+    await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("a saved message is queued only when it is known to wait", async t => {
+    const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
+    await page.getByText("正在发").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("排队中").count(), 0);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
+    await page.getByText("排队中").waitFor({ timeout: 3_000 });
+    await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
     const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),

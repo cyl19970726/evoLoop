@@ -5,7 +5,7 @@
 import { inPlainWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import type { ChatSegment } from "../../../shared/bridge";
+import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -125,7 +125,10 @@ export type Row =
   | { kind: "handover"; id: string; at: string; by: string; reason: string }
   | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
-  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
+  /** `waits`: a saved message known to be queued, not merely not picked up yet. */
+  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }
+  /** Words just sent, placed where the record will have them: above the Turn they began. */
+  | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
@@ -215,7 +218,9 @@ export function rowBuilder() {
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined) }, entry.occurredAt);
+          // Saved and not picked up yet is not queued: that takes a reason from the service, or a Turn that was running when the words came.
+          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
+            waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
@@ -259,4 +264,25 @@ export function rowBuilder() {
     before = next;
     return result;
   };
+}
+
+const turnOf = (row: Row): string | null => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId
+  : row.kind === "step" ? row.step.turnId : row.kind === "group" ? row.steps[0]!.turnId : row.kind === "failure" ? row.turn.id : null;
+
+/** What the chat had when words just sent were first seen: the Turns, and whether one of them was running. */
+export interface SentAt { turns: ReadonlySet<string>; idle: boolean }
+
+/**
+ * Words sent to an agent with nothing running begin a Turn, and its steps are read before the words are. They stand above it from the start,
+ * where the record will have them, so nothing moves when it arrives. A Turn with words of its own in the record is not one of these.
+ */
+export function placeSending(rows: readonly Row[], sending: ReadonlyArray<{ message: OutgoingMessage; at: SentAt }>): { rows: Row[]; left: OutgoingMessage[] } {
+  const placed = [...rows], left: OutgoingMessage[] = [];
+  const spoken = new Set(rows.flatMap(row => row.kind === "input" && row.entry.turnId ? [row.entry.turnId] : []));
+  for (const { message, at } of sending) {
+    const place = placed.findIndex(row => { const turn = turnOf(row); return turn ? !at.turns.has(turn) && !spoken.has(turn) : row.kind === "working" && at.idle; });
+    if (place < 0) left.push(message);
+    else placed.splice(place, 0, { kind: "sending", id: `sending:${message.operationId}`, message });
+  }
+  return { rows: placed, left };
 }

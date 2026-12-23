@@ -23,7 +23,9 @@ export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure:
 
 function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
   switch (row.kind) {
-    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
+    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
+    // Drawn by the page, which has what its buttons do.
+    case "sending": return null;
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
@@ -53,12 +55,13 @@ export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" |
 
 const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
-function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }) {
+function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw } = useChatActions();
+  const { me, withdraw, held } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
-  const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
+  // Held by a stop, everything saved waits.
+  const pending = entry.state === "pending", queued = pending && (waits || held), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
@@ -76,6 +79,7 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})}
       below={<>
         {media}
+        {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
           <span>排队中{waiting ? `：${waiting}` : ""}</span>
           {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}

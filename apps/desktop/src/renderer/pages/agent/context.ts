@@ -9,6 +9,8 @@ export interface ChatActions {
   me: string;
   /** No connection: nothing is said to be going on. */
   offline: boolean;
+  /** A stop holds the agent: what is saved and not read is queued. */
+  held: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */
