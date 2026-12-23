@@ -56,14 +56,18 @@ export function errorCodes(text: string): string[] {
 }
 /**
  * What a message is about, in the words that must not be confused: order and account references (A-1, T12, acc-7), numbers of three digits or
- * more (amounts, tail numbers), and email addresses; lower case.
+ * more (amounts, tail numbers), and email addresses; lower case. A reference of several parts joined by - or _ is one reference, whole
+ * (TTE-20261223-001 and TTE-20261223-002 are two orders; a UUID is one); its separators are dropped, so A-1 and A1 are the same order.
  */
 export function identifiers(text: string): Set<string> {
   const found = new Set<string>(), source = text.normalize("NFKC");
   for (const match of source.matchAll(/[^\s@，。,;；:：()（）]+@[^\s@，。,;；:：()（）]+\.[A-Za-z]{2,}/g)) found.add(match[0].toLowerCase());
   const rest = source.replace(/[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/g, " ");
-  for (const match of rest.matchAll(/(?<![A-Za-z0-9])[A-Za-z]{1,8}[-_]?\d+(?![A-Za-z0-9])/g)) found.add(match[0].toLowerCase().replace(/[-_]/, ""));
-  for (const match of rest.matchAll(/(?<![A-Za-z0-9-])\d{3,}(?![A-Za-z0-9])/g)) found.add(match[0]);
+  for (const match of rest.matchAll(/(?<![A-Za-z0-9_-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*(?![A-Za-z0-9_-])/g)) {
+    const id = match[0].toLowerCase().replace(/[-_]/g, "");
+    // With letters it needs a digit (an order, not a word); digits alone need three (an amount or tail number, not "第 2 次").
+    if (/[a-z]/.test(id) ? /\d/.test(id) : id.length >= 3) found.add(id);
+  }
   return found;
 }
 const sameSet = (a: Set<string>, b: Set<string>): boolean => a.size === b.size && [...a].every(x => b.has(x));

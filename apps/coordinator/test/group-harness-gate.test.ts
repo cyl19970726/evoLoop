@@ -63,6 +63,10 @@ test("a question counts as answered only when the asked side wrote back about it
   const owners = [{ senderId: "wxid_hhh", label: "HHH" }];
   assert.deepEqual([...identifiers("A-1 和 a1、T_12 尾号 4421，邮箱 x@y.com，第 2 次")].sort(), ["4421", "a1", "t12", "x@y.com"].sort(), "a-1 and A1 are one order; 2 is no identifier");
   assert.ok(!sameQuestion("A-1 这个号扣款了吗？", "A-2 这个号扣款了吗？"), "one order apart: two questions, however close the words");
+  assert.deepEqual([...identifiers("TTE-20261223-001 和 tte_20261223_002")], ["tte20261223001", "tte20261223002"], "several parts joined by - or _ are one reference, whole");
+  assert.ok(!sameQuestion("TTE-20261223-001 出票了吗？", "TTE-20261223-002 出票了吗？"), "two orders of one day are two questions");
+  assert.deepEqual([...identifiers("会话 0b5e1f2a-9c3d-4e5f-8a7b-6c5d4e3f2a1b 卡住了")], ["0b5e1f2a9c3d4e5f8a7b6c5d4e3f2a1b"], "a UUID is one reference");
+  assert.deepEqual([...identifiers("第 2 次，KYC 审核，A1 和 a-1")], ["a1"], "a word without a digit, or 2, is no reference");
   assert.ok(sameQuestion("A-1 这个号扣款了吗？", "A-1 这个号扣款了没有？"));
   assert.ok(!sameQuestion("A-1 这个号扣款了吗？", "A-1 这个号扣款了没有？", { ...DEFAULT_GATE_TUNING, questionSimilarity: 0.95 }), "the threshold is tunable");
   const asked = "A-1 这个号扣款了吗？";

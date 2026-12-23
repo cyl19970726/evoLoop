@@ -1195,7 +1195,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
     const items: unknown[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const read = await native.listItems(binding, turnId, cursor);
+      const read = await native.listItems(binding, turnId, cursor, { commandTimes: true });
       items.push(...read.data);
       if (!read.nextCursor) break;
       cursor = read.nextCursor;
