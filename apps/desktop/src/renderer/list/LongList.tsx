@@ -11,8 +11,13 @@ export interface LongListProps<T> {
   render(item: T): ReactNode;
   /** A usual row height in pixels: used for a row until it was drawn once. */
   guess?: number;
-  /** Nearly at the first row: load what is before it. Asked once for each first row. */
+  /** Nearly at the first row: load what is before it. Asked once for each `startKey`, and again after it was left out for a while. */
   onNearStart?(): void;
+  /**
+   * How far up has been read, when the first row does not say it: a row that stays on top (a Task's card, a fold of steps) would keep the
+   * list from asking again. Without it, the first row's key.
+   */
+  startKey?: string;
   /** Whether the end is in sight and followed; for a "back to the newest" button. */
   onFollowing?(following: boolean): void;
   before?: ReactNode;
@@ -156,8 +161,9 @@ export class LongList<T> extends Component<LongListProps<T>> {
     if (!this.covers(this.lastTop - this.rows.current!.offsetTop, this.view / 2)) flushSync(() => this.forceUpdate()); else this.after();
   };
   private after(): void {
-    const { following } = this.place, { onFollowing, onNearStart } = this.props, first = this.place.offsets.key(0);
+    const { following } = this.place, { onFollowing, onNearStart, startKey } = this.props, first = startKey ?? this.place.offsets.key(0);
     if (this.told !== following) { this.told = following; onFollowing?.(following); }
-    if (onNearStart && first !== undefined && this.askedFor !== first && this.lastTop < 2 * this.view) { this.askedFor = first; onNearStart(); }
+    if (!onNearStart) this.askedFor = undefined;
+    else if (first !== undefined && this.askedFor !== first && this.lastTop < 2 * this.view) { this.askedFor = first; onNearStart(); }
   }
 }

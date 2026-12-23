@@ -1,0 +1,324 @@
+/** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
+import { useState, type ReactNode, useMemo } from "react";
+import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import { useWholeMessage, useZone } from "../../data/hooks";
+import { ReleaseInCard, type Hold } from "./Release";
+import { readTime } from "../../../shared/day";
+import { useChatActions } from "./context";
+import { Markdown } from "./Markdown";
+import { Media } from "./Media";
+import { TaskCard } from "./TaskCard";
+import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, stoppedWords, waitReason, type Receipt, type Row, type Step } from "./rows";
+
+const column = "mx-auto w-full max-w-[1192px] px-7";
+
+/** `hold`: given to the card of the latest stop only, while the stop holds the Session. */
+export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
+  return <div className={column}><Content row={row} latestFailure={latestFailure} hold={hold} /></div>;
+}
+
+function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
+  switch (row.kind) {
+    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
+    case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
+    case "group": return <Group row={row} />;
+    case "step": return <StepRow row={row} />;
+    case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
+    case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
+    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
+    case "receipt": return <ReceiptRow receipt={row.receipt} />;
+    case "task": return <TaskCard row={row} />;
+    case "working": return <Working />;
+  }
+}
+
+// ---- Words ------------------------------------------------------------------------------------------------------------------------------
+
+export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" | "gone"; children: ReactNode; below?: ReactNode }) {
+  const skin = tone === "queued" ? "border border-dashed border-line-strong text-foreground"
+    : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
+    : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
+  return (
+    <div className="flex flex-col items-end gap-1.5 py-2.5">
+      <div className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin}`}>{children}</div>
+      {below}
+    </div>
+  );
+}
+
+const quietButton = "rounded-sm px-1 text-foreground hover:underline";
+
+function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }) {
+  const zone = useZone();
+  const { me, withdraw } = useChatActions();
+  const mine = entry.author.kind === "actor" && entry.author.id === me;
+  const pictures = usePictures(entry);
+  const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
+  const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
+  if (!mine) return (
+    <section aria-label={`${entry.author.label} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
+      <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
+        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : entry.author.label}
+        {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt, zone)}</time>}
+      </header>
+      <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
+      {media}
+    </section>
+  );
+  return (
+    <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : {})}
+      below={<>
+        {media}
+        {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
+          <span>排队中{waiting ? `：${waiting}` : ""}</span>
+          {entry.id.startsWith("message:") && <button type="button" className={quietButton} onClick={() => withdraw(entry.id.slice("message:".length))}>撤回</button>}
+        </p>}
+        {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
+        {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
+        {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
+      </>}>
+      {entry.body}
+    </Bubble>
+  );
+}
+
+/** Names of the pictures shown under a message, so its text does not name them again. */
+const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMemo(() => new Set(media?.filter(item => item.kind === "image" && item.state === "stored").map(item => item.name)), [media]);
+
+function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
+  useWholeMessage(sessionKey, entry);
+  const running = entry.state === "running";
+  const pictures = usePictures(entry);
+  return (
+    <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
+      <Markdown source={entry.body} pictures={pictures} />
+      {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
+      {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
+      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null}
+    </article>
+  );
+}
+
+function Handover({ at, by, reason }: { at: string; by: string; reason: string }) {
+  const zone = useZone();
+  return (
+    <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
+      <span className="h-px flex-1 bg-border" />
+      <span>{readTime(at, zone)} 换了主会话，{by}{reason ? `：${reason}` : ""}</span>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+// ---- What it did --------------------------------------------------------------------------------------------------------------------------
+
+function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
+  const { toggle } = useChatActions();
+  const { words, failures } = groupSummary(row.steps, row.running);
+  const now = row.running ? row.steps.findLast(step => step.state === "running") : undefined;
+  return (
+    <div className="flex flex-col items-start gap-1 py-1">
+      <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
+        className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
+        <span className="min-w-0 truncate">{words}</span>
+        {failures > 0 && <span className="flex-none text-destructive">{failures} 步失败</span>}
+        <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
+      </button>
+      {now && !row.open && (
+        <p role="status" className="flex max-w-full items-center gap-2 text-label text-text-secondary">
+          <span aria-hidden="true" className="running-mark size-[7px] flex-none rounded-full bg-running" />
+          <span className="flex-none">正在{stepVerbs[stepKind(now)]}</span>
+          <span className="min-w-0 truncate font-mono text-foreground">{stepTarget(now)}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function mark(step: Step) {
+  if (step.state === "running") return { node: <span className="running-mark size-[7px] rounded-full bg-running" />, word: "进行中" };
+  if (failed(step)) return { node: <X size={13} className="text-destructive" />, word: "失败" };
+  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-warning" />, word: "结果未确认" };
+  return { node: <Check size={13} className="text-(--role-green)" />, word: "完成" };
+}
+
+function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
+  const { toggle, readDetail } = useChatActions();
+  const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning";
+  const files = step.kind === "tool" ? step.files : undefined;
+  const openable = thought || !!files?.length || step.kind === "tool" && step.detailAvailable;
+  const onToggle = () => {
+    if (!row.open && step.kind === "tool" && !files?.length && !row.detail) readDetail(row.sessionKey, step);
+    toggle(row.id);
+  };
+  const line = (
+    <>
+      <span aria-hidden="true" className="flex w-4 flex-none justify-center">{state.node}</span>
+      <span className="sr-only">{state.word}：</span>
+      <span className="flex-none text-muted-foreground">{stepVerbs[kind]}</span>
+      <span className={`min-w-0 flex-1 truncate ${thought ? "text-text-secondary" : "font-mono text-foreground"}`}>{stepTarget(step)}</span>
+      {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
+      {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
+      {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
+      {openable ? <ChevronRight size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-3 flex-none" />}
+    </>
+  );
+  return (
+    <div className={`ml-[7px] border-l border-border pl-3 ${row.last ? "mb-1.5" : ""}`}>
+      {openable
+        ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
+        : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
+      {row.open && <div className="appear pb-2 pl-[30px] pr-2">
+        {thought ? <div className="text-label leading-[1.7] text-text-secondary"><Markdown source={step.body} /></div>
+          : files?.length ? <ul className="overflow-hidden rounded-lg border border-border">
+            {files.map((file, index) => <li key={index} className="flex items-center gap-2 border-t border-border px-3 py-1.5 text-label first:border-t-0">
+              <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-mono">{file.path ?? "项目外的文件"}</span>
+              <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
+            </li>)}
+          </ul>
+          : <Detail row={row} />}
+      </div>}
+    </div>
+  );
+}
+
+function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
+  const { readDetail } = useChatActions();
+  const detail = row.detail;
+  if (!detail || detail.state === "loading") return <p role="status" className="text-label text-text-secondary">正在读</p>;
+  if (detail.state === "failed") return (
+    <p role="alert" className="flex items-center gap-2 text-label text-text-secondary">{detail.message}
+      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重试</button></p>
+  );
+  const block = (title: string, body: string, tone = "text-foreground") => (
+    <figure className="overflow-hidden rounded-lg border border-border bg-field">
+      <figcaption className="border-b border-border px-3 py-1 text-caption text-muted-foreground">{title}</figcaption>
+      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-label leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
+    </figure>
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      {detail.input !== null && block("输入", detail.input)}
+      {detail.output !== null && block("输出", detail.output)}
+      {detail.error !== null && block("错误", detail.error, "text-destructive")}
+    </div>
+  );
+}
+
+// ---- What happened to it --------------------------------------------------------------------------------------------------------------------
+
+/** The native source's records, in words. */
+const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图", "Image generation": "画了一张图",
+  "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
+/** A plan as the native source writes it: "1. [inProgress] step". */
+const planLine = /^\d+\.\s\[(pending|inProgress|completed|unknown)\]\s(.+)$/;
+
+function Plan({ body }: { body: string }) {
+  const lines = body.split("\n").map(line => line.trim());
+  const steps = lines.flatMap(line => { const match = planLine.exec(line); return match ? [{ state: match[1]!, words: match[2]! }] : []; });
+  const rest = lines.filter(line => !planLine.test(line)).join("\n").trim();
+  const done = steps.filter(step => step.state === "completed").length;
+  return (
+    <section aria-label="计划" className="my-2.5 rounded-lg border border-border px-4 py-3">
+      <h3 className="flex items-baseline gap-2 font-semibold">计划{steps.length > 0 && <span className="text-caption font-normal text-muted-foreground">{done} / {steps.length}</span>}</h3>
+      {rest && <div className="mt-2 text-small leading-[1.7]"><Markdown source={rest} /></div>}
+      {steps.length > 0 && <ol className="mt-2 flex flex-col gap-1.5">
+        {steps.map((step, index) => <li key={index} className="flex items-center gap-2.5 text-label">
+          <span aria-hidden="true" className="flex w-4 flex-none justify-center">
+            {step.state === "completed" ? <Check size={13} className="text-(--role-green)" /> : <span className={`size-[7px] rounded-full ${step.state === "inProgress" ? "bg-running" : "bg-idle"}`} />}
+          </span>
+          <span className="sr-only">{step.state === "completed" ? "完成" : step.state === "inProgress" ? "进行中" : "未开始"}：</span>
+          <span className={step.state === "pending" ? "text-text-secondary" : "text-foreground"}>{step.words}</span>
+        </li>)}
+      </ol>}
+    </section>
+  );
+}
+
+function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
+  if (entry.kind === "plan") return <Plan body={entry.body} />;
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null;
+  if (entry.kind === "question" || entry.kind === "artifact") return (
+    <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
+  );
+  const name = entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
+  // A record with no words for it is left out; its pictures, if any, are not.
+  if (!name) return media;
+  return (
+    <div className="flex flex-col items-start py-1">
+      <p className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
+        <span aria-hidden="true" className="size-[5px] flex-none rounded-full bg-idle" />
+        <span>{name}</span>
+        {entry.imageName && <span className="font-mono text-caption">{entry.imageName}</span>}
+      </p>
+      {media}
+    </div>
+  );
+}
+
+/** The same thing tried again is one line with how often, newest last. */
+const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) => {
+  const target = stepTarget(step), count = seen.get(target) ?? 0;
+  seen.delete(target);
+  return seen.set(target, count + 1);
+}, new Map<string, number>());
+
+function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; hold: Hold | null }) {
+  const { say } = useChatActions();
+  const [sent, setSent] = useState(false);
+  const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
+  const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
+  const why = stoppedWords(turn), failure = turn.failure;
+  const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
+  return (
+    <section aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+      <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
+      {/* Where it stopped. A last step that did not pass is in the list below already. */}
+      {last && !failed(last) && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span><span className="flex-none text-muted-foreground">之后</span></p>}
+      {tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
+        {[...times(tried)].slice(-3).map(([target, count]) => <li key={target} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
+          <X size={13} aria-hidden="true" className="flex-none text-destructive" />
+          <span className="min-w-0 flex-1 truncate font-mono">{target}</span>
+          {count > 1 && <span className="flex-none text-caption text-muted-foreground">{count} 次</span>}
+        </li>)}
+      </ul>}
+      {/* What happens now is said for the stop that still holds; an older one is history. */}
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold && <ReleaseInCard hold={hold} />}
+      {latest && why.retry && !hold && <div className="flex gap-2">
+        <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
+        <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
+      </div>}
+      {said && <details className="group/said">
+        <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
+          看详情<ChevronRight size={12} aria-hidden="true" className="transition-transform duration-150 group-open/said:rotate-90" />
+        </summary>
+        <pre tabIndex={0} className="mt-2 max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{said}</pre>
+      </details>}
+    </section>
+  );
+}
+
+function ReceiptRow({ receipt }: { receipt: Receipt }) {
+  const zone = useZone();
+  return (
+    <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
+      <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
+      <span className="min-w-0 flex-1 truncate text-text-secondary">{receipt.question}</span>
+      <span className="flex-none font-semibold">{receipt.answer}</span>
+      <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
+    </div>
+  );
+}
+
+function Working() {
+  return (
+    <p role="status" className="flex h-8 items-center gap-2 text-label text-text-secondary">
+      <span aria-hidden="true" className="running-mark size-[7px] rounded-full bg-running" />正在处理
+    </p>
+  );
+}

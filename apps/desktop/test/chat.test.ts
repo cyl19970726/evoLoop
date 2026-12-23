@@ -21,7 +21,7 @@ async function open(t: TestContext, count: number) {
   const spaceId = await signedIn(app, from), chat = seeChat(app, spaceId, target);
   await chat.until(item => item.freshness === "current");
   const request = requestHandler(app, async () => undefined);
-  return { dir, from, app, spaceId, chat, request, send: (content: string, whenBusy = "interject") => request("chat.send", { spaceId, target, content, whenBusy }) };
+  return { dir, from, app, spaceId, chat, request, send: (content: string, whenBusy = "interject", fromBox = false) => request("chat.send", { spaceId, target, content, whenBusy, ...(fromBox ? { fromBox } : {}) }) };
 }
 const outgoing = (chat: Awaited<ReturnType<typeof open>>["chat"]) => chat.last?.data?.outgoing ?? [];
 
@@ -122,7 +122,7 @@ test("much was said while the client was away: no hole is shown as if it were wh
 test("sending to a busy agent: my words wait in sight, then stand where they were read", async t => {
   const { from, chat, send, spaceId, app } = await open(t, 5);
   app.opened(spaceId)!.store.setDraft(`chat:${sessionKey}`, "先看这个");
-  const reply = await send("先看这个", "queue") as { ok: true; value: { messageId: string; operationId: string } };
+  const reply = await send("先看这个", "queue", true) as { ok: true; value: { messageId: string; operationId: string } };
   assert.ok(reply.ok);
   assert.equal(app.opened(spaceId)!.store.draft(`chat:${sessionKey}`), "", "the draft went with it");
   await chat.until(() => outgoing(chat)[0]?.state === "waiting");
@@ -135,6 +135,32 @@ test("sending to a busy agent: my words wait in sight, then stand where they wer
   from.emit({ kind: "object.changed", objectType: "message", objectId: messageId, revision: 2, sessionId, seatId: null });
   await chat.until(() => !outgoing(chat).length && bodies(chat.last).at(-1) === "好");
   assert.deepEqual(bodies(chat.last).slice(-2), ["先看这个", "好"]);
+});
+
+test("a finished step does not go back to being written because the service still sends it as live", () => {
+  const saved = { ...step("s", "t"), sentAt: minute(1) } as never, live = { ...(step("s", "t") as object), freshness: "live", outputTail: "最后几行" } as never;
+  const kept = newer(saved, live) as { freshness: string; sentAt?: string; outputTail?: string };
+  assert.deepEqual([kept.freshness, kept.sentAt, kept.outputTail], ["persisted", minute(1), "最后几行"]);
+});
+
+test("a sending that waits for the service says when the service would not take it", async t => {
+  const { from, request, spaceId } = await open(t, 5);
+  from.refuse = { status: 409, code: "SESSION_CLOSED" };
+  const reply = await request("chat.send", { spaceId, target, content: "收不下的话", whenBusy: "queue", wait: true });
+  assert.deepEqual(reply.ok && [(reply.value as { state?: string }).state, !!(reply.value as { error?: unknown }).error], ["refused", true]);
+});
+
+test("words sent by a button leave what is written in the box alone", async t => {
+  const { send, spaceId, app } = await open(t, 5);
+  app.opened(spaceId)!.store.setDraft(`chat:${sessionKey}`, "打了一半还没发");
+  assert.ok((await send("接着刚才停下的地方做完。", "queue")).ok);
+  assert.equal(app.opened(spaceId)!.store.draft(`chat:${sessionKey}`), "打了一半还没发");
+});
+
+test("an entry read back from the record is no longer one being written now", () => {
+  const live = { ...answer("a", "t", "好了"), freshness: "live" } as never, saved = { ...(live as object), freshness: "persisted" } as never;
+  assert.equal(newer(live, saved), saved);
+  assert.equal(newer(saved, live), saved);
 });
 
 test("said into a running Turn: it stands in the conversation at once, and only once when the record knows it", async t => {

@@ -1,0 +1,35 @@
+/**
+ * Words for a seat (docs/architecture/agent-seats.md, 发话). The service writes them down and then puts them into whichever Session holds
+ * the seat; this computer only says them once and asks what became of them.
+ */
+import type { SeatMessage } from "@evoloop/contracts/seats";
+import type { ChatTarget, Failure, OutgoingMessage } from "../shared/bridge";
+import { projectPath, type Api } from "./api";
+
+export const seatIdOf = (target: string): string | null => {
+  const read = JSON.parse(target) as ChatTarget;
+  return "seatId" in read ? read.seatId : null;
+};
+const path = (projectId: string, seatId: string, rest = "") => projectPath(projectId, `/seats/${seatId}/messages${rest}`);
+
+/** The same IDs again are the same words: the service keeps them once. */
+export const sayToSeat = (api: Api, projectId: string, seatId: string, body: { operationId: string; messageId: string; content: string; whenBusy: "interject" | "queue" }): Promise<SeatMessage> =>
+  api.write<SeatMessage>(path(projectId, seatId), body, 30_000);
+export const readSeatMessage = (api: Api, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> =>
+  api.read<SeatMessage>(path(projectId, seatId, `/${messageId}`));
+
+export interface SeatOutcome {
+  /** `gone`: withdrawn, nothing left to show. `read`: said into a running Turn and taken. */
+  state: OutgoingMessage["state"] | "gone" | "read";
+  error: Failure | null;
+  /** The ID it has in the Session: the conversation shows it under this one. */
+  as: string | null;
+}
+export function seatOutcome(message: SeatMessage): SeatOutcome {
+  const as = message.sessionMessageId;
+  if (message.state === "cancelled") return { state: "gone", error: null, as };
+  if (message.unconfirmed) return { state: "unconfirmed", error: { code: message.unconfirmed.code, message: message.unconfirmed.reason }, as };
+  if (message.sending) return { state: "sending", error: null, as };
+  if (message.state === "sent" && message.delivery === "interjected") return { state: "read", error: null, as };
+  return { state: "waiting", error: message.held ? { code: message.held.code, message: message.held.reason } : null, as };
+}

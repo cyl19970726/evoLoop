@@ -66,6 +66,8 @@ export interface FakeService {
   loseRequest: boolean;
   /** Refuses the next write with this. */
   refuse: { status: number; code: string; currentVersion?: number } | null;
+  /** Routes a test adds, by the path after the project. Null: not one of them. */
+  routes: ((method: string, path: string, body: Record<string, any> | null) => { status: number; body: unknown } | null) | null;
   head: number;
   /** Positions below this one get a reset. */
   floor: number;
@@ -102,7 +104,9 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const entries = readNative ? chat.native.slice(from, native.end) : [];
     return { sessionKey: key as never, sessionTitle: "对话", entries, pending: readSaved ? chat.pending.slice(savedFrom, saved.end).reverse() : [], turns: chat.turns.filter(item => entries.some(entry => entry.turnId === item.id)),
       nextCursor: readNative && from ? `${service.epoch}:${from}` : null, messagesCursor: readSaved && savedFrom ? `${service.epoch}:${savedFrom}` : null, observedAt: now(), partial: false, limitations: [], unsupportedKinds: [],
-      live: { cursor: "", resetRequired: true, entries: chat.native.filter(entry => "state" in entry && entry.state === "running"), turns: chat.turns.filter(item => item.state === "running"), freshness: "live", limitations: [],
+      // As the coordinator: its cache of the last entries goes along with every reading, ended Turns too, all marked live, and only
+      // there does a command carry the end of its output.
+      live: { cursor: "", resetRequired: true, entries: chat.native.slice(-128).map(entry => ({ ...entry, freshness: "live" as const, ...entry.kind === "tool" && entry.nativeKind === "commandExecution" ? { outputTail: "最后几行\n" } : {} })), turns: chat.turns.slice(-64), freshness: "live", limitations: [],
         activeTurnId: chat.turns.find(item => item.state === "running")?.id ?? null },
       capabilities: { history: readNative, live: true, originalToolDetail: true, reason: readNative ? null : "Native history unavailable" } };
   };
@@ -147,7 +151,8 @@ export async function fakeService(port = 0): Promise<FakeService> {
       const { refuse } = service;
       if (refuse) { service.refuse = null; return answer(refuse.status, { ...refuse, message: "测试里拒绝它。" }); }
       service.written.push({ path: url.pathname, body });
-      const reply = written(url.pathname, body);
+      const reply = service.routes?.("POST", path, body) ?? written(url.pathname, body);
+      await service.late.get(path);
       if (service.loseAnswer) { service.loseAnswer = false; res.destroy(); return; }
       return answer(reply.status, reply.body);
     }
@@ -171,6 +176,8 @@ export async function fakeService(port = 0): Promise<FakeService> {
       streams.set(res, id); req.on("close", () => streams.delete(res));
       return;
     }
+    const added = service.routes?.("GET", path, null);
+    if (added) return answer(added.status, added.body);
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
     if (path === "/decisions-for-me") return answer(200, { observedAt: now(), items: service.decisionsOf.get(id) ?? service.decisions });
     const [, key] = /^\/session-work\/([^/]+)\/timeline$/.exec(path) ?? [], [, operation] = /^\/operations\/(.+)$/.exec(path) ?? [], [, input] = /\/direct-inputs\/(.+)$/.exec(path) ?? [];
@@ -194,7 +201,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   });
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
-    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null,
+    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null, routes: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },
