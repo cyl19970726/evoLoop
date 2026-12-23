@@ -1048,7 +1048,8 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
     pendingImpactCount: int(row.pending_impact_count),
     sessionLine: row.line_session_id ? { sessionId: row.line_session_id, state: row.line_state,
       ...(row.daily_line_position ? { position: row.daily_line_position } : {}) } : null,
-    queueHold: row.queue_hold ?? null,
+    // To a reader of the Task this is one more dependency hold; the queue itself keeps the finer code.
+    queueHold: row.queue_hold === "handover_withdrawn" ? "dependency" : row.queue_hold ?? null,
     goal: row.goal_id ? { goalId: row.goal_id, outcome: row.goal_outcome } : null,
     stage: row.stage_id ? { stageId: row.stage_id, deliverable: row.stage_deliverable,
       shortName: String(row.stage_short_name ?? "").trim() || String(row.stage_deliverable ?? "").split("\n").map((line: string) => line.trim()).find(Boolean) || "未命名阶段",

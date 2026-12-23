@@ -173,7 +173,7 @@ export class PgResidentQueue {
     if(er.rows[0].state!=='queued')return null;
     await this.client.query('SELECT session_recovery_slot_lock($1,$2)',[this.projectId,e.sessionId]);
     const gate=await this.client.query('SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2 FOR UPDATE',[this.projectId,e.sessionId]);
-    if(gate.rows[0]?.phase!=='open')throw new DomainError('SESSION_RECOVERY_REQUIRED','Session recovery gate blocks a new queue claim');
+    if(gate.rows[0]?.phase!=='open')throw new DomainError('QUEUE_CLAIM_NOT_YET','现在还领不了：这个会话的恢复闸在忙。这次没有记账，闸开了再领。');
     if(await this.residentQueueDependencies(queueId,entryId)!=='met'){await this.holdResidentQueueEntry(queueId,entryId,'dependency','prerequisite not accepted');return null;}
     try{await this.assertQueueVacant(e.taskId,e.sessionId);}catch(error){
       if(error instanceof Error&&error.message==='QUEUE_OCCUPIED'){
@@ -205,7 +205,7 @@ export class PgResidentQueue {
     return r.rows[0].met===true?'met':r.rows[0].only_handovers===true?'handover_withdrawn':'unmet';
   }
   async liftResidentQueueDependencyHold(queueId:string,entryId:string):Promise<void>{
-    await this.client.query("UPDATE resident_queue_entry SET state='queued',hold_code=NULL,hold_reason=NULL,version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3 AND state='held' AND hold_code='dependency'",[this.projectId,queueId,entryId]);
+    await this.client.query("UPDATE resident_queue_entry SET state='queued',hold_code=NULL,hold_reason=NULL,version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3 AND state='held' AND hold_code='handover_withdrawn'",[this.projectId,queueId,entryId]);
   }
   private async insertAttempt(claimId:string,sequence:number,a:Omit<QueueAttempt,'projectId'|'claimId'|'sequence'|'reservedAt'|'actualRunTaskRevisionId'>):Promise<QueueAttempt>{const r=await this.client.query('INSERT INTO resident_queue_attempt(project_id,claim_id,sequence,run_id,operation_id,task_revision_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[this.projectId,claimId,sequence,a.runId,a.operationId,a.taskRevisionId]);return attemptOf(r.rows[0]);}
   async appendResidentQueueAttempt(claimId:string,a:Omit<QueueAttempt,'projectId'|'claimId'|'sequence'|'reservedAt'|'actualRunTaskRevisionId'>,maxRuns:number):Promise<QueueAttempt|null>{

@@ -28,7 +28,7 @@ export const queueCommandSchema=z.discriminatedUnion('type',[
 ]);
 export type QueueCommand=z.infer<typeof queueCommandSchema>;
 export type QueueEntryState='queued'|'held'|'claimed'|'released';
-export type QueueHoldCode='not_adopted'|'task_changed'|'task_unavailable'|'dependency'|'session_unready'|'binding_changed'|'grant_revoked'|'occupied'|'run_in_flight'|'unknown'|'awaiting_acceptance'|'budget_exhausted'|'manual_review';
+export type QueueHoldCode='not_adopted'|'task_changed'|'task_unavailable'|'dependency'|'handover_withdrawn'|'session_unready'|'binding_changed'|'grant_revoked'|'occupied'|'run_in_flight'|'unknown'|'awaiting_acceptance'|'budget_exhausted'|'manual_review';
 export type QueueReleaseRule='accepted'|'bounded_decision';
 export interface ResidentQueueEntry {projectId:string;queueId:string;id:string;taskId:string;taskRevisionId:string;sourceInputJson:string;sessionId:string;roleId:string;position:number;dependsOn:string[];consumerId:string;useRequired:boolean;releaseRule:QueueReleaseRule;state:QueueEntryState;holdCode:QueueHoldCode|null;holdReason:string|null;claimId:string|null;version:number}
 export interface ResidentQueue {projectId:string;id:string;version:number;adoptedVersion:number|null;maxRuns:number;reason:string;actorId:string;entries:ResidentQueueEntry[]}

@@ -489,9 +489,9 @@
 
 **“还放不了”不记账。** `queue.release` 此刻放不了（没验收通过、交了此刻不算数、闸在忙）时抛 `QUEUE_RELEASE_NOT_YET`，和 `PROVIDER_HELD` 一样不写操作日志，同一个操作号以后重新判断；水泵不当错误，下一轮再问。`accepted` 放行走同一规则（此前闸忙时记成 `STORAGE_REJECTED`，同号一直读回它）。
 
-**前置交了又被退回。** 队列里下一项挂成 `dependency`，原因写“前一件交了又被退回：它重新交了以后，这一项自动接着走”。这种挂起不用 Lead 解：水泵每轮再问，前置重新交了、闸开着就接着领；还不行时抛 `QUEUE_DEPENDENCY_NOT_YET`，不记账。其他原因的 `dependency` 挂起仍要解挂。
+**前置交了又被退回。** 队列里下一项挂成 `handover_withdrawn`，给人看的原因是“前一件交了又被退回：它重新交了以后，这一项自动接着走”。决定能不能自动接着走的是这个码，不是这句话。这种挂起不用 Lead 解：水泵每轮再问，前置重新交了、闸开着就接着领；还不行时抛 `QUEUE_DEPENDENCY_NOT_YET`，不记账。`dependency` 挂起仍要解挂。任务工作索引的 `queueHold` 把两者都报成 `dependency`。
 
-限制：`queue.claim` 碰上闸忙仍记为 `SESSION_RECOVERY_REQUIRED`，同一操作号读回它，要改过队列或条目后才重新领（`used` 之前就是如此）。
+**领取碰上闸忙。** `queue.claim` 的别的条件都过了、只是会话的恢复闸不是开着时，抛 `QUEUE_CLAIM_NOT_YET`，不记账；条目仍是 `queued`，闸开了水泵接着领。版本、采纳、条目状态、挂起这些拒绝照记，即使闸同时在忙。`queue.continue` 碰上闸仍记 `SESSION_RECOVERY_REQUIRED`。此前版本把闸忙记成了拒绝：水泵读回它时换一个操作号再问一次，卡住的条目升级后自己接上。
 
 **改任务不动没改的验收。** `task.update` 没带 `acceptanceItems`、`notPass` 时，存着的验收文字和正文原样保留，系统追加的行（每日复制的迟启规则）不丢。
 
@@ -1088,7 +1088,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - `queue.extendBudget` 是受控恢复中有边界的显式追加：当前登记控制者以队列版本和旧上限做 CAS，记录新上限、理由与依据，保留累计 attempts、claim 及历史决定；变更后的队列版本须重新采纳。
 - `queue.retryFailed` 只针对原 claim 最新、已确认 `failed` 或 `interrupted` 的 Run，固定原失败 Run、Run 版本与 inputHash、Task 修订、Session gate 和原 claim。
 - `queue.continue.rework`：已完成 retry 且原 claim 仍等待验收时，独立复核可要求同 Task 返工。依据是业务输入变更时，控制者先修订并重新封存 Task 业务输入、amend 并 readopt 队列；依据是合法问答时，固定前一 Task 通道的真实问答。随后以 `queue.continue.rework` 固定 gate 版本、最近 completed Run 的 ID、version、inputHash、active 执行配置及依据。
-- `queue.release` 此刻放不了时拒绝（`QUEUE_RELEASE_NOT_YET`）且不记账。
+- `queue.release` 此刻放不了时拒绝（`QUEUE_RELEASE_NOT_YET`）且不记账；`queue.claim` 只差恢复闸时同样不记账（`QUEUE_CLAIM_NOT_YET`）。
 - `queue.unhold` 只处理仍可解除的普通 hold，不越过预算耗尽或 Session recovery gate。
 
 **不变量与失败保证。**
