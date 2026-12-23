@@ -18,7 +18,8 @@ test('authenticated timeline GET routes expose independent source, direct Item a
     error instanceof DomainError&&error.code==='FORBIDDEN'?403:409).send({code:error instanceof DomainError?error.code:'INVALID_INPUT'}));
   const service={page:async(...args:unknown[])=>{calls.push(['page',...args]);return{entries:[],pending:[],nextCursor:null,messagesCursor:null}},
     item:async(...args:unknown[])=>{calls.push(['item',...args]);return{id:'native-item',kind:'message',body:'Public answer'}},
-    updates:async(...args:unknown[])=>{calls.push(['updates',...args]);return{cursor:'new',resetRequired:false,entries:[],turns:[],freshness:'live',limitations:[]}}
+    updates:async(...args:unknown[])=>{calls.push(['updates',...args]);return{cursor:'new',resetRequired:false,entries:[],turns:[],freshness:'live',limitations:[]}},
+    stopWaiting(){}
   } as unknown as SessionTimelineService;
   registerSessionTimelineRoutes(app,service);
   try{

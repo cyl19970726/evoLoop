@@ -1630,9 +1630,9 @@ test("a current Delivery the declared consumer judged notUsed or failed is rewor
     assert.equal(row(item).phase, "rework", `${item.head.title}: rework`);
     assert.deepEqual([row(item).responsible.kind, row(item).responsible.id], ["role", item.head.owner], "the next responsibility is the author's Role, not the acceptor");
     assert.equal(row(item).timing.current.stage, "rework", "the timeline stage says the same");
-    assert.match(row(item).nextAction, /不需要再验收；在原 Task 安排返工并重新交付/);
+    assert.match(row(item).nextAction, /不需要再验收；在原任务安排返工并重新交付/);
   }
-  assert.match(row(notUsed).nextAction, /判 notUsed/); assert.match(row(failed).nextAction, /判 failed/); assert.match(row(usedThenNotUsed).nextAction, /判 notUsed/);
+  assert.match(row(notUsed).nextAction, /记的是“未使用”/); assert.match(row(failed).nextAction, /记的是“使用失败”/); assert.match(row(usedThenNotUsed).nextAction, /记的是“未使用”/);
   assert.equal(row(notUsedThenRedelivered).phase, "awaiting_acceptance", "a new Delivery without an answer is back in 待验收");
   assert.equal(row(notUsedThenUsed).phase, "awaiting_close", "the latest answer wins: notUsed then used is a used wait");
   assert.equal(row(noAnswer).phase, "awaiting_acceptance", "no answer yet stays in 待验收");
@@ -1664,7 +1664,7 @@ test("a Task with a declared completion boundary does not wait for a release onc
 
   const page = await readLeaderWorkTasks(pool, project.id, { view: "tasks", limit: 100 });
   const row = (item: { head: Task }) => page.items.find(x => x.taskId === item.head.id)!;
-  for (const [item, says] of [[merged, /PR 合并进主干后由负责关闭的责任者关闭，不等发布/], [delivered, /按验收结论关闭，不等发布/]] as const) {
+  for (const [item, says] of [[merged, /PR 合并进主干后由负责关闭的人关闭，不等发布/], [delivered, /按验收结论关闭，不等发布/]] as const) {
     assert.equal(row(item).phase, "awaiting_close");
     assert.equal(row(item).responsible.kind, "leader");
     assert.match(row(item).nextAction, says);

@@ -39,7 +39,7 @@ test("statuses, counts, unowned and the current stage", () => {
   assert.equal(by.c.status, "overdue_awaiting_review");
   assert.equal(by.d.status, "achieved");
   assert.equal(by.e.status, "not_achieved");
-  assert.deepEqual(by.c.tasks, { inProgress: 1, blocked: 0, notStarted: 0, closed: 1, total: 2 });
+  assert.deepEqual(by.c.tasks, { inProgress: 1, blocked: 0, notStarted: 0, closed: 1, total: 2, cancelled: 0, usedForReal: 0 });
   assert.deepEqual(p.tasksNoStage, { unowned: 1, declared: 1 });
   assert.equal(p.currentStageId, "c");
   assert.equal(p.today, "2026-12-02");
@@ -52,4 +52,20 @@ test("no current stage says why; a reviewed stage without a record is not guesse
   assert.equal(none.currentNote, "没有已接受且未回看的阶段");
   const undated = deriveStageProjection({ ...base, stages: [stage("a", "active")], milestones: new Map([["a", ms("a", null)]]), reviews: new Map(), tasks: [] });
   assert.equal(undated.currentNote, "当前阶段未登记");
+});
+
+test("each stage also says how many of its Tasks were cancelled and how many were really used", () => {
+  const link = { stageId: "a" };
+  const tasks = [
+    { taskId: "used-closed", phase: "closed", state: "done", link, usedForReal: true },
+    { taskId: "used-open", phase: "awaiting_close", state: "in_progress", link, usedForReal: true },
+    { taskId: "old-closed", phase: "closed", state: "done", link },
+    { taskId: "waiting", phase: "awaiting_live_use", state: "in_progress", link },
+    { taskId: "dropped", phase: "cancelled", state: "cancelled", link, usedForReal: true },
+  ];
+  const [a, b] = deriveStageProjection({ ...base, stages: [stage("a", "active"), stage("b", "active", "2026-01-02T00:00:00.000Z")],
+    milestones: new Map(), reviews: new Map(), tasks }).stages;
+  // `closed` and `total` keep their meaning (cancelled included); a reader takes `cancelled` off both.
+  assert.deepEqual(a!.tasks, { inProgress: 2, blocked: 0, notStarted: 0, closed: 3, total: 5, cancelled: 1, usedForReal: 2 });
+  assert.deepEqual(b!.tasks, { inProgress: 0, blocked: 0, notStarted: 0, closed: 0, total: 0, cancelled: 0, usedForReal: 0 });
 });

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Fastify from 'fastify';
 import type { Principal, RuntimeSessionRecord } from '@evoloop/contracts';
 import type { RuntimeProvider } from '@evoloop/contracts/runtime';
 import type { NativeWorkspacePage, WorkspaceRuntimeUpdate } from '@evoloop/contracts/session-timeline';
 import type { SessionMessageProcessing, SessionMessageRecord } from '@evoloop/contracts/session-messages';
+import { registerSessionTimelineRoutes } from '../src/session-timeline/routes.js';
 import { DomainError, type UnitOfWork } from '@evoloop/contracts/ports';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import { ProviderRoutedRuntime } from '../src/runtime/routed.js';
@@ -91,6 +93,24 @@ test('a Claude Session long-poll returns at once instead of waiting for Codex up
   const next=await service.updates(reader,project,keyOf('claude'),'opaque-position',15000);
   assert.ok(Date.now()-started<1000,'no live wait for a runtime without workspace updates');
   assert.equal(next.freshness,'unavailable');
+});
+
+test('a long poll that is waiting answers at once when the service stops', async()=>{
+  const {service}=harness(),app=Fastify();
+  app.decorateRequest('principal',null);app.addHook('onRequest',async request=>{request.principal=reader;});
+  registerSessionTimelineRoutes(app,service);
+  const path=`/api/projects/${project}/session-work/${encodeURIComponent(keyOf('codex'))}/timeline/updates`;
+  await app.listen({port:0,host:'127.0.0.1'});
+  const url=`http://127.0.0.1:${(app.server.address() as {port:number}).port}${path}`;
+  const first=await (await fetch(url)).json() as {cursor:string};
+  let answered=0;
+  const waiting=fetch(`${url}?after=${encodeURIComponent(first.cursor)}&waitMs=20000`).then(async r=>{answered=Date.now();await r.text();return r.status;});
+  await new Promise(done=>setTimeout(done,300));
+  assert.equal(answered,0,'nothing new, so it waits');
+  const stopping=Date.now(),closed=app.close();
+  const status=await Promise.race([waiting,new Promise(done=>setTimeout(()=>done('still waiting after 5 s'),5000))]);
+  app.server.closeAllConnections();await closed;
+  assert.equal(status,200);assert.ok(answered-stopping<1000);
 });
 
 test('a Codex Session in the same coordinator keeps live updates and native history', async()=>{
