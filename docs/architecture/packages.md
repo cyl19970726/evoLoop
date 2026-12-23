@@ -12,7 +12,7 @@
 
 ## 1. 有哪些工作区
 
-根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **15 个**：`packages/` 下 11 个，`apps/` 下 4 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
+根 `package.json` 声明 `packages/*` 和 `apps/*` 两组工作区，实有 **16 个**：`packages/` 下 11 个，`apps/` 下 5 个。项目本地的业务 skill（`.agents/skills/`）是工作约定，不是 npm 包；`scripts/` 下的文档、发布和运维脚本也不是工作区。
 
 | 工作区 | 负责什么 | 不负责什么 | 主要依赖 |
 | --- | --- | --- | --- |
@@ -29,6 +29,7 @@
 | `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
 | `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
 | `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
+| `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |
 | `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
 | `apps/hub` | Hub 进程：独立的 PostgreSQL 数据库与迁移目录；人类账号、邀请、登录会话、个人令牌哈希、服务身份、项目元数据、成员权限与审计；机器加入、长连接、按项目转发与 Hub 签名身份（见 [Hub 第 6 节](hub.md#6-一台机器怎样加入并经-hub-转发请求)）；可托管工作台的构建产物 | 保存 Task、Document 正文或 Session 的原生记录；和协调服务共用数据库；因为是 Hub 管理员就自动获得项目权限 | `fastify`、`pg`；不依赖任何工作区包 |
 
@@ -43,6 +44,7 @@
 | 协调服务 | `apps/coordinator` | core、contracts、全部边界包 | 项目 PostgreSQL 的唯一写者（用一条专用连接持有咨询锁，拿不到或断开就停止写入）；Blob 目录 |
 | Hub | `apps/hub` | 不装配工作区包 | Hub 自己的 PostgreSQL；和项目数据库不共享 |
 | 工作台 | 浏览器加载 `apps/workbench` 的构建产物 | contracts、ui | 不持有数据；每次读写都经共同 API |
+| Mac 客户端 | 使用者打开应用 | contracts、ui | 本机 SQLite 里的一份副本和没发出去的草稿；令牌加密存放，钥匙在系统钥匙串 |
 | CLI | `apps/cli`，每条命令一个进程 | contracts | 不持有项目数据；`machine join` 在本机保存机器凭据；协调服务只在设置了 `EVOLOOP_MACHINE_DIR` 时从那个目录读取，没有默认位置 |
 | Codex App Server | 协调服务经 Codex 适配包启动，所有 Session 共用一个 | — | Thread 与 Turn 的原生历史 |
 | Claude Code | 协调服务经 Claude 适配包启动，每个 Turn 一个 | — | 原生会话；适配器在协调服务一侧另记 Turn 账本 |
@@ -86,7 +88,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | core 只朝下看 | 只依赖 contracts；端口的实现由应用装配进来，core 不导入边界包或平台包 |
 | 边界包各管一个外部系统 | 依赖 contracts 和自己的平台 SDK；只有 `adapter-postgres` 另依赖 core（复用到期计算、任务关注评估和规范 JSON 等纯函数）。边界包之间不互相依赖 |
 | 两个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上 |
-| 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
+| 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 和 `desktop` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
 
 这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区的源码，下面几种情况会失败：
 

@@ -1,0 +1,17 @@
+/* The client's one stylesheet: the design system's tokens and theme, and over them the palette of the canvas of 2026-12-23. */
+@layer theme, base, components, utilities;
+@import "@evoloop/ui/tokens.css";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@evoloop/ui/theme.css";
+@import "@evoloop/ui/graphics.css";
+@import "@evoloop/ui/base.css";
+@import "./palette.css";
+@source "../../../../packages/ui/src";
+
+/* The top of the window moves it; what can be pressed there does not. */
+@utility window-drag { -webkit-app-region: drag; }
+@utility window-still { -webkit-app-region: no-drag; }
+
+html, body, #root { height: 100%; }
+body { overflow: hidden; user-select: none; }

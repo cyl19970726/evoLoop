@@ -37,9 +37,11 @@ jobs:
         run: npm run check:open-pr-migrations -- --pr ${{ github.event.pull_request.number }}
         env:
           GH_TOKEN: ${{ github.token }}
-      # Only react/rules-of-hooks, over apps/workbench/src and packages/ui/src (every .tsx in the repo): a hook after a condition or early return fails here (PR #386 / React #310).
+      # Only react/rules-of-hooks, over apps/workbench/src, apps/desktop/src and packages/ui/src (every .tsx in the repo): a hook after a condition or early return fails here (PR #386 / React #310).
       - run: npm run lint:hooks
       - run: npm run build
+      # Types and bundles of the Mac client. Electron itself is not downloaded: its npm package fetches the 128 MB binary only when it is first started.
+      - run: npm run build --workspace @evoloop/desktop
       - run: npm run test:unit
 
   integration:

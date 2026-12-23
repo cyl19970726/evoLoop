@@ -1,0 +1,246 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Principal, Project } from "@evoloop/contracts";
+import type { AppView, ChatPush, Failure, LinkView, Reply, Space as SpaceInfo, Topic } from "../shared/bridge";
+import { serviceOrigin } from "./address";
+import { Api, failureOf, projectPath, ServiceError, UnreachableError, type Fetch } from "./api";
+import type { Refused } from "./link";
+import { Space, type SpaceDeps } from "./space";
+import { deleteStoreFiles, Store, type Permissions } from "./store";
+import { writePrivate, type Vault } from "./vault";
+
+/** One person or agent on one service: one token, one or more projects. The token itself is only in the vault. */
+interface Identity { id: string; origin: string; actorId: string; permissions: Permissions; projects: Array<{ id: string; title: string }> }
+interface Saved { version: 1; identities: Identity[]; currentId: string | null }
+
+const digest = (...parts: string[]) => createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 32);
+const identityIdOf = (origin: string, actorId: string) => digest("identity", origin, actorId);
+const spaceIdOf = (origin: string, projectId: string, actorId: string) => digest("space", origin, projectId, actorId);
+const permissionsOf = (principal: Principal): Permissions =>
+  ({ permissions: [...principal.permissions].sort(), decisions: principal.decisions === true, sessionIds: principal.sessionIds ? [...principal.sessionIds].sort() : null });
+/** Whether something that could be seen before no longer can. */
+export function narrower(before: Permissions, after: Permissions): boolean {
+  if (before.decisions && !after.decisions || before.permissions.some(item => !after.permissions.includes(item))) return true;
+  if (after.sessionIds === null) return false;
+  return before.sessionIds === null || before.sessionIds.some(id => !after.sessionIds!.includes(id));
+}
+const fail = <T>(error: Failure): Reply<T> => ({ ok: false, error });
+
+export interface ClientDeps {
+  /** The application's own data directory. */
+  dir: string;
+  vault: Vault;
+  fetch: Fetch;
+  tuning?: Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link">;
+}
+
+/** Who is signed in where, and the one space that is open. Only the open space keeps a connection. */
+export class Client {
+  private saved: Saved;
+  private notice: AppView["notice"] = null;
+  private space: { info: SpaceInfo; engine: Space; store: Store; locked: boolean } | null = null;
+  private readonly watchers = new Map<symbol, { topic: Topic; send: (message: unknown) => void; leave: (() => void) | null }>();
+  /** Opening and closing happen one after the other. */
+  private turn: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly deps: ClientDeps) { this.saved = this.readSaved(); }
+
+  private get indexPath(): string { return join(this.deps.dir, "identities.json"); }
+  private storePath(spaceId: string): string { return join(this.deps.dir, "spaces", `${spaceId}.sqlite`); }
+  private readSaved(): Saved {
+    try {
+      const value = JSON.parse(readFileSync(this.indexPath, "utf8")) as Saved;
+      if (value.version === 1 && Array.isArray(value.identities)) return value;
+    } catch { /* first start, or unreadable: sign in again */ }
+    return { version: 1, identities: [], currentId: null };
+  }
+  private writeSaved(): void { writePrivate(this.indexPath, JSON.stringify(this.saved, null, 2)); }
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(work, work);
+    this.turn = next.catch(() => undefined);
+    return next;
+  }
+
+  private spaces(): SpaceInfo[] {
+    return this.saved.identities.flatMap(identity => identity.projects.map(project =>
+      ({ id: spaceIdOf(identity.origin, project.id, identity.actorId), origin: identity.origin, projectId: project.id, projectTitle: project.title, actorId: identity.actorId })));
+  }
+  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, notice: this.notice }; }
+
+  // ---- Opening ---------------------------------------------------------------------------------------------------------------
+
+  start(): Promise<void> { return this.inTurn(() => this.openCurrent()); }
+  stop(): void { this.closeSpace(); }
+  /** The computer woke up. */
+  woke(): void { if (this.space && !this.space.locked) this.space.engine.link.retry(); }
+  /** "Try again" by the person: with a locked keychain that means asking the keychain again. */
+  retry(): void { if (this.space?.locked) void this.inTurn(() => this.openCurrent()); else this.woke(); }
+
+  private closeSpace(): void {
+    const { space } = this;
+    if (!space) return;
+    this.space = null;
+    space.engine.close(); space.store.close();
+    for (const watcher of this.watchers.values()) watcher.leave = null;
+  }
+  private async openCurrent(): Promise<void> {
+    this.closeSpace();
+    const all = this.spaces(), info = all.find(item => item.id === this.saved.currentId) ?? all[0];
+    if ((info?.id ?? null) !== this.saved.currentId) { this.saved.currentId = info?.id ?? null; this.writeSaved(); }
+    if (info) {
+      const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
+      const found = await this.deps.vault.load(identity.id), locked = found === "locked";
+      if (found === "none") {
+        this.forget(identity, { code: "KEYCHAIN_UNAVAILABLE", message: "这台电脑上没有登录信息了，请重新登录。" });
+        return this.openCurrent();
+      }
+      mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 });
+      const store = new Store(this.storePath(info.id)), before = store.permissions();
+      if (before && narrower(before, identity.permissions)) store.deleteContent();
+      store.setPermissions(identity.permissions);
+      const mine = () => this.space?.info.id === info.id;
+      const engine = new Space({ info, store, api: new Api({ fetch: this.deps.fetch, origin: info.origin, token: locked ? "" : found.token }), ...this.deps.tuning,
+        ...(locked ? { locked: { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" } } : {}),
+        onLink: view => { if (mine()) this.publish("link", view); },
+        onRefused: (what, error) => { if (mine()) void this.inTurn(() => this.refused(identity, info, what, error)); },
+        onPermissionsChanged: () => { if (mine()) void this.inTurn(() => this.recheck(identity.id)); } });
+      this.space = { info, engine, store, locked };
+      for (const watcher of this.watchers.values()) this.join(watcher);
+      engine.start();
+    }
+    this.publish("app", this.view());
+  }
+
+  // ---- Signing in and out ------------------------------------------------------------------------------------------------------
+
+  async login(address: string, token: string): Promise<Reply<{ spaceId: string }>> {
+    const parsed = serviceOrigin(address);
+    if ("error" in parsed) return fail(parsed.error);
+    if (!await this.deps.vault.available()) return fail({ code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串不可用，登录信息没有地方安全保存。" });
+    const { origin } = parsed;
+    let found: { principal: Principal; projects: Identity["projects"] };
+    try { found = await this.identify(new Api({ fetch: this.deps.fetch, origin, token })); }
+    catch (error) {
+      if (error instanceof ServiceError && error.status === 401) return fail({ code: "UNAUTHENTICATED", message: "令牌不对，服务没有接受。" });
+      if (error instanceof UnreachableError) return fail({ code: "UNREACHABLE", message: "连不上这个地址。" });
+      if (error instanceof ServiceError) return fail({ code: "NOT_EVOLOOP", message: "这个地址不是 evoLoop 服务。" });
+      return fail(failureOf(error));
+    }
+    const { principal, projects } = found;
+    if (!projects.length) return fail({ code: "NO_PROJECT", message: "这个令牌看不到任何项目。" });
+    return this.inTurn(async () => {
+      const id = identityIdOf(origin, principal.actorId);
+      const identity: Identity = { id, origin, actorId: principal.actorId, permissions: permissionsOf(principal), projects };
+      await this.deps.vault.save(id, token);
+      this.dropProjects(this.saved.identities.find(item => item.id === id), projects);
+      this.saved.identities = [...this.saved.identities.filter(item => item.id !== id), identity];
+      const spaceId = this.saved.currentId = spaceIdOf(origin, projects[0]!.id, principal.actorId);
+      this.notice = null;
+      this.writeSaved();
+      await this.openCurrent();
+      return { ok: true as const, value: { spaceId } };
+    });
+  }
+  private async identify(api: Api): Promise<{ principal: Principal; projects: Identity["projects"] }> {
+    const { principal } = await api.read<{ principal?: Principal }>("/api/session");
+    if (!principal || typeof principal.actorId !== "string" || !Array.isArray(principal.projectIds) || !Array.isArray(principal.permissions))
+      throw new ServiceError(200, "NOT_EVOLOOP", "not an evoLoop session");
+    const projects = await Promise.all(principal.projectIds.map(async projectId => {
+      try { const project = await api.read<Project>(projectPath(projectId)); return { id: project.id, title: project.title }; }
+      // Listed in the token but not in this service: not a project to show.
+      catch (error) { if (error instanceof ServiceError && (error.status === 403 || error.status === 404)) return null; throw error; }
+    }));
+    return { principal, projects: projects.filter(project => project !== null) };
+  }
+  /** Removes the copies of projects this identity no longer has. */
+  private dropProjects(before: Identity | undefined, keep: Identity["projects"]): void {
+    for (const project of before?.projects ?? []) if (!keep.some(item => item.id === project.id)) this.deleteSpace(spaceIdOf(before!.origin, project.id, before!.actorId));
+  }
+  private deleteSpace(spaceId: string): void {
+    if (this.space?.info.id === spaceId) this.closeSpace();
+    deleteStoreFiles(this.storePath(spaceId));
+  }
+
+  logout(spaceId: string): Promise<Reply<null>> {
+    return this.inTurn(async () => {
+      const info = this.spaces().find(item => item.id === spaceId);
+      if (!info) return fail<null>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
+      this.forget(this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!, null);
+      await this.openCurrent();
+      return { ok: true as const, value: null };
+    });
+  }
+  /** The token first: whatever happens after, nobody can use it from here. */
+  private forget(identity: Identity, why: Failure | null): void {
+    this.deps.vault.remove(identity.id);
+    this.dropProjects(identity, []);
+    this.saved.identities = this.saved.identities.filter(item => item.id !== identity.id);
+    if (!this.spaces().some(item => item.id === this.saved.currentId)) this.saved.currentId = null;
+    this.notice = why && { ...why, origin: identity.origin };
+    this.writeSaved();
+  }
+  private async refused(identity: Identity, info: SpaceInfo, what: Refused, error: Failure): Promise<void> {
+    const saved = this.saved.identities.find(item => item.id === identity.id);
+    if (!saved) return;
+    const projects = saved.projects.filter(project => project.id !== info.projectId);
+    if (what === "identity" || !projects.length) this.forget(saved, error);
+    else { this.dropProjects(saved, projects); saved.projects = projects; this.notice = { ...error, origin: saved.origin }; this.writeSaved(); }
+    await this.openCurrent();
+  }
+  /** Asks again what this identity may see. Less than before: what is stored goes. More: all of it is read again. */
+  private async recheck(identityId: string): Promise<void> {
+    const saved = this.saved.identities.find(item => item.id === identityId), held = saved ? await this.deps.vault.load(identityId) : "none";
+    if (!saved || typeof held === "string") return;
+    let found: Awaited<ReturnType<Client["identify"]>>;
+    try { found = await this.identify(new Api({ fetch: this.deps.fetch, origin: saved.origin, token: held.token })); }
+    catch { return; } // the reconnecting stream meets the same answer and deals with it
+    const next = permissionsOf(found.principal);
+    if (!found.projects.length) { this.forget(saved, { code: "FORBIDDEN", message: "这个身份看不到任何项目了。" }); return this.openCurrent(); }
+    if (JSON.stringify(next) === JSON.stringify(saved.permissions) && JSON.stringify(found.projects) === JSON.stringify(saved.projects)) return;
+    this.dropProjects(saved, found.projects);
+    if (!narrower(saved.permissions, next)) this.space?.store.markAllStale();
+    saved.permissions = next; saved.projects = found.projects;
+    this.writeSaved();
+    await this.openCurrent();
+  }
+  dismissNotice(): void { this.notice = null; this.publish("app", this.view()); }
+
+  select(spaceId: string): Promise<Reply<null>> {
+    return this.inTurn(async () => {
+      if (!this.spaces().some(item => item.id === spaceId)) return fail<null>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
+      if (this.space?.info.id !== spaceId) { this.saved.currentId = spaceId; this.writeSaved(); await this.openCurrent(); }
+      return { ok: true as const, value: null };
+    });
+  }
+
+  // ---- What the pages ask for ----------------------------------------------------------------------------------------------------
+
+  /** Calls `send` with the present value before it returns, then with every change. */
+  watch(topic: Topic, send: (message: unknown) => void): () => void {
+    const id = Symbol(topic.kind), watcher = { topic, send, leave: null as (() => void) | null };
+    this.watchers.set(id, watcher);
+    if (topic.kind === "app") send(this.view());
+    else this.join(watcher);
+    return () => { this.watchers.delete(id); watcher.leave?.(); };
+  }
+  private join(watcher: { topic: Topic; send: (message: unknown) => void; leave: (() => void) | null }): void {
+    const { topic, send } = watcher, { space } = this;
+    if (topic.kind === "app" || !space || space.info.id !== topic.spaceId) return;
+    if (topic.kind === "link") send(space.engine.link.view);
+    else if (topic.kind === "resource") watcher.leave = space.engine.watch(topic.ref, send);
+    else if (topic.kind === "operations") send([]);
+    // Conversations come with the second step of this package; the shape a page gets is already the final one.
+    else send({ kind: "snapshot", snapshot: { data: null, readAt: null, freshness: "failed", error: { code: "NOT_IMPLEMENTED", message: "聊天还没有接上。" } } } satisfies ChatPush);
+  }
+  private publish(kind: "app", message: AppView): void;
+  private publish(kind: "link", message: LinkView): void;
+  private publish(kind: "app" | "link", message: AppView | LinkView): void {
+    for (const { topic, send } of this.watchers.values())
+      if (topic.kind === kind && (topic.kind === "app" || topic.kind === "link" && topic.spaceId === this.space?.info.id)) send(message);
+  }
+  /** The open space, when it is the one the page means. */
+  opened(spaceId: string): { engine: Space; store: Store } | null { return this.space?.info.id === spaceId ? this.space : null; }
+  /** For checks: whether anything of a space is left on disk. */
+  hasCopy(spaceId: string): boolean { return existsSync(this.storePath(spaceId)); }
+}
