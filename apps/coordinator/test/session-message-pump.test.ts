@@ -1,3 +1,4 @@
+import { recoveryHold } from '@evoloop/contracts/session-messages';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
@@ -829,7 +830,8 @@ test('a message of a stopped Session says it waits for release, in place of an o
   const notes:Array<string|null>=[];const errors:unknown[]=[];
   const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
     noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason!;},
-    preflightDispatch:async()=>{},beginDispatch:async()=>{throw new DomainError('RECOVERY_BLOCKED','会话停住了，要放行。');}
+    preflightDispatch:async()=>{},beginDispatch:async()=>{throw Object.assign(new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup'),
+      {held:recoveryHold({phase:'blocked'})});}
   } as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
     qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
@@ -839,5 +841,5 @@ test('a message of a stopped Session says it waits for release, in place of an o
     canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
   await pump.tick();await pump.tick();
   assert.deepEqual(errors,[]);
-  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行。']);
+  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行。放行这个会话，话会按先后顺序自动送过去。']);
 });

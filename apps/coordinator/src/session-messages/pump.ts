@@ -1,3 +1,4 @@
+import type { RecoveryHold } from '@evoloop/contracts/session-messages';
 import { legacyPreamble, senderPreamble, type SenderClass } from './sender.js';
 import { sessionSendBlock, waitCodeOf } from '@evoloop/contracts/session-messages';
 import { createHash, randomUUID } from 'node:crypto';
@@ -132,7 +133,9 @@ const WAIT_TEXT:Record<string,string>={
 export function dispatchBlockedReason(error:DomainError):string{
   if(GRANT_CODES.includes(error.code))return `MESSAGE_GRANT_MISSING: ${error.message}`;
   if(error.code==='SESSION_NOT_READY'&&/^SESSION_/.test(waitCodeOf(error.message)??''))return error.message;
-  return `${error.code}: ${WAIT_TEXT[error.code]??error.message}`;
+  // A closed recovery gate brings its own words: what stopped the Session, and what then happens to the message.
+  const held=(error as DomainError&{held?:RecoveryHold|null}).held;
+  return `${error.code}: ${held?held.reason+held.action:WAIT_TEXT[error.code]??error.message}`;
 }
 /** Told to the Session when this message's earlier Turn ended because the provider had no room: part of the work may already be done in this Thread. */
 const RETRIED_TEXT='The platform is sending this message again: the earlier Turn for it in this Thread ended because the model service had no capacity. If that Turn already did part of the work, carry on from there and do not repeat finished actions.\n';

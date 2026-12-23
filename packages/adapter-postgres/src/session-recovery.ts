@@ -395,11 +395,9 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     const profile=await this.getCurrentExecutionProfile(sessionId);
     const permitted=gate.phase==='open'||(kind==='run'&&['retrying','reworking'].includes(gate.phase)&&gate.retryRunId===id)||
       (kind==='message'&&gate.phase==='message_pending'&&gate.resumeMessageId===id);
-    if(!permitted){
-      // A message keeps this as its saved waiting reason, which people read.
-      const held=kind==='message'?await readRecoveryHold(this.client,this.projectId,sessionId):null;
-      throw new DomainError('RECOVERY_BLOCKED',held?`${held.reason}${held.action}`:'Session recovery gate blocks startup');
-    }
+    // A message saves why it waits, for people to read: the words travel beside the error.
+    if(!permitted)throw Object.assign(new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup'),
+      {held:kind==='message'?await readRecoveryHold(this.client,this.projectId,sessionId):null});
     if(profile?.activationState==='active')return;
     if(kind==='run'&&profile?.activationState==='pending'){
       const existing=await this.client.query('SELECT 1 FROM runtime_run WHERE project_id=$1 AND run_id=$2',

@@ -390,7 +390,7 @@ test("a stopped Session: an idle start is refused before anything is reserved, w
     read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running','turn-fails',$6,1,now(),now())`, [projectId, randomUUID(), primary, stopped, randomUUID(), hash]);
   await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',version=version+1,updated_at=now() WHERE message_id=$1", [primary]);
   await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [primary]);
-  assert.equal((await store.inspect(projectId, stopped, "user")).gate, "blocked");
+  assert.equal((await store.inspect(projectId, stopped, "user")).stop?.code, "RECOVERY_BLOCKED");
   const start = input();
   await assert.rejects(store.reserve(projectId, stopped, "user", start, grant(stopped, 5), hash), { code: "RECOVERY_BLOCKED", message: /要放行/ });
   assert.equal(await store.get(projectId, start.inputId), null, "nothing was reserved: no input record, no message");
