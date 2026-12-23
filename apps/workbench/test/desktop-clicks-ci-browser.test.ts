@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
@@ -62,6 +62,9 @@ const bridge = `function (given) {
   };
 }`;
 
+/** Every card has stood still long enough to take a press. */
+const stood = (page: any) => page.waitForFunction(() => !document.querySelector("[data-settling]"), undefined, { timeout: 3_000 });
+
 /** The built pages in a browser, signed in to one project with one agent, on that agent's page. */
 async function open(t: TestContext, dist: string, scene: Scene) {
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
@@ -100,20 +103,35 @@ async function open(t: TestContext, dist: string, scene: Scene) {
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
+  await stood(page);
   const sent = (name: string): Promise<any[]> => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).map((item: any) => item[1]), name);
   return { page, sent };
 }
 
+let building: Promise<string> | null = null;
+after(async () => { if (building) await rm(await building, { recursive: true, force: true }); });
+/** The pages, built once for every group here. */
+function pages(): Promise<string> {
+  return building ??= (async () => {
+    const dist = await mkdtemp(join(tmpdir(), "evoloop-desktop-pages-"));
+    const { build } = await import("vite");
+    await build({ configFile: join(repo, "apps/desktop/vite.config.mjs"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } });
+    return dist;
+  })();
+}
+
+const gate = (phase: string) => ({ phase, causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null, failureCategory: "connection_lost" });
+const stopped = (canRelease: boolean) => ({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease } });
+const failedChat = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+const push = (page: any, key: string, message: unknown) => page.evaluate(([k, m]: [string, unknown]) => (window as any).push(k, m), [key, message]);
+const decided = (items: unknown[]) => read({ items, observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] });
+const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
+const toToday = async (page: any) => { await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click(); await stood(page); };
+
 test("the desktop pages answer clicks and keys as they should", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
-  const dist = await mkdtemp(join(tmpdir(), "evoloop-desktop-pages-"));
-  t.after(() => rm(dist, { recursive: true, force: true }));
-  const { build } = await import("vite");
-  await build({ configFile: join(repo, "apps/desktop/vite.config.mjs"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } });
+  const dist = await pages();
 
-  const gate = (phase: string) => ({ phase, causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null, failureCategory: "connection_lost" });
-  const stopped = (canRelease: boolean) => ({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease } });
-  const failedChat = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
 
   await t.test("no release is offered without the service's word that it would do something", async t => {
     for (const recovery of [stopped(false), { gate: gate("blocked"), hold: null }]) {
@@ -136,8 +154,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
   });
 
   const recoveryKey = `resource:recovery:${sessionId}`;
-  const push = (page: any, key: string, message: unknown) => page.evaluate(([k, m]: [string, unknown]) => (window as any).push(k, m), [key, message]);
-  const release = (page: any) => page.getByRole("button", { name: "让它接着做" }).first().click();
+  const release = async (page: any) => { await page.getByRole("button", { name: "让它接着做" }).first().waitFor(); await stood(page); await page.getByRole("button", { name: "让它接着做" }).first().click(); };
 
   await t.test("a second press that goes through after an unanswered one says go on once", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
@@ -235,6 +252,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate("window.slow = true");
     await release(page);
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await stood(page);
     await page.getByRole("button", { name: "换一种办法" }).click();
     await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
     await page.waitForTimeout(500);
@@ -268,7 +286,6 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal(await box.inputValue(), "打了一半的话");
   });
 
-  const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
 
   await t.test("what is typed on an agent's page without a click goes into the box, all of it, and chooses nothing", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下"), step(1)], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
@@ -303,6 +320,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal((await sent("command.run")).length, 0, "outside the card a number does nothing");
     await card.getByText("搜索框放哪里").click();
     await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 3_000 });
     assert.equal((await sent("command.run"))[0].command.answer, "页头右侧");
   });
@@ -322,12 +340,14 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByRole("textbox").fill("放到侧栏里");
     await page.keyboard.press("1");
     await page.evaluate("window.hold = true");
+    await stood(page);
     await card.getByRole("button", { name: "发给它" }).click();
     await card.getByText("正在发").waitFor();
     assert.equal(await card.getByText("说给它了").count(), 0, "not said before the service has answered");
     await page.evaluate(() => (window as any).answer({ state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }));
     await card.getByText("没发出去：它已经关了").waitFor();
     assert.equal(await card.getByRole("textbox").inputValue(), "放到侧栏里1", "the words are still there");
+    await stood(page);
     await card.getByRole("button", { name: "发给它" }).click();
     await page.evaluate(() => (window as any).answer({ state: "waiting" }));
     await card.getByText("说给它了").waitFor();
@@ -339,6 +359,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.evaluate((element: HTMLElement) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "2", isComposing: true, bubbles: true })));
     assert.equal((await sent("command.run")).length, 0, "a word being chosen is not a number key");
     await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"));
     const [command] = await sent("command.run");
     assert.deepEqual([command.command.type, command.command.answer], ["decision.request.answer", "页头右侧"]);
@@ -391,7 +412,6 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       "resource:openWork": read({ tasks, more: false }),
       "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     }, clock: "2026-01-01T09:00:00Z" });
-  const toToday = async (page: any) => page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
 
   await t.test("today: a stopped agent the person can set going waits for them, at the top, and in the sidebar's number", async t => {
     const { page, sent } = await open(t, dist, stoppedDay(stopped(true)));
@@ -401,12 +421,18 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByRole("heading", { name: "开发甲 停住了：连不上模型" }).waitFor({ timeout: 3_000 });
     assert.equal(await page.getByText("没有等你的事").count(), 0);
     assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
+    // The name opens its chat.
+    await card.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 3_000 });
+    await stood(page);
+    await card.getByRole("button", { name: "开发甲" }).click();
+    await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 3_000 });
+    await toToday(page);
+    await card.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 3_000 });
+    await stood(page);
     await card.getByRole("button", { name: "让它接着做" }).click();
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 3_000 });
     assert.equal((await sent("command.run"))[0].command.type, "runtime.session.recovery.resume");
     assert.equal((await sent("chat.send"))[0].content, "接着刚才停下的地方做完。");
-    await card.getByRole("button", { name: "开发甲" }).click();
-    await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("today: a stop nobody here can end, or whose reason is not read, draws no tick and says how many are stopped", async t => {
@@ -425,7 +451,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     }
   });
 
-  await t.test("today: the stopped agent's Task is not said to be under way, and both numbers leave it out", async t => {
+  await t.test("today: the number beside 正在做 is what is listed, with how many of them stand and for whom", async t => {
     const other = { id: uuid(301), title: "补一条验收", owner: uuid(101), state: "in_progress" };
     const { page } = await open(t, dist, stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } },
       [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, other]));
@@ -433,8 +459,8 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
-    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件\s*开发甲停住了，其中 1 件停着/);
+    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 
   await t.test("what a release takes up again is what the stopped Turn began with, not the last thing put into it", async t => {
@@ -449,7 +475,8 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const held = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId: messageId, messageId, content: "停住后要撤回的", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_HELD", message: "会话停住了，要放行。" } }] });
     const { page, sent } = await open(t, dist, { chat: held, resources: {
       "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { seatId: uuid(5) }, sessionId, state: "idle", sessionIds: [sessionId] }] }) } });
-    await page.getByText("排队中：它停住了，要你点“让它接着做”。").waitFor({ timeout: 3_000 });
+    // Nothing on this page sets it going, so none is asked for.
+    await page.getByText("排队中：它停着").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).click();
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()])) });
     await page.getByText("已撤回").waitFor({ timeout: 3_000 });
@@ -460,7 +487,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
   await t.test("answered first somewhere else: the slower side says so, and what was chosen there", async t => {
     for (const where of ["agent", "today"]) {
       const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
-      if (where === "today") await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+      if (where === "today") await toToday(page);
       await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'decision request changed' }");
       await page.getByRole("button", { name: /页头右侧/ }).click();
       await page.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 3_000 });
@@ -532,6 +559,77 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
     await page.getByText("排队中").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("the team that could not be read is said as that, not in the service's words", async t => {
+    const { page } = await open(t, dist, {});
+    await push(page, "resource:team", { data: null, readAt: null, freshness: "failed", error: { code: "INTERNAL", message: "写操作请保留原操作 ID 并查询记录。" } });
+    await page.getByRole("complementary", { name: "项目导航" }).getByText("团队没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("操作 ID").count(), 0);
+  });
+
+  await t.test("after a press on the chat, the keys that scroll do, and only typing goes to the box", async t => {
+    const many = Array.from({ length: 40 }, (_, n) => words(`w${n}`, `第 ${n} 句`));
+    const { page } = await open(t, dist, { chat: chatOf(many, [turn()]) });
+    const list = page.getByRole("region", { name: "对话" }), box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    const top = () => list.evaluate((element: HTMLElement) => element.scrollTop);
+    await page.getByText("第 39 句").waitFor();
+    for (const key of ["PageUp", "ArrowUp", "Shift+Space"]) {
+      const body = await list.boundingBox();
+      await page.mouse.click(body!.x + 8, body!.y + body!.height / 2);
+      const before = await top();
+      await page.keyboard.press(key);
+      await page.waitForTimeout(150);
+      assert.ok(await top() < before, `${key} scrolls up`);
+    }
+    const before = await top();
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(150);
+    assert.ok(await top() > before, "Space scrolls down");
+    assert.equal(await box.inputValue(), "");
+    await page.keyboard.type("ni hao");
+    assert.equal(await box.inputValue(), "ni hao", "typing goes to the box, spaces and all");
+    // And there the keys are the box's again.
+    const held = await top();
+    await page.keyboard.press("Space");
+    assert.equal(await box.inputValue(), "ni hao ");
+    assert.equal(await top(), held);
+  });
+
+  await t.test("what waits behind a stop nobody here can end asks for no button there is not", async t => {
+    const saved = { ...words("message:" + uuid(76), "排着的话"), state: "pending", turnId: null, occurredAt: at(5), blockedCode: "SESSION_BLOCKED", blockedReason: "会话停住了，要放行。" };
+    const going = { operationId: uuid(77), messageId: uuid(77), content: "又一句", createdAt: at(30), state: "waiting", error: { code: "SESSION_BLOCKED", message: "会话停住了，要放行。" }, queued: true };
+    const chat = { ...failedChat(), outgoing: [going] };
+    chat.segments[0]!.entries.push(saved);
+    const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } } });
+    await page.getByText("排队中：它停着").first().waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("排队中：它停着").count(), 2);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /要你点/);
+  });
+
+  await t.test("with what waits not read, the sidebar gives no number for it, and offline the chat says it cannot tell", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const entries = page.getByRole("navigation", { name: "入口" });
+    assert.match(await entries.innerText(), /今天\s*1/);
+    await push(page, "resource:decisions", { ...decided([]), freshness: "failed" });
+    await page.getByText("没读到它有没有在问你").waitFor({ timeout: 3_000 });
+    await push(page, "resource:decisions", { ...decided([request(["页面顶部", "页头右侧"])]), freshness: "failed" });
+    assert.doesNotMatch(await entries.innerText(), /[0-9]/);
+    await push(page, "link", { state: "offline", chat: false });
+    await page.getByText("离线，看不到它有没有新的事要你定").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("没读到它有没有在问你").count(), 0);
+  });
+
+  await t.test("today: more than three answered today are folded, and do not push the work down", async t => {
+    const said = Array.from({ length: 5 }, (_, n) => ({ id: uuid(600 + n), title: `定过的第 ${n + 1} 件`, answer: "要", at: new Date().toISOString(), state: "answered", sessionId }));
+    const { page } = await open(t, dist, { chat: chatOf([], []), resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: said, recentlyExpired: [] }) } });
+    await toToday(page);
+    const block = page.getByRole("region", { name: "今天定过的" });
+    await block.getByText("定过的第 3 件").waitFor({ timeout: 3_000 });
+    assert.equal(await block.getByRole("listitem").count(), 3);
+    assert.match(await block.getByRole("heading").innerText(), /5 件/);
+    await block.getByRole("button", { name: "还有 2 件" }).click();
+    assert.equal(await block.getByRole("listitem").count(), 5);
   });
 
   await t.test("a picture is called what its author wrote, never its file name", async t => {
@@ -692,8 +790,10 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     // A minute before midnight in the project's zone.
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])], clock: "2026-01-01T15:59:00Z" });
     await page.getByRole("button", { name: "今天" }).click();
+    await stood(page);
     await page.getByRole("button", { name: /页面顶部/ }).click();
     await page.evaluate((snapshot: unknown) => (window as any).push("resource:decisions", snapshot), read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }));
+    await page.mouse.move(5, 5);
     const line = page.getByRole("status").filter({ hasText: "搜索框放哪里" });
     await line.waitFor();
     await page.clock.fastForward("02:00");
@@ -707,10 +807,12 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'decision request changed' }");
     await card.getByText("搜索框放哪里").click();
     await page.keyboard.press("1");
+    await page.keyboard.press("Enter");
     await card.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 5_000 });
     await page.evaluate("window.refuse = { code: 'SOMETHING_NEW', message: 'nope' }");
     await card.getByText("搜索框放哪里").click();
     await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
     await card.getByText("服务没有收").waitFor({ timeout: 5_000 });
     assert.equal((await sent("command.run")).length, 2);
   });
@@ -769,5 +871,115 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await told(true);
     await page.getByRole("button", { name: "回到最新" }).click();
     await told(false);
+  });
+});
+
+test("a press on the desktop pages chooses only what was aimed at", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  // By where the pointer is, as a hand does it: a press by element would follow the element wherever it went.
+  const spot = async (locator: any) => { const box = await locator.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2] as const; };
+  const asks = (n: number) => ({ ...request(["要", "不要"]), id: uuid(400 + n), title: `第 ${n} 件要定的事`, detail: `第 ${n} 件要定的事` });
+
+  await t.test("today: a second press meant for the card that was answered chooses nothing, and its line stays while the pointer is there", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asks(1), asks(2), asks(3)] });
+    await toToday(page);
+    const first = page.getByRole("region", { name: "需要你选择" }).filter({ hasText: "第 1 件" });
+    await first.waitFor();
+    await stood(page);
+    const [x, y] = await spot(first.getByRole("button", { name: "要" }).first());
+    await page.mouse.click(x, y);
+    await push(page, "resource:decisions", decided([asks(2), asks(3)]));
+    await page.waitForTimeout(200);
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(300);
+    assert.equal((await sent("command.run")).length, 1);
+    const line = page.locator("[data-kept]").filter({ hasText: "定了：要" });
+    await page.waitForTimeout(2_300);
+    assert.equal(await line.count(), 1, "the pointer is still on it");
+    await page.mouse.move(5, 5);
+    await line.waitFor({ state: "detached", timeout: 3_000 });
+    await page.getByRole("status").filter({ hasText: "第 1 件要定的事" }).waitFor({ timeout: 1_000 });
+  });
+
+  await t.test("today: a second press on 让它接着做 does not set another agent going", async t => {
+    const other = uuid(201), member = (id: string, name: string, session: string, state: string) =>
+      ({ id, name, roleId: uuid(100), chat: { sessionKey }, sessionId: session, state, sessionIds: [session] });
+    const team = (first: string) => read({ members: [member("m1", "开发甲", sessionId, first), member("m2", "开发乙", other, "blocked")] });
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:team": team("blocked"),
+      [`resource:recovery:${other}`]: read(stopped(true)), "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }) } });
+    await toToday(page);
+    const card = page.getByRole("region", { name: "开发甲停住了" });
+    await page.getByRole("region", { name: "开发乙停住了" }).waitFor();
+    await card.getByRole("button", { name: "让它接着做" }).waitFor();
+    await page.waitForTimeout(700);
+    const [x, y] = await spot(card.getByRole("button", { name: "让它接着做" }));
+    await page.mouse.click(x, y);
+    await push(page, "resource:team", team("idle"));
+    await page.waitForTimeout(200);
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(400);
+    assert.deepEqual((await sent("command.run")).map(item => item.command.sessionId), [sessionId]);
+    const line = page.locator("[data-kept]").filter({ hasText: "开发甲接着做了" });
+    await line.waitFor({ timeout: 1_000 });
+    await page.mouse.move(5, 5);
+    await line.waitFor({ state: "detached", timeout: 4_000 });
+    await page.getByRole("status").filter({ hasText: "开发甲" }).filter({ hasText: "接着做了" }).waitFor({ timeout: 1_000 });
+  });
+
+  await t.test("today: a card that was just moved down by another takes no press for a moment", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), decisions: [asks(1)], resources: {
+      "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }) } });
+    await toToday(page);
+    const yes = page.getByRole("region", { name: "需要你选择" }).getByRole("button", { name: "要" }).first();
+    await yes.waitFor();
+    await page.waitForTimeout(700);
+    const before = await spot(yes);
+    await push(page, "resource:team", read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }));
+    await page.getByRole("region", { name: "开发甲停住了" }).waitFor();
+    const [x, y] = await spot(yes);
+    assert.ok(y > before[1] + 40, "it was moved down");
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(300);
+    assert.equal((await sent("command.run")).length, 0);
+    await stood(page);
+    await page.mouse.click(...(await spot(yes)));
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 2_000 });
+  });
+
+  await t.test("a number in a card only marks a choice: Enter takes it, and more typing takes the number into the box", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), box = page.getByRole("textbox", { name: "给开发甲发消息" }), second = card.getByRole("button", { name: /页头右侧/ });
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("2");
+    await page.waitForTimeout(200);
+    assert.equal(await second.getAttribute("aria-pressed"), "true");
+    assert.equal((await sent("command.run")).length, 0, "not before Enter");
+    // Latin keys, as they arrive with the focus on a card: no input method composes there.
+    await page.keyboard.type("ge");
+    assert.equal(await box.inputValue(), "2ge");
+    assert.equal(await second.getAttribute("aria-pressed"), "false");
+    await box.fill("");
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("1");
+    await page.keyboard.press("2");
+    await page.keyboard.press("Space");
+    assert.equal(await box.inputValue(), "12 ");
+    await box.fill("");
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("7");
+    assert.equal(await box.inputValue(), "7", "no such choice: it is words");
+    await box.fill("");
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("1");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    assert.equal((await sent("command.run")).length, 0, "taken back");
+    await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 3_000 });
+    assert.equal((await sent("command.run"))[0].command.answer, "页头右侧");
+    assert.equal((await sent("chat.send")).length, 0);
   });
 });

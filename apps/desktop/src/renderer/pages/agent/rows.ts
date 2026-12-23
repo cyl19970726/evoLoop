@@ -114,11 +114,15 @@ export function messageFailure(reason: string | null | undefined): string {
   return category ? stops[category]?.title ?? "" : /[\u4e00-\u9fff]/.test(reason ?? "") ? reason! : "";
 }
 const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
-/** Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. */
-export function waitReason(code: string | null | undefined, reason: string | null | undefined): string {
+/**
+ * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
+ * button to set it going; without one, a reason that asks for the button says only that it stands.
+ */
+export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true): string {
   if (code && waits[code]) return waits[code];
   const words = (reason ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
-  return /[\u4e00-\u9fff]/.test(words) ? inPlainWords(words) : "";
+  const said = /[\u4e00-\u9fff]/.test(words) ? inPlainWords(words) : "";
+  return !releasable && said.includes("让它接着做") ? "它停着" : said;
 }
 
 export type Row =

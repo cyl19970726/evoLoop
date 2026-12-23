@@ -11,7 +11,7 @@ import { stopTitle } from "../agent/rows";
 import { stopState, type StopState } from "../agent/stop";
 
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
-export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null }
+export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** One stop: an agent stopped again is another one. */ id: string }
 
 type Recovery = Snapshot<ResourceTypes["recovery"]>;
 function Reader({ id, onRead }: { id: string; onRead: (id: string, read: Recovery) => void }) {
@@ -38,7 +38,7 @@ export function useStops() {
     // Read now, and nothing holds it any more.
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
-    return [{ member, sessionId, why: hold?.reason ?? null, cause: stopTitle(known?.gate?.failureCategory),
+    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold?.reason ?? null, cause: stopTitle(known?.gate?.failureCategory),
       state: !known || known.unread ? null : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
   });
   return { stops, readers: blocked.map(({ sessionId }) => <Reader key={sessionId} id={sessionId} onRead={onRead} />) };

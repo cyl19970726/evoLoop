@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
@@ -42,6 +43,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
   const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
+  // With what waits not read, the part that is known would pass for the whole: no number then.
+  const counted = useTrust(decisions) !== "old" && !!decisions.data;
   // A stop the person can end waits for them like a question does.
   const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
   const [asked, setAsked] = useState<SignOut | null>(null);
@@ -76,7 +79,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (
           <Row key={item.kind} here={place.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
-            side={item.kind === "today" ? forYou || undefined : undefined} />
+            side={item.kind === "today" && counted ? forYou || undefined : undefined} />
         ))}
       </nav>
 
@@ -86,7 +89,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           {team.data?.members.map(member => (
             <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p className="px-2.5 text-label text-text-secondary">{team.error.message}</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-warning">团队没读到</p>}
         </nav>
       </div>
 

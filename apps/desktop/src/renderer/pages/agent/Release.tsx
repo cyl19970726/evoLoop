@@ -10,6 +10,7 @@ import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } fr
 import { inPlainWords, refusalWords } from "./words";
 import { stopTitle } from "./rows";
 import { sinceStop } from "../today/useStops";
+import { useSettles } from "./settle";
 import { outdated, stopLine, stopState, type StopState } from "./stop";
 
 export interface Hold {
@@ -23,8 +24,10 @@ export interface Hold {
   halfDone: boolean;
   releasing: boolean;
   trouble: string | null;
-  release: () => void;
+  release: () => Promise<Released>;
 }
+/** How a press ended. `unconfirmed`: nobody knows yet. `none`: the press did nothing. */
+export type Released = "applied" | "unconfirmed" | "failed" | "none";
 
 /** The stopped work as the chat shows it. */
 export interface Stopped { turnId: string; words: string | null; halfDone: boolean }
@@ -83,14 +86,14 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const link = useLink().state;
   useEffect(() => { if (link === "online") setSent(now => now?.trouble?.includes("连不上服务") ? { ...now, trouble: null } : now); }, [link]);
 
-  const releaseRef = useRef(() => {});
+  const releaseRef = useRef((): Promise<Released> => Promise.resolve("none"));
   releaseRef.current = () => {
-    if (busy.current || !gate || !cause || !sessionId) return;
+    if (busy.current || !gate || !cause || !sessionId) return Promise.resolve("none");
     busy.current = true;
     const set = (releasing: boolean, done: boolean, trouble: string | null, unsure?: string) => setSent({ cause, turn, releasing, done, trouble, unsure });
     set(true, false, null);
     if (work) oweGoOn(spaceId, sessionId, target, cause, work.turnId);
-    void (async () => {
+    return (async (): Promise<Released> => {
       const reply = await ask("command.run", { spaceId, command: { type: "runtime.session.recovery.resume", sessionId, expectedVersion: gate.version, expectedCauseId: cause,
         resumeMessageId: gate.resumeMessageId, evidenceRef: `desktop-release:${cause}`, reason: "使用者在客户端放行" } });
       busy.current = false;
@@ -108,6 +111,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
         set(false, false, error ? refusals[error.code] ?? `没能让它接着做：${refusalWords(error)}` : null);
       }
       void ask("resource.refresh", { spaceId, ref: { name: "recovery", id: sessionId } });
+      return !reply.ok || reply.value.status === "rejected" ? "failed" : reply.value.status === "unconfirmed" ? "unconfirmed" : "applied";
     })();
   };
 
@@ -125,7 +129,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
 const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
 
 /** Inside the card of the stopped Turn. */
-export function ReleaseInCard({ hold }: { hold: Hold }) {
+export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended: Promise<Released>) => void }) {
   if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
   // The card says why above this; there is nothing here to press.
   if (hold.state === "provider" || hold.state === "unreleasable") return null;
@@ -137,7 +141,7 @@ export function ReleaseInCard({ hold }: { hold: Hold }) {
       {hold.state === "unpermitted" ? <p>要统筹来点“让它接着做”。</p> : <>
         <p>{hold.plan}</p>
         <div className="flex items-center gap-3">
-          <button type="button" disabled={hold.releasing} onClick={hold.release} className={button}>让它接着做</button>
+          <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>让它接着做</button>
           {hold.trouble && <p role="alert" className="text-label text-warning">{hold.trouble}</p>}
         </div>
       </>}
@@ -147,12 +151,13 @@ export function ReleaseInCard({ hold }: { hold: Hold }) {
 
 /** The line above the box. */
 export function ReleaseAboveBox({ hold, name }: { hold: Hold; name: string }) {
+  const settles = useSettles();
   if (hold.state === "released") return null;
   const words = stopLine(name, hold.state, hold.why, hold.halfDone, hold.plan);
   return (
-    <div className="flex items-center gap-3 pb-1.5">
+    <div ref={settles} className="flex items-center gap-3 pb-1.5">
       <p role="status" className="min-w-0 flex-1 text-label text-warning">{words}</p>
-      {hold.state === "ready" && <button type="button" disabled={hold.releasing} onClick={hold.release} className={button}>让它接着做</button>}
+      {hold.state === "ready" && <button type="button" disabled={hold.releasing} onClick={() => void hold.release()} className={button}>让它接着做</button>}
       {hold.trouble && <p role="alert" className="flex-none text-label text-warning">{hold.trouble}</p>}
     </div>
   );

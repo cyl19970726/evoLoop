@@ -11,6 +11,8 @@ export interface ChatActions {
   offline: boolean;
   /** A stop holds the agent: what is saved and not read is queued. */
   held: boolean;
+  /** There is a button on this page that sets it going. */
+  releasable: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */

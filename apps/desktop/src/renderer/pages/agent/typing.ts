@@ -6,6 +6,12 @@ import { useEffect, type RefObject } from "react";
 
 const layers = "[role=dialog],[role=alertdialog],[role=menu]";
 const takesTyping = "input,textarea,select,[contenteditable=true]";
+const chat = '[role=region][aria-label="对话"]';
+/** How far each of these keys moves the chat, given how much of it is in sight. */
+const moves: Record<string, (view: number, back: boolean) => number> = {
+  ArrowUp: () => -40, ArrowDown: () => 40, PageUp: view => -0.9 * view, PageDown: view => 0.9 * view,
+  Home: () => -1e9, End: () => 1e9, " ": (view, back) => (back ? -0.9 : 0.9) * view,
+};
 
 export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
   useEffect(() => {
@@ -16,9 +22,26 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
     // Words marked to be copied stay marked: focusing the box would take the marking away.
     const give = () => { if (!held() && !document.querySelector(layers) && !window.getSelection()?.toString()) element.focus({ preventScroll: true }); };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const later = () => { clearTimeout(timer); timer = setTimeout(give); };
+    // After a press on the chat the person is reading it. The box keeps the focus, so an input method is still composing there when typing
+    // begins, but it shows no cursor and the keys that scroll move the chat.
+    const writing = () => { delete element.dataset.reading; };
+    const read = (event: KeyboardEvent) => {
+      if (element.dataset.reading === undefined || ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      const move = event.isComposing || event.ctrlKey || event.metaKey || event.altKey ? undefined : moves[event.key];
+      const list = document.querySelector<HTMLElement>(chat);
+      if (move && list) { event.preventDefault(); event.stopPropagation(); list.scrollBy({ top: move(list.clientHeight, event.shiftKey) }); return; }
+      writing();
+      // Enter here brings the cursor back and sends nothing that is out of sight.
+      if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); }
+    };
     // By the pointer only: somebody moving by Tab stays where they went.
-    const pressed = (event: MouseEvent) => { if (event.detail > 0) later(); };
+    const pressed = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      const reading = event.target instanceof Element && !!event.target.closest(chat);
+      writing();
+      clearTimeout(timer);
+      timer = setTimeout(() => { give(); if (reading && document.activeElement === element) element.dataset.reading = ""; });
+    };
     // What had the focus is gone from the page: a card that was answered, a button that did its work.
     const left = (event: FocusEvent) => { if (!event.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) give(); }); };
     const typed = (event: KeyboardEvent) => {
@@ -29,7 +52,11 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
       element.focus({ preventScroll: true });
     };
     element.focus({ preventScroll: true });
+    element.addEventListener("keydown", read); element.addEventListener("input", writing); element.addEventListener("blur", writing);
     document.addEventListener("click", pressed); document.addEventListener("focusout", left); document.addEventListener("keydown", typed);
-    return () => { clearTimeout(timer); document.removeEventListener("click", pressed); document.removeEventListener("focusout", left); document.removeEventListener("keydown", typed); };
+    return () => {
+      clearTimeout(timer); element.removeEventListener("keydown", read); element.removeEventListener("input", writing); element.removeEventListener("blur", writing);
+      document.removeEventListener("click", pressed); document.removeEventListener("focusout", left); document.removeEventListener("keydown", typed);
+    };
   }, [box]);
 }

@@ -1,9 +1,11 @@
 /** A stopped agent on 今天: the person can set it going right here, or is told why it stands. */
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useChat } from "../../data/hooks";
-import { ReleaseInCard, useHold } from "../agent/Release";
+import { ReleaseInCard, useHold, type Released } from "../agent/Release";
+import { useSettles } from "../agent/settle";
+import type { Slots } from "./slots";
 import { rowBuilder, stoppedWords } from "../agent/rows";
 import { outdated } from "../agent/stop";
 import { lastStop, stoppedWork, waitingWords } from "../agent/stoppedWork";
@@ -13,7 +15,7 @@ import type { Stop } from "./useStops";
 const name = "rounded-sm font-semibold hover:underline";
 
 /** The same button as in its chat, with the same go on after it: the chat is read to know what there is to take up again. */
-export function StopCard({ stop, chat: target, onOpenAgent }: { stop: Stop; chat: ChatTarget; onOpenAgent: (memberId: string) => void }) {
+export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Stop; chat: ChatTarget; slots: Slots; onOpenAgent: (memberId: string) => void }) {
   const chat = useChat(target), view = chat.data;
   const build = useRef(rowBuilder());
   const rows = view ? build.current(view.segments, { open: new Set(), details: new Map() }, [], false, view.older !== "end") : [];
@@ -23,15 +25,22 @@ export function StopCard({ stop, chat: target, onOpenAgent }: { stop: Stop; chat
   const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
+  const settles = useSettles(), released = hold?.state === "released";
+  const press = (ended: Promise<Released>) => {
+    slots.press(stop.id, `${stop.member.name}接着做了`, { question: stop.member.name, answer: "接着做了" });
+    void ended.then(how => { if (how === "applied") slots.done(stop.id); else if (how !== "unconfirmed") slots.failed(stop.id, null); });
+  };
+  // Seen to be released by another road: an answer that came late, or somebody else.
+  useEffect(() => { if (released) slots.done(stop.id); }, [released, slots, stop.id]);
   return (
-    <section aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+    <section ref={settles} aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold">
         <AlertTriangle size={14} aria-hidden="true" className="flex-none text-warning" />
         <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了{cause && `：${cause}`}</span>
       </h3>
       {hold && <>
         {hold.state !== "released" && hold.why && <p className="select-text">{hold.why}</p>}
-        <ReleaseInCard hold={unread ? { ...hold, releasing: true } : hold} />
+        <ReleaseInCard hold={unread ? { ...hold, releasing: true } : hold} onPress={press} />
       </>}
     </section>
   );

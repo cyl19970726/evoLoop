@@ -13,10 +13,11 @@ import "./agent/agent.css";
 import { taskFacts } from "./task";
 import { useTrust } from "./trust";
 import { useElsewhere } from "./agent/elsewhere";
-import { progressOf, waitingInOrder } from "./today/order";
+import { progressOf, waitingId, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
-import { answeredHere, Waiting } from "./today/Waiting";
+import { answeredHere, remember, Waiting } from "./today/Waiting";
+import { useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList } from "./today/Stopped";
 import { useStops } from "./today/useStops";
 
@@ -28,7 +29,7 @@ function useNow(): number {
 }
 
 /** Rows shown before "还有". The done ones are read one by one to say which were used, so only the newest are. */
-const doingShown = 8, doneShown = 24;
+const doingShown = 8, doneShown = 24, saidShown = 3;
 
 /** Under a list: opens the rows read and not shown, where they are. `more`: there are further ones that were not read. */
 function More({ rest, more, open, onToggle }: { rest: number; more: boolean; open: boolean; onToggle: () => void }) {
@@ -65,7 +66,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
 
   const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
   const closed = closings && !past ? closings : null;
-  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false);
+  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false), [allSaid, setAllSaid] = useState(false);
   // Rows further down that have come into view.
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const onSeen = useCallback((id: string) => setSeen(before => before.has(id) ? before : new Set(before).add(id)), []);
@@ -78,19 +79,25 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
   const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
   const { stops, readers: stopReaders } = useStops();
+  // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
+  const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
+  const asks = useSlots(new Set(waiting.map(waitingId)), !!open, keep), releases = useSlots(new Set(stops.map(stop => stop.id)), !!team, keep);
+  const holding = asks.pinned().length + releases.pinned().length > 0;
   // Those the person can set going wait for them; the others are only said to stand.
-  const ready = stops.filter(stop => stop.state === "ready" && stop.member.chat), standing = stops.filter(stop => !ready.includes(stop));
+  const ready = stops.filter(stop => stop.member.chat && (stop.state === "ready" || releases.pin(stop.id))), standing = stops.filter(stop => !ready.includes(stop));
   // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   const owners = new Set(underWay.map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
-  const doing = underWay.filter(task => !stoppedRole(task.owner)).length + others.length;
+  // The number is of what is listed; how many of those stand, and for whom, is said beside it.
+  const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
+  const holders = [...new Set(held.flatMap(task => members.filter(member => member.roleId === task.owner).map(member => member.name)))];
   const teamTrust = useTrust(teamRead);
   const done = finished.map(task => {
     const detail = details.get(task.id);
     return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
   });
-  const here = new Set(answeredHere(spaceId).map(item => item.id));
+  const here = new Set([...answeredHere(spaceId).map(item => item.id), ...asks.pinned()]);
   // A service that does not list them says nothing about how many there were.
   const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today);
   // What this window answered too late has its line above, under 等你.
@@ -100,7 +107,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
   const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ...answeredToday ? [["今天定过", answeredToday.length]] : []] as Array<[string, number]>;
-  const nothingWaits = !!open && !waiting.length && !ready.length && trust === "fresh";
+  const nothingWaits = !!open && !waiting.length && !ready.length && !holding && trust === "fresh";
   const busySide = busy || done.length > 0 || closed?.more === true || closedMissed || closedOld || answeredElsewhere.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
 
@@ -128,12 +135,14 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
               </dl>
             </div>
           )}
-          <Waiting items={waiting} stops={ready.map(stop => <StopCard key={stop.sessionId} stop={stop} chat={stop.member.chat!} onOpenAgent={onOpenAgent} />)}
+          <Waiting items={waiting} slots={asks} stopSlots={releases} stops={ready}
+            renderStop={stop => <StopCard stop={stop} chat={stop.member.chat!} slots={releases} onOpenAgent={onOpenAgent} />}
             now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
           {standing.length > 0 && <Section name="停住了"><StoppedList stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
-              {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
+              {busy && <Section name="正在做" count={workWhole ? doing : undefined}
+                note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
@@ -144,13 +153,14 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
               </Section>}
               {answeredElsewhere.length > 0 && <Section name="今天定过的" count={answeredElsewhere.length}>
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
-                  {answeredElsewhere.map(item => (
+                  {(allSaid ? answeredElsewhere : answeredElsewhere.slice(0, saidShown)).map(item => (
                     <li key={item.id} className="flex min-h-[40px] items-center gap-3 border-t border-border px-3.5 first:border-t-0">
                       <span className="min-w-0 flex-1 truncate text-text-secondary">{item.title}</span>
                       <span className="max-w-[50%] flex-none truncate font-semibold">{item.answer}</span>
                     </li>
                   ))}
                 </ul>
+                <More rest={answeredElsewhere.length - saidShown} more={false} open={allSaid} onToggle={() => setAllSaid(value => !value)} />
               </Section>}
             </div>}
             {aimsSide && <Section name="目标">

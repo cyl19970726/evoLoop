@@ -1,5 +1,6 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
+import { useSettles } from "./settle";
 import { useState, type ReactNode, useMemo } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -58,13 +59,13 @@ const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw, held } = useChatActions();
+  const { me, withdraw, held, releasable } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
-  const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
+  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   if (!mine) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
@@ -281,10 +282,10 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
   const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
-  const why = stoppedWords(turn), failure = turn.failure;
+  const why = stoppedWords(turn), failure = turn.failure, settles = useSettles();
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
-    <section aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+    <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
       {/* Where it stopped. A last step that did not pass is in the list below already. */}
       {last && !failed(last) && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span><span className="flex-none text-muted-foreground">之后</span></p>}

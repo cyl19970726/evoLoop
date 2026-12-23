@@ -53,7 +53,7 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
-        <textarea ref={box} aria-label={`给${name}发消息`} rows={1} value={text} placeholder={`给${name}发消息`} onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={`给${name}发消息`} onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
         <div className="flex items-center justify-end gap-2">
           {/* Only while it is working is there a choice to make. */}

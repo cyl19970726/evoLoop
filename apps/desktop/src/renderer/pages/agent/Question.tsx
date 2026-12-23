@@ -1,5 +1,6 @@
 /**
- * Something the agent waits for the person to choose. One press answers it; a number key does the same while the focus is in the card.
+ * Something the agent waits for the person to choose. One press answers it. A number key while the focus is in the card only marks a choice:
+ * Enter takes it, and more typing shows it was words, which go to the box with the number.
  * An answer of one's own can be typed where the asker takes one. A request with options takes only those (the service refuses anything
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
@@ -11,6 +12,7 @@ import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useOperations, useSpace } from "../../data/hooks";
 import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
+import { useSettles } from "./settle";
 import { refusalWords } from "./words";
 
 export type Pending =
@@ -39,8 +41,10 @@ function partsOf(pending: Pending): Part[] {
 
 /** `onAnswered` gets what was said, for the line that stays behind. */
 /** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
-export function Question({ pending, online, onAnswered, talkTo, head, foot, className = "my-2.5" }: {
+export function Question({ pending, online, onAnswered, onPress, onFailed, talkTo, head, foot, className = "my-2.5" }: {
   pending: Pending; online: boolean; onAnswered: (question: string, answer: string) => void;
+  /** `onPress`: it is being sent. `onFailed`: nothing was taken; `refused` when the service turned it down. */
+  onPress?: (question: string, answer: string) => void; onFailed?: (refused: boolean) => void;
   talkTo?: ChatTarget | undefined; head?: ReactNode; foot?: ReactNode; className?: string;
 }) {
   const { id: spaceId } = useSpace();
@@ -48,7 +52,10 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [sending, setSending] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
-  const busy = useRef(false);
+  // A choice marked by its number and not yet taken, and the numbers typed to get there.
+  const [marked, setMarked] = useState<{ part: string; label: string } | null>(null), typed = useRef("");
+  const unmark = () => { typed.current = ""; setMarked(null); };
+  const busy = useRef(false), settles = useSettles();
   // Turned down, it may be that somebody else answered first.
   const tooLate = () => lookElsewhere(spaceId, pendingId(pending), parts.map(part => part.title).join(" / "), pending.kind === "turn" ? pending.question.sessionId : null);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
@@ -59,11 +66,11 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
     if (!unsure || asking) return;
     const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
     // Looked up later and turned down: the card says so, so it is not said a second time below the page.
-    if (refused) { tooLate(); open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    if (refused) { tooLate(); open(refusalWords(refused)); onFailed?.(true); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
     // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
     // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
     void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
-    const timer = setTimeout(() => open("还没确认收到，可以再选一次。"), 6000);
+    const timer = setTimeout(() => { open("还没确认收到，可以再选一次。"); onFailed?.(false); }, 6000);
     return () => clearTimeout(timer);
   }, [unsure, asking, refused, spaceId]);
 
@@ -76,39 +83,64 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
       ? { type: "decision.request.answer" as const, requestId: pending.item.id, expectedVersion: pending.item.version, answer: answers[parts[0]!.id]! }
       : { type: "session.input.reply" as const, inputRequestId: pending.question.id, expectedVersion: pending.question.version,
         answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
+    onPress?.(parts.map(part => part.title).join(" / "), said);
     const reply = await ask("command.run", { spaceId, command });
     busy.current = false;
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
     if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
     if (reply.ok && reply.value.status === "rejected") tooLate();
+    onFailed?.(reply.ok && reply.value.status === "rejected");
     // Nothing was taken: each part is open to be chosen again, by the number keys as well.
     setChosen({});
     setTrouble(!reply.ok ? refusalWords(reply.error) : reply.value.status === "rejected" ? refusalWords(reply.value.error) : null);
   };
   const choose = (part: Part, label: string) => {
+    unmark();
     const next = { ...chosen, [part.id]: label };
     setChosen(next);
     if (parts.every(item => next[item.id] !== undefined)) void submit(next);
   };
 
-  // Number keys while the focus is in this card, outside its boxes. The first part without an answer takes them.
-  const onKeyDown = (event: KeyboardEvent) => {
-    const digit = digitKey(event.nativeEvent);
-    if (digit === null) return;
-    event.preventDefault();
-    const part = parts.find(item => chosen[item.id] === undefined);
-    const option = part?.options[digit - 1];
-    if (part && option && !sending) choose(part, option.label);
+  // Keys while the focus is in this card, outside its boxes. A number marks for the first part without an answer.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const native = event.nativeEvent, at = event.target as HTMLElement;
+    if (at.matches("input,textarea,select") || native.isComposing || event.repeat) return;
+    const digit = digitKey(native), part = parts.find(item => chosen[item.id] === undefined);
+    const option = digit === null ? undefined : part?.options[digit - 1];
+    if (part && option && !sending) {
+      event.preventDefault();
+      typed.current += event.key;
+      setMarked({ part: part.id, label: option.label });
+      event.currentTarget.focus();
+      return;
+    }
+    if (marked && (event.key === "Escape" || event.key === "Backspace")) { event.preventDefault(); event.stopPropagation(); unmark(); return; }
+    if (marked && event.key === "Enter") {
+      // On another button of the card, Enter is that button's.
+      if (at !== event.currentTarget) return unmark();
+      event.preventDefault();
+      return choose(parts.find(item => item.id === marked.part)!, marked.label);
+    }
+    const character = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
+    if (!(character && (marked || digit !== null)) && !(marked && native.keyCode === 229)) return;
+    const before = typed.current, box = document.querySelector<HTMLTextAreaElement>("textarea[data-composer]");
+    unmark();
+    // With no box on the page the mark is only taken back.
+    if (!box || box.disabled || box.readOnly) return;
+    box.focus();
+    // The key itself then lands after them.
+    if (before) document.execCommand("insertText", false, before);
   };
 
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
-    <section aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
-      className={`appear overflow-hidden rounded-lg border border-line-strong ${className}`}>
+    <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
+      className={`appear overflow-hidden rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
-      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
+      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
       {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
       {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
       {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
@@ -153,7 +185,7 @@ function Instead({ title, to, online }: { title: string; to: ChatTarget; online:
   );
 }
 
-function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
+function PartView({ part, chosen, marked, disabled, onChoose }: { part: Part; chosen: string | undefined; marked: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
   const [own, setOwn] = useState("");
   // Two short choices stand side by side; more, or longer ones, one below the other.
   const beside = part.options.length === 2 && part.options.every(option => option.shown.length <= 16 && !option.note);
@@ -171,13 +203,14 @@ function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: st
       </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>)}
       <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
         {part.options.map((option, index) => {
-          const picked = chosen === option.label;
+          const picked = chosen === option.label, chosenByKey = marked === option.label;
           return (
-            <button key={option.label} type="button" disabled={disabled} aria-pressed={picked} onClick={() => onChoose(option.label)}
-              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || option.advised && !chosen ? "bg-selected" : ""}`}>
+            <button key={option.label} type="button" disabled={disabled} aria-pressed={picked || chosenByKey} onClick={() => onChoose(option.label)}
+              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
               <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
               <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
               {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}
+              {chosenByKey && <kbd aria-hidden="true" className="flex-none rounded-sm border border-line-strong px-1.5 text-label">⏎</kbd>}
             </button>
           );
         })}

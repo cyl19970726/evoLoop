@@ -9,3 +9,5 @@
 @media (prefers-reduced-motion: reduce) {
   .appear, .running-mark, .writing-mark { animation: none; }
 }
+/* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */
+textarea[data-reading] { caret-color: transparent; }
