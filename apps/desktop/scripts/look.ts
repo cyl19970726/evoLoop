@@ -5,7 +5,7 @@
  * Its own data directory and a pretend keychain: nothing of an installed client is touched. The window is shown for a few seconds.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { answer, fakeService, minute, step, turn, uuid } from "../test/fixture/service";
@@ -86,6 +86,16 @@ try {
   }
   console.log(`the page's process ended: a new page had the content after ${Date.now() - lost} ms`);
   await page.close();
+
+  // The copy cannot be opened: the client works from memory and says why, wherever the person is.
+  const kept = join(data, "evoloop", "spaces"), copies = readdirSync(kept).map(name => join(kept, name));
+  for (const copy of copies) chmodSync(copy, 0o000);
+  page = await Page.open(data);
+  await page.until("文件没有动"); await page.until("群助手");
+  await page.picture(join(out, "4d-本机打不开.png"));
+  problems.push(...page.problems);
+  await page.close();
+  for (const copy of copies) chmodSync(copy, 0o600);
 
   await service.close();
   page = await Page.open(data);
