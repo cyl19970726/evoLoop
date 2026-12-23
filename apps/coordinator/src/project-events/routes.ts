@@ -22,9 +22,9 @@ export interface ProjectEventRouteDeps {
 interface Connection { recheck(credentials: AuthConfig): void; end(code: ProjectStreamCloseCode, retry: boolean): void }
 
 /** The live frame for this reader, or null when the reader may not have it. */
-export function liveFrame(event: LiveChat, principal: Principal, projectId: string): LiveProjectEvent | null {
+export function liveFrame(event: LiveChat, principal: Principal, projectId: string, seatId: string | null = null): LiveProjectEvent | null {
   if (event.projectId !== projectId || !maySeeChat(principal, projectId, event.sessionId)) return null;
-  const { sessionId } = event, base = { at: new Date().toISOString(), sessionId, sessionKey: `owned:${sessionId}`, seatId: null };
+  const { sessionId } = event, base = { at: new Date().toISOString(), sessionId, sessionKey: `owned:${sessionId}`, seatId };
   if (event.kind === "delta") return { ...base, kind: "chat.delta", turnId: event.turnId, entryId: event.entryId, channel: event.channel, offset: event.offset, text: event.text };
   if (event.kind === "turn") return { ...base, kind: "chat.turn", turn: event.turn };
   if (event.kind === "reset") return { ...base, kind: "chat.reset" };
@@ -151,7 +151,7 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
       write({ kind: "ready", protocol: projectEventProtocol, head: position, instanceId, chat, at: new Date().toISOString() }, position);
       ready = true;
       if (chat && !closed) {
-        const send = (event: LiveChat) => { if (closed) return; const frame = liveFrame(event, access, projectId); if (frame) write(frame); };
+        const send = (event: LiveChat) => { if (closed) return; const frame = liveFrame(event, access, projectId, deps.hub.seatOf(projectId, event.sessionId)); if (frame) write(frame); };
         for (const item of deps.live.running(projectId)) send(item);
         if (!closed) stopLive = deps.live.subscribe(send);
       }
