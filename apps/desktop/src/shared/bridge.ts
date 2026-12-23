@@ -200,6 +200,8 @@ export const requestSchemas = {
   "network.back": z.strictObject({}),
   "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
   "chat.older": z.strictObject({ spaceId, target: chatTarget }),
+  /** The person is not at the end of this chat (`away`), or is back at it: while away, nothing of it leaves the memory. */
+  "chat.away": z.strictObject({ spaceId, target: chatTarget, away: z.boolean() }),
   /** Takes back words the seat still keeps. */
   "chat.withdraw": z.strictObject({ spaceId, seatId: z.uuid(), messageId: z.uuid() }),
   /**
@@ -242,6 +244,7 @@ export interface RequestValues {
   "network.back": null;
   "resource.refresh": null;
   "chat.older": null;
+  "chat.away": null;
   "chat.withdraw": null;
   "chat.entry": WorkspaceEntry;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };

@@ -23,7 +23,7 @@ export interface SeatChatsDeps {
   /** Who is signed in: the seat keeps everybody's words. */
   me: string;
   api: Api; projectId: string;
-  chats: Pick<Chats, "watch" | "older">;
+  chats: Pick<Chats, "watch" | "older" | "away">;
   /** The seat as this computer has it, and every later reading. */
   watchSeat(seatId: string, listener: (snapshot: Snapshot<ResourceTypes["seat"]>) => void): () => void;
   /** What is on its way from this computer to this target. */
@@ -137,7 +137,7 @@ class SeatRoom {
     this.arranging = true;
     for (;;) {
       const shown = this.segments().slice(0, this.revealed), keys = new Set<string>(shown.map(segment => segment.sessionKey));
-      for (const [key, part] of this.parts) if (!keys.has(key)) { part.leave(); this.parts.delete(key); }
+      for (const [key, part] of this.parts) if (!keys.has(key)) { this.deps.chats.away(key, this.seatId, false); part.leave(); this.parts.delete(key); }
       for (const segment of shown) {
         const key = segment.sessionKey;
         if (this.parts.has(key)) continue;
@@ -145,6 +145,7 @@ class SeatRoom {
         this.parts.set(key, part);
         part.leave = this.deps.chats.watch(key as `owned:${string}`, push => this.heard(key, part, push));
         this.deps.opened(key);
+        if (this.away) this.deps.chats.away(key, this.seatId, true);
       }
       if (!this.short()) break;
       this.revealed += 1;
@@ -289,6 +290,10 @@ class SeatRoom {
   get watched(): boolean { return this.listeners.size > 0; }
   changed(): void { if (!this.closed && !this.arranging) this.arrange(); }
 
+  /** Whether the person is away from the end: then every Session it follows keeps all of itself. */
+  private away = false;
+  setAway(away: boolean): void { this.away = away; for (const key of this.parts.keys()) this.deps.chats.away(key, this.seatId, away); }
+
   older(): void {
     this.earlierFailed = false;
     const paused = this.paused !== null;
@@ -328,7 +333,7 @@ class SeatRoom {
   close(): void {
     this.closed = true;
     this.leaveSeat();
-    for (const part of this.parts.values()) part.leave();
+    for (const [key, part] of this.parts) { this.deps.chats.away(key, this.seatId, false); part.leave(); }
     this.parts.clear();
   }
 }
@@ -345,6 +350,7 @@ export class SeatChats {
     return () => { leave(); if (!mine.watched && this.rooms.get(seatId) === mine) { this.rooms.delete(seatId); mine.close(); } };
   }
   older(seatId: string): void { this.rooms.get(seatId)?.older(); }
+  away(seatId: string, away: boolean): void { this.rooms.get(seatId)?.setAway(away); }
   /** The service has words of this computer's: it may be keeping them at the seat. */
   arrived(target: string): void { for (const seatId of this.rooms.keys()) if (target === seatTargetKey(seatId)) this.deps.refresh(seatId); }
   isOpen(target: string): boolean { return [...this.rooms.keys()].some(seatId => target === seatTargetKey(seatId)); }

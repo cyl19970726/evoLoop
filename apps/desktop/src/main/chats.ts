@@ -147,9 +147,12 @@ class Room {
     for (const key of kept) log.dirty.add(key);
     this.letGo();
   }
+  /** Those looking who are not at the end: what they read is further up, and stays. */
+  private readonly away = new Set<string>();
+  hold(who: string, away: boolean): void { if (away) this.away.add(who); else this.away.delete(who); }
   private letGo(): void {
     const { most, keep, quietMs } = this.deps.inMemory ?? inMemory, { log } = this;
-    if (this.closed || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
+    if (this.closed || this.away.size || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
     // Not on disk yet: another time.
     if (log.native.slice(0, -keep).some(entry => log.dirty.has(entryKey(entry)))) return;
     for (const key of log.letGo(keep)) this.places.delete(key);
@@ -463,6 +466,8 @@ export class Chats {
     return () => { leave(); if (!mine.watched && this.rooms.get(sessionKey) === mine) { this.rooms.delete(sessionKey); mine.close(); } };
   }
   older(sessionKey: string): void { void this.rooms.get(sessionKey)?.older(); }
+  /** `who`: the chat that shows this Session, its own or a seat's. */
+  away(sessionKey: string, who: string, away: boolean): void { this.rooms.get(sessionKey)?.hold(who, away); }
   frame(frame: LiveProjectEvent): void { const room = this.rooms.get(frame.sessionKey); if (room) room.frame(frame); else this.mark(frame.sessionKey); }
   private mark(key: string): void { if (!this.marked.has(key)) { this.marked.add(key); this.deps.store.markChatStale(key); } }
   /** A message, direct input or Run of this Session changed. */

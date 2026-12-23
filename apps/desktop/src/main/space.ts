@@ -339,6 +339,8 @@ export class Space {
     return this.seats.watch(target.seatId, listener);
   }
   older(target: ChatTarget): void { if ("sessionKey" in target) this.chats.older(target.sessionKey); else this.seats.older(target.seatId); }
+  /** The page is not at the end of this chat, or is back at it. */
+  away(target: ChatTarget, away: boolean): void { if ("sessionKey" in target) this.chats.away(target.sessionKey, "page", away); else this.seats.away(target.seatId, away); }
   async media(sessionKey: string, mediaId: string, variant: "thumb" | "original"): Promise<Reply<Picture>> {
     if (!sessionKey.startsWith("owned:")) return { ok: false, error: { code: "MEDIA_UNAVAILABLE", message: "这段对话的图片不在服务里。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } };

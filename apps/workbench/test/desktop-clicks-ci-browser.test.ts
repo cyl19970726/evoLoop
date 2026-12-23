@@ -397,5 +397,17 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.evaluate((patch: unknown) => (window as any).push("chat", patch), { kind: "patches", patches: [{ op: "older", sessionKey, entries: steps(80) }] });
     await asked(4);
     assert.equal((await sent("chat.older")).length, 4, "once for each time there is more");
+    // Up there, the main process is told to keep all of it; back at the end, that it may let go again.
+  });
+
+  await t.test("away from the end, the main process is told to keep all of the chat; back at it, not", async t => {
+    const { page } = await open(t, dist, { chat: chatOf(Array.from({ length: 60 }, (_, n) => words(`w${n}`, `第 ${n} 句`)), [turn()]) });
+    const told = (away: boolean) => page.waitForFunction((wanted: boolean) => (window as any).sent.filter(([name]: [string]) => name === "chat.away").at(-1)?.[1].away === wanted, away, { timeout: 5_000 });
+    await told(false);
+    await page.getByRole("region", { name: "对话" }).hover();
+    await page.mouse.wheel(0, -2000);
+    await told(true);
+    await page.getByRole("button", { name: "回到最新" }).click();
+    await told(false);
   });
 });

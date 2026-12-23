@@ -23,7 +23,7 @@ function world() {
     return found;
   };
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
-  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>(), refused = new Set<string>();
+  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>(), refused = new Set<string>(), held = new Set<string>();
   const gone = new Map<string, Snapshot<ChatView>["freshness"]>();
   const reading = (key: SessionKey): Snapshot<ChatView> => gone.has(key) ? { data: null, readAt: null, freshness: gone.get(key)!, error: gone.get(key) === "failed" ? { code: "FORBIDDEN", message: "不能读这个会话。" } : null }
     : refused.has(key) ? { data: room(key).view, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读这个会话。" } }
@@ -34,7 +34,7 @@ function world() {
   let earlier: unknown = new Error("nothing older");
   const chats = new SeatChats({
     api: { read: async () => { if (earlier instanceof Error) throw earlier; return earlier; } } as never, projectId: "p",
-    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); } },
+    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); }, away: (key, who, on) => { if (on) held.add(`${who} ${key}`); else held.delete(`${who} ${key}`); } },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
     outgoing: target => target === seatTargetKey("seat-1") ? outgoing : [],
     refresh: () => undefined, me: "项目所有者", opened: () => undefined, seatRead: () => undefined,
@@ -48,7 +48,7 @@ function world() {
     refusedWithWords: (key: SessionKey) => { room(key).view = { ...room(key).view, outgoing: [{ operationId: "o", messageId: "o", content: "还没落定", createdAt: minute(1), state: "unconfirmed", error: null }] }; refused.add(key); tell(key); },
     /** The newer part was read; the older one is refused. */
     halfGone: (key: SessionKey) => { const found = room(key); found.view = { ...found.view, older: "end", segments: [{ ...found.view.segments[0]!, unreadable: true }] }; tell(key); },
-    chats, outgoing, shown, asked, pushed: () => pushed!.data!,
+    chats, outgoing, shown, asked, pushed: () => pushed!.data!, kept: () => [...held].map(item => item.split(" ")[1]!).sort(),
     unread: (key: SessionKey) => { unread.add(key); },
     /** Nothing of this Session can be had: refused, or not on this computer while offline. */
     lost: (key: SessionKey, freshness: "failed" | "saved") => { gone.set(key, freshness); tell(key); },
@@ -296,6 +296,23 @@ for (const [name, lose] of [["refused while words are still on their way to it",
     assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, lose === "halfGone" ? 1 : 0], ["owned:c", false, 1]]);
   });
 }
+
+test("away from the end of a seat's chat: every Session it follows keeps all of it, the ones revealed later too", () => {
+  const w = world();
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.say("owned:b", [ran("b", "tb", 15, "中间")]);
+  w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+  w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  const leave = w.watch();
+  w.chats.away("seat-1", true);
+  w.chats.older("seat-1");
+  assert.deepEqual(w.kept(), ["owned:a", "owned:b", "owned:c"]);
+  w.chats.away("seat-1", false);
+  assert.deepEqual(w.kept(), []);
+  w.chats.away("seat-1", true);
+  leave();
+  assert.deepEqual(w.kept(), [], "nobody is looking any more");
+});
 
 test("a change in a seat's chat travels as what changed, and adds up to the same chat for everybody looking", () => {
   const w = world();

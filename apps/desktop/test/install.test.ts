@@ -431,6 +431,19 @@ test("somebody is reading further up: nothing is taken away from there", async t
   assert.deepEqual(bodies(chat.last), upTo(81));
 });
 
+test("the person is not at the end of the conversation: nothing leaves the memory until they are back", async t => {
+  const { from, spaceId, chat, request } = await open(t, 5, { inMemory: { most: 60, keep: 20, quietMs: 0 } }), record = from.chats.get(sessionKey)!;
+  const say = (n: number) => { const entry = answer(`a${n}`, "t0", `第 ${n} 句`); record.native.push(entry); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never }); };
+  assert.ok((await request("chat.away", { spaceId, target, away: true })).ok);
+  for (let n = 5; n < 100; n += 1) { say(n); if (n % 10 === 0) await pause(10); }
+  await chat.until(item => bodies(item).at(-1) === "第 99 句");
+  await pause(60);
+  assert.equal(bodies(chat.last).length, 100);
+  assert.ok((await request("chat.away", { spaceId, target, away: false })).ok);
+  say(100);
+  await chat.until(item => bodies(item).at(-1) === "第 100 句" && bodies(item).length <= 60);
+});
+
 test("more comes while a conversation is being read than is held: it is read once more and is whole", async t => {
   const { from, chat, link } = await open(t, 5), record = from.chats.get(sessionKey)!, gate = latch(), before = readings(from);
   from.hold.set(`/session-work/${encodeURIComponent(sessionKey)}/timeline`, gate.done);
