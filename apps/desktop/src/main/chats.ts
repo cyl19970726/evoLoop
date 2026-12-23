@@ -342,7 +342,8 @@ class Room {
     this.push();
     this.listeners.add(listener);
     listener({ kind: "snapshot", snapshot: this.sent! });
-    if (this.stale || this.readAt === null || this.deps.link().state === "stopped") this.schedule(0);
+    // Not joined, also when the copy is up to date: what the stream brings is held until a reading has joined the two.
+    if (!this.joined || this.stale || this.readAt === null || this.deps.link().state === "stopped") this.schedule(0);
     return () => { this.listeners.delete(listener); };
   }
   get watched(): boolean { return this.listeners.size > 0; }
