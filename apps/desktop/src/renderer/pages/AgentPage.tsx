@@ -210,7 +210,7 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
         <span>{unsure ? message.error!.message : `${sendStates[state]}${(state === "refused" || state === "waiting") && message.error ? `：${message.error.message}` : ""}`}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
         {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
-        {state === "waiting" && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
+        {state === "waiting" && !("seatId" in target && message.error) && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
       </p>}>
       {message.content}
     </Bubble>

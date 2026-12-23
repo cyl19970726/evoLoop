@@ -37,8 +37,10 @@ test("every kind of object the service reports makes something stale that a page
   assert.deepEqual(names, {
     task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "milestones:", "decisions:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [...of(1), "team:"],
-    message: of(2), direct_input: of(2), run: of(2), seat: ["team:"],
+    message: of(2), direct_input: of(2), run: of(2), seat: [`seat:${uuid(1)}`, "team:"],
   });
+  // Words said to a seat that change are reported as something of its Session's, naming the seat.
+  assert.deepEqual(affectedBy({ ...event("message"), seatId: uuid(3) }).map(item => `${item.ref.name}:${refKey(item.ref)}`), [`seat:${uuid(3)}`, ...of(2)]);
   assert.deepEqual(Object.keys(sources).sort(), [...listNames, ...objectNames].sort(), "every name has a place it is read from");
 });
 

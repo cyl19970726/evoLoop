@@ -9,6 +9,7 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
+import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { TeamView } from "./team";
 
@@ -55,6 +56,8 @@ export interface ResourceTypes {
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
   me: { mayRelease: boolean };
+  /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
+  seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */
   zone: { timeZone: string | null };
 }
@@ -63,7 +66,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

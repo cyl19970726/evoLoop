@@ -4,11 +4,14 @@ import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contrac
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
 import type { CommandOutcome, Failure, OutgoingMessage, PendingOperation, Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
+import type { SeatMessage } from "@evoloop/contracts/seats";
+import { readSeatMessage, sayToSeat, seatIdOf, seatOutcome } from "./seat-send";
 import type { ChatLog } from "./chat-log";
 import type { Store, StoredOutgoing } from "./store";
 
 /** What is sent for a chat message. `way` null: it was never handed to the network. */
-interface ChatRequest { content: string; way: "direct" | "queue" | null; interject: boolean; expectedTurnId: string | null }
+/** `seat`: said to a seat, and the service picks the Session. `as`: the ID the words have in that Session, when it is another one. */
+interface ChatRequest { content: string; way: "direct" | "queue" | "seat" | null; interject: boolean; expectedTurnId: string | null; as?: string }
 export interface OutboxDeps {
   api: Api; store: Store; projectId: string; actorId: string;
   mayRead(): boolean;
@@ -96,7 +99,7 @@ export class Outbox {
   private find(operationId: string): StoredOutgoing | undefined { return this.rows.find(row => row.operationId === operationId); }
 
   chat(target: string): OutgoingMessage[] {
-    return this.rows.filter(row => row.kind === "chat" && row.target === target).map(row => ({ operationId: row.operationId, messageId: row.messageId!,
+    return this.rows.filter(row => row.kind === "chat" && row.target === target).map(row => ({ operationId: row.operationId, messageId: (row.request as ChatRequest).as ?? row.messageId!,
       content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error }));
   }
   operations(): PendingOperation[] {
@@ -106,6 +109,20 @@ export class Outbox {
 
   // ---- Chat -----------------------------------------------------------------------------------------------------------------------------
 
+  /** The chat of a seat shows these. */
+  shown(target: string, messageIds: ReadonlySet<string>): void {
+    for (const row of this.rows) if (row.kind === "chat" && row.target === target && row.state !== "refused" && messageIds.has((row.request as ChatRequest).as ?? row.messageId!)) this.remove(row);
+  }
+  private heardFromSeat(row: StoredOutgoing, message: SeatMessage): void {
+    // The conversation may have shown the words, and the row gone, before the service answered: it is not written back.
+    const now = this.find(row.operationId);
+    if (!now) return;
+    const { state, error, as } = seatOutcome(message);
+    if (state === "gone") { this.remove(now); return; }
+    // Kept by the service: it has it, whatever it is still doing with it.
+    this.put({ ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error });
+    if (state === "unconfirmed") this.lookSoon(); else if (this.deps.isOpen(row.target!)) this.deps.onArrived(row.target!);
+  }
   /** `draftKey`: the draft these words come from. It goes in the same moment as they are written down here. */
   send(target: string, content: string, interject: boolean, draftKey: string): { operationId: string; messageId: string } {
     const operationId = randomUUID(), messageId = randomUUID();
@@ -156,7 +173,13 @@ export class Outbox {
     } finally { this.busyRows.delete(row.operationId); }
   }
   private async tryDeliver(row: StoredOutgoing): Promise<void> {
-    const { api, projectId } = this.deps, request = row.request as ChatRequest, sessionId = sessionIdOf(row.target!);
+    const { api, projectId } = this.deps, request = row.request as ChatRequest, seatId = seatIdOf(row.target!);
+    if (seatId) {
+      const said = this.leaving({ ...row, request: { ...request, way: "seat" } });
+      this.heardFromSeat(said, await this.going(sayToSeat(api, projectId, seatId, { operationId: row.operationId, messageId: row.messageId!, content: request.content, whenBusy: request.interject ? "interject" : "queue" })));
+      return;
+    }
+    const sessionId = sessionIdOf(row.target!);
     const base = projectPath(projectId, `/sessions/${sessionId}`);
     let { way, expectedTurnId } = request, now = row;
     if (way === null) {
@@ -275,6 +298,13 @@ export class Outbox {
   }
   private async lookUp(row: StoredOutgoing): Promise<void> {
     const { api, projectId } = this.deps, still = () => this.find(row.operationId) === row;
+    const seatId = row.kind === "chat" ? seatIdOf(row.target!) : null;
+    if (seatId) {
+      // Not found: it is not known whether it is still on its way. It stays unknown, and the person may send the same one again.
+      const message = await this.going(readSeatMessage(api, projectId, seatId, row.messageId!));
+      if (still()) this.heardFromSeat(row, message);
+      return;
+    }
     if (row.kind === "chat" && (row.request as ChatRequest).way === "direct") {
       const receipt = await api.read<DirectInputReceipt>(projectPath(projectId, `/sessions/${sessionIdOf(row.target!)}/direct-inputs/${row.messageId}`));
       if (still()) this.received(row, receipt);

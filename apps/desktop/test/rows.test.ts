@@ -51,7 +51,7 @@ test("a change of the main session is marked, and an answer to a choice sits whe
   const old = segment([said("q", 0, "input", "一"), said("r", 2, "assistant", "问题")]);
   const next = segment([said("s", 20, "input", "二", "t2")], [turn("t2", { state: "running" })], { sessionKey: "owned:s2", handover: { at: at(10), by: "使用者", reason: "换人" } } as Partial<ChatSegment>);
   const receipt = { id: "d1", at: at(5), question: "要吗", answer: "要" };
-  assert.deepEqual(ids(rowBuilder()([old, next], closed, [receipt], true)), ["q", "r", "receipt:d1", "handover:owned:s2", "s", "working"]);
+  assert.deepEqual(ids(rowBuilder()([old, next], closed, [receipt], true)), ["q", "r", "receipt:d1", "handover:owned:s2:2026-01-01T00:00:10.000Z", "s", "working"]);
 });
 
 test("the service's own bookkeeping is not shown, and a stopped turn is one card", () => {

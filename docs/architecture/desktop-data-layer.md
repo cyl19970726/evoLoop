@@ -20,7 +20,7 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team` | 不要 | `task`、`document`、`goal` | 要 |
+| `decisions`、`team` | 不要 | `task`、`document`、`goal`、`seat` | 要（`seat` 用席位 ID） |
 | 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
 
 列表一次读多少（按编号排的，第一页不是最新的）：
@@ -32,6 +32,8 @@ const team = useResource("team");             // 团队里的智能体
 | `stages`、`milestones` | 全部 | — |
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
 | `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+
+有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
 
 `recovery` 是停住的原因（没停住时也读得到），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
 
@@ -102,6 +104,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
+
+目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因，页面暂时不给“撤回”。
 
 ## 5. 其他操作
 
@@ -186,7 +190,7 @@ apps/desktop/
   src/shared/    两边共用：bridge.ts（全部接口）、resources.ts（能读什么）、team.ts、chat.ts
   src/main/      主进程：client.ts（登录、几个项目）、space.ts（一个项目）、link.ts（推送连接）、again.ts（没读成隔多久再读）、store.ts + schema.ts（本机一份）、
                  chats.ts + chat-log.ts（聊天读取与合并）、outbox.ts（发话）、menu.ts（应用菜单）、
-                 api.ts（唯一加令牌的地方）、team.ts（席位接口合入后只改这里）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
+                 api.ts（唯一加令牌的地方）、team.ts（团队和聊天对象）、seat-chat.ts + seat-send.ts（席位聊天的读和发）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
   src/preload/   只把两个函数交给页面
   src/renderer/  页面：data/（取数）、shell/（侧栏和页头）、login/、list/（LongList）、pages/（C2 写这里）
   test/          单元测试；breaks.test.ts 试断开、读失败、磁盘满、别人占了端口；fixture/service.ts 是假服务

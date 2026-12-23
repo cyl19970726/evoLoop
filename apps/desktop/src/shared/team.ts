@@ -4,7 +4,7 @@ import type { ChatTarget } from "./bridge";
 
 /** One row of 团队 in the sidebar: one resident agent. */
 export interface TeamMember {
-  /** Stable for this list: the seat, or until seats are in, the role. */
+  /** Stable for this list: the seat, or for a role without one, the role. */
   id: string;
   name: string;
   roleId: string;
