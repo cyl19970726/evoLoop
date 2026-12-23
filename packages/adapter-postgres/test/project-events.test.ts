@@ -263,6 +263,8 @@ test("session.state follows the Session, its Turns and its recovery gate, and is
   assert.ok(!JSON.stringify(started).includes("Private"));
   assert.deepEqual(statesOf(await eventsOf(() => pool.query(`UPDATE session_message_processing SET interrupt_operation_id=$2,interrupt_actor_id='lead',interrupt_reason='stop',
     interrupt_requested_at=now(),version=version+1,updated_at=now() WHERE processing_id=$1`, [processingId, randomUUID()]))), []);
+  const attempted = await eventsOf(() => pool.query("UPDATE session_message_processing SET interrupt_attempted_at=now(),version=version+1,updated_at=now() WHERE processing_id=$1", [processingId]));
+  assert.deepEqual(attempted.map(r => r.event.kind === "object.changed" && [r.event.objectType, r.event.objectId, r.event.revision]), [["message", messageId, null]], "a stop that was sent is written on the processing row alone");
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=now() WHERE processing_id=$1", [processingId]))), ["idle"]);
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now() WHERE session_id=$1", [id]))), ["blocked"]);
   assert.deepEqual(statesOf(await eventsOf(() => session("reserved"))), ["starting"]);

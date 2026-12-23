@@ -81,7 +81,7 @@ Accept: text/event-stream
 
 **按时间过期的决定**没有事件准时到：到了 `expiresAt` 客户端自己把它从“等你”里拿掉，服务随后会发 `decision.changed`。
 
-**长回答。** 一条正文最多推 16000 字，和时间线一致；到了就不再有增量，条目带 `truncated: true`，全文用 `timeline/items/:itemId` 读。
+**长回答。** 一条正文最多推 16000 字，和时间线一致。到了就整条再发一次 `chat.item`，带 `truncated: true`，之后不再有增量；全文用 `timeline/items/:itemId` 读。
 
 **命令输出**第一版不推，只推步骤的开始和结束。
 
@@ -106,10 +106,12 @@ Accept: text/event-stream
 
 | 帧 | 谁收得到 |
 | --- | --- |
-| `object.changed`、`session.state` | 项目成员 |
+| `object.changed`、`session.state` | 项目成员；其中 `direct_input` 只给对这个会话有 `session` 权限的身份 |
 | `decision.changed`，决定请求 | 提的人、被问的人、有任务决定权的人；其他人连“有这么一条”都不知道，和单条读取一致 |
 | `decision.changed`，会话里的提问 | 对这个会话有 `session` 权限的身份 |
 | 全部 `chat.*` | `session` 类别，并受 `sessionIds` 限制。内容用时间线同一个投影函数处理 |
+
+**可能收到自己读不了的编号。** 有的对象单条读取还要看作者或决定权，推送口不做这一层。客户端重读时收到 403 或 404，就当这个对象不存在，不报错、不重试。
 
 没有聊天权限的身份，`ready.chat` 是 `false`，一般对话照旧从时间线接口读。连上时和之后每 30 秒，都按当前令牌文件重算一次权限；变了就断开。令牌文件只会收紧权限：新加的权限和其他接口一样，重启服务才生效。
 
@@ -122,11 +124,11 @@ Accept: text/event-stream
 | 状态 | `code` | 客户端 |
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | `after` 不是整数。改代码 |
-| 401 | `UNAUTHENTICATED` | 令牌不对或已收回。停止重试，回登录页，删掉令牌和这个身份读来的本机内容；没发出去的草稿留着，同一个身份再登录就回来，别的身份看不到 |
-| 403 | `FORBIDDEN` | 不是项目成员，或是 worker。停止重试，删掉这个项目读来的本机内容，草稿同样留着 |
+| 401 | `UNAUTHENTICATED` | 令牌不对或已收回。停止重试，回登录页。留着没发的草稿，删掉这个身份的其他本机内容 |
+| 403 | `FORBIDDEN` | 不是项目成员，或是 worker。停止重试。留着没发的草稿，删掉这个项目的其他本机内容 |
 | 404 | `NOT_FOUND` | 没有这个项目。停止重试 |
 | 501 | `STREAM_VIA_HUB_UNSUPPORTED` | 经 Hub 连的。停止重试，说明原因 |
-| 503 | `RESULT_UNCONFIRMED` | 按间隔重试 |
+| 503 | `RESULT_UNCONFIRMED` | 按间隔重试。服务在握手中停机时也是这个 |
 
 连上之后，服务主动断开时先发 `closed`：
 
@@ -134,7 +136,7 @@ Accept: text/event-stream
 | --- | --- | --- |
 | `UNAUTHENTICATED`、`FORBIDDEN` | `false` | 同上面 401、403 |
 | `PERMISSIONS_CHANGED` | `true` | 权限变了但还是成员。重连；新的 `ready.chat` 是 `false` 就删掉本机的聊天细节 |
-| `SLOW_CONSUMER` | `true` | 读得太慢，积压超过 1 MB。重连续上 |
+| `SLOW_CONSUMER` | `true` | 读得太慢：积压超过 1 MB，或补读漏掉的事件时 30 秒没读完一页。重连续上 |
 | `SHUTTING_DOWN`、`STREAM_FAILED` | `true` | 重连续上 |
 
 没有 `closed` 就断了，按网络断开处理。
@@ -166,7 +168,7 @@ CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
 - 新的对象类型要先加进 `projectObjectTypes` 和 `project_event` 的类型约束；`seat` 已经加好。
 - 普通的 `AFTER` 触发器就行，不要做成延迟触发器：延迟触发器会让以后“先回填、再改表”的迁移报错。
 
-**序号不乱，也不加死锁。** 业务表上的触发器只记“谁变了”，不拿锁。到提交那一刻，才拿一把只在这里用的项目锁（`project-event:<项目>`）并分配序号，所以同一项目里序号大的不会先提交。会话状态也在拿到锁之后才读，是提交时的值。
+**序号不乱，也不加死锁。** 业务表上的触发器只记“谁变了”，不排队（外键会对 `project` 那一行加 `KEY SHARE`，这些表本来就加，互不阻塞）。到提交那一刻，才拿一把只在这里用的项目锁（`project-event:<项目>`）并分配序号，所以同一项目里序号大的不会先提交。会话状态也在拿到锁之后才读，是提交时的值。
 
 这把锁必须是事务里最后等的东西。只靠“延迟到提交”不够：提交时才查的外键也会等行锁，可能排在它后面。所以分两步：第一步和这些外键检查同一轮，只负责排队；第二步在下一轮，才按固定顺序拿锁、编号。
 
@@ -197,6 +199,6 @@ SELECT project_event_invalidate_positions();
 
 每个连接刚连上时另查一次项目；带着位置来的再补读事件，每页两次。每 30 秒重算权限只读令牌文件，所有连接共用一次。
 
-**聊天文字多快到。** 在同一台机器上，用假的原生进程按 App Server 协议吐字，量到客户端收到为止：每 50 毫秒吐一段时，中位 0.8 毫秒，最慢 5.4 毫秒；每 5 毫秒吐一段时，中位 15 毫秒，最慢 31 毫秒，因为 30 毫秒内的文字会并成一帧。真实模型和真实网络的时间另加。
+**聊天文字多快到。** 在同一台机器上，用假的原生进程按 App Server 协议吐字，量到客户端收到为止：每 50 毫秒吐一段时，中位 0.8 毫秒，最慢 5.4 毫秒；每 5 毫秒吐一段时，中位 15 毫秒，最慢 32 毫秒，因为 30 毫秒内的文字会并成一帧。真实模型和真实网络的时间另加。
 
-**Claude 会话没有逐字增量。** 它的适配器只给写完的整段，所以客户端收到的是 `chat.item`，不是 `chat.delta`。
+**Claude 会话还没有逐字增量。** 它的适配器只给写完的整段，所以客户端收到的是 `chat.item`，不是 `chat.delta`。Claude Agent SDK 有开关 `includePartialMessages`，另开一件做。

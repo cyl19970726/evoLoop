@@ -2,12 +2,15 @@
 -- so no application write path changes and none can forget it. A row says WHICH object changed and its version, never its title or text.
 -- Chat text and native entries are never stored here. Client rules: docs/architecture/project-events.md.
 --
--- Order. The triggers on the tables only note WHAT changed and take no lock. `seq` is given at COMMIT by deferred triggers on project_event, under
+-- Order. The triggers on the tables only note WHAT changed. The only lock that takes is the foreign key's
+-- KEY SHARE on the project row, which the tables themselves already take and which only a delete or a key change of the project waits for. `seq` is given at COMMIT by deferred triggers on project_event, under
 -- a lock that is taken nowhere else. So within a project seqs commit in order and a reader that has seen seq N has seen everything below it.
 -- That lock must be the last thing the transaction waits for, or it could deadlock with a writer that holds what this one still wants. Being
 -- deferred is not enough: foreign keys checked at commit wait for rows, and those queued later would run after it. Hence two steps, see
 -- project_event_queue. The deferred triggers sit here and not on the other tables because a later migration that backfills a table and then
 -- alters it would fail on "pending trigger events".
+-- SET CONSTRAINTS ALL IMMEDIATE runs both steps on the spot: the seq is given and the lock held from there to the commit, so it is no longer the
+-- last wait, and a session.state row written a second time after that would keep 'unknown'. Only migrations use it; do not use it in a write path.
 --
 -- One transaction, one row per object: several writes to the same object in a transaction update the row they already wrote.
 -- Retention: 7 days (purge_project_event). A position below project_event_floor is told to reset.
@@ -99,6 +102,9 @@ CREATE TRIGGER project_event_change AFTER INSERT ON discussion_event FOR EACH RO
 
 -- ---- messages, inputs, Runs, Sessions ----
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON session_message FOR EACH ROW EXECUTE FUNCTION project_event_object('message','message_id','version','session_id');
+-- A stop that was asked for but not yet confirmed is written on the processing row alone.
+CREATE TRIGGER project_event_change AFTER UPDATE OF interrupt_attempted_at ON session_message_processing FOR EACH ROW
+  WHEN (OLD.interrupt_attempted_at IS DISTINCT FROM NEW.interrupt_attempted_at) EXECUTE FUNCTION project_event_object('message','message_id','-','session_id');
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON session_direct_input FOR EACH ROW EXECUTE FUNCTION project_event_object('direct_input','input_id','version','session_id');
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON runtime_run FOR EACH ROW EXECUTE FUNCTION project_event_object('run','run_id','version','session_id');
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON runtime_session FOR EACH ROW EXECUTE FUNCTION project_event_object('session','session_id','version','session_id');

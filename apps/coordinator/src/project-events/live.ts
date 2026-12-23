@@ -98,7 +98,10 @@ export class LiveChatFeed {
     } else if (old.kind !== "message" || old.role !== "assistant") return;
     if (old.truncated) return; // A hole after the cut would make the next offset a lie.
     const next = cut(old.body + event.delta, event.truncated === true);
-    session.entries.set(old.id, { ...old, ...next, observedAt: event.observedAt });
+    const entry = { ...old, ...next, observedAt: event.observedAt };
+    session.entries.set(old.id, entry);
+    // No more deltas follow a cut, so the entry goes out whole: its `truncated` tells the client why the text stands still and where the rest is.
+    if (next.truncated) { this.flush(); this.emit({ ...scope, kind: "item", entry }); return; }
     const text = next.body.slice(old.body.length);
     if (text) this.delta({ ...scope, kind: "delta", turnId: event.turnId, entryId: old.id, channel: event.kind === "text-delta" ? "text" : "reasoning", offset: old.body.length, text });
   }
