@@ -1,3 +1,4 @@
+import { faultCode } from "./fault-log.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
@@ -227,6 +228,8 @@ export async function buildServer(options: {
   projectEvents?: Omit<ProjectEventRouteDeps, "service">;
   /** Pages the workbench could not render, posted by its page boundary and listed back (Task c3a8e5d1). */
   leaderRecipientAlert?: (projectId: string) => Promise<import("@evoloop/contracts/leader-notices").LeaderRecipientAlert | null>;
+  /** Writes the service log line of a 503 RESULT_UNCONFIRMED (default: the error log). */
+  faultLine?(line: string): void;
   clientErrors?: import("./client-errors/index.js").ClientErrorStore;
   /** Where each repeated-cause attention item went (delivered, blocked with its reason, skipped for lack of a requirements Session). */
   sessionAttention?: (projectId: string, visibility?: SessionStallVisibility) => Promise<unknown>;
@@ -326,6 +329,9 @@ export async function buildServer(options: {
       if (error.statusCode === 400) return reply.code(400).send({ code: "INVALID_INPUT", message: "请求格式不合法。" });
     }
     // A failed connection/response is not proof that the database commit failed.
+    // The caller only gets requestId, so the original code has to be findable by it. The route is its pattern: no IDs, query, body or parameters.
+    // A request ID starts over with every service start; the time tells two of them apart.
+    (options.faultLine ?? (line => console.error(line)))(`Request unconfirmed: requestId=${request.id} code=${faultCode(error)} route=${request.method} ${request.routeOptions.url ?? "unmatched"} at=${new Date().toISOString()}`);
     return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
   });
   const who = (p: Principal | null) => { if (!p) throw new DomainError("FORBIDDEN", "未认证"); return p; };
