@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 export const electron = createRequire(import.meta.url)("electron") as unknown as string;
 export const app = fileURLToPath(new URL("..", import.meta.url));
+/** What is tried: the packaged application when EVOLOOP_DESKTOP_APP names one (made with --measure), else dist/ in the Electron of node_modules. */
+const packaged = process.env.EVOLOOP_DESKTOP_APP, program = packaged ? `${packaged}/Contents/MacOS/evoLoop Desktop` : electron;
 export const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 /** The page of one running client, over the debugging port Chromium offers. */
@@ -21,8 +23,8 @@ export class Page {
       else if (message.method === "Runtime.exceptionThrown") this.problems.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
     };
   }
-  static async open(data: string): Promise<Page> {
-    const child = spawn(electron, [app, `--user-data-dir=${data}`, "--use-mock-keychain", "--remote-debugging-port=0", "--inspect=0"], { stdio: ["ignore", "ignore", "pipe"] });
+  static async open(data: string, more: string[] = []): Promise<Page> {
+    const child = spawn(program, [...packaged ? [] : [app], `--user-data-dir=${data}`, "--use-mock-keychain", "--remote-debugging-port=0", "--inspect=0", ...more], { stdio: ["ignore", "ignore", "pipe"] });
     const { port, main } = await new Promise<{ port: string; main: string }>((done, failed) => {
       let text = "";
       child.stderr!.on("data", chunk => {
