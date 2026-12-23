@@ -1,4 +1,5 @@
 import { faultCode } from "./fault-log.js";
+import { closeConnectionsPromptly } from "./prompt-close.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
@@ -272,6 +273,7 @@ export async function buildServer(options: {
 }) {
   const credentials = authConfigSchema.parse(options.credentials);
   const app = Fastify({ logger: false, bodyLimit: 128 * 1024 });
+  closeConnectionsPromptly(app);
   app.decorateRequest("principal", null);
   app.decorateRequest("workerIdentity", null);
   app.addHook("onRequest", async (request, reply) => {
