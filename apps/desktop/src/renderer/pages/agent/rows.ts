@@ -80,7 +80,8 @@ export function groupSummary(steps: readonly Step[], running: boolean): { words:
 }
 
 export interface Detail { state: "loading" | "failed" | "ready"; input: string | null; output: string | null; error: string | null; message: string | null }
-export interface Receipt { id: string; at: string; question: string; answer: string }
+/** `withdrawn`: words taken back before they got anywhere; `question` is the words. */
+export interface Receipt { id: string; at: string; question: string; answer: string; withdrawn?: true }
 
 /** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
 export interface Stopped { title: string; next: string; retry: boolean }

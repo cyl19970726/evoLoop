@@ -17,7 +17,7 @@ export function StopCard({ stop, chat: target, onOpenAgent }: { stop: Stop; chat
   const chat = useChat(target), view = chat.data;
   const build = useRef(rowBuilder());
   const rows = view ? build.current(view.segments, { open: new Set(), details: new Map() }, [], false, view.older !== "end") : [];
-  const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, lastStop(rows)), waitingWords(rows, view?.outgoing ?? []));
+  const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, lastStop(rows), view?.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
   return (

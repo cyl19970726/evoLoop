@@ -21,6 +21,7 @@ import { saidGoOn } from "./agent/goOn";
 import { lastStop, stoppedWork, waitingWords } from "./agent/stoppedWork";
 import { useTrust } from "./trust";
 import { useHold } from "./agent/Release";
+import { useElsewhere } from "./agent/elsewhere";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
 import { rowBuilder, type Detail, type Receipt, type Row, type Step, waitReason } from "./agent/rows";
@@ -73,6 +74,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const memo = kept(name);
   const current = view?.segments.at(-1)?.sessionKey;
   const sessionId = current?.startsWith("owned:") ? current.slice("owned:".length) : null;
+  const late = useElsewhere();
   // What a Turn asked and was told is kept by the service: it is there after a restart too.
   const inputs = useResourceIf("inputs", sessionId).data;
   const receipts = useMemo(() => {
@@ -81,8 +83,9 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     const listed = new Set(closed.map(item => item.id));
     const saved = [...closed, ...answeredInputs(inputs ?? []).filter(item => !listed.has(item.id))];
     const known = new Set(saved.map(item => item.id)), still = new Set(pending.map(pendingId));
-    return [...saved, ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
-  }, [decisions, inputs, mine, pending, memo, memo.receipts.length]);
+    const tooLate = new Set(late.filter(item => item.spaceId === spaceId).map(item => item.id));
+    return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经在别处定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
+  }, [decisions, inputs, mine, pending, memo, memo.receipts.length, late, spaceId]);
 
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
@@ -94,7 +97,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
-  const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop), waitingWords(rows, view?.outgoing ?? []));
+  const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
   const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />, [latestFailure, hold]);
 
   const actions = useMemo<ChatActions>(() => ({
@@ -135,6 +138,12 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     redraw();
   };
 
+  // Words the seat still kept are gone from the service's lists once withdrawn: their line is kept here, while the window lives.
+  const withdrawn = (message: OutgoingMessage) => {
+    kept(name).receipts = [...kept(name).receipts, { id: `withdrawn:${message.messageId}`, at: message.createdAt, question: message.content, answer: "", withdrawn: true }];
+    redraw();
+  };
+
   const outgoing = view?.outgoing ?? [];
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
   return (
@@ -156,7 +165,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
-                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)}
+                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} onWithdrawn={withdrawn} />)}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
@@ -195,7 +204,7 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
 }
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发送", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
-function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatTarget }) {
+function Outgoing({ message, target, onWithdrawn }: { message: OutgoingMessage; target: ChatTarget; onWithdrawn: (message: OutgoingMessage) => void }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
   // "Sending" is said only when it takes a moment.
   const [slow, setSlow] = useState(false);
@@ -220,7 +229,11 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
         <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
         {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
-        {message.held && "seatId" in target ? <Withdraw className={action} run={() => withdrawHeld(spaceId, target.seatId, messageId)} />
+        {message.held && "seatId" in target ? <Withdraw className={action} run={async () => {
+          const trouble = await withdrawHeld(spaceId, target.seatId, messageId);
+          if (!trouble) onWithdrawn(message);
+          return trouble;
+        }} />
           : state === "waiting" && !("seatId" in target && message.error) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
       </p>}>
       {message.content}

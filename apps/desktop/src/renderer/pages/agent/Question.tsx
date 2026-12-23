@@ -9,6 +9,7 @@ import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useOperations, useSpace } from "../../data/hooks";
+import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
 import { refusalWords } from "./words";
 
@@ -48,6 +49,8 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
   const [sending, setSending] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const busy = useRef(false);
+  // Turned down, it may be that somebody else answered first.
+  const tooLate = () => lookElsewhere(spaceId, pendingId(pending), parts.map(part => part.title).join(" / "), pending.kind === "turn" ? pending.question.sessionId : null);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
   const [unsure, setUnsure] = useState<string | null>(null);
   const asked = useOperations().find(operation => operation.operationId === unsure);
@@ -56,7 +59,7 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
     if (!unsure || asking) return;
     const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
     // Looked up later and turned down: the card says so, so it is not said a second time below the page.
-    if (refused) { open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    if (refused) { tooLate(); open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
     // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
     // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
     void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
@@ -78,6 +81,7 @@ export function Question({ pending, online, onAnswered, talkTo, head, foot, clas
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
     if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
+    if (reply.ok && reply.value.status === "rejected") tooLate();
     // Nothing was taken: each part is open to be chosen again, by the number keys as well.
     setChosen({});
     setTrouble(!reply.ok ? refusalWords(reply.error) : reply.value.status === "rejected" ? refusalWords(reply.value.error) : null);

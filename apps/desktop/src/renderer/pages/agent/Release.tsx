@@ -113,7 +113,8 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const taken = !!said && said.turnId === turn && !(blocked && said.cause !== cause);
   const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
-  const why = stop?.reason ? inPlainWords(stop.reason) : title ? `${title}，它停着。` : null;
+  // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
+  const why = state === "outdated" || state === "unpermitted" ? null : stop?.reason ? inPlainWords(stop.reason) : title ? `${title}，它停着。` : null;
   const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }

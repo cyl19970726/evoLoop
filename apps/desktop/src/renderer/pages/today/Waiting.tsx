@@ -6,6 +6,7 @@ import { topicValue, watchTopic } from "../../data/store";
 import { dayOf } from "../../../shared/day";
 import type { AppView } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
+import { useElsewhere } from "../agent/elsewhere";
 import { Question } from "../agent/Question";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
 
@@ -45,7 +46,9 @@ export function Waiting({ items, stops, now, memberOf, onOpenAgent }: {
   const large = chosen ? [chosen, ...items.filter(item => item !== chosen)].slice(0, 2) : items.slice(0, 2);
   const small = items.filter(item => !large.includes(item));
   const open = new Set(items.map(waitingId));
-  const receipts = answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today);
+  const late = useElsewhere().filter(item => item.spaceId === spaceId && dayOf(item.at, zone) === today);
+  const receipts = [...answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today),
+    ...late.filter(item => !open.has(item.id)).map(item => ({ id: item.id, question: item.title, answer: `已经在别处定了：${item.answer}`, at: item.at }))];
 
   const card = (item: Item): ReactNode => {
     const member = memberOf(waitingSession(item) ?? "");

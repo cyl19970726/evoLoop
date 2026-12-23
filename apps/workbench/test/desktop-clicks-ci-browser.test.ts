@@ -434,6 +434,54 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
   });
 
+  await t.test("what a release takes up again is what the stopped Turn began with, not the last thing put into it", async t => {
+    const chat = chatOf([words("q", "把导出跑过"), step(1), words("q2", "顺便看下日志"), step(2)],
+      [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: stopped(true) });
+    await page.getByRole("region", { name: "这一轮停了" }).getByText("点了以后让它接着做「把导出跑过」。").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
+    const messageId = uuid(70);
+    const held = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId: messageId, messageId, content: "停住后要撤回的", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_HELD", message: "会话停住了，要放行。" } }] });
+    const { page, sent } = await open(t, dist, { chat: held, resources: {
+      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { seatId: uuid(5) }, sessionId, state: "idle", sessionIds: [sessionId] }] }) } });
+    await page.getByText("排队中：它停住了，要你点“让它接着做”。").waitFor({ timeout: 3_000 });
+    await page.getByRole("button", { name: "撤回" }).click();
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()])) });
+    await page.getByText("已撤回").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("停住后要撤回的").count(), 1);
+    assert.equal((await sent("chat.withdraw")).length, 1);
+  });
+
+  await t.test("answered first somewhere else: the slower side says so, and what was chosen there", async t => {
+    for (const where of ["agent", "today"]) {
+      const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+      if (where === "today") await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+      await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'decision request changed' }");
+      await page.getByRole("button", { name: /页头右侧/ }).click();
+      await page.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 3_000 });
+      await push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyExpired: [],
+        recentlyAnswered: [{ id: uuid(400), title: "搜索框放哪里", answer: "页面顶部", at: new Date().toISOString(), state: "answered", sessionId }] }));
+      await page.getByText("已经在别处定了：页面顶部").waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByText("已经在别处定了").count(), 1);
+    }
+  });
+
+  await t.test("today: the first reading of what waits failed: what was not read is said, not the service's words", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), resources: { "resource:decisions": { data: null, readAt: null, freshness: "failed", error: { code: "INTERNAL", message: "Internal Server Error" } } } });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+    await page.getByText("没读到现在有没有等你的事").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("Internal Server Error").count(), 0);
+  });
+
+  await t.test("a service that does not say whether it can be released: the chat says to upgrade it, not to press something", async t => {
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: { gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } } });
+    const card = page.getByRole("region", { name: "这一轮停了" });
+    await card.getByText("服务版本旧，这里没法让它接着做，请先升级服务。").waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await page.locator("body").innerText(), /要你点|放行|会话/);
+  });
+
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
     const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),

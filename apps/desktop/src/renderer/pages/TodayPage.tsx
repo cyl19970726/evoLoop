@@ -12,6 +12,7 @@ import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
 import { useTrust } from "./trust";
+import { useElsewhere } from "./agent/elsewhere";
 import { progressOf, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
@@ -85,6 +86,8 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const here = new Set(answeredHere(spaceId).map(item => item.id));
   // A service that does not list them says nothing about how many there were.
   const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today);
+  // What this window answered too late has its line above, under 等你.
+  for (const item of useElsewhere()) if (item.spaceId === spaceId) here.add(item.id);
   const answeredElsewhere = answeredToday?.filter(item => !here.has(item.id)) ?? [];
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
@@ -100,7 +103,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
       {readers}{stopReaders}
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
-          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? decisions.error?.message : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
+          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? "没读到现在有没有等你的事" : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
           {open && trust === "old" && <Missed what={waiting.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
           {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
           {/* "Nothing waits for you" only with everything known: who is stopped is part of that. */}
