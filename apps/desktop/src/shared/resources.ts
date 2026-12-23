@@ -15,7 +15,7 @@ export interface ResourceTypes {
   decisions: DecisionsForMe;
   /** The agents of the project and what each is doing. */
   team: TeamView;
-  /** First page, newest first. `nextCursor` not null: there are more than these. */
+  /** One page, in the order of the random IDs: not the newest. `nextCursor` not null: there are more than these. */
   tasks: Page<Task>;
   task: TaskDetail;
   documents: Page<Document>;

@@ -22,11 +22,13 @@ export function stateOnBoard(session: Pick<WorkBoardSession, "state" | "current"
   return session.current ? "working" : "idle";
 }
 
-const maxPages = 10;
+/** Every page: a list cut short would leave agents out without a word. The bound only stops a cursor that goes round. */
+const maxPages = 200;
 async function pages<T, P extends { items: T[]; nextCursor: string | null }>(read: (cursor: string) => Promise<P>): Promise<T[]> {
   const items: T[] = [];
   let cursor: string | null = "";
-  for (let page = 0; cursor !== null && page < maxPages; page += 1) {
+  for (let page = 0; cursor !== null; page += 1) {
+    if (page === maxPages) throw new Error("团队没有读全");
     const answer: P = await read(cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
     items.push(...answer.items); cursor = answer.nextCursor;
   }
