@@ -4,15 +4,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ArrowUp, Check, ChevronDown } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
+import { ReleaseAboveBox, type Hold } from "./Release";
 
 const modes = { interject: { name: "插话", note: "马上让它看到" }, queue: { name: "排队", note: "做完手上的再看" } } as const;
 export type Mode = keyof typeof modes;
 
-export function Composer({ target, name, busy, held, onSent }: { target: ChatTarget; name: string; busy: boolean; held: boolean; onSent: () => void }) {
+export function Composer({ target, name, busy, hold, onSent }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
   const [mode, setMode] = useState<Mode>("interject"), [trouble, setTrouble] = useState<string | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
+  const held = !!hold && hold.state !== "released";
 
   // As tall as its words, up to eight lines.
   useLayoutEffect(() => {
@@ -42,7 +44,7 @@ export function Composer({ target, name, busy, held, onSent }: { target: ChatTar
   return (
     <form onSubmit={event => void send(event)} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
-      {held && <p role="status" className="pb-1.5 text-label text-warning">{name}停住了：现在发的话先排着，在工作台里放行以后才送到。</p>}
+      {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         <textarea ref={box} aria-label={`给${name}发消息`} rows={1} value={text} placeholder={`给${name}发消息`} onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />

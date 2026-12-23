@@ -4,17 +4,19 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
+import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import { ArrowDown } from "lucide-react";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../shared/bridge";
 import { sessionsWaitingForYou, stillWaiting, type TeamMember } from "../../shared/team";
-import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useSpace } from "../data/hooks";
+import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../data/hooks";
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
-import { askedAbout, pendingId, Question, type Pending } from "./agent/Question";
+import { goOnWords, useHold, type Stopped } from "./agent/Release";
+import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
 import { rowBuilder, type Detail, type Receipt, type Row, type Step } from "./agent/rows";
 
@@ -63,12 +65,18 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   }, [decisions, mine]);
   const asks = sessionsWaitingForYou(decisions), waiting = member.sessionIds.some(id => asks.has(id));
   const memo = kept(name);
+  const current = view?.segments.at(-1)?.sessionKey;
+  const sessionId = current?.startsWith("owned:") ? current.slice("owned:".length) : null;
+  // What a Turn asked and was told is kept by the service: it is there after a restart too.
+  const inputs = useResourceIf("inputs", sessionId).data;
   const receipts = useMemo(() => {
     const closed = (decisions?.recentlyAnswered ?? []).filter((item: ClosedDecision) => item.sessionId && mine.has(item.sessionId))
       .map(item => ({ id: item.id, at: item.at, question: item.title, answer: item.answer ?? "" }));
-    const known = new Set(closed.map(item => item.id)), still = new Set(pending.map(pendingId));
-    return [...closed, ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
-  }, [decisions, mine, pending, memo, memo.receipts.length]);
+    const listed = new Set(closed.map(item => item.id));
+    const saved = [...closed, ...answeredInputs(inputs ?? []).filter(item => !listed.has(item.id))];
+    const known = new Set(saved.map(item => item.id)), still = new Set(pending.map(pendingId));
+    return [...saved, ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
+  }, [decisions, inputs, mine, pending, memo, memo.receipts.length]);
 
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
@@ -80,8 +88,10 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
   const latestFailure = lastFailure?.kind === "failure" && !busy ? lastFailure.id : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
-  const held = view?.session === "blocked";
-  const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} held={held} />, [latestFailure, held]);
+  const waitingWords = rows.filter(row => row.kind === "input" && row.entry.state === "pending").length + (view?.outgoing.filter(item => item.state !== "refused").length ?? 0);
+  const hold = useHold(target, sessionId, view?.session === "blocked",
+    stoppedWork(rows, lastFailure?.kind === "failure" ? lastFailure : null), waitingWords);
+  const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />, [latestFailure, hold]);
 
   const actions = useMemo<ChatActions>(() => ({
     spaceId, me: space.actorId,
@@ -140,9 +150,26 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
           <ArrowDown size={13} aria-hidden="true" />回到最新
         </button>}
       </div>
-      <Composer target={target} name={member.name} busy={busy} held={held} onSent={() => list.current?.toEnd()} />
+      <Composer target={target} name={member.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
     </ChatContext.Provider>
   );
+}
+
+/** The questions of its Turns that have an answer. One released without an answer chose nothing, and leaves no line. */
+function answeredInputs(inputs: readonly NativeInputView[]): Receipt[] {
+  return inputs.flatMap(input => {
+    const said = input.response && !input.response.by ? input.questions.flatMap(question => input.response!.answers[question.id] ?? []) : [];
+    return said.length ? [{ id: input.id, at: input.response!.savedAt, question: input.questions.map(question => question.question).join(" / "), answer: said.map(withoutAdvice).join("、") }] : [];
+  });
+}
+
+/** What a release would take up again: the words that started the stopped Turn, not the client's own "go on". */
+function stoppedWork(rows: readonly Row[], failure: Extract<Row, { kind: "failure" }> | null): Stopped | null {
+  if (!failure) return null;
+  const asked = rows.slice(0, rows.indexOf(failure)).findLast(row => row.kind === "input" && row.entry.state !== "pending" && row.entry.body.trim() !== goOnWords);
+  const step = failure.last?.kind === "tool" ? failure.last.state : null;
+  return { turnId: failure.turn.id, words: asked?.kind === "input" ? asked.entry.body : null,
+    halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
 }
 
 /** Taking back a message the agent has not read. The service says when somebody changed it first; then once more at that version. */

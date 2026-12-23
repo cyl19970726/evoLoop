@@ -5,12 +5,12 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
-import { localDay } from "../../shared/day";
-import { ask, useLink, useResource, useSpace } from "../data/hooks";
+import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
+import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
-import { waitingInOrder } from "./today/order";
+import { finishedOf, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { answeredHere, Waiting } from "./today/Waiting";
@@ -18,7 +18,7 @@ import { answeredHere, Waiting } from "./today/Waiting";
 /** Redraws once a minute, for how long things have waited. */
 function useNow(): number {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
+  useEffect(() => everyMinute(setNow), []);
   return now;
 }
 
@@ -35,10 +35,10 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const { id: spaceId } = useSpace();
   const decisions = useResource("decisions"), team = useResource("team").data, work = useResource("openWork").data, closings = useResource("closings").data;
   const goals = useResource("goals").data, stages = useResource("stages").data, milestones = useResource("milestones").data;
-  const now = useNow(), today = localDay(now);
+  const now = useNow(), zone = useZone(), today = dayOf(now, zone);
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
-  const past = !!closings && closings.day !== today, link = useLink().state;
+  const past = turned(closings, now, zone), link = useLink().state;
   useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
 
   const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null;
@@ -60,7 +60,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
     return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
   });
   const here = answeredHere();
-  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => localDay(item.at) === today) ?? [];
+  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today) ?? [];
   const answeredElsewhere = answeredToday.filter(item => !here.has(item.id));
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
@@ -69,7 +69,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="今天">{new Date(now).toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "short" })}</PageHead>
+      <PageHead title="今天">{headDate(now, zone)}</PageHead>
       {readers}
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
@@ -110,7 +110,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
               <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
                 {aims.map(goal => {
                   const stage = stages?.find(item => item.goalId === goal.id && item.state === "active");
-                  const counted = milestones?.stages.filter(item => item.goalId === goal.id).reduce((sum, item) => ({ closed: sum.closed + item.tasks.closed, total: sum.total + item.tasks.total }), { closed: 0, total: 0 });
+                  const counted = finishedOf(milestones?.stages.filter(item => item.goalId === goal.id));
                   return (
                     <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
                       <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>

@@ -21,7 +21,7 @@ const team = useResource("team");             // 团队里的智能体
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
 | `decisions`、`team` | 不要 | `task`、`document`、`goal` | 要 |
-| 下表的列表 | 不要 | `role`、`discussion`、`session` | 要（`session` 用会话 ID，不是 key） |
+| 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
 
 列表一次读多少（按编号排的，第一页不是最新的）：
 
@@ -31,7 +31,9 @@ const team = useResource("team");             // 团队里的智能体
 | `goals` | 500 | `nextCursor` 不为空 |
 | `stages`、`milestones` | 全部 | — |
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
-| `closings`：按这台电脑的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+| `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+
+`recovery` 是停住的原因（没停住时也读得到），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
 
 读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
@@ -103,7 +105,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行三种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`。要加就改 `pageCommandTypes`。
+项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
 
 `ask` 不抛错，看 `ok`。打开外面的链接用 `ask("external.open", { url })`，只放行 `https:` 和 `mailto:`。
 

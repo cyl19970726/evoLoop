@@ -18,6 +18,8 @@ export const askedAbout = (pending: Pending): string => pending.kind === "decisi
 
 interface Part { id: string; title: string; detail: string; /** What the asker says it rests on. */ facts?: string[]; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
 const advice = /\s*[（(](?:Recommended|推荐|建议)[）)]\s*$/i;
+/** An option as it is shown: what the asker recommends is marked otherwise. */
+export const withoutAdvice = (label: string): string => label.replace(advice, "");
 function partsOf(pending: Pending): Part[] {
   if (pending.kind === "decision") {
     const { item } = pending;

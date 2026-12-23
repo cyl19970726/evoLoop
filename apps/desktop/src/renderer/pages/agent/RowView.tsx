@@ -3,8 +3,9 @@ import { useState, type ReactNode, useMemo } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
-import { useWholeMessage } from "../../data/hooks";
-import { readTime } from "../../shell/state";
+import { useWholeMessage, useZone } from "../../data/hooks";
+import { ReleaseInCard, type Hold } from "./Release";
+import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
 import { Markdown } from "./Markdown";
 import { Media } from "./Media";
@@ -13,11 +14,12 @@ import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, s
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
-export function RowView({ row, latestFailure, held }: { row: Row; latestFailure: boolean; held: boolean }) {
-  return <div className={column}><Content row={row} latestFailure={latestFailure} held={held} /></div>;
+/** `hold`: given to the card of the latest stop only, while the stop holds the Session. */
+export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
+  return <div className={column}><Content row={row} latestFailure={latestFailure} hold={hold} /></div>;
 }
 
-function Content({ row, latestFailure, held }: { row: Row; latestFailure: boolean; held: boolean }) {
+function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
   switch (row.kind) {
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
@@ -25,7 +27,7 @@ function Content({ row, latestFailure, held }: { row: Row; latestFailure: boolea
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
-    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} held={held} />;
+    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
     case "working": return <Working />;
@@ -49,6 +51,7 @@ export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" |
 const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
 function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }) {
+  const zone = useZone();
   const { me, withdraw } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
@@ -59,7 +62,7 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
     <section aria-label={`${entry.author.label} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
         <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : entry.author.label}
-        {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt)}</time>}
+        {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt, zone)}</time>}
       </header>
       <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
       {media}
@@ -100,10 +103,11 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 }
 
 function Handover({ at, by, reason }: { at: string; by: string; reason: string }) {
+  const zone = useZone();
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at)} 换了主会话，{by}{reason ? `：${reason}` : ""}</span>
+      <span>{readTime(at, zone)} 换了主会话，{by}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );
@@ -263,7 +267,7 @@ const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) 
   return seen.set(target, count + 1);
 }, new Map<string, number>());
 
-function Failure({ turn, tried, last, latest, held }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; held: boolean }) {
+function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; hold: Hold | null }) {
   const { say } = useChatActions();
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
@@ -283,8 +287,9 @@ function Failure({ turn, tried, last, latest, held }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && <p>{held && why.retry ? "它停住了，放行以后才能接着做。放行现在要到工作台里做。" : why.next}</p>}
-      {latest && why.retry && !held && <div className="flex gap-2">
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold && <ReleaseInCard hold={hold} />}
+      {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
         <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
       </div>}
@@ -299,12 +304,13 @@ function Failure({ turn, tried, last, latest, held }: { turn: WorkspaceTurn; tri
 }
 
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
+  const zone = useZone();
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
       <span className="min-w-0 flex-1 truncate text-text-secondary">{receipt.question}</span>
       <span className="flex-none font-semibold">{receipt.answer}</span>
-      <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at)}</time>
+      <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
     </div>
   );
 }

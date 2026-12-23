@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { taskFacts } from "../src/renderer/pages/task";
-import { since, waitingId, waitingInOrder } from "../src/renderer/pages/today/order";
+import { finishedOf, since, waitingId, waitingInOrder } from "../src/renderer/pages/today/order";
 import { waitingCount } from "../src/shared/team";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
@@ -39,4 +39,9 @@ test("a task says only what is stored about it", () => {
   assert.deepEqual([again.status.words, again.used, again.steps.map(step => `${step.name}:${step.state}`)], ["检查没过", false, ["开工:done", "交付:done", "检查:bad", "有人用过:ahead", "完成:ahead"]]);
   assert.equal(facts("done", { observations: [{ deliveryId: "d", result: "used", createdAt: at(1) }] }).status.words, "完成了，用过了");
   assert.deepEqual(facts("cancelled").steps, []);
+});
+
+test("a cancelled Task counts neither as done nor among the goal's Tasks", () => {
+  assert.deepEqual(finishedOf([{ tasks: { closed: 3, total: 10, cancelled: 2 } }, { tasks: { closed: 1, total: 4 } }]), { closed: 2, total: 12 });
+  assert.equal(finishedOf(undefined), null);
 });

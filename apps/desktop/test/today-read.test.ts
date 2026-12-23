@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { ServiceError, type Api } from "../src/main/api";
 import { maxEventPages, maxWorkPages, readClosings, readOpenWork } from "../src/main/today";
-import { localDay, localMidnight } from "../src/shared/day";
+import { dayOf, midnightOf } from "../src/shared/day";
 
 const projectId = randomUUID();
 /** A service that pages as the real one does, and remembers what it was asked. */
@@ -62,14 +62,14 @@ test("today's finished Tasks: by the day of this computer, each once, by where i
     ...Array.from({ length: 1100 }, (_, n) => ({ taskId: randomUUID(), title: String(n), next: "in_progress", at: hour(4) })),
     { taskId: last, title: "刚办完", next: "done", at: hour(17) },
   ]));
-  const closings = await readClosings(service.api, projectId, now);
+  const closings = await readClosings(service.api, projectId, null, now);
   assert.deepEqual(closings.tasks.map(item => item.title), ["刚办完", "退回又交", "零点刚过办完"]);
-  assert.deepEqual([closings.day, closings.more, service.asked.length], [localDay(now), false, 3]);
-  assert.equal(service.asked[0]!.searchParams.get("from"), localMidnight(now).toISOString());
+  assert.deepEqual([closings.day, closings.more, service.asked.length], [dayOf(now), false, 3]);
+  assert.equal(service.asked[0]!.searchParams.get("from"), midnightOf(now).toISOString());
 });
 
 test("a day with more events than are read is said to be only a part", async () => {
-  const closings = await readClosings(fake((_url, asked) => ({ items: [], cursor: asked, more: true })).api, projectId, now);
+  const closings = await readClosings(fake((_url, asked) => ({ items: [], cursor: asked, more: true })).api, projectId, null, now);
   assert.equal(closings.more, true);
   assert.equal(maxEventPages, 40);
 });

@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskState, DiscussionRecord } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
-import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
+import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
+import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { TeamView } from "./team";
 
@@ -18,7 +19,7 @@ export interface OpenWork {
   more: boolean;
 }
 export interface DayClosings {
-  /** The day of this computer it was read for, `YYYY-MM-DD`. On another day it says nothing. */
+  /** The day it was read for, in the project's zone, `YYYY-MM-DD`. On another day it says nothing. */
   day: string;
   /** Done now and done today, newest first. */
   tasks: Array<{ id: string; title: string; at: string }>;
@@ -48,13 +49,21 @@ export interface ResourceTypes {
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
+  /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
+  recovery: { gate: SessionRecoveryGate | null };
+  /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
+  inputs: NativeInputView[];
+  /** What this identity may do that a page shows a button for. */
+  me: { mayRelease: boolean };
+  /** The zone the project's schedules agree on; null: use this computer's. */
+  zone: { timeZone: string | null };
 }
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "openWork", "closings"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "document", "goal", "role", "discussion", "session"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

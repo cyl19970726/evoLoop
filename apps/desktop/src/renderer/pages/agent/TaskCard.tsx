@@ -1,8 +1,8 @@
 /** A Task the chat is about (canvas board Agent): what it is and how far it has got. A line with nothing behind it is not drawn. */
 import type { ReactNode } from "react";
 import { Check, X } from "lucide-react";
-import { useResource } from "../../data/hooks";
-import { readTime } from "../../shell/state";
+import { useResource, useZone } from "../../data/hooks";
+import { readTime } from "../../../shared/day";
 import { taskFacts, type TaskStep, type Tone } from "../task";
 import { useChatActions } from "./context";
 import type { Row } from "./rows";
@@ -44,6 +44,7 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
 
 const stepWords: Record<TaskStep["state"], string> = { done: "完成", now: "进行中", bad: "没过", ahead: "还没到" };
 function StepLine({ step }: { step: TaskStep }) {
+  const zone = useZone();
   return (
     <li className="flex h-[30px] items-center gap-2.5 text-small">
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
@@ -52,7 +53,7 @@ function StepLine({ step }: { step: TaskStep }) {
       </span>
       <span className="sr-only">{stepWords[step.state]}：</span>
       <span className={`min-w-0 flex-1 truncate ${step.state === "ahead" ? "text-text-secondary" : ""}`}>{step.name}</span>
-      {step.at && <time dateTime={step.at} className="flex-none text-caption text-muted-foreground">{readTime(step.at)}</time>}
+      {step.at && <time dateTime={step.at} className="flex-none text-caption text-muted-foreground">{readTime(step.at, zone)}</time>}
     </li>
   );
 }

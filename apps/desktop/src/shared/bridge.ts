@@ -160,7 +160,7 @@ export type TopicMessage<T extends Topic> =
 // ---- Requests: one answer each -------------------------------------------------------------------------------------------------
 
 /** The commands a page may send. The main process adds `projectId` and `operationId` and checks the whole against the service's own schema. */
-export const pageCommandTypes = ["decision.request.answer", "session.input.reply", "session.message.cancel"] as const;
+export const pageCommandTypes = ["decision.request.answer", "session.input.reply", "session.message.cancel", "runtime.session.recovery.resume"] as const;
 export type PageCommandType = (typeof pageCommandTypes)[number];
 
 export type CommandOutcome =

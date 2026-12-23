@@ -29,3 +29,12 @@ export function since(at: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   return minutes < 1 ? "不到 1 分钟" : minutes < 60 ? `${minutes} 分钟` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} 小时` : `${Math.floor(minutes / 1440)} 天`;
 }
+
+/**
+ * How far a goal's stages are: done Tasks of all that were not cancelled. The service counts a cancelled Task as closed; its
+ * `cancelled` count, when it gives one, comes out of both numbers. Null: the goal has no stage.
+ */
+export function finishedOf(stages: ReadonlyArray<{ tasks: { closed: number; total: number; cancelled?: number } }> | undefined): { closed: number; total: number } | null {
+  if (!stages) return null;
+  return stages.reduce((sum, { tasks }) => ({ closed: sum.closed + tasks.closed - (tasks.cancelled ?? 0), total: sum.total + tasks.total - (tasks.cancelled ?? 0) }), { closed: 0, total: 0 });
+}

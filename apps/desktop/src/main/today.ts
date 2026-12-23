@@ -1,10 +1,11 @@
 /**
- * The two readings 今天 needs that no single request answers. Each says how much it reads at most, and says so when there is more: a
+ * The readings of 今天 that no single request answers. Each says how much it reads at most, and says so when there is more: a
  * page never takes the part it got for the whole.
  */
 import type { SchedEventsPage } from "@evoloop/contracts/work-board";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
-import { localDay, localMidnight } from "../shared/day";
+import type { ScheduleDefinition } from "@evoloop/contracts/scheduling";
+import { dayOf, midnightOf, projectZone, type Zone } from "../shared/day";
 import type { DayClosings, OpenWork } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 
@@ -34,11 +35,20 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
   }
 }
 
+/** The zone every schedule of the project uses, if they agree. A service that will not say leaves this computer's. */
+export async function readZone(api: Api, projectId: string): Promise<string | null> {
+  try { return projectZone(await api.read<ScheduleDefinition[]>(projectPath(projectId, "/schedules"))); }
+  catch (error) {
+    if (error instanceof ServiceError && error.status !== 401) return null;
+    throw error;
+  }
+}
+
 const states = new Set(["todo", "in_progress", "done", "cancelled"]);
 
 /** The Tasks that are done now and became so today. A Task that was done, sent back and done again is one, by where it stands last. */
-export async function readClosings(api: Api, projectId: string, now = new Date()): Promise<DayClosings> {
-  const from = encodeURIComponent(localMidnight(now).toISOString());
+export async function readClosings(api: Api, projectId: string, zone: string | null, now = new Date()): Promise<DayClosings> {
+  const at: Zone = zone ?? undefined, from = encodeURIComponent(midnightOf(now, at).toISOString());
   const last = new Map<string, { state: string; title: string; at: string }>();
   let after = "", more = false;
   for (let page = 1; ; page += 1) {
@@ -52,5 +62,5 @@ export async function readClosings(api: Api, projectId: string, now = new Date()
     after = `&after=${answer.cursor}`;
   }
   const tasks = [...last].filter(([, seen]) => seen.state === "done").map(([id, seen]) => ({ id, title: seen.title, at: seen.at }));
-  return { day: localDay(now), tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
+  return { day: dayOf(now, at), tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
 }
