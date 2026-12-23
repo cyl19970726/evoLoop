@@ -1,10 +1,11 @@
 // How the coordinator's entry point (main.ts) reads the private groupHarness configuration for the harness: which entries the pump runs, how
-// often it runs, the send gate's mode, and the harness part of a group assistant's Turn context. Kept here so the wiring is tested: with no
-// groupHarness entry, or only disabled ones, none of these touches a harness table or changes a Turn's context.
+// often it runs, the send gate's mode and thresholds, and the harness part of a group assistant's Turn context. Kept here so the wiring is tested:
+// with no groupHarness entry, only disabled ones, or a groupHarness section that does not parse, none of these touches a harness table or changes
+// a Turn's context; the last one the pump reports each round.
 import type { HarnessContextStore, ExtraLines } from "./context.js";
 import { withHarnessContext } from "./context.js";
 import type { GroupHarnessEntry } from "./configuration.js";
-import { sendGateModeOf, type SendGateMode } from "./outbound.js";
+import { gateSettingsOf, sendGateModeOf, type GateSettings, type SendGateMode } from "./outbound.js";
 
 /** The pump's longest wait between rounds: each enabled entry may ask for a shorter one. */
 export const HARNESS_MAX_POLL_MS = 15_000;
@@ -12,10 +13,12 @@ export const HARNESS_MAX_POLL_MS = 15_000;
 export interface HarnessMessage { projectId: string; target: { kind: string; sessionId?: string | undefined } }
 
 export interface HarnessWiring {
-  /** The enabled entries, read again each round. */
+  /** The enabled entries, read again each round; throws when the groupHarness section does not parse (the pump reports it). */
   entries(): Promise<GroupHarnessEntry[]>;
-  /** The send gate's mode for one project. */
+  /** The send gate's mode for one project; throws GroupHarnessConfigurationError when the groupHarness section does not parse. */
   sendGate(projectId: string): Promise<SendGateMode>;
+  /** The send gate's thresholds and the group's owners; throws as sendGate does. */
+  gateSettings(projectId: string, groupId: string): Promise<GateSettings>;
   /**
    * The Role context of an owned Session's Turn with the harness part after it. Anything but an owned Session is left alone without reading
    * the configuration; with no enabled entry for the project the store is never asked.
@@ -24,12 +27,45 @@ export interface HarnessWiring {
     extra: (projectId: string, sessionId: string) => ExtraLines): Promise<string | null>;
 }
 
-/** `load` reads the groupHarness array of the private integrations file (undefined when the file has none). */
-export function harnessWiring(load: () => Promise<readonly GroupHarnessEntry[] | undefined>): HarnessWiring {
-  const all = async () => [...(await load() ?? [])];
+/** The groupHarness section of the private integrations file does not parse: its message names the paths and rules, never a value. */
+export class GroupHarnessConfigurationError extends Error {
+  constructor(detail: string) { super(`groupHarness configuration is invalid: ${detail}`); this.name = "GroupHarnessConfigurationError"; }
+}
+/**
+ * The pump's error report. An invalid configuration is printed with its reason once, and again only when the reason changes (the pump hits it
+ * every round); other errors print their context and code or name, not their message, which may hold a row's values.
+ */
+export function harnessErrorReporter(print: (line: string) => void): (error: unknown, context: string) => void {
+  let lastConfiguration: string | null = null;
+  return (error, context) => {
+    if (error instanceof GroupHarnessConfigurationError) {
+      if (error.message !== lastConfiguration) print(`Group harness is off until the configuration is fixed: ${error.message.slice(0, 1200)}`);
+      lastConfiguration = error.message;
+      return;
+    }
+    if (context === "round") lastConfiguration = null;
+    const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.name : typeof error;
+    print(`Group harness ${context} failed (${code}); it is tried again next round.`);
+  };
+}
+
+/** What `load` reads from the private integrations file: its groupHarness entries (none when absent or invalid) and why they are invalid. */
+export interface HarnessConfiguration { groupHarness?: readonly GroupHarnessEntry[] | undefined; groupHarnessError?: string | null | undefined }
+export function harnessWiring(load: () => Promise<HarnessConfiguration>): HarnessWiring {
+  const all = async () => [...((await load()).groupHarness ?? [])];
+  // The send gate never reads an invalid configuration as "no entries": for an enforcing project that would let everything through. It fails,
+  // and the CLI treats the gate as unavailable.
+  const valid = async () => {
+    const loaded = await load();
+    if (loaded.groupHarnessError) throw new GroupHarnessConfigurationError(loaded.groupHarnessError);
+    return [...(loaded.groupHarness ?? [])];
+  };
   return {
-    entries: async () => (await all()).filter(entry => entry.enabled),
-    sendGate: async projectId => sendGateModeOf(await all(), projectId),
+    entries: async () => {
+      return (await valid()).filter(entry => entry.enabled);
+    },
+    sendGate: async projectId => sendGateModeOf(await valid(), projectId),
+    gateSettings: async (projectId, groupId) => gateSettingsOf(await valid(), projectId, groupId),
     roleContext: async (message, base, store, extra) => {
       if (message.target.kind !== "owned" || !message.target.sessionId) return base;
       const sessionId = message.target.sessionId;

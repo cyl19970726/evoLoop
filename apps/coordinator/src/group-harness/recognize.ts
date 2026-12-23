@@ -11,9 +11,11 @@ export interface PlatformResult {
   operation: string | null; orderRef: string | null; accountRef: string | null; step: string | null;
   httpStatus: number | null; write: boolean;
 }
-export interface CommandRecord { command: string; output: string; exitCode: number | null }
+/** One command the Turn ran; startedAt is when it started, when the runtime said (else null). */
+export interface CommandRecord { command: string; output: string; exitCode: number | null; startedAt?: string | null }
 /** One incoming group message the group assistant read in this Turn (a wx-cli event page in its read command's output). */
-export interface IncomingEvent { cursor: string; sender: string | null; text: string }
+/** An incoming group message a read command printed; readAt is when that read started (null when the runtime did not say). */
+export interface IncomingEvent { cursor: string; sender: string | null; text: string; readAt?: string | null }
 export interface TurnFacts {
   itemCount: number; commands: CommandRecord[]; platform: PlatformResult[];
   /** Incoming messages from the group read commands, in cursor order, each cursor once. */
@@ -51,7 +53,9 @@ export function commandOf(item: unknown): CommandRecord | null {
   const command = typeof x.command === "string" ? x.command : Array.isArray(x.command) ? x.command.filter(part => typeof part === "string").join(" ") : "";
   const output = typeof x.aggregatedOutput === "string" ? x.aggregatedOutput : "";
   const exitCode = typeof x.exitCode === "number" && Number.isSafeInteger(x.exitCode) ? x.exitCode : null;
-  return { command, output, exitCode };
+  // The start, else the end: a message the read returned was there no later than either, so neither makes a reply look later than it was read.
+  const ms = [x.startedAtMs, x.completedAtMs].find(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 8.64e15) as number | undefined;
+  return { command, output, exitCode, startedAt: ms === undefined ? null : new Date(ms).toISOString() };
 }
 
 /** Every standard line in one output, in order. A malformed line is skipped, not guessed. */
@@ -132,7 +136,8 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
   for (const record of commands) {
     const standard = envelopeResults(record.output);
     platform.push(...(standard.length ? standard : patternResults(record, recognizers)));
-    if (read?.test(record.command)) for (const event of incomingEvents(record.output)) if (!incoming.has(event.cursor)) incoming.set(event.cursor, event);
+    // The first read that showed a message is when it was read.
+    if (read?.test(record.command)) for (const event of incomingEvents(record.output)) if (!incoming.has(event.cursor)) incoming.set(event.cursor, { ...event, readAt: record.startedAt ?? null });
     if (send?.test(record.command)) directSends++;
   }
   const ordered = [...incoming.values()].sort((a, b) => a.cursor.localeCompare(b.cursor, undefined, { numeric: true }));
