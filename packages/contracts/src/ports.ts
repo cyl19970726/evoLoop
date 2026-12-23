@@ -39,6 +39,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   /** Queue capability is optional for legacy in-memory adapters; commands reject its absence. */
   queue?: QueueReader;
   sessionMessages?: SessionMessageReader;
+  seats?: import("./seats.js").SeatReader;
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
@@ -104,6 +105,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   latestPreconditionMark(deliveryId: string): Promise<{ markId: string; generation: number; voided: boolean } | null>;
   listObservations(taskId: string): Promise<ConsumerObservation[]>;
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
+  /** Handovers, live-use plans and records (migration 200). */
+  liveUse?: import("./live-use.js").LiveUseStore;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
   /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
   /** `flowRole`: a checker a Flow queued on the current Delivery, or that Delivery's author; the two may talk outside team channels. */
@@ -181,6 +184,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   recovery?: import('./session-recovery.js').SessionRecoveryTransaction;
   queue?: QueueTransaction;
   sessionMessages?: SessionMessageTransaction;
+  seats?: import("./seats.js").SeatTransaction;
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;

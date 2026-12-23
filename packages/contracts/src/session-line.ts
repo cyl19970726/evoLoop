@@ -42,6 +42,8 @@ export interface SessionLineEntry {
   source: "leader" | "schedule" | "rework" | "task_timing"; sourceActorId: string; scheduleId: string | null;
   /** Internal rework entries cite the exact failed/unused observation and Delivery that created them. */
   reworkObservationId: string | null; reworkDeliveryId: string | null; releaseRule: "run_end";
+  /** Set instead of `reworkObservationId` when a `bad` record of real use sent the Delivery back (migration 200). */
+  reworkLiveUseId?: string | null;
   runId: string | null; runEndedAt: string | null; version: number; appendedAt: string; updatedAt: string;
 }
 export interface SessionLineEvent {

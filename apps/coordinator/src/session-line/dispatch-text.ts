@@ -4,6 +4,7 @@
 //  2. The text never names a Task revision. The Run is bound to a revision the dispatch creates after the text is written, so a number written here would be the one before it;
 //     the confirmation and the Run handoff both say where to read the revision that counts.
 import type { ConsumerObservation } from "@evoloop/contracts/workflow";
+import type { LiveUseRecord } from "@evoloop/contracts/live-use";
 
 /** The runtime.run.reserve input limit (a command text field). The Run instruction stays below it with room to spare. */
 export const RUN_INPUT_LIMIT = 4000;
@@ -14,7 +15,9 @@ const MESSAGE_BUDGET = RUN_INPUT_LIMIT - 100;
 export interface ReworkSource {
   deliveryId: string;
   observation: Pick<ConsumerObservation, "id" | "observer" | "result" | "evidence" | "reason" | "createdAt"> | null;
-  observationId: string;
+  observationId: string | null;
+  /** Set when a `bad` record of real use sent the Delivery back; then there is no observation. */
+  liveUse?: { id: string; record: Pick<LiveUseRecord, "actorId" | "where" | "seen" | "usedAt"> | null };
 }
 
 const resultWord: Record<string, string> = { failed: "failed（没做到）", notUsed: "notUsed（没被使用）", used: "used" };
@@ -24,6 +27,16 @@ const cut = (text: string, limit: number): { text: string; cut: boolean } =>
 
 /** The rework paragraph, at most `budget` characters: the header always, then evidence and reason sharing what is left (the reason gets its share first, it is the shorter one). */
 export function reworkBlock(projectId: string, taskId: string, source: ReworkSource, budget: number): string {
+  if (source.liveUse) {
+    const { id, record } = source.liveUse;
+    const read = `读全文：evoloop task ${taskId} --project ${projectId}，在返回的 completion.liveUse.records 里找编号 ${id}。`;
+    const head = ["【返工】这不是新任务：交付真用下来不好，被退回了，请按实际看到的问题改，然后重新交付。",
+      `针对交付 ${source.deliveryId}；真用记录 ${id}${record ? `（使用者 ${record.actorId}，${record.usedAt}）` : ""}。`];
+    if (!record) return [...head, `这条记录现在读不到原文。${read}`].join("\n");
+    const room = Math.max(200, budget - [...head, record.where, read].join("\n").length - 60);
+    const seen = cut(record.seen, room);
+    return [...head, `在哪用的：${record.where}`, `实际看到：${seen.text}`, seen.cut ? `（原文较长，已截断。${read}）` : read].join("\n");
+  }
   const o = source.observation;
   const read = `读全文：evoloop task ${taskId} --project ${projectId}，在返回的 observations 里找编号 ${source.observationId}。`;
   const head = [

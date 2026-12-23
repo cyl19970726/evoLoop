@@ -15,6 +15,7 @@ const nextSteps: Record<LeaderWorkPhase, string> = {
   running: "等这次执行结束；执行结束不等于验收通过",
   awaiting_delivery: "等执行的智能体提交结果；没有交付前不推定结果",
   awaiting_acceptance: "等验收者核对交付与实际使用",
+  awaiting_live_use: "交了，等约定的使用者真用；不用派活",
   awaiting_prerequisite: "验收者已签 used，不需要再验收；等所列前置任务完成后关闭",
   awaiting_release: "验收者已签 used，不需要再验收；等发布责任者发布后关闭",
   awaiting_close: "验收者已签 used，不需要再验收；等负责关闭的责任者关闭",

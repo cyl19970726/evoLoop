@@ -32,11 +32,12 @@ class Source {
   text(id: string, delta: string) { this.send({ kind: "text-delta", itemId: id, delta }); }
 }
 async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBufferedBytes?: number; drainMs?: number } = {}) {
-  const state = { rows: over.rows ?? [], floor: over.floor ?? 0, heads: 0, reads: 0, admitting: Promise.resolve(), looking: Promise.resolve(), credentials: [entry("full"), entry("plain", { permissions: ["task"] }),
+  const state = { rows: over.rows ?? [], seats: [] as Array<[string, string]>, floor: over.floor ?? 0, heads: 0, reads: 0, admitting: Promise.resolve(), looking: Promise.resolve(), credentials: [entry("full"), entry("plain", { permissions: ["task"] }),
     entry("owner", { identityKind: "human", permissions: ["task"], decisions: true }), entry("scoped", { sessionIds: [randomUUID()] })] as unknown as AuthConfig };
   const headOf = () => Math.max(state.floor, state.rows.at(-1)?.event.seq ?? 0);
   const reads = {
     head: async () => { state.heads++; await state.looking; return headOf(); },
+    seats: async () => new Map(state.seats),
     read: async (_p: string, after: number, limit: number): Promise<ProjectEventPage> => {
       state.reads++;
       const head = headOf(), reset = after < state.floor ? "expired" as const : after > head ? "ahead" as const : null;
@@ -152,6 +153,25 @@ test("chat: text with offsets for who may open the Session, nothing at all for w
     for (const l of s.source.breaks) l("gone");
     await full.until(() => full.of("chat.reset").length === 1);
     for (const c of [plain, scoped]) assert.deepEqual(c.kinds(), ["ready"]);
+  } finally { await s.app.close(); }
+});
+
+test("chat frames name the seat of the Session, and follow a change of the seat's Session", async () => {
+  const s = await start();
+  const seatId = randomUUID(), elsewhere = randomUUID();
+  s.state.seats = [[sessionId, seatId]];
+  try {
+    const c = await open(s, "full");
+    s.source.item("first"); s.source.text("first", "hello");
+    await c.until(() => c.of("chat.delta").length, "the first delta");
+    assert.deepEqual([...c.of("chat.item"), ...c.of("chat.delta")].map(frame => frame.seatId), [seatId, seatId]);
+    // The seat moves to another Session: the event that says so reloads the map.
+    s.state.seats = [[elsewhere, seatId]];
+    s.state.rows.push({ event: { kind: "object.changed", seq: 1, at, objectType: "seat", objectId: seatId, revision: null, sessionId: elsewhere, seatId }, audience: null });
+    await c.until(() => c.of("object.changed").length, "the seat event");
+    s.source.text("first", " again");
+    await c.until(() => c.of("chat.delta").length === 2, "the second delta");
+    assert.equal(c.of("chat.delta")[1]!.seatId, null);
   } finally { await s.app.close(); }
 });
 

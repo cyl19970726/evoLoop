@@ -34,9 +34,9 @@ export interface ObjectChangedEvent extends StoredFrame {
   objectId: string;
   /** The object's `version` when the transaction committed; null when only something that belongs to it changed. One event per transaction. */
   revision: number | null;
-  /** The Session a message, direct input or Run belongs to; null for the others. */
+  /** The Session a message, direct input or Run belongs to; a seat's current main one when the seat's own row changed; null for the others. */
   sessionId: string | null;
-  /** The seat that Session is the main Session of. Always null until the seat registry (package D) is in. */
+  /** The seat that has this Session as its main one when the frame is read or sent; null when none has. */
   seatId: string | null;
 }
 

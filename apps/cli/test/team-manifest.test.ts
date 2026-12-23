@@ -104,7 +104,7 @@ test("team apply, named dispatch, reply and inbox use the existing actor-bound r
   assert.equal(sent[1].to, "dev");
   assert.equal(sent[2].action, "return");
   // `work inbox` also reads the decision requests and the deliveries that wait for this identity (the paths 待我处理 uses), so they are not left to a database query.
-  assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/decisions-for-me", "/acceptance-relay/mine", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
+  assert.deepEqual(reads, ["/team", "/handoffs/inbox", "/decisions-for-me", "/acceptance-relay/mine", "/live-use", "/tasks/" + taskId + "/handoffs"].map(p => "/api/projects/" + projectId + p));
   assert.equal((await run(["receipts", "show", sent[1].operationId], env)).data.state, "confirmed");
 });
 

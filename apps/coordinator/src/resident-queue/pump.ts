@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal, type ResidentQueue, type ResidentQueueEntry }
   from "@evoloop/contracts";
-import type { WorkflowService } from "@evoloop/core";
+import { HELD_FOR_HANDOVER, type WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
 
 const terminal=new Set(["completed","failed","interrupted"]);
@@ -44,7 +44,8 @@ export class ResidentQueuePump {
     const entries=[...queue.entries].sort((a,b)=>a.position-b.position);
     for(const entry of entries){
       if(entry.state==="claimed"&&entry.claimId&&!entry.holdCode)await this.releaseIfAccepted(queue,entry,lead);
-      if(entry.state!=="queued")continue;
+      const waitsForHandover=entry.state==="held"&&entry.holdCode==="dependency"&&entry.holdReason===HELD_FOR_HANDOVER;
+      if(entry.state!=="queued"&&!waitsForHandover)continue;
       if(await this.deps.messageBusy?.(queue.projectId,entry.sessionId))continue;
       if(entry.dependsOn.some(id=>entries.find(x=>x.id===id)?.state!=="released"))continue;
       if(entries.some(prior=>prior.position<entry.position&&prior.sessionId===entry.sessionId&&prior.state!=="released"))continue;
@@ -62,6 +63,8 @@ export class ResidentQueuePump {
         if(error instanceof Error&&error.message==='SESSION_MESSAGE_BUSY')return;
         // A held provider starts nothing: the entry stays queued with no saved result and is claimed afresh after the release.
         if(error instanceof DomainError&&error.code==='PROVIDER_HELD')return;
+        // The entry still waits for its prerequisite's next handover; others may go on.
+        if(error instanceof DomainError&&error.code==='QUEUE_DEPENDENCY_NOT_YET')continue;
         throw error;
       }
       if(result.status==="rejected"&&!["QUEUE_NOT_ADOPTED","VERSION_CONFLICT","ENTRY_UNAVAILABLE"].includes(result.code))
@@ -76,9 +79,15 @@ export class ResidentQueuePump {
     const run=await this.deps.workflow.getRuntimeRun(lead,queue.projectId,last.runId);
     if(!terminal.has(run.state))return;
     const detail=await this.deps.workflow.getTask(lead,queue.projectId,entry.taskId);
-    const task=detail.task;if(task.state!=="done")return;
+    const task=detail.task;
     const latest=[...(detail.deliveries??[])].sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).at(-1);
     if(!latest||latest.runId!==last.runId||latest.technicalResult!=="passed")return;
+    // A `used` Task that is handed over leaves the queue: it waits for its use, the next item does not wait for that (DEC-073).
+    if(task.state!=="done"){
+      if(detail.completion?.handedOver?.deliveryId!==latest.id)return;
+      await this.release(queue,entry,lead,last.runId,latest.id);
+      return;
+    }
     const closure=[...(detail.closures??[])].filter(x=>x.taskRevisionId===task.currentRevisionId&&
       x.acceptanceResult==="met"&&x.deliveryId===latest.id)
       .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).at(-1);
@@ -88,9 +97,18 @@ export class ResidentQueuePump {
         .sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).at(-1);
       if(observation?.result!=="used")return;
     }
-    const operationId=queueIntentId("release",queue.projectId,queue.id,entry.id,last.runId,closure.id);
-    const result=await this.deps.workflow.execute(lead,{type:"queue.release",projectId:queue.projectId,
-      queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,operationId});
-    if(result.status==="rejected")this.deps.onError(new Error(`queue release ${result.code}`));
+    await this.release(queue,entry,lead,last.runId,closure.id);
+  }
+  private async release(queue:ResidentQueue,entry:ResidentQueueEntry,lead:Principal,runId:string,evidenceId:string):Promise<void> {
+    // A hold and its lifting change the entry version: the next release is then a new intent, not the refused one replayed.
+    const operationId=queueIntentId("release",queue.projectId,queue.id,entry.id,String(entry.version),runId,evidenceId);
+    try{
+      const result=await this.deps.workflow.execute(lead,{type:"queue.release",projectId:queue.projectId,
+        queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,operationId});
+      if(result.status==="rejected")this.deps.onError(new Error(`queue release ${result.code}`));
+    }catch(error){
+      // Nothing was saved: the next round asks again.
+      if(!(error instanceof DomainError&&error.code==='QUEUE_RELEASE_NOT_YET'))throw error;
+    }
   }
 }

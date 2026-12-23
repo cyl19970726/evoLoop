@@ -23,17 +23,24 @@ export async function projectEventHead(db: Db, projectId: string): Promise<numbe
   return Number((await db.query(`SELECT ${HEAD} AS head`, [projectId])).rows[0].head);
 }
 
+/** Which seat each current main Session belongs to. */
+export async function seatSessions(db: Db, projectId: string): Promise<Map<string, string>> {
+  const { rows } = await db.query("SELECT current_session_id,seat_id FROM agent_seat WHERE project_id=$1 AND current_session_id IS NOT NULL", [projectId]);
+  return new Map(rows.map(r => [r.current_session_id as string, r.seat_id as string]));
+}
+
 export async function readProjectEvents(db: Db, projectId: string, after: number, limit: number): Promise<ProjectEventPage> {
   // The rows first: if retention deletes some of them meanwhile, the floor read afterwards says so.
-  const found = (await db.query(`SELECT seq,at,kind,object_type,object_id,revision,state,session_id,audience FROM project_event
-    WHERE project_id=$1 AND seq>$2 ORDER BY seq LIMIT $3`, [projectId, after, limit + 1])).rows;
+  // The seat is whoever has that Session as its main one now; a Session is the main one of at most one seat.
+  const found = (await db.query(`SELECT e.seq,e.at,e.kind,e.object_type,e.object_id,e.revision,e.state,e.session_id,e.audience,s.seat_id
+    FROM project_event e LEFT JOIN agent_seat s ON s.project_id=e.project_id AND s.current_session_id=e.session_id
+    WHERE e.project_id=$1 AND e.seq>$2 ORDER BY e.seq LIMIT $3`, [projectId, after, limit + 1])).rows;
   const bounds = (await db.query(`SELECT ${HEAD} AS head,(SELECT floor_seq FROM project_event_floor WHERE project_id=$1) AS floor`, [projectId])).rows[0];
   const head = Number(bounds.head);
   const reset = bounds.floor !== null && after < Number(bounds.floor) ? "expired" : after > head ? "ahead" : null;
   if (reset) return { rows: [], cursor: head, head, reset, more: false };
   const rows = found.slice(0, limit).map((r): ProjectEventRow => {
-    // seatId is filled once the seat registry (package D) is in.
-    const base = { seq: Number(r.seq), at: (r.at as Date).toISOString(), seatId: null };
+    const base = { seq: Number(r.seq), at: (r.at as Date).toISOString(), seatId: r.seat_id as string | null };
     const event: StoredProjectEvent = r.kind === "session.state"
       ? { ...base, kind: "session.state", sessionId: r.object_id, sessionKey: `owned:${r.object_id}`, state: r.state as ProjectSessionState }
       : r.kind === "decision.changed"

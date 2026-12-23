@@ -29,6 +29,9 @@ interface Template {
   acceptanceMode: string | null; evidence: string; stopCondition: string;
   /** The Task's declared acceptance convention travels with every copy; the precondition mark belongs to one delivery and does not. */
   acceptanceTarget: string | null; acceptancePurpose?: string | null; acceptancePrecondition: string | null; completionBoundary: string | null;
+  /** Acceptance items, size and who is to really use it (migration 200); absent on templates written before. */
+  acceptanceItems?: unknown[] | null; notPass?: string | null; taskSize?: string | null;
+  liveUse?: { by: string; where: string } | null;
   visualEvidence?: import("@evoloop/contracts").TaskRevision["visualEvidence"];
   documentIds: string[]; dependencyIds: string[]; priority: number | null;
 }
@@ -154,12 +157,16 @@ async function templateFromTask(client: PoolClient, projectId: string, taskId: s
   const links = await client.query(`SELECT document_id FROM task_document_link WHERE project_id=$1 AND task_id=$2 ORDER BY document_id`, [projectId, taskId]);
   const deps = await client.query(`SELECT depends_on_task_id FROM task_dependency WHERE project_id=$1 AND task_id=$2 ORDER BY depends_on_task_id`, [projectId, taskId]);
   const plan = await client.query(`SELECT priority FROM task_work_plan WHERE project_id=$1 AND task_id=$2`,[projectId,taskId]);
+  const liveUse = (await client.query(`SELECT by_actor_id,used_where FROM task_live_use_plan WHERE project_id=$1 AND task_id=$2
+    ORDER BY version DESC LIMIT 1`, [projectId, taskId])).rows[0];
   const authored = withoutLateStartRule({ content: t.body, acceptance: t.acceptance });
   return { title: t.title, content: authored.content, acceptance: authored.acceptance, owner: t.owner,
     visualEvidence: t.visual_evidence ?? undefined, kind: t.kind, domainId: t.domain_id, method: t.method ?? null, sourceTaskId: taskId, sourceTaskRevisionId: t.current_revision_id,
     stageId: p.stage_id, consumer: p.consumer, useRequired: p.use_required,
     acceptanceMode: p.acceptance_mode, evidence: p.evidence, stopCondition: p.stop_condition,
     acceptanceTarget: p.acceptance_target ?? null, acceptancePurpose: p.acceptance_purpose ?? null, acceptancePrecondition: p.acceptance_precondition ?? null, completionBoundary: p.completion_boundary ?? null,
+    acceptanceItems: p.acceptance_items ?? null, notPass: p.not_pass ?? null, taskSize: p.task_size ?? null,
+    liveUse: liveUse ? { by: liveUse.by_actor_id, where: liveUse.used_where } : null,
     documentIds: links.rows.map(r => r.document_id), dependencyIds: deps.rows.map(r => r.depends_on_task_id),
     priority: plan.rows[0]?.priority ?? null };
 }
@@ -193,7 +200,8 @@ async function validateTemplate(client: PoolClient, projectId: string, template:
         OR EXISTS(SELECT 1 FROM resident_queue_claim q JOIN resident_queue_attempt a
           ON a.project_id=q.project_id AND a.claim_id=q.claim_id
           WHERE q.project_id=t.project_id AND q.task_id=t.task_id AND q.release_kind='accepted'
-            AND a.task_revision_id=t.current_revision_id))`, [projectId, id]);
+            AND a.task_revision_id=t.current_revision_id)
+        OR task_handed_over_delivery(t.project_id,t.task_id) IS NOT NULL)`, [projectId, id]);
     if (!result.rows.length) throw new TaskTimingConflict(`dependency ${id} needs review before copying`);
   }
 }
@@ -284,17 +292,20 @@ async function reviseCurrentTask(client: PoolClient, projectId: string, taskId: 
       AND task_revision_id=$3 AND basis_set_id=$4`,[projectId,taskId,revisionId,nextBasisId]);
   }
   const proposal = await client.query(`SELECT p.stage_id,p.consumer,p.use_required,p.acceptance_mode,
-    p.evidence,p.stop_condition,p.acceptance_target,p.acceptance_precondition,p.acceptance_purpose,p.completion_boundary FROM task_proposal p JOIN task_revision r
+    p.evidence,p.stop_condition,p.acceptance_target,p.acceptance_precondition,p.acceptance_purpose,p.completion_boundary,
+    p.acceptance_items,p.not_pass,p.task_size FROM task_proposal p JOIN task_revision r
       ON r.project_id=p.project_id AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
     WHERE p.project_id=$1 AND p.task_id=$2 AND r.version<=$3
     ORDER BY r.version DESC LIMIT 1`,[projectId,taskId,t.version]);
   const p = proposal.rows[0];
   if (!p) throw new TaskTimingConflict("Task proposal is missing");
   await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,stage_id,consumer,
-    use_required,acceptance_mode,evidence,stop_condition,acceptance_target,acceptance_precondition,created_at,completion_boundary,acceptance_purpose)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,[projectId,taskId,revisionId,p.stage_id,
+    use_required,acceptance_mode,evidence,stop_condition,acceptance_target,acceptance_precondition,created_at,completion_boundary,acceptance_purpose,
+    acceptance_items,not_pass,task_size)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,[projectId,taskId,revisionId,p.stage_id,
       p.consumer,p.use_required,p.acceptance_mode,p.evidence,p.stop_condition,
-      p.acceptance_target ?? null,p.acceptance_precondition ?? null,nowUtc,p.completion_boundary ?? null,p.acceptance_purpose ?? null]);
+      p.acceptance_target ?? null,p.acceptance_precondition ?? null,nowUtc,p.completion_boundary ?? null,p.acceptance_purpose ?? null,
+      p.acceptance_items ? JSON.stringify(p.acceptance_items) : null,p.not_pass ?? null,p.task_size ?? null]);
   await client.query(`UPDATE task SET version=$3,current_revision_id=$4,title=$5,acceptance=$6,
     content_revision_id=$7 WHERE project_id=$1 AND task_id=$2`,[projectId,taskId,t.version+1,
       revisionId,title,acceptance,contentRevisionId]);
@@ -655,10 +666,15 @@ export class PgTaskTimingStore {
             [projectId,taskId,taskRevisionId,t.title,t.acceptance,t.owner,t.kind,t.domainId,documentId,contentRevisionId,
               actorId,reason,nowUtc,t.visualEvidence ?? null,t.method ?? null]);
           await client.query(`INSERT INTO task_proposal(project_id,task_id,task_revision_id,stage_id,consumer,use_required,
-            acceptance_mode,evidence,stop_condition,acceptance_target,acceptance_precondition,created_at,completion_boundary,acceptance_purpose)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            acceptance_mode,evidence,stop_condition,acceptance_target,acceptance_precondition,created_at,completion_boundary,acceptance_purpose,
+            acceptance_items,not_pass,task_size)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
             [projectId,taskId,taskRevisionId,t.stageId,t.consumer,t.useRequired,t.acceptanceMode,t.evidence,t.stopCondition,
-              t.acceptanceTarget,t.acceptancePrecondition,nowUtc,t.completionBoundary,t.acceptancePurpose ?? null]);
+              t.acceptanceTarget,t.acceptancePrecondition,nowUtc,t.completionBoundary,t.acceptancePurpose ?? null,
+              t.acceptanceItems ? JSON.stringify(t.acceptanceItems) : null,t.notPass ?? null,t.taskSize ?? null]);
+          // A copy keeps who tries it and where; when is the copy's own time.
+          if (t.liveUse) await client.query(`INSERT INTO task_live_use_plan(project_id,task_id,version,by_actor_id,due_at,used_where,actor_id,reason,created_at)
+            VALUES($1,$2,1,$3,$4,$5,$6,$7,$8)`,[projectId,taskId,t.liveUse.by,plannedAtUtc,t.liveUse.where,actorId,reason,nowUtc]);
           // Ownership side table: a series-made Task is "not part of any stage (schedule routine)" unless its template names a stage.
           {
             const reasonText = t.stageId ? `Task timing series ${row.series_id} template stage` : "不属于阶段（日程例行）";
