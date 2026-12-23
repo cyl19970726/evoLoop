@@ -22,6 +22,9 @@ test("events are read whole however the bytes are cut, comments are skipped, an 
   const bytes = new TextEncoder().encode("id: 1\nevent: a\ndata: {\"字\":1}\n\n: keep-alive\n\ndata: x\r\ndata: y\r\n\r\ndata: cut off");
   assert.deepEqual(await collect(stream(...[...bytes].map(byte => Uint8Array.of(byte)))), ['{"字":1}', "x\ny"]);
   assert.deepEqual(await collect(stream(bytes)), ['{"字":1}', "x\ny"]);
+  const some: string[] = [];
+  for await (const data of sseData(stream(bytes), undefined, event => event !== "a")) some.push(data);
+  assert.deepEqual(some, ["x\ny"], "an event nobody wants is not handed on, the next one is");
 });
 
 test("every kind of object the service reports makes something stale that a page can read", () => {
@@ -31,7 +34,7 @@ test("every kind of object the service reports makes something stale that a page
   assert.deepEqual(names, {
     task: [`task:${uuid(1)}`, "tasks:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "decisions:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [`session:${uuid(1)}`, "team:"],
-    message: [`session:${uuid(2)}`], direct_input: [`session:${uuid(2)}`], run: [`session:${uuid(2)}`],
+    message: [`session:${uuid(2)}`], direct_input: [`session:${uuid(2)}`], run: [`session:${uuid(2)}`], seat: ["team:"],
   });
   assert.deepEqual(Object.keys(sources).sort(), [...listNames, ...objectNames].sort(), "every name has a place it is read from");
 });
@@ -95,7 +98,7 @@ test("the team until seats are in: active roles, the Session that moved last, th
 test("a chat grows by patches and unchanged entries keep their identity", () => {
   const entry = (id: string, body: string) => ({ kind: "message", role: "assistant", id, body }) as never;
   const before = { data: { title: "", older: "end", outgoing: [], session: null, segments: [{ sessionKey: "s", handover: null, turns: [], entries: [entry("a", "一"), entry("b", "二")] }] }, readAt: null, freshness: "current", error: null } as Snapshot<ChatView>;
-  const after = applyChat(before, { kind: "patches", patches: [{ op: "text", sessionKey: "s", entryId: "b", text: "三" }, { op: "entry", sessionKey: "s", entry: entry("c", "四") }] })!;
+  const after = applyChat(before, { kind: "patches", patches: [{ op: "text", sessionKey: "s", entryId: "b", text: "三" }, { op: "entry", sessionKey: "s", entry: entry("c", "四"), before: null }] })!;
   assert.deepEqual(after.data!.segments[0]!.entries.map(item => (item as { body: string }).body), ["一", "二三", "四"]);
   assert.equal(after.data!.segments[0]!.entries[0], before.data!.segments[0]!.entries[0]);
 });

@@ -30,19 +30,19 @@ CREATE TABLE resource (
 CREATE TABLE chat (
   session_key      TEXT PRIMARY KEY,
   title            TEXT NOT NULL,
-  older_cursor     TEXT,              -- timeline nextCursor; NULL: everything older is here
-  messages_cursor  TEXT,              -- timeline messagesCursor, advances on its own
+  older_cursor     TEXT,              -- timeline nextCursor; NULL: everything older is here; '?': there is more, the place has to be found again
+  messages_cursor  TEXT,              -- timeline messagesCursor, advances on its own; same '?'
   read_at          TEXT NOT NULL,
   stale            INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
   used_at          TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE chat_entry (
   session_key  TEXT NOT NULL REFERENCES chat(session_key) ON DELETE CASCADE,
-  entry_id     TEXT NOT NULL,
-  place        REAL NOT NULL,         -- order on screen; older pages go in below the smallest
-  turn_id      TEXT,
+  entry_key    TEXT NOT NULL,         -- the native item, or the saved message
+  place        REAL,                  -- order of the native record; NULL: a saved message that belongs to no native item yet, ordered by its time
+  at           TEXT,                  -- when it happened, when known
   body         TEXT NOT NULL,         -- JSON WorkspaceEntry without tool detail, output tail and diffs
-  PRIMARY KEY (session_key, entry_id)
+  PRIMARY KEY (session_key, entry_key)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX chat_entry_place ON chat_entry(session_key, place);
 CREATE TABLE chat_turn (
@@ -52,7 +52,7 @@ CREATE TABLE chat_turn (
   PRIMARY KEY (session_key, turn_id)
 ) STRICT, WITHOUT ROWID;
 
--- The person's own words, not sent. Survives everything except signing out.
+-- The person's own words, not sent. Survives everything except the person signing out, also the end of the token.
 CREATE TABLE draft (
   key         TEXT PRIMARY KEY,       -- for a chat: 'chat:' and the seat or Session
   text        TEXT NOT NULL,
@@ -65,7 +65,7 @@ CREATE TABLE outgoing (
   kind          TEXT NOT NULL CHECK (kind IN ('chat', 'command')),
   target        TEXT,                 -- for a chat: JSON ChatTarget
   message_id    TEXT,                 -- for a chat: the id its timeline entry will carry
-  request       TEXT NOT NULL,        -- JSON: exactly what is sent, so sending it again is the same operation
+  request       TEXT NOT NULL,        -- JSON: what is sent, so sending it again is the same operation
   state         TEXT NOT NULL CHECK (state IN ('sending', 'unconfirmed', 'refused', 'waiting')),
   error         TEXT,                 -- JSON Failure
   created_at    TEXT NOT NULL,

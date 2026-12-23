@@ -7,7 +7,6 @@ type Handlers = { [N in RequestName]: (input: Parsed<N>) => Reply<RequestValues[
 
 const invalid: Failure = { code: "INVALID_REQUEST", message: "页面发来的请求不对。" };
 const gone: Failure = { code: "SPACE_GONE", message: "这个项目已经不在打开状态。" };
-const later: Failure = { code: "NOT_IMPLEMENTED", message: "这一步还没有做。" };
 const done = { ok: true as const, value: null };
 
 /** Only these leave for the person's own browser. Never file:, never another application's scheme. */
@@ -22,13 +21,17 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     const space = client.opened(spaceId);
     return space ? { ok: true, value: work(space) } : { ok: false, error: gone };
   };
-  const notYet = () => ({ ok: false as const, error: later });
+  /** For work that has an answer of its own. */
+  const flat = <T>(spaceId: string, work: (space: NonNullable<ReturnType<Client["opened"]>>) => T): T | { ok: false; error: Failure } => {
+    const space = client.opened(spaceId);
+    return space ? work(space) : { ok: false, error: gone };
+  };
   const handlers: Handlers = {
     "account.login": input => client.login(input.address, input.token),
-    "account.logout": input => client.logout(input.spaceId),
+    "account.logout": input => client.logout(input.spaceId, input.discardUnsent),
     "account.dismissNotice": () => { client.dismissNotice(); return done; },
     "space.select": input => client.select(input.spaceId),
-    "link.retry": input => inSpace(input.spaceId, () => { client.retry(); return null; }),
+    "link.retry": input => inSpace(input.spaceId, () => { client.retry(input.spaceId); return null; }),
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.setDraft(input.key, input.text); return null; }),
@@ -38,7 +41,11 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
       await openExternal(url);
       return done;
     },
-    "chat.older": notYet, "chat.send": notYet, "chat.retry": notYet, "chat.edit": notYet, "command.run": notYet,
+    "chat.older": input => inSpace(input.spaceId, space => { space.engine.older(input.target); return null; }),
+    "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy)),
+    "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
+    "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId)),
+    "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {
     if (typeof name !== "string" || !Object.hasOwn(requestSchemas, name)) return { ok: false, error: invalid };

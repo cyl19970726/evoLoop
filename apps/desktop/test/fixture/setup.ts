@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import type { AppView, LinkView, Snapshot } from "../../src/shared/bridge";
+import type { AppView, ChatPush, ChatTarget, ChatView, LinkView, Snapshot } from "../../src/shared/bridge";
+import { applyChat } from "../../src/shared/chat";
 import type { ResourceRef } from "../../src/shared/resources";
-import { Client } from "../../src/main/client";
+import { Client, type ClientDeps } from "../../src/main/client";
 import { Vault, type Cipher } from "../../src/main/vault";
 import { fakeService, type FakeService } from "./service";
 
@@ -21,9 +22,9 @@ export function tempDir(t: TestContext): string {
   return dir;
 }
 export async function service(t: TestContext, port = 0): Promise<FakeService> { const made = await fakeService(port); t.after(() => made.close()); return made; }
-export function client(t: TestContext, dir: string, cipher = testCipher): Client {
+export function client(t: TestContext, dir: string, cipher = testCipher, more: Partial<ClientDeps> = {}): Client {
   const made = new Client({ dir, vault: new Vault(join(dir, "keys"), cipher), fetch: (url, init) => fetch(url, init),
-    tuning: { gatherMs: 5, spacingMs: 0, link: { firstWaitMs: 20, silenceMs: 2000 } } });
+    tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, link: { firstWaitMs: 20, silenceMs: 2000 } }, ...more });
   t.after(() => made.stop());
   return made;
 }
@@ -46,6 +47,14 @@ export class Seen<T> {
 export const seeApp = (from: Client) => new Seen<AppView>(send => from.watch({ kind: "app" }, send));
 export const seeLink = (from: Client, spaceId: string) => new Seen<LinkView>(send => from.watch({ kind: "link", spaceId }, send));
 export const see = <T>(from: Client, spaceId: string, ref: ResourceRef) => new Seen<Snapshot<T>>(send => from.watch({ kind: "resource", spaceId, ref }, send));
+/** The chat as a page has it: every push folded in, as the renderer does it. */
+export function seeChat(from: Client, spaceId: string, target: ChatTarget): Seen<Snapshot<ChatView>> & { pushes: ChatPush[] } {
+  const pushes: ChatPush[] = [];
+  let view: Snapshot<ChatView> | undefined;
+  const seen = new Seen<Snapshot<ChatView>>(send => from.watch({ kind: "chat", spaceId, target }, message => { pushes.push(message as ChatPush); view = applyChat(view, structuredClone(message) as ChatPush); send(view); }));
+  return Object.assign(seen, { pushes });
+}
+export const bodies = (chat: Snapshot<ChatView> | undefined): string[] => chat?.data?.segments[0]?.entries.map(entry => "body" in entry ? entry.body || `[${entry.kind}]` : `[${entry.kind}]`) ?? [];
 export async function signedIn(from: Client, at: FakeService): Promise<string> {
   const reply = await from.login(at.origin, token);
   if (!reply.ok) throw new Error(reply.error.message);

@@ -1,11 +1,13 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
 import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
 import { ask, topicValue, watchTopic } from "./store";
 
 export { ask } from "./store";
+export { chatDraftKey };
 
 const latest = <V,>(_before: V | undefined, message: unknown): V => message as V;
 function useTopic<T extends Topic, V>(topic: T, fold: (before: V | undefined, message: TopicMessage<T>) => V | undefined = latest): V | undefined {
@@ -53,25 +55,36 @@ export function useOperations(): PendingOperation[] {
   return useTopic<{ kind: "operations"; spaceId: string }, PendingOperation[]>({ kind: "operations", spaceId }) ?? [];
 }
 
-/** The draft key of a chat; `chat.send` clears the same one. */
-export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ? `chat:seat:${target.seatId}` : `chat:${target.sessionKey}`;
+/** The box that shows a draft now, so words put back into the draft from elsewhere appear in it. */
+const boxes = new Map<string, { save(): Promise<unknown>; show(text: string): void }>();
+/** Takes a message that was not sent back into the box, before what is written there. */
+export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
+  const box = boxes.get(`${spaceId}:${chatDraftKey(target)}`);
+  await box?.save();
+  const reply = await ask("chat.edit", { spaceId, operationId });
+  if (reply.ok) box?.show(reply.value.text);
+}
+
 /** Words not sent yet. Saved on this computer while typing; still there after a restart, offline too. */
 export function useDraft(key: string): [text: string, set: (text: string) => void] {
   const { id: spaceId } = useSpace();
   const [state, setState] = useState({ key: "", text: "" });
-  const typed = useRef(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pending = useRef<(() => void) | null>(null);
+  const typed = useRef(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pending = useRef<(() => Promise<unknown>) | null>(null);
   useEffect(() => {
     let here = true;
     typed.current = false;
+    const name = `${spaceId}:${key}`, save = async () => { clearTimeout(timer.current); const write = pending.current; pending.current = null; await write?.(); };
+    const box = { save, show: (text: string) => { typed.current = true; setState({ key, text }); } };
+    boxes.set(name, box);
     void ask("draft.read", { spaceId, key }).then(reply => { if (here && !typed.current && reply.ok) setState({ key, text: reply.value.text }); });
-    return () => { here = false; clearTimeout(timer.current); pending.current?.(); pending.current = null; };
+    return () => { here = false; if (boxes.get(name) === box) boxes.delete(name); void save(); };
   }, [spaceId, key]);
   const set = useCallback((text: string) => {
     typed.current = true;
     setState({ key, text });
     clearTimeout(timer.current);
-    pending.current = () => { void ask("draft.write", { spaceId, key, text }); };
-    timer.current = setTimeout(() => { pending.current?.(); pending.current = null; }, 300);
+    pending.current = () => ask("draft.write", { spaceId, key, text });
+    timer.current = setTimeout(() => { void pending.current?.(); pending.current = null; }, 300);
   }, [spaceId, key]);
   return [state.key === key ? state.text : "", set];
 }

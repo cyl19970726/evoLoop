@@ -13,6 +13,8 @@ export interface LinkDeps {
   heardAt(): string | null;
   /** Handles one frame completely, its position included, before the next one is read. */
   onFrame(frame: ProjectStreamFrame): void;
+  /** Whether frames of this kind are used at all now. */
+  wants?(kind: string): boolean;
   onView(view: LinkView): void;
   /** Do not come back with this credential. The link has stopped. */
   onRefused(what: Refused, error: Failure): void;
@@ -80,7 +82,7 @@ export class Link {
       if (!mine()) return lost;
       if (!response.ok) return this.refused(await refusal(response));
       if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) return lost;
-      for await (const data of sseData(response.body, heard)) {
+      for await (const data of sseData(response.body, heard, kind => this.deps.wants?.(kind) ?? true)) {
         if (!mine()) return lost;
         const frame = JSON.parse(data) as ProjectStreamFrame;
         if (frame.kind === "ready" && frame.protocol > projectEventProtocol) {

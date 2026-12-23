@@ -4,94 +4,19 @@
  *   npm run build --workspace @evoloop/desktop && npm run look --workspace @evoloop/desktop -- <directory for the pictures>
  * Its own data directory and a pretend keychain: nothing of an installed client is touched. The window is shown for a few seconds.
  */
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { fakeService } from "../test/fixture/service";
-
-const electron = createRequire(import.meta.url)("electron") as unknown as string;
-const app = fileURLToPath(new URL("..", import.meta.url));
-const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
-
-/** The page of one running client, over the debugging port Chromium offers. */
-class Page {
-  private next = 0;
-  private readonly answers = new Map<number, (message: { result?: any; error?: { message: string } }) => void>();
-  readonly problems: string[] = [];
-  private constructor(private readonly socket: WebSocket, readonly process: ChildProcess, readonly port: string, readonly main: string) {
-    socket.onmessage = ({ data }) => {
-      const message = JSON.parse(String(data));
-      if (message.id) this.answers.get(message.id)?.(message);
-      else if (message.method === "Log.entryAdded") this.problems.push(message.params.entry.text);
-      else if (message.method === "Runtime.exceptionThrown") this.problems.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-    };
-  }
-  static async open(data: string): Promise<Page> {
-    const child = spawn(electron, [app, `--user-data-dir=${data}`, "--use-mock-keychain", "--remote-debugging-port=0", "--inspect=0"], { stdio: ["ignore", "ignore", "pipe"] });
-    const { port, main } = await new Promise<{ port: string; main: string }>((done, failed) => {
-      let text = "";
-      child.stderr!.on("data", chunk => {
-        text += chunk;
-        const page = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(text), main = /Debugger listening on (ws:\S+)\s/.exec(text);
-        if (page && main) done({ port: page[1]!, main: main[1]! });
-      });
-      child.once("exit", code => failed(new Error(`the client ended (${code}): ${text}`)));
-    });
-    return Page.attach(child, port, main);
-  }
-  static async attach(child: ChildProcess, port: string, main: string): Promise<Page> {
-    for (let tries = 0; ; tries += 1) {
-      const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json() as Array<{ type: string; url: string; webSocketDebuggerUrl: string }>;
-      const found = pages.find(item => item.type === "page" && item.url.startsWith("evoloop-desktop:"));
-      if (found) {
-        const socket = new WebSocket(found.webSocketDebuggerUrl);
-        await new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; });
-        const page = new Page(socket, child, port, main);
-        for (const domain of ["Runtime", "Log"]) void page.call(`${domain}.enable`).catch(() => undefined);
-        return page;
-      }
-      if (tries > 100) throw new Error("no page appeared");
-      await wait(50);
-    }
-  }
-  /** Closes the window as the red button does. The page's own `window.close()` is something else: it ends the page. */
-  async closeWindow(): Promise<void> {
-    const socket = new WebSocket(this.main);
-    await new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; });
-    const answered = new Promise(done => { socket.onmessage = done; });
-    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `process.mainModule.require("electron").BrowserWindow.getAllWindows()[0].close()` } }));
-    await answered; socket.close();
-  }
-  call(method: string, params: object = {}): Promise<any> {
-    const id = this.next += 1;
-    return new Promise((done, failed) => { this.answers.set(id, message => { this.answers.delete(id); if (message.error) failed(new Error(message.error.message)); else done(message.result); });
-      this.socket.send(JSON.stringify({ id, method, params })); });
-  }
-  async read<T>(expression: string): Promise<T> { return (await this.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value as T; }
-  async until(text: string): Promise<void> {
-    for (let tries = 0; !await this.read<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`); tries += 1) {
-      if (tries > 200) throw new Error(`never saw "${text}"; the page says: ${await this.read("document.body.innerText")}`);
-      await wait(50);
-    }
-  }
-  async type(selector: string, text: string): Promise<void> {
-    await this.read(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); box.focus(); box.select(); })()`);
-    await this.call("Input.insertText", { text });
-  }
-  async press(name: string): Promise<void> {
-    const at = await this.read<{ x: number; y: number }>(`(() => { const box = [...document.querySelectorAll("button, [role=menuitem]")].find(item => item.innerText.trim().startsWith(${JSON.stringify(name)})).getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) await this.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
-  }
-  async picture(file: string): Promise<void> { await wait(250); writeFileSync(file, Buffer.from((await this.call("Page.captureScreenshot", { format: "png" })).data, "base64")); console.log(file); }
-  async close(): Promise<void> { const ended = new Promise(done => this.process.once("exit", done)); this.process.kill(); await ended; }
-}
+import { answer, fakeService, minute, step, turn, uuid } from "../test/fixture/service";
+import { app, electron, Page, wait } from "./page";
 
 const out = resolve(process.argv[2] ?? "look"); mkdirSync(out, { recursive: true });
 const data = mkdtempSync(join(tmpdir(), "evoloop-look-"));
 const service = await fakeService();
+const sessionKey = `owned:${uuid(200)}`;
+service.chats.set(sessionKey, { pending: [], turns: Array.from({ length: 60 }, (_, n) => turn(`t${n}`, "completed", minute(n))),
+  native: Array.from({ length: 600 }, (_, n) => n % 3 ? step(`i${n}`, `t${Math.floor(n / 10)}`, { preview: `npm test 第 ${n} 步` }) : answer(`i${n}`, `t${Math.floor(n / 10)}`, `第 ${n} 段。${"把这一段写长一点，好占几行。".repeat(n % 17)}`)) });
 const problems: string[] = [];
 let page: Page | undefined;
 try {
@@ -112,7 +37,26 @@ try {
   await page.read(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
   await wait(200);
   await page.press("统筹");
+  await page.until("第 597 段");
   await page.picture(join(out, "4-智能体.png"));
+  const list = `document.querySelector("[aria-label=对话]")`, first = `[...${list}.querySelectorAll("[data-row]")].find(row => row.getBoundingClientRect().bottom > ${list}.getBoundingClientRect().top)`;
+  // Up to the first word there is. What is under the eye may not move when older rows come in above it.
+  await page.read(`(async () => { const list = ${list}; window.jumps = []; for (let still = 0, before = 0; still < 40;) { list.scrollTop -= 300; const row = ${first}, at = row.getBoundingClientRect().top;
+    await new Promise(done => requestAnimationFrame(() => setTimeout(done, 15))); if (row.isConnected) { const moved = row.getBoundingClientRect().top - at; if (Math.abs(moved) > 1) window.jumps.push(moved); }
+    still = list.scrollTop < 2 && before < 2 ? still + 1 : 0; before = list.scrollTop; } })()`);
+  await page.until("第 0 段");
+  console.log(`scrolled up to the first row; rows drawn: ${await page.read(`${list}.querySelectorAll("[data-row]").length`)}; moved under the eye: ${JSON.stringify(await page.read("window.jumps"))}`);
+  await page.press("回到最新"); await page.until("第 597 段");
+  service.direct = { mode: "start", expectedTurnId: null };
+  await page.type("textarea", "这一句是从客户端发的"); await page.press("发送");
+  await page.until("这一句是从客户端发的");
+  const running = answer("grow", "turn-new", "", { state: "running" }), frame = { at: "", sessionId: uuid(200), sessionKey: sessionKey as `owned:${string}`, seatId: null };
+  service.send({ kind: "chat.item", ...frame, turnId: "turn-new", entry: running as never });
+  for (let n = 0; n < 60; n += 1) { service.send({ kind: "chat.delta", ...frame, turnId: "turn-new", entryId: running.id, channel: "text", offset: n * 10, text: "字正在一个个长出来，" }); await wait(10); }
+  await wait(100);
+  console.log(`text grew; distance from the end: ${await page.read(`${list}.scrollHeight - ${list}.clientHeight - ${list}.scrollTop`)}`);
+  await page.picture(join(out, "4b-发话和回答.png"));
+  console.log(`the Dock says ${await page.inMain("electron.app.getBadgeCount()")}`);
 
   await page.closeWindow();
   await wait(500);

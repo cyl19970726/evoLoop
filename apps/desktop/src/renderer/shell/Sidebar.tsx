@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { useState, type ReactNode } from "react";
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
 import type { AppView } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
@@ -32,6 +32,11 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
   const waiting = sessionsWaitingForYou(decisions.data);
+  const [unsent, setUnsent] = useState(0);
+  const logout = async (discardUnsent: boolean) => {
+    const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
+    if (reply.ok && !reply.value.signedOut) setUnsent(reply.value.unsent);
+  };
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
       <div className="window-drag -mx-2.5 h-11 flex-none" />
@@ -46,7 +51,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           {app.spaces.map(item => (
             <DropdownMenuItem key={item.id} onSelect={() => void ask("space.select", { spaceId: item.id })}>
               <span className="min-w-0 flex-1 truncate">{item.projectTitle}</span>
-              <span className="max-w-[96px] truncate text-caption text-muted-foreground">{new URL(item.origin).hostname}</span>
+              <span className="max-w-[128px] truncate text-caption text-muted-foreground">{new URL(item.origin).host}</span>
+              {!!app.waiting[item.id] && <span aria-label={`${app.waiting[item.id]} 件等你`} className="flex-none text-caption text-warning">{app.waiting[item.id]}</span>}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
@@ -81,9 +87,11 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-[228px]">
           <DropdownMenuLabel>{new URL(space.origin).host}</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={() => void ask("account.logout", { spaceId: space.id })}>退出登录</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ConfirmDialog open={unsent > 0} title="退出登录？" description={`还有 ${unsent} 段没发出去的话，退出后会删掉。`} confirmLabel="退出并删掉" danger
+        onConfirm={() => { setUnsent(0); void logout(true); }} onCancel={() => setUnsent(0)} />
     </aside>
   );
 }

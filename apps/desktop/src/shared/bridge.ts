@@ -37,6 +37,8 @@ export interface AppView {
   spaces: Space[];
   /** Null: nobody is signed in, show the sign-in page. */
   currentId: string | null;
+  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: never read on this computer. */
+  waiting: Record<string, number>;
   /** Why the last sign-in ended by itself (the token was refused, the project was taken away). Null after a normal sign-out. */
   notice: (Failure & { origin: string }) | null;
 }
@@ -78,6 +80,8 @@ export const chatTarget = z.union([
   z.strictObject({ sessionKey: z.string().regex(/^(?:owned|external):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
 ]);
 export type ChatTarget = z.infer<typeof chatTarget>;
+/** The draft key of a chat; `chat.send` clears the same one. */
+export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ? `chat:seat:${target.seatId}` : `chat:${target.sessionKey}`;
 
 /** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
 export interface ChatSegment {
@@ -117,12 +121,18 @@ export interface ChatView {
 /** The first message is always a snapshot. `renderer/data` applies the patches: a page only ever sees the whole view. */
 export type ChatPush =
   | { kind: "snapshot"; snapshot: Snapshot<ChatView> }
+  /** At most one message per animation frame, however fast the text comes; one a second while the window is hidden. */
   | { kind: "patches"; patches: ChatPatch[] };
 export type ChatPatch =
-  /** Text to append to one entry. At most one message per animation frame, however fast the text comes. */
+  /** Text to append to one entry. */
   | { op: "text"; sessionKey: SessionKey; entryId: string; text: string }
-  | { op: "entry"; sessionKey: SessionKey; entry: WorkspaceEntry }
-  | { op: "turn"; sessionKey: SessionKey; turn: WorkspaceTurn };
+  /** Replaces the entry with this ID. A new one goes before `before`, or at the end. */
+  | { op: "entry"; sessionKey: SessionKey; entry: WorkspaceEntry; before: string | null }
+  /** Older ones, above everything there is. */
+  | { op: "older"; sessionKey: SessionKey; entries: WorkspaceEntry[] }
+  | { op: "turn"; sessionKey: SessionKey; turn: WorkspaceTurn }
+  | { op: "view"; set: Partial<Omit<ChatView, "segments">> }
+  | { op: "snapshot"; set: Omit<Snapshot<never>, "data"> };
 
 /** An operation other than a chat message whose result is not known yet. */
 export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" }
@@ -162,8 +172,11 @@ const draftKey = z.string().min(1).max(200);
 export const requestSchemas = {
   /** The token goes in here once and never comes back out. On success the new space is already the current one. */
   "account.login": z.strictObject({ address: z.string().trim().min(1).max(2048), token: z.string().trim().min(1).max(4096) }),
-  /** Deletes the token and everything stored for this identity on this computer, in all its projects. */
-  "account.logout": z.strictObject({ spaceId }),
+  /**
+   * Deletes the token and everything stored for this identity on this computer, in all its projects, the person's unsent words included. When there
+   * are such words it does nothing and says how many; ask the person once, then come again with `discardUnsent`.
+   */
+  "account.logout": z.strictObject({ spaceId, discardUnsent: z.boolean().default(false) }),
   "account.dismissNotice": z.strictObject({}),
   "space.select": z.strictObject({ spaceId }),
   /** "Try again now", without waiting for the next attempt. */
@@ -186,7 +199,7 @@ export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
 export interface RequestValues {
   "account.login": { spaceId: string };
-  "account.logout": null;
+  "account.logout": { signedOut: boolean; unsent: number };
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;

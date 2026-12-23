@@ -44,6 +44,7 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
     case "stage": return stale({ name: "stages" }, { name: "decisions" });
     case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" });
+    case "seat": return stale({ name: "team" });
     case "session": return stale({ name: "session", id }, { name: "team" });
     case "message": case "direct_input": case "run": return session(event.sessionId);
     default: return [];

@@ -1,8 +1,9 @@
-import { app, BrowserWindow, powerMonitor, safeStorage, session as sessions } from "electron";
+import { app, BrowserWindow, Menu, powerMonitor, safeStorage, session as sessions } from "electron";
 import { Client } from "./client";
 import { serveRequests } from "./ipc";
 import { declareScheme, servePages } from "./page";
 import { Vault, type Cipher } from "./vault";
+import { menu } from "./menu";
 import { createWindow, letWindowsClose, openOutside, preloadPath, rendererPath } from "./window";
 import { join } from "node:path";
 
@@ -25,16 +26,25 @@ else {
   void app.whenReady().then(async () => {
     const dir = join(app.getPath("userData"), "evoloop");
     // Pages and requests to the service use separate sessions, both in memory: no cookie or cache of either is written to disk.
-    const pages = sessions.fromPartition("pages"), service = sessions.fromPartition("service");
+    const pages = sessions.fromPartition("pages");
     pages.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
     pages.setPermissionCheckHandler(() => false);
     servePages(pages, rendererPath);
-    const client = new Client({ dir, vault: new Vault(join(dir, "keys"), keychain), fetch: (url, init) => service.fetch(url, init) });
+    const client = new Client({ dir, vault: new Vault(join(dir, "keys"), keychain),
+      // Six connections to one address are the most a session makes. Each event stream has a session of its own, so it never keeps a read waiting.
+      fetch: (url, init, lane) => sessions.fromPartition(lane ?? "service").fetch(url, init),
+      onWaiting: total => { app.setBadgeCount(total); } });
+    Menu.setApplicationMenu(menu());
     serveRequests(client, openOutside);
     app.on("before-quit", () => { letWindowsClose(); client.stop(); });
-    app.on("activate", () => { if (BrowserWindow.getAllWindows().length) show(); else createWindow(pages, preloadPath); });
+    const open = () => {
+      const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());
+      window.on("show", look); window.on("hide", look); window.on("minimize", look); window.on("restore", look);
+    };
+    // A click on the Dock icon.
+    app.on("activate", () => { if (BrowserWindow.getAllWindows().length) show(); else open(); });
     powerMonitor.on("resume", () => client.woke());
     void client.start();
-    createWindow(pages, preloadPath);
+    open();
   });
 }

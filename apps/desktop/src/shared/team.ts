@@ -28,3 +28,6 @@ export function sessionsWaitingForYou(decisions: DecisionsForMe | null): Set<str
 }
 /** How many things wait for this person: the number beside 今天. */
 export const waitingCount = (decisions: DecisionsForMe): number => decisions.items.length + (decisions.sessionQuestions?.length ?? 0);
+/** Without the requests whose time has passed: the service settles those by their default. */
+export const stillWaiting = (decisions: DecisionsForMe, now: Date): DecisionsForMe =>
+  ({ ...decisions, items: decisions.items.filter(item => item.kind !== "decision_request" || !item.expiresAt || Date.parse(item.expiresAt) > now.getTime()) });

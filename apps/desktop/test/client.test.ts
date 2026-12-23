@@ -5,14 +5,14 @@ import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { TeamView } from "../src/shared/team";
 import { narrower } from "../src/main/client";
-import { projectId, uuid } from "./fixture/service";
+import { otherProjectId, projectId, uuid } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
 
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).filter(item => item.isFile()).map(item => join(item.parentPath, item.name));
 
 test("signing in: the token is checked, kept encrypted, and never shown to the page", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir), seen = seeApp(app);
-  assert.deepEqual(seen.last, { spaces: [], currentId: null, notice: null });
+  assert.deepEqual(seen.last, { spaces: [], currentId: null, waiting: {}, notice: null });
   const wrong = await app.login(from.origin, "not-the-token");
   assert.equal(!wrong.ok && wrong.error.code, "UNAUTHENTICATED");
   assert.equal(seen.last!.currentId, null);
@@ -138,10 +138,11 @@ test("signing out removes the token and the copy; another service stays", async 
   const first = await signedIn(app, one), second = await signedIn(app, two);
   assert.notEqual(first, second);
   assert.ok(app.hasCopy(first) && app.hasCopy(second));
-  assert.ok((await app.logout(second)).ok);
+  assert.ok((await app.logout(second, false)).ok);
   assert.equal(seen.last!.currentId, first);
   assert.ok(app.hasCopy(first) && !app.hasCopy(second));
   assert.equal(files(join(dir, "keys")).length, 1);
+  await seeLink(app, first).until(item => item.state === "online");
   assert.equal(two.connections(), 0);
 });
 
@@ -156,7 +157,7 @@ test("the keychain refuses for now: the copy is shown, nothing is deleted, and t
   await link.until(item => item.state === "stopped");
   assert.equal(team.last!.freshness, "saved");
   assert.equal(team.last!.data!.members.length, 5);
-  open = true; again.retry();
+  open = true; again.retry(spaceId);
   await link.until(item => item.state === "online");
 });
 
@@ -170,10 +171,10 @@ test("the keychain waits for the person: the copy is on screen, the service is a
   const team = see<TeamView>(again, spaceId, { name: "team" });
   await again.start();
   assert.equal(team.last!.data!.members.length, 5);
-  again.woke(); again.retry();
+  again.woke(); again.retry(spaceId);
   await new Promise(done => setTimeout(done, 50));
   assert.deepEqual(from.requests, []);
-  assert.ok((await again.logout(spaceId)).ok);
+  assert.ok((await again.logout(spaceId, false)).ok);
   answer(); await new Promise(done => setTimeout(done, 50));
   assert.deepEqual(from.requests, [], "a token that comes after signing out is not used");
   assert.equal(again.hasCopy(spaceId), false);
@@ -198,4 +199,72 @@ test("narrower", () => {
   assert.equal(narrower(all, { ...all, permissions: ["task"] }), true);
   assert.equal(narrower(all, { ...all, sessionIds: ["a"] }), true);
   assert.equal(narrower({ ...all, sessionIds: ["a"] }, { ...all, sessionIds: ["a", "b"] }), false);
+});
+
+test("several projects: each keeps its connection, those not open only count what waits, and the total is told", async t => {
+  const dir = tempDir(t), from = await service(t), totals: number[] = [], app = client(t, dir, undefined, { onWaiting: total => totals.push(total) }), seen = seeApp(app);
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId];
+  from.decisionsOf.set(otherProjectId, []);
+  const first = await signedIn(app, from), second = app.view().spaces[1]!.id;
+  await seen.until(item => item.waiting[first] === 2 && item.waiting[second] === 0);
+  await seeLink(app, second).until(item => item.state === "online");
+  assert.equal(from.connections(), 2);
+  assert.equal(totals.at(-1), 2);
+
+  from.decisionsOf.set(otherProjectId, [from.decisions[0]!]);
+  from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(301), revision: 1, state: "open", sessionId: null, seatId: null }, otherProjectId);
+  await seen.until(item => item.waiting[second] === 1);
+  assert.equal(totals.at(-1), 3);
+  const session = { at: "", sessionId: uuid(200), sessionKey: `owned:${uuid(200)}` as const, seatId: null };
+  from.send({ kind: "chat.delta", ...session, turnId: "t", entryId: "e", channel: "text", offset: 0, text: "没人看" }, otherProjectId);
+  await new Promise(done => setTimeout(done, 30));
+  assert.ok(!from.requests.some(path => path.includes(otherProjectId) && path.includes("/timeline")), "no conversation is read there");
+
+  const before = from.connections(), asked = from.requests.filter(path => path.includes("/events/stream")).length;
+  assert.ok((await app.select(second)).ok);
+  assert.equal(see<TeamView>(app, second, { name: "team" }).all[0]!.data!.members.length, 5, "its team is there at once");
+  assert.equal(from.connections(), before);
+  assert.equal(from.requests.filter(path => path.includes("/events/stream")).length, asked, "opening it does not connect again");
+});
+
+test("a request whose time has passed no longer waits, without the service saying so", async t => {
+  const from = await service(t), app = client(t, tempDir(t));
+  from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 250).toISOString() }, from.decisions[1]!];
+  const spaceId = await signedIn(app, from), seen = seeApp(app);
+  await seen.until(item => item.waiting[spaceId] === 2);
+  await seeLink(app, spaceId).until(item => item.state === "online");
+  from.broken.set("/decisions-for-me", { status: 503, code: "RESULT_UNCONFIRMED" });
+  await seen.until(item => item.waiting[spaceId] === 1);
+});
+
+test("the token stops being good: what was read goes, unsent words come back to the same identity and to nobody else", async t => {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir), seen = seeApp(app), spaceId = await signedIn(app, from), key = `chat:owned:${uuid(200)}`;
+  await see<TeamView>(app, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  app.opened(spaceId)!.store.setDraft(key, "还没说出口的话");
+  const mine = from.tokens.get(token)!;
+  from.tokens.clear(); from.drop();
+  await seen.until(item => item.currentId === null);
+  assert.ok(app.hasCopy(spaceId));
+  assert.ok(files(dir).every(file => !readFileSync(file).includes("统筹")), "nothing the service said is left on disk");
+
+  from.tokens.set("somebody-else", { ...mine, actorId: "另一个人" });
+  const other = await app.login(from.origin, "somebody-else");
+  assert.ok(other.ok && other.value.spaceId !== spaceId);
+  assert.equal(app.opened(other.ok ? other.value.spaceId : "")!.store.draft(key), "");
+  assert.equal(app.opened(spaceId), null);
+
+  from.tokens.set("a-new-token", mine);
+  const back = await app.login(from.origin, "a-new-token");
+  assert.equal(back.ok && back.value.spaceId, spaceId);
+  assert.equal(app.opened(spaceId)!.store.draft(key), "还没说出口的话");
+  await see<TeamView>(app, spaceId, { name: "team" }).until(item => item.freshness === "current");
+});
+
+test("signing out with unsent words asks once, then removes them too", async t => {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir), spaceId = await signedIn(app, from);
+  app.opened(spaceId)!.store.setDraft("chat:x", "草稿");
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1 } });
+  assert.equal(app.view().currentId, spaceId);
+  assert.deepEqual(await app.logout(spaceId, true), { ok: true, value: { signedOut: true, unsent: 1 } });
+  assert.deepEqual(files(dir).map(file => file.slice(dir.length + 1)), ["identities.json"]);
 });
