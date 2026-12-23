@@ -9,6 +9,8 @@ import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { PgDirectInputs } from "../src/direct-input.ts";
+import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -46,7 +48,8 @@ const deps: SeatServiceDeps = { uow, execute: (principal, command) => workflow.e
     get: async () => { throw new DomainError("NOT_FOUND", "none"); },
   },
   grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false, sessionMessages: { grants } }),
-  identities: async () => identities, posted: () => {}, canWrite: () => true, now };
+  identities: async () => identities, posted: () => {}, canWrite: () => true, now,
+  signer: async (_project, sessionId) => signs.get(sessionId) ?? null };
 const seats = new SeatService(deps);
 
 async function session(actorId = "agent") {
@@ -181,6 +184,20 @@ test("without a grant the words wait and go out once it is there", async () => {
   assert.deepEqual(await inSession(a), ["please:queued"]);
 });
 
+test("a successor the service cannot identify is listed, and its words are kept with that reason", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("unnamed", a);
+  signs.delete(b); noGrant.add(b);
+  assert.deepEqual((await seats.preview(owner, projectId, seatId, b)).missingGrants.map(gap => [gap.kind, gap.actorId]), [["recipient", null]]);
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "x" });
+  const message = await send(seatId, "are you there");
+  assert.equal(message.held?.code, "RECIPIENT_UNIDENTIFIED");
+  assert.match(message.held!.reason, PLAIN);
+  signs.set(b, "agent"); noGrant.delete(b);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual(await inSession(b), ["are you there:queued"]);
+});
+
 test("while the agent is busy the words are interjected, or queued and said to be", async () => {
   const a = await session();
   const seatId = await register("busy-one", a);
@@ -195,6 +212,45 @@ test("while the agent is busy the words are interjected, or queued and said to b
   assert.equal(interjected.length, 1);
   capability = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: now() };
   assert.equal((await send(seatId, "and this")).waiting?.code, "STEER_NOT_GRANTED");
+});
+
+test("interjecting goes through the real direct input service, and a refused one is queued once", async () => {
+  const a = await session();
+  const seatId = await register("steered", a);
+  const primary = await running(a, "long work"), turn = { id: `turn-${primary}`, status: "inProgress" as const, completedAtUtc: null };
+  const binding = { projectId, sessionId: a, roleId, cwd: "/tmp/seat-test", authorizationScope: "project", nativeThreadId: `thread-${a}`,
+    nativeSessionId: `native-${a}`, owner: "evoloop-codex-app-server" as const,
+    resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const } };
+  const writes: string[] = [];
+  let refuse = false;
+  const runtime = { isReady: () => true, registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) as never,
+    startConversationTurn: async () => turn,
+    steerTurn: async (_binding: unknown, _turnId: string, content: string) => {
+      if (refuse) throw Object.assign(new Error("refused"), { category: "not_steerable" });
+      writes.push(content);
+      return { turnId: turn.id, itemId: null };
+    },
+    listTurns: async () => ({ data: [turn], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }) };
+  const direct = new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding,
+    admission: async () => ({ binding, grant: { projectId, sessionId: a, senderActorId: "owner", receiverRoleId: roleId, receiverActorId: "agent",
+      cwd: "/tmp/seat-test", maxTurns: 5, enabled: true, canSteer: true, canStart: true } }) });
+  const real = new SeatService({ ...deps, directInput: direct });
+  const say = (content: string) => real.send(owner, projectId, seatId, { operationId: randomUUID(), messageId: randomUUID(), content, whenBusy: "interject" });
+  const steered = await say("one more thing");
+  assert.deepEqual([steered.state, steered.delivery, steered.sessionMessageId], ["sent", "interjected", steered.messageId]);
+  assert.deepEqual(writes, ["one more thing"]);
+  assert.deepEqual(await inSession(a), ["long work:processing"], "interjected words are not also queued");
+  refuse = true;
+  const second = await say("and another");
+  const inputs = (await pool.query("SELECT input_id,state FROM session_direct_input WHERE project_id=$1 AND session_id=$2 AND input_id=$3",
+    [projectId, a, second.messageId])).rows;
+  assert.equal(inputs.length, 1);
+  // Whatever the runtime answered, the words are in exactly one place and the seat says which.
+  const queued = (await inSession(a)).filter(value => value.startsWith("and another")).length;
+  assert.equal(second.state, "sent");
+  assert.equal(queued, second.delivery === "posted" ? 1 : 0);
+  assert.equal(writes.length, 1);
 });
 
 test("team seats follow team.yml, and can only be moved there", async () => {

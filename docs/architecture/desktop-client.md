@@ -110,10 +110,10 @@
 
 | 要找的东西 | 代码里有什么 |
 | --- | --- |
-| 一个固定的智能体 | 没有稳定的席位 id。Session 记录有 `roleId` 和 `actorId`，后者是开它的身份。最接近的是 `team.yml` 成员 `{name, roleId, actorId, sessionId?}`（`packages/contracts/src/team-spec.ts`），可以不配 |
-| 主会话 | 不区分主会话和干活的会话 |
-| 接替 | 没有前任、继任字段，也没有接替命令。换人是另开 Session、手写一份交接 |
-| 发话 | `session.message.post` 发给具体 `sessionId`。Session 要是 `ready`，否则按 `SESSION_NEEDS_WAKE`、`CLOSED` 等拒绝（`packages/contracts/src/session-messages.ts`） |
+| 一个固定的智能体 | [席位](agent-seats.md)：项目、职责、席位名。要登记，不会自动生成；`team.yml` 成员名可作席位名 |
+| 主会话 | 席位记着现任主会话和历任；干活的会话还没有单独的记号 |
+| 接替 | 换席位的主会话会记一任、转走排队消息、列出新会话缺的授权。交接说明仍要手写 |
+| 发话 | 可以发给席位，送不进去时话留在席位名下。底下仍是 `session.message.post` 发给具体 `sessionId`。Session 要是 `ready`，否则按 `SESSION_NEEDS_WAKE`、`CLOSED` 等拒绝（`packages/contracts/src/session-messages.ts`） |
 | 忙和闲 | 闲着的 `ready` Session 收到消息会自动起一轮；忙时排队。插话走 `direct-inputs`，只有部分 Codex 版本能插进当前轮，Claude 不能（见 [Session 运行时](session-runtime.md)） |
 | 历史 | 按单个会话读 `GET …/session-work/:key/timeline`。关掉的会话仍可按 key 读；完整原生记录要 `session` 类别 |
 
@@ -144,7 +144,7 @@
 
 读权限不变：没有 `session` 类别的身份看席位聊天时只看到一般对话。
 
-表、接口、错误码和分段读法见[席位和聊天](agent-seats.md)。
+上表前四行和授权那一行已经做到服务端和 CLI（授权只列不加）；唤醒命令、`openedBy`、任务卡的界面、使用者自己开会话仍没有。表、接口、错误码和分段读法见[席位和聊天](agent-seats.md)。
 
 ## 9. 第一批按这个做
 

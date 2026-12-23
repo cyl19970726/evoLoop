@@ -14,6 +14,7 @@ const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
   MESSAGE_ROUTE_DENIED: ["按团队的沟通规则，这句话不能直接发给这位成员。", "建一个任务交给统筹安排。", "或者撤回这句话。"],
   SENDER_UNAVAILABLE: ["现在无法确认发话人的身份或权限。", "恢复发话人的权限，话会自动送过去。", "或者撤回后重发。"],
   EARLIER_MESSAGE_HELD: ["前面还有话没送出去，按先后顺序排着。", "先处理前面那一句。"],
+  RECIPIENT_UNIDENTIFIED: ["还认不出接手的会话用哪个身份收话，话暂时送不进去。", "把同一职责里不用的旧会话关掉，话会自动送过去。", "或者请实例管理员给接手的会话单独配一个身份。"],
 };
 
 export function seatBlock(code: SeatHoldCode): SeatBlock {
@@ -23,7 +24,7 @@ export function seatBlock(code: SeatHoldCode): SeatBlock {
 
 export const WAITING: Record<SeatWaitCode, string> = {
   SESSION_BUSY: "对方正在忙，已经排队，忙完就读。",
-  STEER_UNSUPPORTED: "对方这种会话不能中途插话，已经排队，忙完就读。",
+  STEER_UNSUPPORTED: "对方现在不能中途插话，已经排队，忙完就读。",
   STEER_NOT_GRANTED: "你没有向这个会话插话的授权，已经排队，忙完就读。",
   PROVIDER_HELD: "模型额度或登录暂停了，已经排队，恢复后再读。",
 };

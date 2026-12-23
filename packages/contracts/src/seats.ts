@@ -43,7 +43,7 @@ export interface SeatTenure {
 
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
-  "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD";
+  "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** In plain words. */
@@ -75,10 +75,11 @@ export interface SeatTransfer {
   toMessageId: string | null;
   leftReason: SeatLeftReason | null;
 }
-export type SeatGrantKind = "message" | "steer" | "start" | "notices" | "session-access";
+/** `recipient`: the service cannot tell which identity the new Session receives messages as, so none can be delivered to it. */
+export type SeatGrantKind = "message" | "steer" | "start" | "notices" | "session-access" | "recipient";
 /** Something the previous Session had and the new one does not. Listed only: nothing is added by the change. */
 export interface SeatGrantGap {
-  kind: SeatGrantKind; actorId: string; source: "team" | "private" | "identity";
+  kind: SeatGrantKind; /** Null for `recipient`. */ actorId: string | null; source: "team" | "private" | "identity";
   /** The exact change that someone with the right would make. */
   fix: string;
 }

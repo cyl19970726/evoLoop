@@ -31,8 +31,10 @@ type Query = {cursor?:string|undefined; messagesCursor?:string|undefined; limit:
 type Scope = {projectId:string; key:string; sessionId:string|null; threadId:string|null;
   nativeSessionId:string|null;target:SessionTarget; title:string; binding:RuntimeBinding|null;
   /** The Session's work directory no longer exists, so its native record cannot be opened; saved messages and replies still can. */
-  recordGone?:boolean};
+  recordGone?:boolean;closed?:boolean};
 const GONE_RECORD='工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。';
+/** The runtime reads no native record of a closed Session; say so instead of asking the reader to check a connection. */
+const CLOSED_RECORD='会话已经关闭，原生记录读不到。已保存的消息和回复仍可读。';
 async function directoryGone(path:string):Promise<boolean>{
   try{return !(await stat(path)).isDirectory()}
   catch(error){const code=(error as NodeJS.ErrnoException).code;return code==='ENOENT'||code==='ENOTDIR'}
@@ -343,7 +345,7 @@ export class SessionTimelineService {
         throw new DomainError('FORBIDDEN','Native binding changed');
     }
     return {projectId,key,sessionId:session.id,threadId:session.nativeThreadId,nativeSessionId:session.nativeSessionId,
-      target,title:snapshot.session.title,binding,recordGone};
+      target,title:snapshot.session.title,binding,recordGone,closed:session.state==='closed'};
   }
   /** What this Session's own runtime supports. A routed composite has Codex's live updates and any runtime's history
    * reader, so asking it would report them for a Claude Session too; an unknown or disabled runtime supports neither. */
@@ -509,7 +511,7 @@ export class SessionTimelineService {
       }
       catch(error){if(error instanceof DomainError&&error.code==='FORBIDDEN')throw error;
         if(historyKey)this.historyAvailability.set(historyKey,false);
-        limitations.push(error instanceof Error?error.message:'Native history unavailable');}
+        limitations.push(scope.closed?CLOSED_RECORD:error instanceof Error?error.message:'Native history unavailable');}
     }else limitations.push('Native history is unsupported for this Session');
     while(this.historyAvailability.size>64)this.historyAvailability.delete(this.historyAvailability.keys().next().value!);
     const turnIds=[...new Set([...(native?.turns.map(t=>t.id)??[]),...(native?.entries.flatMap(e=>e.turnId?[e.turnId]:[])??[])])];

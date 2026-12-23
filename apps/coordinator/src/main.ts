@@ -1356,7 +1356,7 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
 // Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
 const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
-  identities: currentIdentity, posted: () => { void messagePump?.nudge(); },
+  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
   grants: async projectId => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return { sessionMessages: current.sessionMessages, directInputs: current.directInputs, leaderResultNotices: current.leaderResultNotices,

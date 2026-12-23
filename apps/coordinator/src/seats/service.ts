@@ -5,7 +5,7 @@ import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } fr
 import { DomainError, type Reader, type UnitOfWork } from "@evoloop/contracts/ports";
 import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
-  SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
+  SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
 import { seatBlock, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
@@ -24,6 +24,8 @@ export interface SeatServiceDeps {
   grants(projectId: string): Promise<SessionGrants & { messagesEnabled: boolean;
     hubGrant(actorId: string, sessionId: string): boolean }>;
   identities(): Promise<AuthConfig>;
+  /** The identity a Session receives messages as, or null when the service cannot tell (the message route then refuses). */
+  signer(projectId: string, sessionId: string): Promise<string | null>;
   /** A message was queued in a Session: let the dispatcher look now. */
   posted(): void;
   canWrite(): boolean;
@@ -51,6 +53,13 @@ export class SeatService {
   }
   private requireWrite() {
     if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "This service cannot write now");
+  }
+  /** What the next Session lacks: grants the previous one had, and an identity to receive messages as. */
+  private async gaps(config: SessionGrants, identities: AuthConfig, projectId: string, previous: string, next: string): Promise<SeatGrantGap[]> {
+    const gaps = missingGrants(config, identities, projectId, previous, next);
+    if (!await this.deps.signer(projectId, next)) gaps.unshift({ kind: "recipient", actorId: null, source: config.fromTeam ? "team" : "private",
+      fix: `关掉同一职责里不用的旧会话，或由实例管理员为会话 ${next} 单独配置收话身份（team.yml 的成员，或私有配置 runtime.materialCli 里带 sessionId 的一项）。` });
+    return gaps;
   }
   private transaction<T>(projectId: string, action: (tx: Parameters<Parameters<UnitOfWork["transaction"]>[1]>[0], store: SeatTransaction) => Promise<T>) {
     return this.deps.uow.transaction(projectId, tx => action(tx, tx.seats ?? unavailable()));
@@ -95,14 +104,15 @@ export class SeatService {
       const rows = await seats(reader).tenures(seatId, page.beforeSeq === undefined ? null : page.beforeSeq + 1, page.limit + 2);
       const newer = page.beforeSeq !== undefined && rows[0]?.seq === page.beforeSeq ? rows.shift() : undefined;
       const shown = rows.slice(0, page.limit);
+      const newest = !newer && shown[0]?.source === "team" && rows[1]
+        ? await this.gaps(config, identities, projectId, rows[1].sessionId, shown[0].sessionId) : null;
       const segments: SeatSegment[] = shown.map((tenure, index) => {
         const next = index ? shown[index - 1] : newer, previous = rows[index + 1];
-        const live = !next && previous && tenure.source === "team";
         return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : null,
           to: next?.startedAt ?? null,
           handover: previous ? { at: tenure.startedAt, by: tenure.by, reason: tenure.reason,
             fromSessionKey: sessionKey(previous.sessionId), toSessionKey: sessionKey(tenure.sessionId), transfers: tenure.transfers,
-            missingGrants: live ? missingGrants(config, identities, projectId, previous.sessionId, tenure.sessionId) : tenure.missingGrants } : null };
+            missingGrants: !index && newest ? newest : tenure.missingGrants } : null };
       });
       const oldest = shown.at(-1);
       return { seat: await this.summary(reader, seat, config.messagesEnabled, await seats(reader).heldMessages(seatId)),
@@ -164,7 +174,7 @@ export class SeatService {
       return { expectedSeq: seat.currentSeq, sessionKey: sessionKey(sessionId),
         transfers: previous && previous !== sessionId ? (await store.unprocessed(previous))
           .map(item => ({ fromMessageId: item.messageId, leftReason: item.leftReason })) : [],
-        missingGrants: previous && previous !== sessionId ? missingGrants(config, identities, projectId, previous, sessionId) : [] };
+        missingGrants: previous && previous !== sessionId ? await this.gaps(config, identities, projectId, previous, sessionId) : [] };
     });
   }
 
@@ -186,7 +196,7 @@ export class SeatService {
       await this.usableSession(tx, store, seat.roleId, request.sessionId, seatId);
       await store.changeSession({ seatId, sessionId: request.sessionId, at: this.deps.now(), actorId: principal.actorId,
         reason: request.reason, source: "assign", teamVersion: null, operationId: request.operationId,
-        missingGrants: seat.currentSessionId ? missingGrants(config, identities, projectId, seat.currentSessionId, request.sessionId) : [] });
+        missingGrants: seat.currentSessionId ? await this.gaps(config, identities, projectId, seat.currentSessionId, request.sessionId) : [] });
     });
     await this.deliverHeld(projectId);
     return this.detail(principal, projectId, seatId, { limit: 5 });
@@ -197,8 +207,9 @@ export class SeatService {
     if (row.state === "sent" && row.delivery === "posted" && row.sessionMessageId && row.sessionId) {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
-        const code: SeatWaitCode | null = row.waitCode ?? (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
-          await seats(reader).busy(row.sessionId) ? "SESSION_BUSY" : null);
+        // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
+        const code: SeatWaitCode | null = waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
+          await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null;
         if (code) waiting = { code, reason: WAITING[code] };
       }
     }
@@ -310,7 +321,7 @@ export class SeatService {
           // Nothing proves it was sent: queue it below. A reserved interjection with this ID is picked up there.
           if (!(error instanceof DomainError)) throw error;
         }
-      } else if (capability.reasonCode === "NATIVE_STEER_UNAVAILABLE") waitCode = "STEER_UNSUPPORTED";
+      } else if (capability.reasonCode === "NATIVE_STEER_UNAVAILABLE" || capability.reasonCode === "NATIVE_UNAVAILABLE") waitCode = "STEER_UNSUPPORTED";
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
       else if (capability.reasonCode === "PROVIDER_HELD") waitCode = "PROVIDER_HELD";
     }
@@ -332,7 +343,8 @@ export class SeatService {
       return await interject(receipt.expectedTurnId) ?? this.hold(row, "SESSION_STATE_UNKNOWN");
     }
     if (result.code === "SESSION_NOT_READY") return this.hold(row, "SESSION_STATE_UNKNOWN");
-    if (result.code === "MESSAGE_GRANT_MISSING" || result.code === "SESSION_BINDING_CHANGED") return this.hold(row, "MESSAGE_GRANT_MISSING");
+    if (result.code === "MESSAGE_GRANT_MISSING" || result.code === "SESSION_BINDING_CHANGED")
+      return this.hold(row, await this.deps.signer(projectId, sessionId) ? "MESSAGE_GRANT_MISSING" : "RECIPIENT_UNIDENTIFIED");
     return this.hold(row, "MESSAGE_ROUTE_DENIED");
   }
 

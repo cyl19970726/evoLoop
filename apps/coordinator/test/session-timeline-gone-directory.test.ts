@@ -15,7 +15,7 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const project = id(1), sessionId = id(2), key = `owned:${sessionId}`, now = '2026-12-23T00:00:00.000Z';
 const reader: Principal = { actorId: 'reader', projectIds: [project], permissions: ['session'] };
 
-function harness(cwd: string) {
+function harness(cwd: string, readable = false) {
   const session = { projectId: project, id: sessionId, roleId: 'role', cwd, authorizationScope: 'project', model: null,
     sandbox: 'danger-full-access', approvalPolicy: 'never', state: 'closed', version: 1, nativeThreadId: 'thread',
     nativeSessionId: 'native', operationId: id(3), actorId: 'agent', createdAt: now, updatedAt: now } as RuntimeSessionRecord;
@@ -36,7 +36,10 @@ function harness(cwd: string) {
   } } as unknown as SessionObservationService;
   // Like the runner: no current authorized binding, so it refuses whether the directory is gone or only unauthorized.
   const refuse = async () => { throw new DomainError('FORBIDDEN', '此会话没有当前可读的原生绑定。'); };
-  const runner: WorkspaceHistoryOwner = { workspaceBinding: refuse, workspaceHistory: refuse, onWorkspaceUpdate: () => () => {},
+  // Like the runner for a closed Session whose directory is still authorized: the binding answers, the native read does not.
+  const binding = async () => ({ nativeThreadId: 'thread', nativeSessionId: 'native' }) as never;
+  const unread = async () => { throw new DomainError('RUNTIME_READ_UNAVAILABLE', 'check the connection'); };
+  const runner: WorkspaceHistoryOwner = { workspaceBinding: readable ? binding : refuse, workspaceHistory: readable ? unread : refuse, onWorkspaceUpdate: () => () => {},
     onWorkspaceDisconnect: () => () => {}, nativeAdapter: () => ({}), status: () => ({ available: true }) };
   return new SessionTimelineService({ uow, observation, runner });
 }
@@ -77,5 +80,15 @@ test('a directory that is still there but no longer authorized stays refused', (
   try {
     for (const source of ['both', 'messages'] as const)
       await assert.rejects(service.page(reader, project, key, { limit: 20, source }), { code: 'FORBIDDEN' });
+  } finally { service.close(); }
+}));
+
+test('a closed Session says it is closed instead of asking to check the connection', () => withDirectory(async root => {
+  const service = harness(root, true);
+  try {
+    const page = await service.page(reader, project, key, { limit: 20 });
+    assert.deepEqual(page.pending.map(message => message.body), ['Where did we leave off?']);
+    assert.ok(page.limitations.some(text => text.includes('会话已经关闭')));
+    assert.equal(page.limitations.some(text => text.includes('check the connection')), false);
   } finally { service.close(); }
 }));
