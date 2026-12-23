@@ -1,14 +1,9 @@
-/**
- * The bytes of a picture as an address the page may show. The address lives as long as the element that asked for it.
- * `chat.media` is added to the bridge by the shell; until it is in this branch the call is written out here by shape.
- */
+/** The bytes of a picture as an address the page may show. The address lives as long as the element that asked for it. */
 import { useEffect, useState } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import type { Reply } from "../../../shared/bridge";
-import { useSpace } from "../../data/hooks";
+import { ask, useSpace } from "../../data/hooks";
 
 export type Variant = "thumb" | "original";
-type ReadMedia = (name: "chat.media", input: { spaceId: string; sessionKey: SessionKey; mediaId: string; variant: Variant }) => Promise<Reply<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> }>>;
 
 export function useMediaUrl(sessionKey: SessionKey, mediaId: string, variant: Variant): { url: string | null; failed: boolean; retry: () => void } {
   const { id: spaceId } = useSpace();
@@ -18,9 +13,9 @@ export function useMediaUrl(sessionKey: SessionKey, mediaId: string, variant: Va
   useEffect(() => {
     let here = true, url: string | null = null;
     const lost = () => { if (here) setGot({ of: wanted, url: null }); };
-    (window.evoloop.request as unknown as ReadMedia)("chat.media", { spaceId, sessionKey, mediaId, variant }).then(reply => {
+    ask("chat.media", { spaceId, sessionKey, mediaId, variant }).then(reply => {
       if (!here || !reply.ok) return lost();
-      url = URL.createObjectURL(new Blob([reply.value.bytes], { type: reply.value.mediaType }));
+      url = URL.createObjectURL(new Blob([reply.value.bytes as Uint8Array<ArrayBuffer>], { type: reply.value.mediaType }));
       setGot({ of: wanted, url });
     }, lost);
     return () => { here = false; if (url) URL.revokeObjectURL(url); };
