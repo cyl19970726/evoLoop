@@ -13,7 +13,7 @@ export class ResidentQueuePump {
   private timer:ReturnType<typeof setInterval>|null=null;
   private busy:Promise<void>|null=null;
   constructor(private readonly deps:{workflow:WorkflowService;credentials():Promise<Principal[]>;
-    enabled():Promise<boolean>;canWrite():boolean;pollIntervalMs:number;onError(error:unknown):void;
+    enabled():Promise<boolean>;canWrite():boolean;pollIntervalMs:number;onError(error:unknown,projectId?:string):void;
     messageBusy?(projectId:string,sessionId:string):Promise<boolean>}){}
   start():void {
     if(this.timer)return;
@@ -23,7 +23,7 @@ export class ResidentQueuePump {
   stop():void {if(this.timer)clearInterval(this.timer);this.timer=null;}
   tick():Promise<void> {
     if(this.busy)return this.busy;
-    this.busy=this.scan().catch(this.deps.onError).finally(()=>{this.busy=null;});
+    this.busy=this.scan().catch(error=>this.deps.onError(error)).finally(()=>{this.busy=null;});
     return this.busy;
   }
   private async scan():Promise<void> {
@@ -31,13 +31,16 @@ export class ResidentQueuePump {
     const credentials=await this.deps.credentials();
     const projects=new Set(credentials.flatMap(p=>p.projectIds));
     for(const projectId of projects){
+      if(!this.deps.canWrite())return;
       const reader=credentials.find(p=>isProjectMember(p,projectId));
       if(!reader)continue;
-      const queues=await this.deps.workflow.listResidentQueues(reader,projectId);
-      for(const queue of queues)if(queue.adoptedVersion===queue.version){
-        const lead=credentials.find(p=>p.actorId===queue.actorId&&hasDecisionAuthority(p,projectId,"management"));
-        if(lead)await this.advance(queue,lead);
-      }
+      // A project that cannot be read, or one queue that fails, does not stop the others.
+      try{
+        for(const queue of await this.deps.workflow.listResidentQueues(reader,projectId))if(queue.adoptedVersion===queue.version){
+          const lead=credentials.find(p=>p.actorId===queue.actorId&&hasDecisionAuthority(p,projectId,"management"));
+          if(lead)try{await this.advance(queue,lead);}catch(error){this.deps.onError(error,projectId);}
+        }
+      }catch(error){this.deps.onError(error,projectId);}
     }
   }
   private async advance(queue:ResidentQueue,lead:Principal):Promise<void> {
@@ -73,7 +76,7 @@ export class ResidentQueuePump {
         throw error;
       }
       if(result.status==="rejected"&&!["QUEUE_NOT_ADOPTED","VERSION_CONFLICT","ENTRY_UNAVAILABLE"].includes(result.code))
-        this.deps.onError(new Error(`queue claim ${result.code}`));
+        this.deps.onError(new DomainError(result.code,`queue claim ${result.code}`),queue.projectId);
       // The next item must observe the committed claim on a fresh queue read.
       return;
     }
@@ -110,7 +113,7 @@ export class ResidentQueuePump {
     try{
       const result=await this.deps.workflow.execute(lead,{type:"queue.release",projectId:queue.projectId,
         queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,operationId});
-      if(result.status==="rejected")this.deps.onError(new Error(`queue release ${result.code}`));
+      if(result.status==="rejected")this.deps.onError(new DomainError(result.code,`queue release ${result.code}`),queue.projectId);
     }catch(error){
       // Nothing was saved: the next round asks again.
       if(!(error instanceof DomainError&&error.code==='QUEUE_RELEASE_NOT_YET'))throw error;
