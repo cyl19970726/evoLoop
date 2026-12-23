@@ -264,5 +264,6 @@ export interface DocumentDetail { document: Document; current: DocumentRevision;
 export const capabilities = { processMarkdown: true, basisReview: true, git: false, html: false, feishu: false, wiki: false, runtime: false } as const;
 
 export * from "./host-disk-space.js";
+export type { TaskSize, AcceptanceItem, LiveUsePlan, LiveUseResult, LiveUseCommand, TaskHandover, LiveUseRecord, TaskLiveUseView, LiveUseRejectionCode } from "./live-use.js";
 
 export { pullRequestBinding, pullRequestUrl } from "./pull-request.js";
