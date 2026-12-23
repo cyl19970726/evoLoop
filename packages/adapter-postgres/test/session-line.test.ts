@@ -883,6 +883,19 @@ test("a confirmation request the provider had no room for keeps the entry waitin
   await cleanLine();
 });
 
+test("a confirmation request held because the Session is stopped keeps the entry waiting, not suspended", async () => {
+  await cleanLine();
+  const t = await newTask("Stopped Session request"); await append(t);
+  await ticks(makePump(), 2);
+  const view = new Proxy(workflow, { get: (target, key) => key === "getSessionMessageRecord"
+    ? async (...args: unknown[]) => { const record = await (target.getSessionMessageRecord as (...a: unknown[]) => Promise<Record<string, unknown> | null>)(...args);
+      return record ? { ...record, state: "queued", blockedReason: "RECOVERY_BLOCKED: 会话停住了，要放行。" } : record; }
+    : (target as never)[key] }) as WorkflowService;
+  await ticks(makePump({ workflow: view }), 3);
+  assert.equal((await entryOf(t)).state, "starting", "it goes out when the Session is released");
+  await cleanLine();
+});
+
 test("follow-up 3: an in_progress Task revised after the Session confirmed it is CONFIRMATION_STALE and no Run is opened", async () => {
   await cleanLine();
   const wait = makePump();

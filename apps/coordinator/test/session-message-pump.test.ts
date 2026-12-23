@@ -829,7 +829,7 @@ test('a message of a stopped Session says it waits for release, in place of an o
   const notes:Array<string|null>=[];const errors:unknown[]=[];
   const service={pending:async()=>[m],session:async()=>session(target),processing:async()=>null,
     noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);m.blockedReason=reason!;},
-    preflightDispatch:async()=>{},beginDispatch:async()=>{throw new DomainError('RECOVERY_BLOCKED','Session recovery gate blocks startup');}
+    preflightDispatch:async()=>{},beginDispatch:async()=>{throw new DomainError('RECOVERY_BLOCKED','会话停住了，要放行。');}
   } as unknown as SessionMessageService;
   const runtime={isReady:()=>true,registerBinding:async()=>{},
     qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
@@ -839,5 +839,5 @@ test('a message of a stopped Session says it waits for release, in place of an o
     canWrite:()=>true,pollIntervalMs:1000,onError:e=>errors.push(e)});
   await pump.tick();await pump.tick();
   assert.deepEqual(errors,[]);
-  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行；放行后按顺序送达。']);
+  assert.deepEqual(notes,['RECOVERY_BLOCKED: 会话停住了，要放行。']);
 });

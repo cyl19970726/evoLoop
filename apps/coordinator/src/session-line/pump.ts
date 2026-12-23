@@ -241,9 +241,10 @@ export class SessionLinePump {
     if (entry.step === "confirm") {
       const message = await wf.getSessionMessageRecord(lead, projectId, entry.messageId!);
       if (!message) return void await this.suspend(projectId, entry, lead, "MESSAGE_MISSING", "the confirmation request was never recorded");
-      // Two reasons clear by themselves, so the entry keeps waiting: the message pump parks the request behind another native send
-      // (SESSION_INPUT_BUSY), or the provider had no room and the same message is sent again at its retry time (RATE_LIMITED).
-      const parked = /^(SESSION_INPUT_BUSY|RATE_LIMITED)\b/.test(message.blockedReason ?? "");
+      // These reasons clear without the line, so the entry keeps waiting: the message pump parks the request behind another native send
+      // (SESSION_INPUT_BUSY), the provider had no room and the same message is sent again at its retry time (RATE_LIMITED), or the
+      // Session is stopped or recovering and the request goes out when it is released (RECOVERY_BLOCKED).
+      const parked = /^(SESSION_INPUT_BUSY|RATE_LIMITED|RECOVERY_BLOCKED)\b/.test(message.blockedReason ?? "");
       if (failedMessage.has(message.state) || (message.blockedReason && !parked))
         return void await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request ${message.state}${message.blockedReason ? `: ${message.blockedReason}` : ""}`);
       const assignment = await wf.getTaskAssignment(lead, projectId, entry.taskId);

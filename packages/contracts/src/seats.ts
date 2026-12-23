@@ -1,3 +1,4 @@
+import type { RecoveryHold } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
@@ -45,7 +46,7 @@ export interface SeatTenure {
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
   "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
-  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS";
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** In plain words. */
@@ -179,6 +180,8 @@ export interface SeatReader {
   interjection(sessionId: string, inputId: string): Promise<{ state: DirectInputState; queued: boolean } | null>;
   /** Per Turn of a Session, when a seat last said words into it that the runtime accepted. */
   interjectedAt(sessionId: string, turnIds: string[]): Promise<Map<string, string>>;
+  /** Why the Session starts no new Turn now; null when nothing stops it. */
+  recoveryHold(sessionId: string): Promise<RecoveryHold | null>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
   unconfirmedInterjections(seatId: string | null): Promise<SeatMessageRecord[]>;
   /** Work of a Task done in this Session between the two times, newest first. */

@@ -1,3 +1,4 @@
+import { recoveryHold } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -50,4 +51,17 @@ test("a change of main Session names the tenure it replaces", () => {
 test("a segment from a service that does not send againFrom still shows its entries", () => {
   const segment = { from: null, to: "2026-01-03T00:00:00.000Z" } as Parameters<typeof inSeatSegment>[0];
   assert.equal(inSeatSegment(segment, "2026-01-02T00:00:00.000Z"), true);
+});
+
+test("a stopped Session is described by what stopped it, and a release is asked for only when it would help", () => {
+  const say = (value: Parameters<typeof recoveryHold>[0]) => { const held = recoveryHold(value); return held && [held.code, held.reason]; };
+  assert.equal(recoveryHold({ phase: "open" }), null);
+  assert.equal(recoveryHold({ phase: null }), null);
+  assert.deepEqual(say({ phase: "blocked" }), ["RECOVERY_BLOCKED", "会话停住了，要放行。"]);
+  assert.deepEqual(say({ phase: "blocked", providerHold: "authentication_failed" }), ["PROVIDER_HELD", "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。"]);
+  assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
+  assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
+  for (const phase of ["retrying", "reworking", "message_pending"])
+    assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
 });

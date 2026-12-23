@@ -221,11 +221,30 @@ export function sessionSendBlock(state: string | null | undefined, hasNativeThre
   }
 }
 /**
- * Why a Session's recovery gate takes no new ordinary words: stopped until someone releases it, or released and still
- * recovering. Null when the gate is open.
+ * Why a stopped or recovering Session starts no new Turn, for the person waiting: `reason` says what is so and what it takes,
+ * `action` what then happens to words that were kept.
  */
-export function recoveryHoldCode(phase: string | null | undefined): "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | null {
-  return !phase || phase === "open" ? null : phase === "blocked" ? "RECOVERY_BLOCKED" : "RECOVERY_IN_PROGRESS";
+export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS"; reason: string; action: string }
+/**
+ * `phase` of the Session's recovery gate (null: no gate); `failureCategory` of what closed it; `selfReleasing`: the service
+ * opens this gate by itself; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
+ * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts.
+ */
+export function recoveryHold(value: { phase: string | null | undefined; failureCategory?: string | null;
+  selfReleasing?: boolean; providerHold?: string | null }): RecoveryHold | null {
+  if (!value.phase || value.phase === "open") return null;
+  const after = "恢复后，话会按先后顺序自动送过去。";
+  if (value.providerHold) return { code: "PROVIDER_HELD", action: after, reason: value.providerHold === "authentication_failed"
+    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。" };
+  if (value.phase === "awaiting_acceptance") return { code: "RECOVERY_IN_PROGRESS", reason: "会话在等交付验收。",
+    action: "验收通过后，话会按先后顺序自动送过去。" };
+  if (value.phase !== "blocked") return { code: "RECOVERY_IN_PROGRESS", reason: "会话已经放行，正在恢复。", action: after };
+  if (value.selfReleasing) return { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", action: after };
+  const action = "放行这个会话，话会按先后顺序自动送过去。";
+  const reason = value.failureCategory === "quota_exhausted" ? "会话上次因模型额度用完停住了，确认额度恢复后要放行。"
+    : value.failureCategory === "authentication_failed" ? "会话上次因模型服务登录失效停住了，确认登录恢复后要放行。"
+      : "会话停住了，要放行。";
+  return { code: "RECOVERY_BLOCKED", reason, action };
 }
 /** Machine-readable lead of a saved waiting reason ("CODE: text", also with a full-width colon); null for a free-text reason. */
 export function waitCodeOf(reason: string | null | undefined): string | null {

@@ -1,4 +1,4 @@
-import { recoveryHoldCode, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import type { MessageTaskContext, RecoveryHold } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -84,10 +84,8 @@ export class DirectInputService {
       return result(false,null,null,"NATIVE_UNAVAILABLE");}
     catch{return result(false,null,null,"NATIVE_UNAVAILABLE");}
     // A stopped Session starts no new Turn for anyone: that is the answer whatever this sender may do.
-    const stopped=(state:{state:string;gate?:string|null})=>{
-      const code=state.state==="idle"?recoveryHoldCode(state.gate):null;
-      return code?result(false,null,null,code,code==="RECOVERY_BLOCKED"?"会话停住了，要放行。":"会话放行后还在恢复中。"):null;
-    };
+    const stopped=(state:{state:string;stop?:RecoveryHold|null})=>
+      state.state==="idle"&&state.stop?result(false,null,null,state.stop.code,state.stop.reason):null;
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
     catch(error){

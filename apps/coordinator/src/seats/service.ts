@@ -3,11 +3,11 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import { recoveryHoldCode, sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
-  SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
-import { noSessionForRestricted, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
+  SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage, SeatBlock } from "@evoloop/contracts/seats";
+import { noSessionForRestricted, recoveryBlock, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
 /** Records, in the same transaction as the delivery, that the words went into this Session; it refuses when the seat moved
@@ -100,17 +100,26 @@ export class SeatService {
     const session = await reader.getRuntimeSession(seat.currentSessionId);
     const blocked = sessionSendBlock(session?.state, !!session?.nativeThreadId);
     if (blocked) return blocked.code;
-    if (!messagesEnabled) return "SESSION_MESSAGES_UNAVAILABLE";
-    // A stopped Session would save the words and never read them: they wait here, where their order and reason show.
-    return recoveryHoldCode((await reader.recovery?.getRecoveryGate(seat.currentSessionId))?.phase);
+    return messagesEnabled ? null : "SESSION_MESSAGES_UNAVAILABLE";
+  }
+  /**
+   * The Session is stopped or recovering: it would save the words and start no Turn for them, so they wait at the seat, where
+   * their order and reason show. A Turn running now can still be spoken into.
+   */
+  private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
+    const held = await seats(reader).recoveryHold(sessionId);
+    return held ? recoveryBlock(held) : null;
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
     const role = await reader.getRole(seat.roleId);
     const block = await this.sessionBlock(reader, seat, messagesEnabled);
+    // While a Turn runs, words can join it: the seat is not blocked yet.
+    const stopped = !block && seat.currentSessionId && !await seats(reader).busy(seat.currentSessionId)
+      ? await this.stopped(reader, seat.currentSessionId) : null;
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
-      sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : null,
+      sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : stopped,
       heldCount: held.filter(value => value.seatId === seat.seatId).length };
   }
 
@@ -247,10 +256,11 @@ export class SeatService {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
-        const code: SeatWaitCode | null = recoveryHoldCode((await reader.recovery?.getRecoveryGate(row.sessionId))?.phase) ??
+        const stopped = await seats(reader).recoveryHold(row.sessionId);
+        const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null);
-        if (code) waiting = { code, reason: WAITING[code] };
+        if (code) waiting = { code, reason: stopped ? `${stopped.reason}话已经排队，恢复后按先后顺序读。` : WAITING[code] };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
@@ -334,6 +344,11 @@ export class SeatService {
       return next;
     });
   }
+  /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
+  private keep(row: SeatMessageRecord, block: SeatBlock) {
+    return row.held?.code === block.code && row.held.reason === block.reason ? Promise.resolve(row)
+      : this.save(row, { held: block, waitCode: null });
+  }
   private hold(row: SeatMessageRecord, code: SeatHoldCode) {
     return row.held?.code === code ? Promise.resolve(row) : this.save(row, { held: seatBlock(code), waitCode: null });
   }
@@ -411,7 +426,8 @@ export class SeatService {
       const targetId = row.sessionMessageId ?? row.messageId;
       const posted = await reader.sessionMessages?.getSessionMessage(targetId);
       const session = sessionId ? await reader.getRuntimeSession(sessionId) : null;
-      return { row, sessionId, targetId, block, earlier, busy: sessionId ? await store.busy(sessionId) : false,
+      const stopped = !block && sessionId ? await this.stopped(reader, sessionId) : null;
+      return { row, sessionId, targetId, block, stopped, earlier, busy: sessionId ? await store.busy(sessionId) : false,
         postedTo: posted?.target.kind === "owned" && posted.senderActorId === row.senderActorId && posted.content === row.content
           ? posted.target.sessionId : null,
         changes: [(await reader.team?.current())?.version ?? null, session?.state ?? null, session?.version ?? null,
@@ -430,6 +446,12 @@ export class SeatService {
     const sender = principal ?? await this.senderPrincipal(row, sessionId, config.hubGrant);
     if (!sender || !mayAccessSession(sender, projectId, sessionId)) return this.hold(row, "SENDER_UNAVAILABLE");
 
+    let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
+    const direct = this.deps.directInput;
+    // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
+    const mayJoin = facts.busy && !!direct && whenBusy === "interject" && targetId === row.messageId;
+    if (facts.stopped && !mayJoin) return this.keep(row, facts.stopped);
+
     const fingerprint = createHash("sha256").update(JSON.stringify([await this.deps.revision(projectId), sessionId,
       sender.actorId, sender.origin ?? null, ...facts.changes])).digest("hex");
     const last = this.refusals.get(row.messageId), before = last?.fingerprint === fingerprint ? last : undefined;
@@ -447,10 +469,7 @@ export class SeatService {
     const problem = await this.deps.authority(sender, projectId, sessionId, row.context?.taskId);
     if (problem) return refuse(problem.code);
 
-    let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
-    const direct = this.deps.directInput;
-    // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
-    if (facts.busy && direct && whenBusy === "interject" && targetId === row.messageId) {
+    if (mayJoin && direct) {
       const capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
       if (capability.available && capability.mode === "steer") {
         const command = { inputId: targetId, operationId: row.operationId, content: row.content,
@@ -484,6 +503,8 @@ export class SeatService {
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
       else if (capability.reasonCode === "PROVIDER_HELD") waitCode = "PROVIDER_HELD";
     }
+    // It could not join the running Turn, and no new Turn starts until the Session has recovered.
+    if (facts.stopped) return this.keep(row, facts.stopped);
     const operation = (number: number) => operationFor(projectId, targetId, sessionId, fingerprint, String(number));
     // The count of refused operations is lost with the process: step over those already on record, so that an old refusal is
     // never replayed and waited for again.

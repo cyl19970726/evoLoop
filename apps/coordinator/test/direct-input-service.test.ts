@@ -1,3 +1,4 @@
+import { recoveryHold } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -432,7 +433,7 @@ test("when authorization changed or the input was a repeat, no attachment is cop
 
 test("capability: a stopped Session offers no idle start and says it waits for release", async () => {
   const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "ok", fingerprint: "a".repeat(64) }) } as never;
-  const stopped = (gate: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, gate }), providerHeld: async () => false } as never,
+  const stopped = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }), providerHeld: async () => false } as never,
     runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
   const blocked = await stopped("blocked");
   assert.deepEqual([blocked.available, blocked.mode, blocked.reasonCode], [false, null, "RECOVERY_BLOCKED"]);

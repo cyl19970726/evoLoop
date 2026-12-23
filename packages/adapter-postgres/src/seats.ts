@@ -1,3 +1,4 @@
+import { readRecoveryHold } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
@@ -133,6 +134,9 @@ export class PgSeats implements SeatTransaction {
     const r = await this.client.query("SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed' ORDER BY session_id",
       [this.projectId]);
     return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
+  }
+  recoveryHold(sessionId: string) {
+    return readRecoveryHold(this.client, this.projectId, sessionId);
   }
   async busy(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2

@@ -1,4 +1,5 @@
 import type { SeatBlock, SeatHoldCode, SeatWaitCode } from "@evoloop/contracts/seats";
+import type { RecoveryHold } from "@evoloop/contracts/session-messages";
 
 /** What a person sees when their words are kept: plain short sentences, with no codes, interface names or file names. */
 const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
@@ -19,6 +20,7 @@ const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
   DELIVERY_REFUSED: ["系统拒收了这句话，暂时没有送出。", "请实例管理员查看服务记录里的拒收原因。", "或者撤回这句话。"],
   RECOVERY_BLOCKED: ["会话停住了，要放行。", "放行这个会话，话会按先后顺序自动送过去。", "或者给席位换一个主会话。"],
   RECOVERY_IN_PROGRESS: ["会话放行后还在恢复中。", "等它恢复好，话会按先后顺序自动送过去。"],
+  PROVIDER_HELD: ["模型额度或登录暂停了，会话停着。", "恢复后，话会按先后顺序自动送过去。"],
   EARLIER_MESSAGE_HELD: ["排在前一句后面，会自己送出。", "前一句一直没送出时，先看它卡在哪。"],
   RECIPIENT_UNIDENTIFIED: ["还认不出接手的会话用哪个身份收话，话暂时送不进去。", "把同一职责里不用的旧会话关掉，话会自动送过去。", "或者请实例管理员给接手的会话单独配一个身份。"],
 };
@@ -27,6 +29,10 @@ export function seatBlock(code: SeatHoldCode): SeatBlock {
   const [reason, ...actions] = BLOCKS[code];
   return { code, reason, actions };
 }
+
+/** A stopped or recovering Session, in the words that fit why. */
+export const recoveryBlock = (held: RecoveryHold): SeatBlock => ({ code: held.code, reason: held.reason,
+  actions: held.code === "RECOVERY_IN_PROGRESS" ? [held.action] : [held.action, "或者给席位换一个主会话。"] });
 
 /** The same seat without a main Session, for a sender who may only enter some Sessions. */
 export const noSessionForRestricted = (): SeatBlock => ({ code: "SEAT_NO_SESSION",

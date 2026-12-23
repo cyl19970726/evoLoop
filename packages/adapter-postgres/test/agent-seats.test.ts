@@ -969,3 +969,91 @@ test("what people read about a change of main Session names no setting and no Se
   await assert.rejects(seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: randomUUID(), expectedSeq: 1, reason: "x" }),
     { code: "NOT_FOUND", message: "找不到这个会话。" });
 });
+
+/** The saved words of a queued message start to run: the Session is busy with them. */
+async function dispatched(messageId: string, sessionId: string) {
+  await pool.query("UPDATE session_message SET state='processing',version=version+1 WHERE message_id=$1", [messageId]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+    [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+}
+const gatePhase = async (sessionId: string) =>
+  (await pool.query("SELECT phase FROM session_recovery_gate WHERE session_id=$1", [sessionId])).rows[0].phase as string;
+
+for (const phase of ["message_pending", "reworking"]) test(`after a release, words can be spoken into the Turn that is running (${phase})`, async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register(`released ${phase}`, a);
+  const primary = await running(a, "will fail");
+  const pinned = await send(seatId, "queued before the stop", "queue");
+  await fail(primary);
+  await release(a);
+  await dispatched(pinned.sessionMessageId!, a);
+  if (phase === "reworking") await pool.query("UPDATE session_recovery_gate SET phase='reworking',retry_run_id=$2,version=version+1 WHERE session_id=$1", [a, randomUUID()]);
+  assert.equal(await gatePhase(a), phase);
+  let refuse = false;
+  const service = new SeatService({ ...deps, directInput: steering(a, pinned.sessionMessageId!, async () => {
+    if (refuse) throw Object.assign(new Error("refused"), { category: "not_steerable" });
+    return { turnId: `turn-${pinned.sessionMessageId}`, itemId: "steer-1" };
+  }) });
+  assert.equal((await service.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked, null);
+  const steered = await say(service, seatId, "one more thing");
+  assert.deepEqual([steered.state, steered.delivery, steered.held], ["sent", "interjected", null]);
+  // Words that cannot join this Turn wait for the recovery, and say which.
+  refuse = true;
+  const refused = await say(service, seatId, "not taken");
+  assert.equal(refused.state === "held" ? refused.held?.code : refused.delivery, refused.state === "held" ? "RECOVERY_IN_PROGRESS" : null);
+  noGrant.clear();
+});
+
+test("words a running recovery Turn cannot take wait at the seat and say it is recovering", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("released no steer", a);
+  const primary = await running(a, "will fail");
+  const pinned = await send(seatId, "queued before the stop", "queue");
+  await fail(primary);
+  await release(a);
+  await dispatched(pinned.sessionMessageId!, a);
+  capability = { available: false, mode: null, expectedTurnId: null, reasonCode: "NATIVE_STEER_UNAVAILABLE", observedAt: now() };
+  const kept = await send(seatId, "for later");
+  assert.deepEqual([kept.state, kept.held?.code], ["held", "RECOVERY_IN_PROGRESS"]);
+  assert.match(kept.held!.reason, /已经放行，正在恢复/);
+});
+
+test("a stopped Session says what stopped it: nobody is told to release what releasing would not help", async () => {
+  noGrant.clear();
+  const failed = async (sessionId: string, category: string) => {
+    const messageId = await running(sessionId, "will fail");
+    await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',failure_category=$2,version=version+1,updated_at=now() WHERE message_id=$1", [messageId, category]);
+    await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
+  };
+  const limited = await session(), limitedSeat = await register("rate limited", limited);
+  await failed(limited, "rate_limited");
+  const soon = await send(limitedSeat, "whenever it can");
+  assert.equal(soon.held?.code, "RECOVERY_BLOCKED");
+  assert.match(soon.held!.reason, /会自动恢复/);
+  assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
+
+  const spent = await session(), spentSeat = await register("out of quota", spent);
+  await failed(spent, "quota_exhausted");
+  const holdId = randomUUID();
+  await pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, holdId, spent]);
+  try {
+    const kept = await send(spentSeat, "after the quota");
+    assert.equal(kept.held?.code, "PROVIDER_HELD");
+    assert.match(kept.held!.reason, /额度用完/);
+    assert.doesNotMatch([kept.held!.reason, ...kept.held!.actions].join(""), /放行/);
+    assert.match(kept.held!.reason, PLAIN);
+    const direct = steering(spent, randomUUID(), async () => ({ turnId: "t", itemId: null }));
+    const capability = await direct.capability(owner, projectId, spent);
+    assert.deepEqual([capability.available, capability.reasonCode], [false, "PROVIDER_HELD"]);
+    assert.match(capability.detail!, /额度用完/);
+  } finally {
+    await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
+  }
+  // The hold is gone and this Session is still shut: now releasing is what helps, and the words say why it stopped.
+  await seats.deliverHeld(projectId);
+  const after = (await seats.detail(owner, projectId, spentSeat, { limit: 5 })).seat;
+  assert.equal(after.blocked?.code, "RECOVERY_BLOCKED");
+  assert.match(after.blocked!.reason, /额度.*要放行/);
+});

@@ -1,5 +1,6 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { recoveryHoldCode } from "@evoloop/contracts/session-messages";
+import type { RecoveryHold } from "@evoloop/contracts/session-messages";
+import { readRecoveryHold } from "./session-recovery.js";
 import { randomUUID } from "node:crypto";
 import type { DirectInputCommand, DirectInputRecord, DirectInputGrant } from "@evoloop/contracts/direct-input";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
@@ -81,7 +82,7 @@ export class PgDirectInputs {
       AND state IN ('dispatching','running','unknown')) AS busy`,[projectId,sessionId]);
     return r.rows[0]?.busy===true;
   }
-  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;gate?:string|null}>{
+  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;stop?:RecoveryHold|null}>{
     const r=await this.pool.query(`SELECT
       (SELECT state FROM runtime_run WHERE project_id=$1 AND session_id=$2
         AND state IN ('requested','dispatching','running','unknown') LIMIT 1) AS run_state,
@@ -94,10 +95,10 @@ export class PgDirectInputs {
       (SELECT count(*)::integer FROM session_message_processing p JOIN session_message m
         ON m.project_id=p.project_id AND m.message_id=p.message_id
         WHERE p.project_id=$1 AND p.session_id=$2 AND m.sender_actor_id=$3
-          AND NOT (p.state='failed' AND p.native_turn_id IS NULL)) AS used,
-      (SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2) AS gate`,[projectId,sessionId,actorId]);
+          AND NOT (p.state='failed' AND p.native_turn_id IS NULL)) AS used`,[projectId,sessionId,actorId]);
     const row=r.rows[0],state=row?.run_state??row?.message_state??null,turnId=row?.run_turn??row?.message_turn??null;
-    return {state:state===null?"idle":state==="running"&&turnId?"running":"busy",turnId,used:row?.used??0,gate:row?.gate??null};
+    return {state:state===null?"idle":state==="running"&&turnId?"running":"busy",turnId,used:row?.used??0,
+      stop:await readRecoveryHold(this.pool,projectId,sessionId)};
   }
   async list(projectId:string,sessionId:string,limit:number,cursor?:string,actorId?:string):Promise<{items:DirectInputRecord[];nextCursor:string|null}>{
     if(!Number.isInteger(limit)||limit<1||limit>50)throw new DomainError("INVALID_LIMIT","Limit must be 1..50");
@@ -181,9 +182,8 @@ export class PgDirectInputs {
           "TURN_CHANGED: the Turn ended before the input was added; saved as a queued ordinary message");
         if(command.fromMessageId)throw new DomainError("INTERJECT_NOT_RUNNING","the Session is not running a Turn, so there is nothing to interject into; the message stays queued and goes by itself");
         // A stopped Session takes no new Turn (the database refuses it too): say so here, before anything is written or sent.
-        const held=recoveryHoldCode((await client.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2",
-          [projectId,sessionId])).rows[0]?.phase);
-        if(held)throw new DomainError(held,held==="RECOVERY_BLOCKED"?"会话停住了，要放行；这一句没有送出。":"会话放行后还在恢复中；这一句没有送出，稍后再发。");
+        const held=await readRecoveryHold(client,projectId,sessionId);
+        if(held)throw new DomainError(held.code,`${held.reason}这一句没有送出。`);
         // An idle start would begin a new Turn on a held provider and fail the same way, closing the gate again. Refused before
         // anything is reserved; the caller saves the text as a queued message, which goes out with the release.
         if(await this.providerHeld(projectId,sessionId,client))
