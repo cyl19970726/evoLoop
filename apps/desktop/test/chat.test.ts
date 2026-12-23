@@ -321,3 +321,25 @@ test("said into a Turn, and nobody can tell whether it arrived: it says so, is n
   await chat.until(() => !outgoing(chat).length);
   assert.equal(app.opened(spaceId)!.store.draft(`chat:${sessionKey}`), "算了");
 });
+
+test("pictures: the bytes of one, and a plain no for what is not a picture, is too large, is elsewhere, is gone, or cannot be asked for now", async t => {
+  const { from, request, spaceId, app } = await open(t, 1), bytes = Uint8Array.from({ length: 200_000 }, (_, n) => n % 251);
+  const get = (mediaId: string, key: string = sessionKey) => request("chat.media", { spaceId, sessionKey: key, mediaId, variant: "thumb" }) as Promise<{ ok: boolean; value?: { mediaType: string; bytes: Uint8Array }; error?: { code: string } }>;
+  from.media.set(uuid(1), { type: "image/png", bytes }).set(uuid(2), { type: "application/octet-stream", bytes }).set(uuid(3), { type: "image/svg+xml", bytes }).set(uuid(4), { type: "image/jpeg", bytes: null }).set(uuid(6), { type: "forbidden", bytes });
+  assert.deepEqual(await get(uuid(1)), { ok: true, value: { mediaType: "image/png", bytes } });
+  assert.ok(from.requests.some(path => path.endsWith(`/sessions/${sessionId}/media/${uuid(1)}?variant=thumb`)));
+  assert.equal((await get(uuid(2))).error!.code, "NOT_AN_IMAGE");
+  assert.equal((await get(uuid(3))).error!.code, "NOT_AN_IMAGE");
+  assert.equal((await get(uuid(4))).error!.code, "IMAGE_TOO_LARGE");
+  await new Promise(done => setTimeout(done, 50));
+  const sent = from.media.get(uuid(4))!.sent!;
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal(from.media.get(uuid(4))!.sent, sent, "it stopped reading");
+  assert.equal((await get(uuid(5))).error!.code, "NOT_FOUND");
+  assert.equal((await get(uuid(6))).error!.code, "FORBIDDEN");
+  assert.equal((await get(uuid(1), "external:codex:x")).error!.code, "MEDIA_UNAVAILABLE");
+  assert.equal((await request("chat.media", { spaceId, sessionKey, mediaId: "../../x", variant: "thumb" }) as { error: { code: string } }).error.code, "INVALID_REQUEST");
+  await from.close();
+  await seeLink(app, spaceId).until(item => item.state === "offline");
+  assert.equal((await get(uuid(1))).error!.code, "OFFLINE");
+});

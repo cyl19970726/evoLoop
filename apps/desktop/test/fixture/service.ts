@@ -39,6 +39,8 @@ export interface FakeService {
   /** Instead of `decisions`, for one project. */
   decisionsOf: Map<string, Array<Record<string, unknown>>>;
   chats: Map<string, FakeChat>;
+  /** Media by ID: what the service says it is, and its bytes. `null` bytes: more than anybody wants, without an end. */
+  media: Map<string, { type: string; bytes: Uint8Array | null; sent?: number }>;
   /** Entries as they are read one by one, by native item. */
   whole: Map<string, WorkspaceEntry>;
   /** A restart: places in a conversation that were given out before are not known any more. */
@@ -158,6 +160,15 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const [, key] = /^\/session-work\/([^/]+)\/timeline$/.exec(path) ?? [], [, operation] = /^\/operations\/(.+)$/.exec(path) ?? [], [, input] = /\/direct-inputs\/(.+)$/.exec(path) ?? [];
     const [, talk, item] = /^\/session-work\/([^/]+)\/timeline\/items\/([^/]+)$/.exec(path) ?? [], whole = talk && service.whole.get(item!);
     if (whole) return answer(200, whole);
+    const [, mediaId] = /^\/sessions\/[^/]+\/media\/([^/]+)$/.exec(path) ?? [], medium = mediaId ? service.media.get(mediaId) : undefined;
+    if (mediaId && !medium) return answer(404, { code: "NOT_FOUND", message: "没有这个附件。" });
+    if (medium?.type === "forbidden") return answer(403, { code: "FORBIDDEN", message: "不能读这个会话。" });
+    if (medium) {
+      res.writeHead(200, { "content-type": medium.type });
+      if (medium.bytes) { res.end(medium.bytes); return; }
+      const more = () => { while (!res.destroyed) { medium.sent = (medium.sent ?? 0) + 65_536; if (!res.write(new Uint8Array(65_536))) { res.once("drain", more); return; } } };
+      more(); return;
+    }
     if (key) return answer(200, timeline(decodeURIComponent(key), url.searchParams));
     if (operation) return operations.has(operation) ? answer(200, { id: operation, result: operations.get(operation) }) : answer(404, { code: "OPERATION_NOT_FOUND", message: "尚无记录。" });
     if (input) return inputs.has(input) ? answer(200, inputs.get(input)) : answer(404, { code: "NOT_FOUND", message: "没有这条输入。" });
@@ -167,7 +178,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   });
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), head: 40, floor: 0,
-    decisionsOf: new Map(), chats: new Map(), whole: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null,
+    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },

@@ -5,7 +5,7 @@ import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
 import { isLocal } from "./address";
-import { failureOf, projectPath, ServiceError, type Api } from "./api";
+import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -308,6 +308,13 @@ export class Space {
     return () => undefined;
   }
   older(target: ChatTarget): void { if ("sessionKey" in target) this.chats.older(target.sessionKey); }
+  async media(sessionKey: string, mediaId: string, variant: "thumb" | "original"): Promise<Reply<Picture>> {
+    if (!sessionKey.startsWith("owned:")) return { ok: false, error: { code: "MEDIA_UNAVAILABLE", message: "这段对话的图片不在服务里。" } };
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } };
+    const path = `/sessions/${encodeURIComponent(sessionKey.slice("owned:".length))}/media/${encodeURIComponent(mediaId)}?variant=${variant}`;
+    try { return { ok: true, value: await this.deps.api.picture(projectPath(this.deps.info.projectId, path)) }; }
+    catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
   async entry(sessionKey: string, turnId: string, itemId: string): Promise<Reply<WorkspaceEntry>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，全文没有存在这台电脑上。" } };
     try {
