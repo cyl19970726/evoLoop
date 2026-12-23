@@ -23,9 +23,10 @@ function world() {
     return found;
   };
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
-  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>();
+  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>(), refused = new Set<string>();
   const gone = new Map<string, Snapshot<ChatView>["freshness"]>();
   const reading = (key: SessionKey): Snapshot<ChatView> => gone.has(key) ? { data: null, readAt: null, freshness: gone.get(key)!, error: gone.get(key) === "failed" ? { code: "FORBIDDEN", message: "不能读这个会话。" } : null }
+    : refused.has(key) ? { data: room(key).view, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读这个会话。" } }
     : unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
   const tell = (key: SessionKey) => { for (const listener of room(key).listeners) listener({ kind: "snapshot", snapshot: reading(key) }); };
   let seat: ResourceTypes["seat"] | null = null;
@@ -43,6 +44,10 @@ function world() {
     ({ seq, sessionKey, from, to, againFrom: null as string | null, handover: fromSessionKey ? { at: from!, by: "统筹", reason: "换一个会话接着做", fromSessionKey, toSessionKey: sessionKey, transfers: [], missingGrants: [] } : null });
   let pushed: Snapshot<ChatView> | undefined;
   return {
+    /** Refused, with words still on their way to it: there is a view, and nothing was ever read. */
+    refusedWithWords: (key: SessionKey) => { room(key).view = { ...room(key).view, outgoing: [{ operationId: "o", messageId: "o", content: "还没落定", createdAt: minute(1), state: "unconfirmed", error: null }] }; refused.add(key); tell(key); },
+    /** The newer part was read; the older one is refused. */
+    halfGone: (key: SessionKey) => { const found = room(key); found.view = { ...found.view, older: "end", segments: [{ ...found.view.segments[0]!, unreadable: true }] }; tell(key); },
     chats, outgoing, shown, asked, pushed: () => pushed!.data!,
     unread: (key: SessionKey) => { unread.add(key); },
     /** Nothing of this Session can be had: refused, or not on this computer while offline. */
@@ -277,6 +282,20 @@ test("a stretch that cannot be had says so and the ones above it are still reach
   w.chats.older("seat-1");
   assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, 0], ["owned:c", false, 1]]);
 });
+
+for (const [name, lose] of [["refused while words are still on their way to it", "refusedWithWords"], ["read in part, the older part refused", "halfGone"]] as const) {
+  test(`a stretch ${name}: the line says it cannot be read and the ones above are reached`, () => {
+    const w = world();
+    w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+    w.say("owned:b", lose === "halfGone" ? [ran("b", "tb", 15, "后半段")] : []);
+    w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+    w[lose]("owned:b");
+    w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+    w.watch();
+    w.chats.older("seat-1");
+    assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, lose === "halfGone" ? 1 : 0], ["owned:c", false, 1]]);
+  });
+}
 
 test("a change in a seat's chat travels as what changed, and adds up to the same chat for everybody looking", () => {
   const w = world();

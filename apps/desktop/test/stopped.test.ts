@@ -49,3 +49,14 @@ test("why a Session is held comes from the service, beside what the record of th
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
   await read.until(item => item.data?.hold === null, "no hold");
 });
+
+test("a reason that could not be read is asked for again by itself", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let asked = 0;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path !== `/sessions/${sessionId}/direct-input-capability` ? null
+    : ++asked < 3 ? { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } }
+    : { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: "RECOVERY_BLOCKED", detail: "会话停住了。", observedAt: minute(1), canRelease: true } };
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => item.data?.hold?.canRelease === true, "read again without anything happening");
+});

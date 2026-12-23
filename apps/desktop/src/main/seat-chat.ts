@@ -52,7 +52,8 @@ function turnOf(turns: Turns, entry: WorkspaceEntry): Turns[number] | undefined 
 }
 /** Refused or no longer there: reading it again brings nothing. */
 const gone = new Set(["FORBIDDEN", "NOT_FOUND", "SESSION_NOT_FOUND"]);
-const unreadable = (snapshot: Snapshot<ChatView> | undefined): boolean => !!snapshot && !snapshot.data && snapshot.freshness === "failed" && gone.has(snapshot.error?.code ?? "");
+// Never read: there may be a view all the same, holding only words still on their way there.
+const unreadable = (snapshot: Snapshot<ChatView> | undefined): boolean => !!snapshot && snapshot.readAt === null && snapshot.freshness === "failed" && gone.has(snapshot.error?.code ?? "");
 /** So many readings in a row with nothing to show, and the person is asked whether to go on. */
 const batches = 10;
 
@@ -165,7 +166,8 @@ class SeatRoom {
     const segments = this.segments();
     if (this.revealed >= segments.length || this.frontier(segments) >= 0) return false;
     const view = this.view();
-    if (!view || this.parts.get(segments[this.revealed - 1]!.sessionKey)?.snapshot?.readAt === null) return false;
+    const oldest = this.parts.get(segments[this.revealed - 1]!.sessionKey)?.snapshot;
+    if (!view || oldest?.readAt === null && !unreadable(oldest)) return false;
     return view.segments.reduce((count, segment) => count + segment.entries.length, 0) < enough;
   }
 
@@ -174,7 +176,7 @@ class SeatRoom {
    * it is drawn, so that nothing in between is left out. -1: each of them is whole.
    */
   private frontier(segments: SeatSegment[]): number {
-    return segments.slice(0, this.revealed).findIndex(segment => { const snapshot = this.parts.get(segment.sessionKey)?.snapshot; return snapshot?.data ? this.hasMore(segment, snapshot.data) : !unreadable(snapshot); });
+    return segments.slice(0, this.revealed).findIndex(segment => { const snapshot = this.parts.get(segment.sessionKey)?.snapshot; return !unreadable(snapshot) && (snapshot?.data ? this.hasMore(segment, snapshot.data) : true); });
   }
 
   /** The Session has older entries that still belong to this stretch. */
@@ -197,7 +199,7 @@ class SeatRoom {
     const stretches: ChatSegment[] = shown.map((segment, index) => {
       const snapshot = this.parts.get(segment.sessionKey)?.snapshot, read = snapshot?.data?.segments[0];
       const turns = read?.turns ?? [];
-      return { sessionKey: segment.sessionKey, ...unreadable(snapshot) ? { unreadable: true as const } : {},
+      return { sessionKey: segment.sessionKey, ...unreadable(snapshot) || read?.unreadable ? { unreadable: true as const } : {},
         // The line says where this stretch began: not before what comes right after it has been read.
         handover: index !== frontier && segment.handover && segment.handover.fromSessionKey ? { at: segment.handover.at, by: segment.handover.by, reason: segment.handover.reason } : null,
         // A Session that held the seat twice is two stretches: each has only its own Turns.

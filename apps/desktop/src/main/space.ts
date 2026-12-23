@@ -296,7 +296,9 @@ export class Space {
     }
     item.reading = false; item.error = failure;
     if (!live()) return;
-    if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
+    const partial = !failure && source.partial?.(item.held!.data as never) === true;
+    if (partial) this.schedule(item, item.retry.next(), true);
+    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
     else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
   }

@@ -72,6 +72,16 @@ test("opened again: the conversation is there before any answer, also without a 
   assert.deepEqual(outgoing(saved as never), []);
 });
 
+test("the older part is refused while the newer part is here: a line says so, and nothing more is asked", async t => {
+  const { from, spaceId, chat, request } = await open(t, 700);
+  from.broken.set(`/session-work/${encodeURIComponent(sessionKey)}/timeline`, { status: 403, code: "FORBIDDEN" });
+  await request("chat.older", { spaceId, target });
+  await chat.until(item => item.data!.older !== "loading" && item.data!.older !== "more");
+  assert.equal(chat.last!.data!.older, "end");
+  assert.equal(chat.last!.data!.segments[0]!.unreadable, true);
+  assert.equal(bodies(chat.last).length, 50, "what was read stays");
+});
+
 test("scrolling up reads on, from the copy first, and still works after the service was restarted", async t => {
   const { dir, from, app, spaceId, chat, request } = await open(t, 700);
   assert.equal(bodies(chat.last).length, 50);
