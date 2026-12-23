@@ -6,7 +6,7 @@ import { actorText } from "./actorPresentation";
 export const timingStageLabel: Record<LeaderWorkTimingStage, string> = {
   unassigned: "待分派", awaiting_ack: "等待承接确认", awaiting_run: "等待运行",
   run_reserved: "运行已预留", running: "运行中", awaiting_submission: "等待提交",
-  awaiting_delivery: "等待交付", awaiting_acceptance: "等待验收",
+  awaiting_delivery: "等待交付", awaiting_acceptance: "等待验收", awaiting_live_use: "交了，等真用",
   awaiting_publication: "具备发布条件，等待维护者", rework: "返工中", blocked: "受阻",
   closed: "已关闭", cancelled: "已取消", unknown: "阶段未知",
 };

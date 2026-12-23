@@ -7,7 +7,7 @@ const stamp = z.iso.datetime({ offset: true });
 const label = z.string().trim().min(1).max(500);
 export const taskAttentionStageSchema = z.enum(["unassigned", "awaiting_ack", "awaiting_run",
   "run_reserved", "running", "awaiting_submission", "awaiting_delivery", "awaiting_publication",
-  "awaiting_acceptance", "rework", "blocked", "closed", "cancelled", "unknown"]);
+  "awaiting_acceptance", "awaiting_live_use", "rework", "blocked", "closed", "cancelled", "unknown"]);
 const duration = z.number().int().min(1000).max(365 * 24 * 60 * 60 * 1000).nullable();
 const common = { projectId: id, operationId: id, reason };
 export const taskAttentionThresholdsSetSchema = z.strictObject({ ...common,
