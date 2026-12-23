@@ -98,6 +98,8 @@ const stops: Record<string, Stopped> = {
   unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
 };
 const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
+/** What stopped it in a few words, for when the service's sentence could not be read. */
+export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
 export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
   const failure = turn.failure;
   if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;

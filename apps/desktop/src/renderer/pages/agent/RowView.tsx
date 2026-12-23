@@ -291,7 +291,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state === "unreleasable" ? "它停住了。" : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
       {latest && hold && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>

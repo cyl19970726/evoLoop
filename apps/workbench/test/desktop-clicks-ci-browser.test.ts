@@ -108,10 +108,34 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
   const { build } = await import("vite");
   await build({ configFile: join(repo, "apps/desktop/vite.config.mjs"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } });
 
+  const gate = (phase: string) => ({ phase, causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null, failureCategory: "connection_lost" });
+  const stopped = (canRelease: boolean) => ({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease } });
+  const failedChat = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+
+  await t.test("no release is offered without the service's word that it would do something", async t => {
+    for (const recovery of [stopped(false), { gate: gate("blocked"), hold: null }]) {
+      const { page } = await open(t, dist, { chat: failedChat(), recovery });
+      await page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
+      if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
+    }
+  });
+
+  await t.test("a release nobody confirmed still says go on, once the stop is seen to be gone", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    await page.getByRole("button", { name: "让它接着做" }).first().click();
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    await page.evaluate((snapshot: unknown) => (window as any).push("resource:recovery:00000000-0000-4000-8000-000000000200", snapshot), read({ gate: gate("open"), hold: null }));
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["接着刚才停下的地方做完。"]);
+  });
+
   await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
     const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" };
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure })], { session: "blocked" }),
-      recovery: { gate: { phase: "blocked", causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null }, hold: null } });
+      recovery: stopped(true) });
     const box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await box.fill("打了一半的话");
     await page.getByRole("button", { name: "让它接着做" }).first().click();

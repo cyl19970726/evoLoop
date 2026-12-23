@@ -3,7 +3,7 @@ import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
-import type { ResourceName, ResourceRef } from "../shared/resources";
+import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
@@ -47,10 +47,11 @@ const readRecovery: Source["read"] = async (api, projectId, id) => {
   return { gate: view.gate, hold: view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null };
 };
 /** Only for the words: without them the stop is still shown. */
-async function readHold(api: Api, path: string): Promise<{ code: string; reason: string | null } | null> {
+async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null> {
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
-    if (able && holds.has(able.reasonCode)) return { code: able.reasonCode, reason: able.detail ?? null };
+    // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease === true };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
     if (able?.reasonCode !== "SESSION_INPUT_BUSY" || tries === 5) return null;
     await new Promise(done => setTimeout(done, 200));
