@@ -2,9 +2,13 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { ProjectEventRow } from "@evoloop/adapter-postgres/project-events";
 import { authenticate } from "../auth.js";
 
-/** Same rule as the read each event points to: whoever may not read the object is not told that it exists. */
+/**
+ * The rule of the read each event points to, as far as the row alone can tell. A few reads ask for more (the author of a message, decision
+ * authority on a Role proposal), so a member may get the ID of something it cannot open; the event says nothing else about it.
+ */
 export function maySee(principal: Principal, projectId: string, { event, audience }: ProjectEventRow): boolean {
   if (!isProjectMember(principal, projectId)) return false;
+  if (event.kind === "object.changed" && event.objectType === "direct_input") return event.sessionId !== null && mayAccessSession(principal, projectId, event.sessionId);
   if (event.kind !== "decision.changed") return true;
   if (event.decisionType === "session_question") return event.sessionId !== null && mayAccessSession(principal, projectId, event.sessionId);
   return (audience ?? []).includes(principal.actorId) || hasDecisionAuthority(principal, projectId, "task");

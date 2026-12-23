@@ -30,12 +30,12 @@ class Source {
   }
   text(id: string, delta: string) { this.send({ kind: "text-delta", itemId: id, delta }); }
 }
-async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBufferedBytes?: number } = {}) {
-  const state = { rows: over.rows ?? [], floor: over.floor ?? 0, heads: 0, reads: 0, credentials: [entry("full"), entry("plain", { permissions: ["task"] }),
+async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBufferedBytes?: number; drainMs?: number } = {}) {
+  const state = { rows: over.rows ?? [], floor: over.floor ?? 0, heads: 0, reads: 0, admitting: Promise.resolve(), looking: Promise.resolve(), credentials: [entry("full"), entry("plain", { permissions: ["task"] }),
     entry("owner", { identityKind: "human", permissions: ["task"], decisions: true }), entry("scoped", { sessionIds: [randomUUID()] })] as unknown as AuthConfig };
   const headOf = () => Math.max(state.floor, state.rows.at(-1)?.event.seq ?? 0);
   const reads = {
-    head: async () => { state.heads++; return headOf(); },
+    head: async () => { state.heads++; await state.looking; return headOf(); },
     read: async (_p: string, after: number, limit: number): Promise<ProjectEventPage> => {
       state.reads++;
       const head = headOf(), reset = after < state.floor ? "expired" as const : after > head ? "ahead" as const : null;
@@ -52,8 +52,8 @@ async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBuffer
     if (!principal) return reply.code(401).send({ code: "UNAUTHENTICATED" });
     req.principal = req.headers["x-hub"] ? { ...principal, origin: "hub" } as never : principal;
   });
-  registerProjectEventRoutes(app, { service: { getProject: async () => ({}) }, reads, hub, live, readCredentials: async () => { if (!state.credentials) throw new Error("half-written file"); return state.credentials; },
-    beatMs: 40, recheckMs: 25, ...(over.maxBufferedBytes ? { maxBufferedBytes: over.maxBufferedBytes } : {}) });
+  registerProjectEventRoutes(app, { service: { getProject: async () => { await state.admitting; return {}; } }, reads, hub, live, readCredentials: async () => { if (!state.credentials) throw new Error("half-written file"); return state.credentials; },
+    beatMs: 40, recheckMs: 25, ...(over.maxBufferedBytes ? { maxBufferedBytes: over.maxBufferedBytes } : {}), ...(over.drainMs ? { drainMs: over.drainMs } : {}) });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const port = (app.server.address() as AddressInfo).port, path = `/api/projects/${projectId}/events/stream`;
   return { app, state, source, hub, live, port, path, url: `http://127.0.0.1:${port}${path}` };
@@ -122,10 +122,12 @@ test("decisions reach only who may see them; the position moves on for the other
     await plain.until(() => plain.of("beat").some(b => b.head === 2));
     assert.equal(plain.of("decision.changed").length, 0);
     assert.ok(!JSON.stringify(owner.frames).includes("someone"), "the event does not say who else may see it");
-    s.state.rows.push({ event: { kind: "decision.changed", seq: 3, at, decisionType: "session_question", objectId: randomUUID(), revision: 1, state: "pending", sessionId, seatId: null }, audience: null }, goal(4));
-    await full.until(() => full.seqs().includes(3));
+    s.state.rows.push({ event: { kind: "decision.changed", seq: 3, at, decisionType: "session_question", objectId: randomUUID(), revision: 1, state: "pending", sessionId, seatId: null }, audience: null }, goal(4),
+      { event: { kind: "object.changed", seq: 5, at, objectType: "direct_input", objectId: randomUUID(), revision: 1, sessionId, seatId: null }, audience: null }, goal(6));
+    await full.until(() => full.seqs().includes(6)); await plain.until(() => plain.seqs().includes(6));
+    assert.deepEqual([full.seqs(), plain.seqs()], [[2, 3, 4, 5, 6], [4, 6]]);
     const scoped = await open(s, "scoped", "?after=2");
-    assert.deepEqual(scoped.seqs(), [4], "a question of a Session it may not open is left out");
+    assert.deepEqual(scoped.seqs(), [4, 6], "a question and a direct input of a Session it may not open are left out");
   } finally { await s.app.close(); }
 });
 
@@ -157,7 +159,11 @@ test("live text: cut at the timeline's limit, no hole after the cut, and a finis
   source.item("a"); source.text("a", "x".repeat(LIVE_TEXT_CHARS - 1)); source.text("a", "yz"); source.text("a", "more");
   const [running] = feed.running(projectId);
   assert.equal((running!.entry as { body: string }).body.length, LIVE_TEXT_CHARS); assert.equal(running!.entry.truncated, true);
-  assert.equal(got.filter(e => e.kind === "delta").map(e => e.text).join("").length, LIVE_TEXT_CHARS);
+  assert.equal(got.at(-1)!.kind, "item", "the cut is told with the whole entry, and nothing follows it");
+  assert.deepEqual([got.at(-1)!.entry!.body.length, got.at(-1)!.entry!.truncated], [LIVE_TEXT_CHARS, true]);
+  source.item("b"); source.text("b", "one "); source.send({ kind: "text-delta", itemId: "b", delta: "two", truncated: true }); source.text("b", "lost");
+  assert.deepEqual([got.at(-1)!.kind, got.at(-1)!.entry!.body, got.at(-1)!.entry!.truncated], ["item", "one two", true], "a piece the runtime cut is told too");
+  source.item("b", { body: "one two and the rest", state: "completed" });
   source.item("a", { body: "x".repeat(4096), truncated: true, state: "completed" });
   assert.equal(got.at(-1)!.entry!.body.length, LIVE_TEXT_CHARS);
   assert.deepEqual(feed.running(projectId), []);
@@ -207,6 +213,58 @@ test("the database is read once per interval for all connections, and not at all
     for (const end = Date.now() + 2000; s.hub.activeProjects() && Date.now() < end;) await new Promise(r => setTimeout(r, 5));
     const before = s.state.heads; await new Promise(r => setTimeout(r, 60));
     assert.equal(s.state.heads, before); assert.equal(s.hub.activeProjects(), 0);
+  } finally { await s.app.close(); }
+});
+
+/** Sends the request and returns the socket without waiting for an answer. */
+const knock = async (s: Service, query = "") => {
+  const socket = connect(s.port, "127.0.0.1"); await once(socket, "connect");
+  socket.write(`GET ${s.path}${query} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer full\r\n\r\n`);
+  return socket;
+};
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+test("a client that hangs up during the handshake leaves no connection, no loop and no query behind", async () => {
+  for (const step of ["admitting", "looking"] as const) {
+    const s = await start();
+    try {
+      let open = () => {};
+      s.state[step] = new Promise<void>(resolve => { open = resolve; });
+      const socket = await knock(s); await pause(40);
+      socket.destroy(); await pause(40);
+      open(); await pause(60);
+      assert.equal(s.hub.activeProjects(), 0, step);
+      const before = s.state.heads; await pause(80); assert.equal(s.state.heads, before, step);
+    } finally { await s.app.close(); }
+  }
+});
+
+test("a service that stops ends a handshake too, with an answer that says to come back", async () => {
+  const s = await start();
+  let open = () => {};
+  s.state.admitting = new Promise<void>(resolve => { open = resolve; });
+  const socket = await knock(s); let text = ""; socket.on("data", chunk => { text += chunk; }); await pause(40);
+  const at = Date.now(), closing = s.app.close();
+  await once(socket, "end", { signal: AbortSignal.timeout(1000) }); await closing;
+  assert.ok(Date.now() - at < 1000); assert.match(text, /^HTTP\/1\.1 503 /); assert.match(text, /RESULT_UNCONFIRMED/);
+  open(); await pause(30); assert.equal(s.hub.activeProjects(), 0);
+});
+
+test("catching up: what is written meanwhile arrives once and in order; a client that stops reading is cut off", async () => {
+  const s = await start({ rows: Array.from({ length: 12_000 }, (_, i) => goal(i + 1)), drainMs: 400 });
+  try {
+    const socket = await knock(s, "?after=0"); let text = ""; socket.pause();
+    for (let i = 0; i < 10; i++) { s.state.rows.push(goal(s.state.rows.length + 1)); await pause(10); }
+    socket.on("data", chunk => { text += chunk; }); socket.resume();
+    for (const end = Date.now() + 5000; !text.includes("event: ready") && Date.now() < end;) await pause(5);
+    const seqs = [...text.matchAll(/^id: (\d+)\nevent: object/gm)].map(m => Number(m[1]));
+    assert.deepEqual(seqs, Array.from({ length: 12_010 }, (_, i) => i + 1)); socket.destroy();
+
+    const stuck = await knock(s, "?after=0"); stuck.pause(); await pause(700);
+    assert.equal(s.hub.activeProjects(), 0, "its loop is gone although it still holds the socket");
+    let rest = ""; stuck.on("data", chunk => { rest += chunk; }); stuck.resume();
+    await once(stuck, "end", { signal: AbortSignal.timeout(5000) });
+    assert.match(rest, /"code":"SLOW_CONSUMER","retry":true/); assert.ok(!rest.includes("event: ready"));
   } finally { await s.app.close(); }
 });
 
