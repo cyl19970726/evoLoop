@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
-import { recoveryHold, type RecoveryHold } from '@evoloop/contracts/session-messages';
+import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
 import { PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
@@ -13,6 +13,15 @@ const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,se
   resumeMessageId:r.resume_message_id,decisionOperationId:r.decision_operation_id,updatedAt:iso(r.updated_at),
   ...(r.blocked_since ? {blockedSince:iso(r.blocked_since)} : {}),
   failureCategory:r.failure_category??null});
+/** A Turn of this Session that ended without a completion time and is still being checked, or null. */
+export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
+  const row=(await db.query(`SELECT m.blocked_reason FROM session_message_processing p JOIN session_message m
+      ON m.project_id=p.project_id AND m.message_id=p.message_id
+    WHERE p.project_id=$1 AND p.session_id=$2 AND p.state IN ('running','unknown') ORDER BY p.started_at LIMIT 1`,
+    [projectId,sessionId])).rows[0];
+  return unsettledTurn(row?.blocked_reason);
+}
+
 /**
  * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
  * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.

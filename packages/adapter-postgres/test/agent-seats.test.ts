@@ -20,6 +20,8 @@ import { heldSeatProjects } from "../src/seats.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { missingGrants } from "../../../apps/coordinator/src/seats/grants.ts";
 import { SessionTimelineService } from "../../../apps/coordinator/src/session-timeline/index.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
@@ -967,6 +969,7 @@ test("what people read about a change of main Session names no setting and no Se
   assert.deepEqual(preview.missingGrants.map(gap => gap.kind), ["recipient", "message", "session-access"]);
   const fixes = preview.missingGrants.map(gap => gap.fix);
   for (const fix of fixes) assert.doesNotMatch(fix, /[0-9a-f]{8}-[0-9a-f]{4}|team\.yml|runtime\.|materialCli|sessionIds|sessionMessages|私有配置/);
+  assert.match(fixes[1]!, /“owner”的发消息授权/);
   await assert.rejects(seats.detail(owner, projectId, randomUUID(), { limit: 5 }), { code: "NOT_FOUND", message: "找不到这个席位。" });
   await assert.rejects(seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: randomUUID(), expectedSeq: 1, reason: "x" }),
     { code: "NOT_FOUND", message: "找不到这个会话。" });
@@ -1145,4 +1148,110 @@ test("the explanation for a limited identity is not replaced by the plain one wh
     assert.match(sent.held!.reason, /会送不出去/);
     assert.match((await seats.message(limited, projectId, seatId, request.messageId)).held!.reason, /会送不出去/);
   } finally { identities.pop(); }
+});
+
+/** What an identity is missing after a change of main Session names which of the three it is. */
+test("each missing grant says which one it is", async () => {
+  const at = { projectId, sessionId: "previous", senderActorId: "owner" };
+  const gaps = missingGrants({ fromTeam: false, sessionMessages: { grants: [{ ...at, enabled: true }] },
+    directInputs: { grants: [{ ...at, canSteer: true, canStart: true }] },
+    leaderResultNotices: { targets: [{ projectId, sessionId: "previous", receiverActorId: "owner" }] } }, [], projectId, "previous", "next");
+  assert.deepEqual(gaps.map(gap => /身份“owner”的(.*?)授权/.exec(gap.fix)![1]), ["发消息", "插话", "开新一轮", "接收结果通知的"]);
+});
+
+test("words kept while the Session was stopped are spoken into the recovery Turn by the service's own delivery", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("recovering", a);
+  const primary = await running(a, "will fail");
+  const pinned = await send(seatId, "queued before the stop", "queue");
+  await fail(primary);
+  const first = await send(seatId, "kept one"), second = await send(seatId, "kept two");
+  assert.deepEqual([first.state, second.state], ["held", "held"]);
+  await release(a);
+  await dispatched(pinned.sessionMessageId!, a);
+  const spoken: string[] = [];
+  const service = new SeatService({ ...deps, directInput: steering(a, pinned.sessionMessageId!, async () => {
+    spoken.push("steer");
+    return { turnId: `turn-${pinned.sessionMessageId}`, itemId: null };
+  }) });
+  await service.deliverHeld(projectId);
+  for (const messageId of [first.messageId, second.messageId])
+    assert.equal((await service.message(owner, projectId, seatId, messageId)).delivery, "interjected");
+  assert.equal(spoken.length, 2);
+});
+
+test("a sentence that may join the Turn does not overtake an earlier one said to wait", async () => {
+  noGrant.clear();
+  const seatId = await register("order kept");
+  const first = await send(seatId, "read me later", "queue"), second = await send(seatId, "then this");
+  const a = await session(), primary = await running(a, "long work");
+  const service = new SeatService({ ...deps, directInput: steering(a, primary, async () => ({ turnId: `turn-${primary}`, itemId: null })) });
+  // The service delivers by itself after the change of Session.
+  await service.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: a, expectedSeq: 0, reason: "test" });
+  for (const messageId of [first.messageId, second.messageId])
+    assert.equal((await service.message(owner, projectId, seatId, messageId)).delivery, "posted");
+  assert.deepEqual(await inSession(a), ["long work:processing", "read me later:queued", "then this:queued"]);
+});
+
+test("a held model service suggests another main Session only when there is one on another service", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("one provider", a);
+  const primary = await running(a, "will fail");
+  await fail(primary);
+  const holdId = randomUUID();
+  await pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','authentication_failed',$3,'logged out',1,now())`, [projectId, holdId, a]);
+  try {
+    await session();
+    const alone = await send(seatId, "while logged out");
+    assert.equal(alone.held?.code, "PROVIDER_HELD");
+    assert.doesNotMatch(alone.held!.actions.join(""), /主会话/);
+    const other = randomUUID();
+    await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
+        native_thread_id,native_session_id,operation_id,actor_id,runtime_provider,created_at,updated_at)
+      VALUES($1,$2,$3,'/tmp/seat-test','project','danger-full-access','never','ready',1,$4,$5,$6,'agent','claude',now(),now())`,
+      [projectId, other, roleId, `thread-${other}`, `native-${other}`, randomUUID()]);
+    try {
+      await seats.deliverHeld(projectId);
+      const now = await seats.message(owner, projectId, seatId, alone.messageId);
+      assert.match(now.held!.actions.join(""), /换一个用别的模型服务的主会话/);
+      assert.match(now.held!.actions.join(""), PLAIN);
+    } finally { await close(other); }
+  } finally {
+    await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
+  }
+});
+
+test("words behind a message waiting to be sent again say the model service had no room", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("retrying", a);
+  const first = await send(seatId, "hit the limit", "queue");
+  await dispatched(first.sessionMessageId!, a);
+  // The real path: the Turn fails for lack of room, and the message goes back to the queue to be sent again.
+  const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID } } as ConstructorParameters<typeof SessionMessageService>[0]);
+  await messages.settle(projectId, first.sessionMessageId!, { id: `turn-${first.sessionMessageId}`, status: "failed",
+    completedAtUtc: now(), error: { category: "rate_limited", summary: "busy" } } as Parameters<SessionMessageService["settle"]>[2], null);
+  const second = await send(seatId, "one more while waiting");
+  for (const view of [second, await seats.message(owner, projectId, seatId, first.messageId)]) {
+    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease], ["sent", "RATE_LIMITED", false]);
+    assert.match(view.waiting!.reason, /没有容量，会自动再试/);
+    assert.match(view.waiting!.reason, PLAIN);
+  }
+});
+
+test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("checking", a);
+  const primary = await running(a, "cut off");
+  await pool.query("UPDATE session_message SET blocked_reason=$2,version=version+1 WHERE message_id=$1",
+    [primary, "等待原生终态核对：原轮次已中断，没有完成时间；等待线程连续 10 分钟没有新事件"]);
+  const blocked = (await seats.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked;
+  assert.deepEqual([blocked?.code, blocked?.canRelease], ["TURN_UNSETTLED", false]);
+  assert.match(blocked!.reason, /上一轮中断了，正在核对，最多等约 10 分钟.*要你放行/);
+  const said = await send(seatId, "during the check", "queue");
+  assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease], ["sent", "TURN_UNSETTLED", false]);
+  assert.match(said.waiting!.reason, /上一轮中断了/);
+  const direct = steering(a, primary, async () => ({ turnId: "t", itemId: null }));
+  const capability = await direct.capability(owner, projectId, a);
+  assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "TURN_UNSETTLED", false]);
 });

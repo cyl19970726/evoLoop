@@ -85,6 +85,29 @@ try {
     await wait(20);
   }
   console.log(`the page's process ended: a new page had the content after ${Date.now() - lost} ms`);
+
+  // The answer to an operation was lost, and it turns out that the service had said no.
+  // Chromium sends a request again by itself when a connection it had used before breaks: every answer is lost until the client gives up.
+  let losing = true;
+  const lose = () => { service.loseAnswer = losing; if (losing) setImmediate(lose); }; lose();
+  await page.read(`new Promise(done => window.evoloop.subscribe({ kind: "app" }, view => done(view.currentId))).then(spaceId =>
+    window.evoloop.request("command.run", { spaceId, command: { type: "session.message.cancel", messageId: ${JSON.stringify(uuid(7))}, expectedVersion: 1, reason: "不用了" } }))`);
+  losing = false;
+  service.settle({ status: "rejected", code: "MESSAGE_ALREADY_READ", message: "它已经读过了。" });
+  await page.until("它已经读过了");
+  await page.picture(join(out, "4e-操作没有成功.png"));
+  await page.press("知道了"); await wait(200);
+  console.log(`refused operation, after "知道了": ${await page.read(`document.body.innerText.includes("它已经读过了") ? "still there" : "gone"`)}`);
+
+  // Quit as the menu does it, at once after the last letter.
+  await page.press("统筹"); await page.until("第 597 段");
+  await page.type("textarea", "写到最后一个字");
+  const quit = new Promise(done => client.once("exit", done));
+  void page.inMain("electron.app.quit()").catch(() => undefined);
+  await quit; problems.push(...page.problems);
+  page = await Page.open(data);
+  await page.until("群助手"); await page.press("统筹"); await page.until("第 597 段"); await wait(200);
+  console.log(`quit right after typing; the draft is now ${JSON.stringify(await page.read(`document.querySelector("textarea").value`))}`);
   await page.close();
 
   // The copy cannot be opened: the client works from memory and says why, wherever the person is.

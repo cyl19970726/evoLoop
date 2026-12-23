@@ -20,21 +20,22 @@ export function missingGrants(config: SessionGrants, identities: AuthConfig, pro
   const at = <T extends { projectId: string; sessionId: string }>(list: T[] | undefined, sessionId: string) =>
     (list ?? []).filter(value => value.projectId === projectId && value.sessionId === sessionId);
   // Read by people: who and what, never a setting name or a Session ID (those are in the fields beside it).
-  const change = (actorId: string) => `请实例管理员在${config.fromTeam ? "团队设置" : "实例的私有设置"}里，给接手的会话补上身份“${actorId}”的这项授权。`;
+  const change = (actorId: string, what: string) =>
+    `请实例管理员在${config.fromTeam ? "团队设置" : "实例的私有设置"}里，给接手的会话补上身份“${actorId}”的${what}授权。`;
 
   const messages = at(config.sessionMessages?.grants, next).filter(grant => grant.enabled);
   for (const grant of at(config.sessionMessages?.grants, previous)) if (grant.enabled &&
     !messages.some(value => value.senderActorId === grant.senderActorId && (value.senderKind ?? "local") === (grant.senderKind ?? "local")))
-    gaps.push({ kind: "message", actorId: grant.senderActorId, source, fix: change(grant.senderActorId) });
+    gaps.push({ kind: "message", actorId: grant.senderActorId, source, fix: change(grant.senderActorId, "发消息") });
 
   const direct = at(config.directInputs?.grants, next);
   for (const grant of at(config.directInputs?.grants, previous)) for (const [kind, has] of [["steer", "canSteer"], ["start", "canStart"]] as const)
     if (grant[has] && !direct.some(value => value.senderActorId === grant.senderActorId && value[has]))
-      gaps.push({ kind, actorId: grant.senderActorId, source, fix: change(grant.senderActorId) });
+      gaps.push({ kind, actorId: grant.senderActorId, source, fix: change(grant.senderActorId, kind === "steer" ? "插话" : "开新一轮") });
 
   const targets = at(config.leaderResultNotices?.targets, next);
   for (const target of at(config.leaderResultNotices?.targets, previous)) if (!targets.length)
-    gaps.push({ kind: "notices", actorId: target.receiverActorId, source, fix: change(target.receiverActorId) });
+    gaps.push({ kind: "notices", actorId: target.receiverActorId, source, fix: change(target.receiverActorId, "接收结果通知的") });
 
   for (const entry of identities) if (entry.projectIds.includes(projectId) && entry.sessionIds?.includes(previous) && !entry.sessionIds.includes(next))
     gaps.push({ kind: "session-access", actorId: entry.actorId, source: "identity",

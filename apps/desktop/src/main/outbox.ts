@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import type { ChatTarget, CommandOutcome, Failure, OutgoingMessage, PendingOperation, Reply } from "../shared/bridge";
+import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import type { SeatMessage } from "@evoloop/contracts/seats";
 import { readSeatMessage, sayToSeat, seatIdOf, seatOutcome } from "./seat-send";
@@ -77,11 +77,14 @@ export class Outbox {
     if (this.closed) throw new Closed();
     return value;
   }
-  /** Writes down which way the words go, right before they do. Throws when that cannot be kept: at the next start they would look as if they had never been sent. */
+  /**
+   * Writes down which way the words go, right before they do. Throws when that cannot be kept and something on disk would say at the next start that they
+   * were never sent: this operation, the draft they come from, or the one they are said again for. The person would then send them twice.
+   */
   private leaving(row: StoredOutgoing): StoredOutgoing {
-    const before = this.deps.store.hasWritten(row.operationId), old = this.find(row.operationId) ?? row;
+    const { store } = this.deps, before = store.hasWritten(row.operationId), old = this.find(row.operationId) ?? row;
     this.put(row);
-    if (!before || this.deps.store.hasWritten(row.operationId)) return row;
+    if (store.hasWritten(row.operationId) || !before && !store.wouldReturn(row.target!, chatDraftKey(JSON.parse(row.target!) as ChatTarget))) return row;
     this.put(old);
     throw new NotKept();
   }
@@ -93,9 +96,10 @@ export class Outbox {
     this.deps.onChanged(row.kind === "chat" ? row.target : null);
     return row;
   }
-  private remove(row: StoredOutgoing): void {
+  /** `again`: not because it is settled, but because the person says the same words again or takes them back. */
+  private remove(row: StoredOutgoing, again = false): void {
     if (this.closed || !this.rows.includes(row) && !this.find(row.operationId)) return;
-    this.deps.store.deleteOutgoing(row.operationId);
+    this.deps.store.deleteOutgoing(row.operationId, again ? row.target : null);
     this.rows = this.rows.filter(item => item.operationId !== row.operationId);
     this.deps.onChanged(row.kind === "chat" ? row.target : null);
   }
@@ -106,9 +110,11 @@ export class Outbox {
       content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error }));
   }
   operations(): PendingOperation[] {
-    return this.rows.filter(row => row.kind === "command" && (row.state === "sending" || row.state === "unconfirmed"))
-      .map(row => ({ operationId: row.operationId, type: (row.request as { type: string }).type, createdAt: row.createdAt, state: row.state as "sending" | "unconfirmed" }));
+    return this.rows.filter(row => row.kind === "command")
+      .map(row => ({ operationId: row.operationId, type: (row.request as { type: string }).type, createdAt: row.createdAt, state: row.state as PendingOperation["state"], error: row.error }));
   }
+  /** The person has seen that it was refused. */
+  dismiss(operationId: string): void { const row = this.find(operationId); if (row?.kind === "command" && row.state === "refused") this.remove(row); }
 
   // ---- Chat -----------------------------------------------------------------------------------------------------------------------------
 
@@ -165,7 +171,7 @@ export class Outbox {
     else {
       const target = row.target!, { content, interject } = row.request as ChatRequest;
       const next = this.deps.store.together(() => {
-        this.remove(row);
+        this.remove(row, true);
         return this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null } satisfies ChatRequest, target, state: "sending", error: null });
       });
       void this.deliver(next);
@@ -176,7 +182,7 @@ export class Outbox {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
-    store.together(() => { store.setDraft(draftKey, text); this.remove(row); });
+    store.together(() => { store.setDraft(draftKey, text); this.remove(row, true); });
     return { ok: true, value: { text } };
   }
 
@@ -191,7 +197,7 @@ export class Outbox {
       if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
       // Not allowed now says nothing about the time before.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
-      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookSoon(); }
+      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
       else this.put({ ...now, state: "refused", error: failure });
       if (error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code);
     } finally { this.busyRows.delete(row.operationId); }
@@ -298,7 +304,7 @@ export class Outbox {
         return { ok: true, value: { status: "rejected", operationId, error: failureOf(error), currentVersion: version } };
       }
       this.put({ ...row, state: "unconfirmed" });
-      this.lookSoon();
+      this.lookAnew();
       return { ok: true, value: { status: "unconfirmed", operationId } };
     }
   }
@@ -307,6 +313,8 @@ export class Outbox {
 
   /** The connection is back: ask about everything whose answer was lost. */
   resumed(): void { this.lookups = 0; this.lookSoon(0); }
+  /** One more answer was lost: an older one that nobody can settle may have made the wait a minute long. */
+  private lookAnew(): void { this.lookups = 0; if (this.timer) clearTimeout(this.timer); this.timer = null; this.lookSoon(); }
   private lookSoon(wait?: number): void {
     if (this.closed) return;
     if (this.timer) { if (wait !== 0) return; clearTimeout(this.timer); }
@@ -341,7 +349,10 @@ export class Outbox {
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.
     const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`));
     if (!still()) return;
-    if (row.kind === "chat") this.posted(row, result); else this.remove(row);
+    if (row.kind === "chat") this.posted(row, result);
+    // Whoever asked for it was told that nobody knows. That it was refused has to be said, or it would be taken for done.
+    else if (result.status === "rejected") this.put({ ...row, state: "refused", error: { code: result.code, message: result.message } });
+    else this.remove(row);
   }
 }
 const outcome = (result: CommandResult): CommandOutcome => result.status === "applied" ? { status: "applied", operationId: result.operationId, entityId: result.entityId }

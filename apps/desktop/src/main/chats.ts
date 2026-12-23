@@ -17,6 +17,11 @@ const mostCatchUp = 6;
 /** When the service has forgotten the place where the older ones begin, it is looked for from the end, at most this far. */
 const mostSearch = 400;
 const keptEntries = 5000;
+/**
+ * A conversation that stays open for days grows. With more than `most` entries in memory the older ones are let go, `keep` stay, and scrolling up brings
+ * them back from the local copy. Not while somebody was up there within `quietMs`.
+ */
+const inMemory = { most: 3000, keep: 1000, quietMs: 3_600_000 };
 /** So many frames are held while the conversation is being joined. More: they are let go and it is read once more. */
 const mostHeld = 5000;
 /** The place is not known any more: there is more above, and it has to be found again. */
@@ -34,7 +39,7 @@ export interface ChatsDeps {
   /** The timeline was read: the outbox lets go of what it shows. */
   onRead(target: string, log: ChatLog): void;
   visible(): boolean;
-  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number; againMs?: number;
+  gatherMs?: number; spacingMs?: number; frameMs?: number; saveMs?: number; againMs?: number; inMemory?: typeof inMemory;
 }
 export const targetKey = (sessionKey: string): string => JSON.stringify({ sessionKey });
 export const freshnessOf = (link: LinkView, item: { has: boolean; stale: boolean; reading: boolean; waiting: boolean; error: Failure | null }): Freshness =>
@@ -68,6 +73,8 @@ class Room {
   private paging: "no" | "yes" | "failed" = "no";
   private error: Failure | null = null;
   private readTimer: ReturnType<typeof setTimeout> | null = null;
+  private readDue = 0;
+  private olderAt = 0;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private lastReadAt = 0;
@@ -137,6 +144,17 @@ class Room {
     if (!written) return;
     log.dirty.clear(); log.dirtyTurns.clear(); log.removed.clear();
     for (const key of kept) log.dirty.add(key);
+    this.letGo();
+  }
+  private letGo(): void {
+    const { most, keep, quietMs } = this.deps.inMemory ?? inMemory, { log } = this;
+    if (this.closed || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
+    // Not on disk yet: another time.
+    if (log.native.slice(0, -keep).some(entry => log.dirty.has(entryKey(entry)))) return;
+    for (const key of log.letGo(keep)) this.places.delete(key);
+    this.moreStored = true;
+    if (this.deps.store.trimChat(this.key, keptEntries)) this.olderCursor = lost;
+    this.changed();
   }
   private saveSoon(): void { this.saveTimer ??= setTimeout(() => this.save(), this.deps.saveMs ?? 1000); }
 
@@ -151,12 +169,15 @@ class Room {
   /** Something may be missing between what is here and what comes next. */
   interrupted(): void { this.joined = false; this.breaks += 1; this.touched(); }
   linkChanged(): void { this.retry.reset(); if (this.deps.mayRead() && (this.stale || this.readAt === null)) this.schedule(0); this.changed(); }
-  private schedule(wait: number): void {
+  /** `retry`: the next try after one that failed, which keeps its own time. */
+  private schedule(wait: number, retry = false): void {
     if (this.reading || this.closed || !this.deps.mayRead()) return;
-    if (this.readTimer) { if (wait) return; clearTimeout(this.readTimer); }
-    const spaced = this.lastReadAt + (this.deps.spacingMs ?? 1000) - Date.now();
+    // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
+    const now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, this.lastReadAt + (this.error ? this.retry.soon : this.deps.spacingMs ?? 1000));
+    if (this.readTimer) { if (this.readDue <= due) return; clearTimeout(this.readTimer); }
+    this.readDue = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
-    this.readTimer = setTimeout(() => { this.readTimer = null; if (this.deps.mayRead()) void this.read(); }, wait === 0 ? 0 : Math.max(wait, spaced));
+    this.readTimer = setTimeout(() => { this.readTimer = null; if (this.deps.mayRead()) void this.read(); }, due - now);
   }
   private page(query: Record<string, string>): Promise<SessionTimelinePage> {
     return this.deps.api.read<SessionTimelinePage>(this.path(`?${new URLSearchParams({ limit: String(pageSize), ...query })}`));
@@ -167,7 +188,7 @@ class Room {
     this.changed();
     let failure: Failure | null = null, final = false;
     // Held before this reading was asked for: the answer has it. Everything after may be missing in it.
-    const { breaks, joined: whole } = this, covered = this.held.length;
+    const { breaks, joined: whole } = this, covered = this.held.length, halves = this.log.halves();
     try {
       const page = await this.page({});
       const pages = [page];
@@ -179,6 +200,7 @@ class Room {
       if (!native && page.capabilities.reason && this.log.native.some(entry => entry.nativeItemId)) { failure = historyGone; this.log.mergeSaved(page.pending); }
       else {
         if (this.takeEnd(page, pages, native) && whole) this.again = true;
+        if (native) this.log.dropGivenUp(halves, pages.flatMap(item => item.entries), page.live, pages.at(-1)!.nextCursor === null);
         if (!whole) this.join(covered, breaks, native);
       }
       this.stale = this.again || failure !== null;
@@ -196,8 +218,8 @@ class Room {
     if (!failure) this.deps.onRead(this.target, this.log);
     if (!failure) { this.retry.reset(); if (this.again) this.schedule(this.deps.gatherMs ?? 100); }
     // The runtime that keeps the record may be starting: nothing will announce that it can be read again.
-    else if (failure === historyGone) this.schedule(5000);
-    else if (!final) this.schedule(this.retry.next());
+    else if (failure === historyGone) this.schedule(5000, true);
+    else if (!final) this.schedule(this.retry.next(), true);
     this.changed(); this.saveSoon();
   }
   /** After a reading: what the stream brought meanwhile goes in, in its order. `covered`: so many of them the reading knew already. */
@@ -237,6 +259,7 @@ class Room {
 
   /** One more stretch above: from the local copy, then from the service. */
   async older(): Promise<void> {
+    this.olderAt = Date.now();
     if (this.paging === "yes" || this.closed || !this.hasMore()) return;
     const first = this.log.native[0], place = first && this.places.get(entryKey(first));
     if (this.moreStored && place !== undefined) { this.restore(this.deps.store.entriesBefore(this.key, place, windowSize)); this.changed(); return; }
@@ -314,6 +337,8 @@ class Room {
     if (!this.joined) {
       this.held.push(frame);
       if (this.held.length > mostHeld) { this.held = []; this.interrupted(); }
+      // The last reading failed, and the next one may be a minute away.
+      else if (this.error && !this.reading) this.schedule(this.deps.gatherMs ?? 100);
       return;
     }
     if (!this.apply(frame)) { this.held = [frame]; this.interrupted(); return; }
@@ -444,6 +469,8 @@ export class Chats {
   touchTarget(target: string): void { for (const room of this.rooms.values()) if (target === targetKey(room.key)) room.touched(); }
   showInput(target: string, message: WorkspaceMessage): void { for (const room of this.rooms.values()) if (target === targetKey(room.key)) room.showInput(message); }
   whole(sessionKey: string, entry: WorkspaceEntry): void { this.rooms.get(sessionKey)?.whole(entry); }
+  /** On screen now: the local copy of these is not touched from outside. */
+  open(): Set<string> { return new Set(this.rooms.keys()); }
   isOpen(target: string): boolean { return [...this.rooms.keys()].some(key => targetKey(key) === target); }
   now(): void { for (const room of this.rooms.values()) room.now(); }
   close(): void { for (const room of this.rooms.values()) room.close(); this.rooms.clear(); }

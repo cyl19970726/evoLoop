@@ -13,7 +13,7 @@ export function createWindow(session: Session, preload: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440, height: 900, minWidth: 760, minHeight: 480, show: false,
     backgroundColor: "#111214", titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 },
-    // Left alone for an hour, a throttled page is moved out of memory and takes about 0.1 s of its own to draw again; this one a quarter of that. The page
+    // Left alone for an hour, a throttled page is moved out of memory and takes 75 to 102 ms of its own to draw again; this one 24 to 37. The page
     // then never learns that its window is closed, so what moves by itself is stopped from here, and new text comes once a second (main/chats.ts).
     webPreferences: { backgroundThrottling: false, session, preload, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, webviewTag: false, spellcheck: false, navigateOnDragDrop: false },
   });

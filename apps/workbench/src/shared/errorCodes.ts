@@ -62,6 +62,7 @@ const known: Record<string, string> = {
   SESSION_BUSY: "智能体正在处理别的请求",
   RECOVERY_BLOCKED: "会话停住了，要放行",
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中",
+  TURN_UNSETTLED: "上一轮中断了，正在核对",
   ROLE_UNAVAILABLE: "职责暂时不可用",
   MIGRATION_REQUIRED: "服务需要先完成数据升级",
   // Behind the Hub (#219): where a project runs and whether that machine is reachable. None of these says anything about a Run or a delivery.

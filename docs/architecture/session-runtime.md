@@ -273,6 +273,9 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |
 | 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 | false |
 | 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复 | false |
+| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟 | false |
+
+最后一种这时会话仍算有轮次在跑，插话同样给不出去；能力答复答 `TURN_UNSETTLED`。核对规则不变：线程连续 10 分钟没有新事件才按失败结掉（`session-messages/pump.ts` 的 `reconcileUndatedFailure`）。
 
 **给不给放行按钮只看 `canRelease`。** 原因来自停住或恢复时，即时输入的能力答复和席位的 `blocked`、`held`、`waiting` 都带它；别的原因不带。客户端只在它为 `true` 时给放行，不按代码值猜。它说的是这个会话的状态，能不能由当前这个人放行仍按权限判断。
 
