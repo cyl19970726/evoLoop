@@ -56,7 +56,8 @@ async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTyp
     // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
     if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease === true };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
-    if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able ? null : undefined;
+    // Not up yet, the runtime cannot say: asked again, like an answer that did not come.
+    if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able && able.reasonCode !== "NATIVE_UNAVAILABLE" ? null : undefined;
     if (tries === 5) return undefined;
     await new Promise(done => setTimeout(done, 200));
   }

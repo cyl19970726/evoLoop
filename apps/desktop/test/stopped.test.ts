@@ -60,3 +60,14 @@ test("a reason that could not be read is asked for again by itself", async t => 
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
   await read.until(item => item.data?.hold?.canRelease === true, "read again without anything happening");
 });
+
+test("while the runtime is not ready the reason is not known yet, and is asked for again", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let asked = 0;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path !== `/sessions/${sessionId}/direct-input-capability` ? null
+    : { status: 200, body: { available: false, mode: null, expectedTurnId: null, observedAt: minute(1),
+      ...++asked < 3 ? { reasonCode: "NATIVE_UNAVAILABLE" } : { reasonCode: "RECOVERY_BLOCKED", detail: "会话停住了。", canRelease: true } } };
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => item.data?.hold?.canRelease === true, "read again without anything happening");
+});

@@ -82,6 +82,27 @@ test("the older part is refused while the newer part is here: a line says so, an
   assert.equal(bodies(chat.last).length, 50, "what was read stays");
 });
 
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+/** What the service answers for a Session whose work directory was removed: the record cannot be read, and will not be again. */
+const recordRemoved = (page: unknown) => ({ ...page as object, entries: [], nextCursor: null, limitations: ["工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。"],
+  capabilities: { history: false, live: false, originalToolDetail: true, reason: "Native history unavailable or unsupported" } });
+
+test("the work directory of a Session was removed: what is here stays, a line says the rest cannot be read, and it is not asked for again", async t => {
+  const { from, app, spaceId, chat } = await open(t, 700);
+  const path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, asked = () => from.requests.filter(item => item.includes("/timeline")).length;
+  from.routes = (_method, at) => at === path ? { status: 200, body: recordRemoved({ sessionKey, sessionTitle: "对话", pending: [], turns: [], messagesCursor: null, observedAt: minute(1), partial: true, unsupportedKinds: [],
+    live: { cursor: "", resetRequired: true, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null } }) } : null;
+  app.opened(spaceId)!.engine.refresh({ name: "me" });
+  from.drop();
+  await chat.until(item => item.data!.segments[0]!.unreadable === true, "said");
+  assert.equal(chat.last!.data!.older, "end");
+  assert.equal(chat.last!.freshness, "current", "not a failure that is tried again");
+  assert.equal(bodies(chat.last).length, 50);
+  const before = asked();
+  await pause(150);
+  assert.equal(asked(), before);
+});
+
 test("scrolling up reads on, from the copy first, and still works after the service was restarted", async t => {
   const { dir, from, app, spaceId, chat, request } = await open(t, 700);
   assert.equal(bodies(chat.last).length, 50);

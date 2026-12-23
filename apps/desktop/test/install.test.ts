@@ -444,6 +444,18 @@ test("the person is not at the end of the conversation: nothing leaves the memor
   await chat.until(item => bodies(item).at(-1) === "第 100 句" && bodies(item).length <= 60);
 });
 
+test("away from the end for good: there is still a most that is held", async t => {
+  const { from, spaceId, chat, request } = await open(t, 5, { inMemory: { most: 60, keep: 20, awayMost: 90, quietMs: 0 } }), record = from.chats.get(sessionKey)!;
+  assert.ok((await request("chat.away", { spaceId, target, away: true })).ok);
+  for (let n = 5; n < 120; n += 1) {
+    const entry = answer(`a${n}`, "t0", `第 ${n} 句`);
+    record.native.push(entry); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never });
+    if (n % 10 === 0) await pause(10);
+  }
+  await chat.until(item => bodies(item).at(-1) === "第 119 句" && bodies(item).length <= 90);
+  assert.equal(chat.last!.data!.older, "more", "what left can be read again");
+});
+
 test("more comes while a conversation is being read than is held: it is read once more and is whole", async t => {
   const { from, chat, link } = await open(t, 5), record = from.chats.get(sessionKey)!, gate = latch(), before = readings(from);
   from.hold.set(`/session-work/${encodeURIComponent(sessionKey)}/timeline`, gate.done);
