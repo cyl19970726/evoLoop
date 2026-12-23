@@ -436,6 +436,21 @@ function taskAction(phase: LeaderWorkPhase): string {
   }
 }
 
+/** Waiting for real use: say what the arranger still owes, or that the agreed date has passed. */
+function liveUseAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string, observedAt: string): string {
+  if (phase !== "awaiting_live_use") return base;
+  if (!row.live_use_by) return "交了，还没说约谁、什么时候、在哪真用：安排的人用 task.liveUse.plan 定下来";
+  return new Date(String(row.live_use_due_at)).getTime() <= Date.parse(observedAt)
+    ? `约定的真用时间已过，还没记：催 ${row.live_use_by} 用过后记 task.liveUse.record，或用 task.liveUse.plan 改约；不会自动算过` : base;
+}
+/** A dependent learns that what it builds on did not survive real use; one that already started is not called back. */
+function failedPrerequisiteAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
+  if (phase === "closed" || phase === "cancelled") return base;
+  const failed = ((row.dependency_facts ?? []) as Array<{ title: string; liveUseFailed?: boolean }>).filter(item => item.liveUseFailed === true);
+  if (!failed.length) return base;
+  const started = row.state === "in_progress" ? "；本件已开工，照做，由安排的人核对要不要跟着改" : "";
+  return `${base}；前一件真用没过：「${failed.map(item => item.title.slice(0, 60)).join("」「")}」正在返工${started}`;
+}
 /** What the Task declared about acceptance, with whether the delivery can be checked yet. Null when it declared nothing. */
 function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["acceptanceConvention"]> | null {
   if (!row.acceptance_target && !row.acceptance_precondition) return null;
@@ -456,7 +471,7 @@ function closeAction(row: QueryResultRow, base: string): string {
   if (!row.completion_boundary) return base;
   if (row.completion_boundary === "used") return row.live_use_handed_at
     ? "已交了并记了好的真用；由负责关闭的责任者按验收结论关闭"
-    : "声明消费者已对当前交付签 used；完成边界是 used：系统核到交了（有 PR 的先合并进主干）后等真用，现在不能关闭";
+    : "声明消费者已对当前交付签 used；完成边界是 used：系统核到交了（有 PR 的先合并进主干）后等真用，现在不能关闭。一直没记“交了”就读这件任务的 completion.reason，没合并、仓库读不到都写在那里";
   return row.completion_boundary === "merged"
     ? "声明消费者已对当前交付签 used；完成边界是 merged：PR 合并进主干后由负责关闭的责任者关闭，不等发布，发布后的正式核验另建 Task"
     : "声明消费者已对当前交付签 used；完成边界是 delivered：由负责关闭的责任者按验收结论关闭，不等发布，发布后的正式核验另建 Task";
@@ -996,7 +1011,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : review ? (row.personal_state === "submitted" ? "由派单人核对个人提交的证据" : "由派单人核对退回原因并重新安排")
       : staleHandoff ? "任务已改版，退回或撤销旧的个人交接后重新安排"
       : waitingOnPerson ? (row.personal_state === "assigned" ? "等待指定成员接手" : "等待指定成员提交证据")
-      : stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, taskAction(phase)))))),
+      : failedPrerequisiteAction(row, phase, stoppedRunAction(row, phase, usedAfterFailedAction(row, phase, flowAction(row, phase, reworkAnswerAction(row, phase, conventionAction(row, phase, liveUseAction(row, phase, taskAction(phase), observedAt))))))),
     reader,
     responsible: review ? { kind: "user", id: row.personal_dispatcher, label: "派单人" }
       : waitingOnPerson ? { kind: "user", id: row.personal_actor, label: "指定成员" }
@@ -1035,7 +1050,8 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       version: int(row.plan_version), actorId: row.plan_actor_id ?? null, updatedAt: optionalIso(row.plan_updated_at),
     },
     ...(row.live_use_by ? { liveUse: { by: String(row.live_use_by), dueAt: iso(row.live_use_due_at), where: String(row.live_use_where) } } : {}),
-    dependencies: row.dependency_facts ?? [],
+    dependencies: ((row.dependency_facts ?? []) as Array<Record<string, unknown>>).map(({ liveUseFailed, ...fact }) =>
+      ({ ...fact, ...(liveUseFailed === true ? { liveUseFailed: true as const } : {}) })) as LeaderWorkTask["dependencies"],
     dependencyVersion: int(row.dependency_version ?? 0),
     review: row.review_id ? {
       reviewId: row.review_id, decision: row.review_decision, actorId: row.review_actor_id,
@@ -1358,7 +1374,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
               JOIN resident_queue_attempt a ON a.project_id=q.project_id AND a.claim_id=q.claim_id
               WHERE q.project_id=d.project_id AND q.task_id=d.depends_on_task_id AND q.release_kind='accepted'
                 AND a.task_revision_id=dt.current_revision_id)
-            OR ${handedOverPrerequisite(schema)})
+            OR ${handedOverPrerequisite(schema)},
+          'liveUseFailed',${schema.liveUse ? `dt.state='in_progress' AND task_handed_over_delivery(d.project_id,d.depends_on_task_id) IS NULL
+            AND EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=d.project_id AND u.task_id=d.depends_on_task_id AND u.result='bad')` : "false"})
           ORDER BY dt.title,d.depends_on_task_id) AS items
         FROM task_dependency d JOIN task dt ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
         WHERE d.project_id=facts.project_id AND d.task_id=facts.task_id) dependencies ON true

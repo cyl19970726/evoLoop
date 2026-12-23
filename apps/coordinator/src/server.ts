@@ -571,6 +571,11 @@ export async function buildServer(options: {
     }
     return withQuestions;
   });
+  // Everything handed over and waiting for real use (DEC-073): one read for "what should be used by now".
+  app.get("/api/projects/:projectId/live-use", async request => {
+    const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
+    return options.service.liveUseWaiting(who(request.principal), projectId);
+  });
   if (options.decisionRequestsWaitingAt) app.get("/api/projects/:projectId/decision-requests/waiting-at", async request => {
     const { projectId } = z.strictObject({ projectId: idSchema }).parse(request.params);
     const query = z.strictObject({ asOf: z.iso.datetime({ offset: true }), requestedBy: z.string().trim().min(1).max(240),

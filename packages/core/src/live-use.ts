@@ -2,7 +2,7 @@
  * Three layers of done (DEC-073), the parts that are not tied to one command: acceptance items and their rendering, the check
  * before dispatch, what was seen, and who may record a real use.
  */
-import { pullRequestUrl, type AcceptanceItem, type Delivery, type LiveUseStore } from "@evoloop/contracts";
+import { hasDecisionAuthority, pullRequestUrl, type AcceptanceItem, type Delivery, type LiveUseStore, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 
 // Markdown link definitions render as nothing. HTML comments would show: the task page renders with HTML off.
@@ -85,6 +85,14 @@ export async function sinceBadUse<T extends Pick<Delivery, "id">>(reader: Reader
   const bad = new Set((await reader.liveUse?.listLiveUses(taskId) ?? []).filter(use => use.result === "bad").map(use => use.deliveryId));
   return deliveries.slice(deliveries.reduce((from, delivery, i) => bad.has(delivery.id) ? i + 1 : from, 0));
 }
+
+/**
+ * Whether the caller is the user themself, who may record any Task's use: a person's credential, never an agent's. With a
+ * project owner configured only that one; without one, a person who decides about Tasks.
+ */
+export const isProjectUser = (principal: Principal, projectId: string, projectOwner: string | null): boolean =>
+  principal.identityKind === "human" &&
+  (projectOwner ? principal.actorId === projectOwner : hasDecisionAuthority(principal, projectId, "task"));
 
 export function liveUseStore(reader: Reader): LiveUseStore {
   if (!reader.liveUse) throw new DomainError("LIVE_USE_UNAVAILABLE", "this store keeps no handovers or live-use records");

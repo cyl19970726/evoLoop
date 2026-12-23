@@ -2,12 +2,12 @@
  * "Handed over" and the record of real use (DEC-073). Handed over is the service's own finding: the close rule of a `used` Task,
  * without the record of real use. It is written once per Delivery by the periodic check, or on the spot when a use is recorded.
  */
-import { hasDecisionAuthority, type AppliedResult, type Command, type Delivery, type MergeFactReader, type Principal, type Task,
+import { type AppliedResult, type Command, type Delivery, type MergeFactReader, type Principal, type Task,
   type TaskCompletionView, type TaskHandover, type TaskLiveUseView } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { LiveUseCommand } from "@evoloop/contracts/live-use";
 import { applyWorkflow, completionView, requireMerged, usedMergeDeliveries } from "./workflow.js";
-import { liveUseStore } from "./live-use.js";
+import { isProjectUser, liveUseStore } from "./live-use.js";
 import { appendRework } from "./task-dispatch-guard.js";
 
 export interface HandoverInput {
@@ -87,10 +87,8 @@ export async function applyLiveUse({ tx, principal, command: c, now, nextId, mer
   if (deliveries.some(delivery => (delivery.submittedByActorId ?? delivery.actorId) === actorId))
     throw new DomainError("LIVE_USE_BY_AUTHOR", "交付过这件任务的身份不能记它的真用记录；换约定的使用者记。");
   const plan = await store.getLiveUsePlan(task.id);
-  const allowed = plan?.by === actorId || projectOwner === actorId ||
-    principal.identityKind === "human" && hasDecisionAuthority(principal, c.projectId, "task");
-  if (!allowed)
-    throw new DomainError("LIVE_USE_NOT_ALLOWED", `只有约定的使用者${plan ? `（${plan.by}）` : ""}、项目使用者本人或带任务决定权的人能记真用。`);
+  if (plan?.by !== actorId && !isProjectUser(principal, c.projectId, projectOwner))
+    throw new DomainError("LIVE_USE_NOT_ALLOWED", `只有约定的使用者${plan ? `（${plan.by}）` : ""}和使用者本人能记真用。使用者本人是项目配置的 projectOwners（没配时是带任务决定权的人）用本人身份记，智能体身份不算。`);
   const usedAt = Date.parse(c.usedAt);
   if (usedAt < Date.parse(latest.createdAt) || usedAt > Date.parse(now) + 60_000)
     throw new DomainError("LIVE_USE_NOT_ALLOWED", `usedAt 要在这份交付登记之后（${latest.createdAt}）、现在之前（${now}）。`);
@@ -131,8 +129,8 @@ export async function usedCompletionView(projectId: string, deliveries: readonly
   const plan = liveUse.plan;
   const reason = met ? "真用过"
     : bad ? "真用下来不好，返工中：改好重新交付，交了以后再真用一次"
-    : liveUse.handedOver ? `交了，等真用${plan ? `：约 ${plan.by} 在 ${plan.dueAt} 前于${plan.where}使用` : "：还没约定谁来用（task.liveUse.plan）"}`
-    : latest ? `还没交了${merge && !merge.met ? `（${merge.reason}）` : "（验收还没过完）"}` : "还没交了：还没有交付";
+    : liveUse.handedOver ? `交了，等真用：${plan ? `约 ${plan.by} 在 ${plan.dueAt} 前于${plan.where}使用` : "约谁、什么时候、在哪真用还没定（task.liveUse.plan）"}`
+    : latest ? `还没交了${merge && !merge.met ? `（${merge.reason.replace(/^边界是 merged：/, "")}）` : "（验收还没过完）"}` : "还没交了：还没有交付";
   return { boundary: "used", met, pullRequest: merge?.pullRequest ?? null, head: merge?.head ?? null, fact: merge?.fact ?? null, reason,
     handedOver: liveUse.handedOver, liveUse: { plan, records: liveUse.records } };
 }

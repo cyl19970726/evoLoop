@@ -8,8 +8,7 @@ ALTER TABLE task_proposal ADD CONSTRAINT task_proposal_completion_boundary_check
 ALTER TABLE task_proposal
   ADD COLUMN acceptance_items jsonb CHECK(acceptance_items IS NULL OR jsonb_typeof(acceptance_items)='array'),
   ADD COLUMN not_pass text,
-  ADD COLUMN task_size text CHECK(task_size IS NULL OR task_size IN ('small','normal','hard')),
-  ADD COLUMN no_live_use_reason text;
+  ADD COLUMN task_size text CHECK(task_size IS NULL OR task_size IN ('small','normal','hard'));
 
 -- The service's own finding that one Delivery is handed over (accepted, every condition checked, its PR on the main line).
 -- Written once per Delivery; it counts only while that Delivery is the latest one on the Task's current revision and has no `bad` use.

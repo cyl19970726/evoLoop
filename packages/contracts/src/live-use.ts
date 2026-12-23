@@ -17,15 +17,15 @@ export type TaskSize = z.infer<typeof taskSizeSchema>;
  * One acceptance condition: how to try it and what one should see. Either side may be missing when the Task is written down;
  * the Task then cannot be dispatched or started, and the refusal names the item and the missing side.
  */
-export const acceptanceItemSchema = z.strictObject({ how: line.optional(), expect: line.optional() })
-  .refine(item => !!item.how || !!item.expect, "an acceptance item needs how or expect");
+export const acceptanceItemSchema = z.strictObject({ how: line.optional(), expect: line.optional() });
 export type AcceptanceItem = z.infer<typeof acceptanceItemSchema>;
 export const acceptanceItemsSchema = z.array(acceptanceItemSchema).min(1).max(20);
 /** What would look like a pass and is not one. Required to dispatch a `normal` or `hard` Task that has items. */
 export const notPassSchema = z.string().trim().min(1).max(1000);
 
 export const liveUsePlanSchema = z.strictObject({
-  by: actor.describe("Exact actor identifier of who really tries it, as `consumer` is written"),
+  /** Exact actor identifier of who really tries it, as `consumer` is written. */
+  by: actor,
   dueAt: z.iso.datetime({ offset: true }),
   where: line,
 });
@@ -77,6 +77,24 @@ export interface TaskLiveUseView {
   records: LiveUseRecord[];
 }
 
+/** One `used` Task that is handed over and has no good record of use yet. */
+export interface LiveUseWaiting {
+  taskId: string;
+  title: string;
+  deliveryId: string;
+  handedOverAt: string;
+  /** Null while nobody has been agreed to use it: whoever arranges the work owes that (task.liveUse.plan). */
+  plan: LiveUsePlan | null;
+  planVersion: number | null;
+}
+
+/** `GET /live-use`: everything waiting for real use, due first. A passed date stays here; nothing is counted or closed by it. */
+export interface LiveUseWaitingView {
+  observedAt: string;
+  items: (LiveUseWaiting & { due: boolean; forYou: boolean })[];
+  truncated: boolean;
+}
+
 /** The store behind a `used` Task. Optional on a Reader: a store without it cannot take such a Task. */
 export interface LiveUseStore {
   getLiveUsePlan(taskId: string): Promise<(LiveUsePlan & { version: number }) | null>;
@@ -89,6 +107,8 @@ export interface LiveUseStore {
   /** Oldest first, over all Deliveries. */
   listLiveUses(taskId: string): Promise<LiveUseRecord[]>;
   insertLiveUse(value: LiveUseRecord): Promise<void>;
+  /** Handed over and waiting for a good record, earliest agreed date first. */
+  waiting(limit: number): Promise<LiveUseWaiting[]>;
   /** Open `used` Tasks whose latest Delivery passed and has no handover yet: what the periodic check looks at. */
   handoverCandidates(limit: number, after: string | null): Promise<string[]>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */

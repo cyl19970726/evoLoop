@@ -1,9 +1,11 @@
 // Writes "handed over" (DEC-073) for `used` Tasks: accepted, every condition checked, and its PR on the main line. A merge leaves no event in
-// evoLoop, so this is found by looking. It never closes and never asks anyone: it records what the close rule already says.
+// evoLoop, so this is found by looking. It never closes: it records what the close rule already says, and reminds when a date has come.
 export interface HandoverPumpDeps {
   projects(): Promise<string[]>;
   /** `WorkflowService.recordHandovers`: one batch after this Task; `next` is null at the end of the round. */
-  record(projectId: string, after: string | null): Promise<{ next: string | null }>;
+  record(projectId: string, after: string | null): Promise<{ next: string | null; failed: unknown[] }>;
+  /** Tells whoever is to use what is due. */
+  remind(projectId: string): Promise<void>;
   canWrite(): boolean;
   pollIntervalMs: number;
   onError(error: unknown): void;
@@ -30,8 +32,10 @@ export class HandoverPump {
     for (const projectId of await this.deps.projects()) {
       // One project that cannot be checked does not hide the others.
       try {
-        const { next } = await this.deps.record(projectId, this.cursors.get(projectId) ?? null);
+        const { next, failed } = await this.deps.record(projectId, this.cursors.get(projectId) ?? null);
         if (next) this.cursors.set(projectId, next); else this.cursors.delete(projectId);
+        for (const error of failed) this.deps.onError(error);
+        await this.deps.remind(projectId);
       } catch (error) { this.deps.onError(error); }
     }
   }

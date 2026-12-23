@@ -301,8 +301,6 @@ export interface TaskProposal {
   acceptanceItems?: import("./live-use.js").AcceptanceItem[];
   notPass?: string;
   taskSize?: import("./live-use.js").TaskSize;
-  /** Why this Task does not ask for real use. */
-  noLiveUseReason?: string;
   /** The Flow revision this Task was registered under (kind: Flow). Absent: the Task declared its own acceptance or no Flow claimed its kind. */
   flowName?: string;
   flowVersion?: number;

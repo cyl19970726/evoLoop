@@ -36,13 +36,14 @@
 
 完成条件是 `used` 的任务，独立验收过、有 PR 的已合并，就是“交了”：任务仍是进行中，写着“交了，等真用”，做的人可以接下一件，依赖它的任务照常放行。这时还关不掉（`LIVE_USE_MISSING`）。
 
-真用的人（任务写明的 `liveUsePlan.by`、项目使用者本人，或有任务决定权限的人）在真实场景里用一次，记下来：
+真用的人（任务写明的 `liveUsePlan.by`，或使用者本人）在真实场景里用一次，记下来。使用者本人是项目配置的 `projectOwners`（没配时是带任务决定权的人）用本人身份记；智能体身份不算使用者本人。
 
 ~~~json
 { "type": "task.liveUse.record", "taskId": "…", "deliveryId": "当前交付", "usedAt": "带时区的时间",
   "where": "在哪用的", "seen": "看到了什么", "result": "good" }
 ~~~
 
+- 约定时间到了会给约定的人发一条消息。自己名下到日子的看 `work inbox` 的 `liveUses`；全项目看 `work live-use`（`--due` 只看到日子的）。过期不会自动算过。
 - 记录单独存，不是验收观察；验收者的观察不算真用。
 - 作者不能记（`LIVE_USE_BY_AUTHOR`）；还没交了不能记（`LIVE_USE_NOT_HANDED_OVER`）；旧交付不能记（`STALE_DELIVERY`）。
 - `good`：由有权者照常 `task.close`。

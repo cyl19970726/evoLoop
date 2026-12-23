@@ -25,7 +25,8 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
   if (!task) return;
   const observations = await reader.listObservations(taskId);
   const deliveries = await reader.listDeliveries(taskId);
-  const flowName = (await reader.getTaskProposal(taskId))?.flowName;
+  const proposal = await reader.getTaskProposal(taskId);
+  const flowName = proposal?.flowName;
   const waits = (observation: (typeof observations)[number]) => sendsNothingBack(observation, flowName);
   const sentBack = new Map<string, (typeof observations)[number]>();
   for (const observation of observations) {
@@ -35,7 +36,9 @@ export async function assertNotRejectedResubmission(reader: Reader, taskId: stri
     if (!earlier || observation.createdAt > earlier.createdAt && (!waits(observation) || waits(earlier))) sentBack.set(observation.deliveryId, observation);
   }
   // A `bad` record of real use sends a Delivery back as well; only a change of the artifact or the Task lifts it.
-  const badUses = (await reader.liveUse?.listLiveUses(taskId) ?? []).filter(use => use.result === "bad");
+  // Only a `used` Task is judged by its uses; the others never read those tables, which a database migrated only part way does not have.
+  const uses = proposal?.completionBoundary === "used" ? await reader.liveUse?.listLiveUses(taskId) ?? [] : [];
+  const badUses = uses.filter(use => use.result === "bad");
   for (const use of badUses) {
     const delivery = deliveries.find(item => item.id === use.deliveryId);
     if (!delivery || delivery.artifactRevision.toLowerCase() !== artifact.artifactRevision.toLowerCase() ||

@@ -631,8 +631,6 @@ export class WorkflowService {
           problems.push(new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "notPass（什么不算过）和 acceptanceItems 一起写。"));
         if (command.liveUsePlan && command.completionBoundary !== "used")
           problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "liveUsePlan 只用在 completionBoundary: \"used\" 的任务上。"));
-        if (command.noLiveUseReason && command.completionBoundary === "used")
-          problems.push(new DomainError("LIVE_USE_NOT_EXPECTED", "completionBoundary 是 used 的任务要真用，不写 noLiveUseReason。"));
         const collect = async (check: () => void | Promise<unknown>): Promise<void> => {
           try { await check(); } catch (error) { if (error instanceof DomainError) problems.push(error); else throw error; }
         };
@@ -721,7 +719,6 @@ export class WorkflowService {
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
           ...(items && { acceptanceItems: items }), ...(command.notPass && { notPass: command.notPass }),
           ...(command.taskSize && { taskSize: command.taskSize }),
-          ...(command.noLiveUseReason && { noLiveUseReason: command.noLiveUseReason }),
           evidence: command.evidence ?? "", stopCondition: command.stopCondition ?? "", createdAt: now });
         if (liveUse && command.liveUsePlan) await liveUse.appendLiveUsePlan({ projectId: command.projectId, taskId: task.id, version: 1,
           ...command.liveUsePlan, actorId, reason: "task.create", createdAt: now });
@@ -799,8 +796,6 @@ export class WorkflowService {
           if (boundary === "used" && priorProposal && !priorProposal.acceptanceMode && !priorProposal.useRequired)
             throw new DomainError("LIVE_USE_NOT_EXPECTED", "这件任务没有交付验收，不能要求真用。");
         }
-        if (boundary === "used" && command.noLiveUseReason)
-          throw new DomainError("LIVE_USE_NOT_EXPECTED", "completionBoundary 是 used 的任务要真用，不写 noLiveUseReason。");
         if (boundaryChanged || command.acceptancePrecondition !== undefined) checkAcceptanceSequence(boundary, acceptancePrecondition);
         // Items, once written, are the source: `acceptance` is their rendering, so an old caller that writes it back unchanged passes.
         const priorItems = priorProposal?.acceptanceItems;
@@ -818,8 +813,6 @@ export class WorkflowService {
         const content = items ? contentWithAcceptance(command.content, items, notPass)
           : priorItems ? stripAcceptanceBlock(command.content) : command.content;
         const taskSize = command.taskSize ?? priorProposal?.taskSize;
-        const noLiveUseReason = boundary === "used" ? undefined
-          : command.noLiveUseReason === undefined ? priorProposal?.noLiveUseReason : command.noLiveUseReason ?? undefined;
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -939,13 +932,13 @@ export class WorkflowService {
           acceptanceMode === priorProposal.acceptanceMode;
         const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, acceptance) : null;
         if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined ||
-            items || boundaryChanged || taskSize || noLiveUseReason) {
+            items || boundaryChanged || taskSize) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: boundary,
-            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }), ...(noLiveUseReason && { noLiveUseReason }),
+            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }),
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
                 ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),
@@ -1473,9 +1466,9 @@ export class WorkflowService {
    * The periodic check behind "handed over" (DEC-073): for each open `used` Task whose latest Delivery meets everything but real
    * use, write the handover. The repository is read outside the write transaction. `next` continues the round; null ends it.
    */
-  async recordHandovers(projectId: string, after: string | null = null, limit = 20): Promise<{ recorded: string[]; next: string | null }> {
+  async recordHandovers(projectId: string, after: string | null = null, limit = 20): Promise<{ recorded: string[]; next: string | null; failed: unknown[] }> {
     const candidates = await this.deps.uow.read(projectId, async reader => await reader.liveUse?.handoverCandidates(limit, after) ?? []);
-    const recorded: string[] = [];
+    const recorded: string[] = [], failed: unknown[] = [];
     for (const taskId of candidates) {
       try {
         const toMerge = await this.deps.uow.read(projectId, async reader =>
@@ -1495,11 +1488,26 @@ export class WorkflowService {
           recorded.push(taskId);
         });
       } catch (error) {
-        // Not handed over yet: the close rule said why. Anything else is a real failure.
-        if (!(error instanceof DomainError)) throw error;
+        // Not handed over yet: the close rule said why. Anything else is a real failure, reported after the other Tasks had their turn.
+        if (!(error instanceof DomainError)) failed.push(error);
       }
     }
-    return { recorded, next: candidates.length === limit ? candidates.at(-1)! : null };
+    return { recorded, next: candidates.length === limit ? candidates.at(-1)! : null, failed };
+  }
+  /** Everything handed over and waiting for real use (DEC-073), with whether its agreed date has come. */
+  async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
+  }
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
+  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  }
+  private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    const observedAt = this.deps.clock.now(), limit = 500;
+    const found = await reader.liveUse?.waiting(limit + 1) ?? [];
+    const items = found.slice(0, limit).map(item => ({ ...item,
+      due: !!item.plan && Date.parse(item.plan.dueAt) <= Date.parse(observedAt), forYou: !!actorId && item.plan?.by === actorId }));
+    return { observedAt, items, truncated: found.length > limit };
   }
   private readTask(principal: Principal, projectId: string, taskId: string): Promise<TaskDetail> {
     return this.read(principal, projectId, async (reader) => {

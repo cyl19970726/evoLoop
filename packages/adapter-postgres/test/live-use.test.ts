@@ -4,7 +4,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -18,6 +18,7 @@ import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
 import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
+import { LiveUseReminder } from "../../../apps/coordinator/src/completion/live-use-reminder.ts";
 import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
 import { canonicalTaskInputJson, taskInputSignature } from "../../core/src/task-input.ts";
 import { reserveRuntime } from "../../core/src/runtime/reserve.ts";
@@ -273,7 +274,9 @@ test("a free-text Task with the old boundary closes as before; used without a PR
   const report = await deliver(research, { artifactRef: "doc://report", artifactRevision: "r1", contentHash: "d".repeat(64) });
   await apply(accept(research, report, [{ number: 1, result: "passed" }]), checker);
   assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [research]);
-  assert.equal((await indexRow(research)).responsible.kind, "leader", "nobody is agreed to use it yet");
+  const unplanned = await indexRow(research);
+  assert.equal(unplanned.responsible.kind, "leader", "nobody is agreed to use it yet");
+  assert.match(unplanned.nextAction, /约谁、什么时候、在哪真用/);
   await apply({ type: "task.liveUse.plan", taskId: research, ...plan(), reason: "Agreed" });
   assert.equal((await indexRow(research)).responsible.id, user.actorId);
 });
@@ -337,4 +340,87 @@ test("a daily copy keeps the items, the size and the person who will use it", as
   assert.deepEqual(made.proposal?.acceptanceItems, items);
   assert.equal(made.completion?.liveUse?.plan?.by, user.actorId);
   assert.equal(made.completion?.liveUse?.plan?.dueAt, second);
+});
+
+/** A started `used` Task whose PR is accepted; merging it is the caller's step. */
+async function accepted(number: number, liveUsePlan: Record<string, unknown>) {
+  const taskId = randomUUID(), branch = `work-${number}`;
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开", liveUsePlan });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  git("checkout", "-q", "-b", branch); const head = commit(branch); git("checkout", "-q", "main");
+  const deliveryId = await deliver(taskId, { artifactRef: `https://github.com/owner/repo/pull/${number}`, artifactRevision: head,
+    contentHash: hash(branch) });
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const merge = () => git("merge", "--no-ff", "-q", "-m", `Merge pull request #${number} from owner/${branch}`, branch);
+  return { taskId, deliveryId, merge };
+}
+async function dependentOn(prerequisite: string) {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), completionBoundary: "delivered", acceptance: "1. 页面能打开" });
+  await new PgLeaderWorkWriter(pool).setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId,
+    expectedTaskVersion: 1, expectedDependencyVersion: 0, dependsOnTaskIds: [prerequisite], reason: "Needs it" });
+  return taskId;
+}
+
+test("an unreadable repository hands nothing over; a passed date is listed and told once; dependents learn of a bad use", async () => {
+  const past = () => new Date(Date.now() - 60_000).toISOString();
+  const { taskId, deliveryId, merge } = await accepted(10, { by: user.actorId, dueAt: past(), where: "任务页" });
+  merge();
+  renameSync(dir, `${dir}-away`);
+  try {
+    const round = await workflow.recordHandovers(projectId);
+    assert.deepEqual([round.recorded, round.failed], [[], []]);
+    assert.match((await read(taskId)).completion!.reason, /读不到/);
+    const row = await indexRow(taskId);
+    assert.equal(row.phase, "awaiting_close");
+    assert.match(row.nextAction, /completion\.reason/);
+  } finally { renameSync(`${dir}-away`, dir); }
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
+
+  const mine = (await workflow.liveUseWaiting(user, projectId)).items.find(item => item.taskId === taskId)!;
+  assert.deepEqual([mine.due, mine.forYou, mine.deliveryId], [true, true, deliveryId]);
+  assert.equal((await workflow.liveUseWaiting(lead, projectId)).items.find(item => item.taskId === taskId)!.forYou, false);
+  assert.match((await indexRow(taskId)).nextAction, /约定的真用时间已过/);
+
+  const sent: string[] = [];
+  const reminder = () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id),
+    session: async (_project, actorId) => actorId === user.actorId ? sessionId : null,
+    post: async (_project, _session, content, messageId) => { sent.push(`${messageId} ${content}`); return { ok: true }; } });
+  const one = reminder();
+  await one.remind(projectId); await one.remind(projectId);
+  assert.equal(sent.length, 1, "told once; the Task without a date or with a later one is not told");
+  assert.match(sent[0]!, /到日子该真用了/);
+  await reminder().remind(projectId);
+  assert.equal(sent[1], sent[0], "after a restart the same message identifier is posted, which the message ledger takes once");
+  await apply({ type: "task.liveUse.plan", taskId, by: user.actorId, dueAt: past(), where: "手机", reason: "改约" });
+  await one.remind(projectId);
+  assert.notEqual(sent[2]!.split(" ")[0], sent[0]!.split(" ")[0], "a new agreement is a new reminder");
+
+  const started = await dependentOn(taskId), waiting = await dependentOn(taskId);
+  await apply({ type: "task.start", taskId: started, expectedVersion: await version(started), reason: "Start" });
+  await apply(use(taskId, deliveryId, "bad", "打不开。"), user);
+  assert.equal((await workflow.liveUseWaiting(user, projectId)).items.some(item => item.taskId === taskId), false);
+  const going = await indexRow(started), held = await indexRow(waiting);
+  assert.equal(going.dependencies[0]!.liveUseFailed, true);
+  assert.match(going.nextAction, /前一件真用没过.*本件已开工，照做/);
+  assert.deepEqual(await blockers(started), [], "a started dependent is not called back");
+  assert.match(held.nextAction, /前一件真用没过/);
+  assert.doesNotMatch(held.nextAction, /本件已开工/);
+  assert.equal((await blockers(waiting)).length, 1);
+});
+
+test("the user themself is the configured owner with a person's credential; an agent's never counts", async () => {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), acceptance: "1. 结论能读", liveUsePlan: { ...plan(), by: "someone-agreed" } });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  const deliveryId = await deliver(taskId, { artifactRef: "doc://owner", artifactRevision: "r1", contentHash: hash("owner") });
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const owned = new WorkflowService({ ...deps, projectOwner: async () => "owner" });
+  const record = async (principal: Principal) => owned.execute(principal,
+    { ...use(taskId, deliveryId, "good", "读得懂。"), operationId: randomUUID(), projectId } as Command)
+    .then(result => result.status === "rejected" ? result.code : result.status, (error: { code?: string }) => error.code);
+  const person = (actorId: string): Principal => ({ actorId, projectIds: [projectId], permissions: all, identityKind: "human" });
+  assert.equal(await record(person("another-person")), "LIVE_USE_NOT_ALLOWED", "deciding about Tasks is not enough once an owner is configured");
+  assert.equal(await record({ actorId: "owner", projectIds: [projectId], permissions: all, decisions: true }), "LIVE_USE_NOT_ALLOWED");
+  assert.equal(await record(person("owner")), "applied");
 });

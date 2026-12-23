@@ -430,7 +430,7 @@
 
 依据 [DEC-073](../decisions.md#用户已确定的方向)，业务含义见[完成分三层](../product/tasks-and-documents.md#完成分三层)。接口类型在 `packages/contracts/src/live-use.ts`，规则在 `packages/core/src/live-use.ts`、`live-use-commands.ts`，表结构是迁移 200。试行：条目和 `used` 都要写任务的人选用，不写的任务照上两节办；实例要发布含迁移 200 的版本才有。
 
-**完成条件加一档 `used`。** 三档是包含关系。`used` 还不是默认，也不要求调用方为不选它写理由；`noLiveUseReason` 可写可不写。
+**完成条件加一档 `used`。** 三档是包含关系。`used` 还不是默认，也不要求调用方为不选它写理由：理由字段等设为默认时和检查一起加。
 
 | 档 | 要满足什么 |
 | --- | --- |
@@ -464,12 +464,12 @@
 
 - 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。每日复制的那一份沿用 `by`、`where`，`dueAt` 取它自己的执行时间。
 - 记录：`task.liveUse.record` 写 `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result`（`good`、`bad`）。谁用的取认证身份。
-- 能记的：约定里的 `by`；项目配置的 `projectOwners`；带任务决定权的人类凭据。
+- 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。
 - 只记当前修订最新的交付（`STALE_DELIVERY`）；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。
 - 不能记的：给这项任务交过任何一次交付的身份（`LIVE_USE_BY_AUTHOR`）。
 - `bad`：任务仍是 `in_progress`，阶段回到返工；同一事务里给作者的会话队伍追加返工项（`session_line_entry.rework_live_use_id`）。同一产物、任务没改又交一次，按现有的 `RESUBMIT_REJECTED_ARTIFACT` 拒绝。这次“交了”不再算数：还没开工的下游重新等它；已经开工的不撤。
 
-**等真用期间。** 任务是 `in_progress`，工作阶段 `awaiting_live_use`，显示“交了，等真用”，轮到的人是约定的 `by`。不设超时催办。
+**等真用期间。** 任务是 `in_progress`，工作阶段 `awaiting_live_use`，显示“交了，等真用”，轮到的人是约定的 `by`。不按阶段停留时长催办。还没约定时（选了 `used` 可以先不写约定）轮到安排的人，下一步写“约谁、什么时候、在哪真用”。
 
 | 哪里 | 改成 |
 | --- | --- |
@@ -478,11 +478,15 @@
 | 每日系列等上一份 | 上一份“交了”即算结束 |
 | Session 队伍 | 本来就按 `run_end` 放行，不改 |
 
+**到日子。** `GET /api/projects/:projectId/live-use`（`work live-use [--due]`）一次读出全部“交了、还没有好记录”的任务：约定、交了的时间、`due`（约定时间已到）、`forYou`（约定的人是调用者）；到日子早的在前，没约定的在后。`work inbox` 的 `liveUses` 只列自己到日子的。约定时间一到，约定的人有受管会话的，系统发一条消息（每份交付、每版约定一次）；使用者本人没有受管会话，看这份清单。过期照样列着，不自动算过，也不自动关闭。今天页还没有接这份清单。
+
+**记了“没用好”时的下游。** 工作索引里依赖它的任务带 `dependencies[].liveUseFailed`，下一步写“前一件真用没过”；直到它重新“交了”。
+
 **读回。** `GET /tasks/:id` 的 `completion` 加 `handedOver` 和 `liveUse: {plan, records}`；工作索引的任务行加 `liveUse: {by, dueAt, where}`。
 
 **其他拒绝码。** `LIVE_USE_NOT_EXPECTED`（任务不是 `used` 档）、`LIVE_USE_NOT_HANDED_OVER`（还没交了）、`LIVE_USE_NOT_ALLOWED`、`LIVE_USE_MISSING`（关闭时没有好的记录）、`STALE_DELIVERY`（记在旧交付上）、`ACCEPTANCE_ITEMS_TOO_LONG`（排出来的 `acceptance` 超过 4000 字或正文超过上限）。
 
-**协调器的检查。** 每 30 秒按项目看一批还没“交了”的 `used` 任务（`recordHandovers`）。合并事实读不到时保持不变，下一轮再看；它只记“交了”，不关闭任务。
+**协调器的检查。** 每 30 秒按项目看一批还没“交了”的 `used` 任务（`recordHandovers`）。合并事实读不到时保持不变，下一轮再看，原因写在任务详情的 `completion.reason`；重复检查不会记第二行，某一件出错不挡其他任务；它只记“交了”，不关闭任务。
 
 **迁移 200 和旧数据。** 加三张表、`task_proposal` 四个可空列、`session_line_entry` 一个可空列；把四条 CHECK 换成更宽的（完成条件、变化种类、返工来源、队列放行种类）。不改旧行、不回填。旧任务没有条目，`acceptance` 原样读；完成条件为空或 `delivered`、`merged` 照原来关闭；两张真用表对它们是空的。迁移按号顺序执行，199 必须先于 200 合入。
 

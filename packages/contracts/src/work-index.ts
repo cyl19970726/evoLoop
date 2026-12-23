@@ -73,6 +73,8 @@ export interface LeaderWorkDependency {
   state: TaskState;
   currentRevisionId: string;
   acceptanceSatisfied: boolean;
+  /** The prerequisite was really used and found bad, and is not handed over again yet. */
+  liveUseFailed?: true;
   actorId?: string | null;
   reason?: string | null;
   createdAt?: string | null;
