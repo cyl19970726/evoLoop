@@ -64,6 +64,23 @@ if (resumed && !existsSync(transcript)) { process.stderr.write(`No conversation 
 let total = resumed && existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")).total : 0;
 let pending = null, current = null;
 
+// Like the real CLI 2.1.319 with --include-partial-messages: the raw model events of one message, each finished block repeated as an assistant
+// message of its own just before its content_block_stop, all under one message ID.
+const stream = event => out({ type: "stream_event", event, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId });
+const written = (type, text) => type === "text" ? { type: "text_delta", text } : { type: "thinking_delta", thinking: text };
+const whole = (id, block) => out({ type: "assistant", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
+  message: { id, type: "message", role: "assistant", model: "claude-fake-1", content: [block], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+const streamed = (id, blocks, ends = true) => {
+  stream({ type: "message_start", message: { id, type: "message", role: "assistant", model: "claude-fake-1", content: [] } });
+  blocks.forEach(([type, parts, value], index) => {
+    stream({ type: "content_block_start", index, content_block: type === "text" ? { type, text: "" } : type === "thinking" ? { type, thinking: "" } : value });
+    for (const part of parts) stream({ type: "content_block_delta", index, delta: type === "tool_use" ? { type: "input_json_delta", partial_json: part } : written(type, part) });
+    if (ends) whole(id, value ?? (type === "text" ? { type, text: parts.join("") } : { type, thinking: parts.join(""), signature: "sig-private" }));
+    stream({ type: "content_block_stop", index });
+  });
+  stream({ type: "message_stop" });
+};
+
 const assistant = (content, extra = {}) => out({ type: "assistant", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
   message: { id: `msg_${randomUUID()}`, type: "message", role: "assistant", model: "claude-fake-1", content,
     stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }, ...extra });
@@ -113,6 +130,24 @@ function turn(message) {
   }
   if (mode === "budget") { total += 0.5; persist(); result({ subtype: "error_max_budget_usd", is_error: true, errors: ["budget reached in /private/work"] }); return; }
   if (mode === "context") { result({ subtype: "error_during_execution", is_error: true, terminal_reason: "prompt_too_long", errors: ["Prompt is too long"] }); return; }
+  if (mode === "stream") {
+    if (!args.includes("--include-partial-messages")) { process.stderr.write("partial messages were not asked for\n"); process.exit(1); }
+    const tool = `toolu_${randomUUID()}`, answer = ["All ", "is ", "done."];
+    streamed("msg_a", [["thinking", ["Plan: ", "read."]], ["text", ["Reading ", "the ", "task"]],
+      ["tool_use", ['{"file_path":"/private/', 'secret.txt"}'], { type: "tool_use", id: tool, name: "Read", input: { file_path: "/private/secret.txt" } }]]);
+    out({ type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "SUBAGENT TEXT" } }, parent_tool_use_id: tool, uuid: randomUUID(), session_id: sessionId });
+    out({ type: "user", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: "SECRET", is_error: false }] } });
+    streamed("msg_b", [["text", ["All ", "is "]]], false); // the connection broke; the CLI asks again
+    streamed("msg_c", [["text", answer]]);
+    total += 0.01; persist();
+    result({ subtype: "success", is_error: false, result: answer.join(""), terminal_reason: "completed" });
+    return;
+  }
+  if (mode === "stream-crash") {
+    stream({ type: "message_start", message: { id: "msg_a" } }); stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    process.stdout.write(JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half a" } }, parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId }) + "\n", () => process.exit(3));
+    return;
+  }
   if (mode === "steps") {
     // Steps one after another: text, a tool call answered by its result, a tool call answered by an error, the closing answer.
     assistant([{ type: "text", text: "Reading the task" }]);

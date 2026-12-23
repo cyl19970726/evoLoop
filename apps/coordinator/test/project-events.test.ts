@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { connect, type AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
+import { ZodError } from "zod";
 import type { AuthConfig } from "@evoloop/contracts";
 import type { ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
@@ -46,6 +47,7 @@ async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBuffer
   };
   const startup = structuredClone(state.credentials), source = new Source(), live = new LiveChatFeed(source, 15), hub = new ProjectEventHub(reads, 15);
   const app = Fastify();
+  app.setErrorHandler((error, _request, reply) => error instanceof ZodError ? reply.code(400).send({ code: "INVALID_INPUT" }) : reply.send(error)); // as server.ts does
   app.decorateRequest("principal", null); app.decorateRequest("workerIdentity", null);
   app.addHook("onRequest", async (req, reply) => {
     const principal = authenticate(req.headers.authorization, startup);
@@ -196,7 +198,7 @@ test("refusals: a Hub identity, no token, a bad position", async () => {
   try {
     assert.equal((await open(s, "full", "", { "x-hub": "1" })).status, 501);
     assert.equal((await open(s, "nobody")).status, 401);
-    for (const bad of ["?after=-1", "?after=x", "?after=1.5"]) assert.notEqual((await open(s, "full", bad)).status, 200, bad);
+    for (const bad of ["?after=-1", "?after=x", "?after=1.5", "?after=", "?after=%20", "?after=1e3"]) assert.equal((await open(s, "full", bad)).status, 400, bad);
     assert.equal(s.hub.activeProjects(), 0);
   } finally { await s.app.close(); }
 });
