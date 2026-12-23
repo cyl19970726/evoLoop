@@ -36,7 +36,8 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const memberOfRole = (roleId: string): TeamMember | undefined => members.find(member => member.roleId === roleId);
 
   // The list is in the order of random IDs: from a first page of many, any count would be wrong, so then no Task is drawn.
-  const whole = tasks && !tasks.nextCursor ? tasks.items : [];
+  const complete = !!tasks && !tasks.nextCursor;
+  const whole = complete ? tasks.items : [];
   const underWay = whole.filter(task => task.state === "in_progress");
   const finished = whole.filter(task => task.state === "done").slice(0, doneRead);
   const { details, readers } = useTaskDetails([...underWay.slice(0, doingShown), ...finished].map(task => task.id));
@@ -67,7 +68,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
               <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
               <p className="text-heading">没有等你的事</p>
               <dl className="ml-auto flex gap-8">
-                {[["在做", underWay.length + others.filter(member => member.state === "working").length], ["今天办完", done.length], ["今天定过", answeredToday.length]].map(([name, count]) =>
+                {[...complete ? [["在做", underWay.length + others.filter(member => member.state === "working").length], ["今天办完", done.length]] : [], ["今天定过", answeredToday.length]].map(([name, count]) =>
                   <div key={name} className="flex flex-col items-end"><dt className="order-2 text-caption text-muted-foreground">{name}</dt><dd className="text-heading tabular-nums">{count}</dd></div>)}
               </dl>
             </div>
