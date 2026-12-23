@@ -84,5 +84,5 @@ export class Page {
     for (const type of ["mousePressed", "mouseReleased"]) await this.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
   }
   async picture(file: string): Promise<void> { await wait(250); writeFileSync(file, Buffer.from((await this.call("Page.captureScreenshot", { format: "png" })).data, "base64")); console.log(file); }
-  async close(): Promise<void> { const ended = new Promise(done => this.process.once("exit", done)); this.process.kill(); await ended; }
+  async close(): Promise<void> { if (this.process.exitCode !== null || this.process.signalCode !== null) return; const ended = new Promise(done => this.process.once("exit", done)); this.process.kill(); await ended; }
 }

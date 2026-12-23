@@ -89,6 +89,22 @@ test("opened in the middle of a sentence: it goes on growing piece by piece, wit
   assert.equal(readings(from), 1);
 });
 
+test("left and opened again with nothing new in between: what is written from then on comes at once", async t => {
+  const { from, app, spaceId, chat } = await open(t, 5), record = from.chats.get(sessionKey)!;
+  await pause(40);
+  chat.leave();
+  assert.equal(app.opened(spaceId)!.store.chat(sessionKey)?.stale, false, "kept as up to date");
+  const again = seeChat(app, spaceId, target);
+  await pause(40);
+  const next = answer("now", "t0", "", { state: "running" });
+  record.native.push(next); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: next as never });
+  const streams = () => from.requests.filter(path => path.includes("/events/stream")).length, before = streams();
+  from.grow(sessionKey, "now", "命令跑完了");
+  await again.until(item => item.freshness === "current" && bodies(item).at(-1) === "命令跑完了", "the new text");
+  assert.equal(bodies(again.last).length, 6);
+  assert.equal(streams(), before, "not because it connected again");
+});
+
 test("a break in the middle of a sentence: the rest is joined to it and nothing is said twice", async t => {
   const { from, chat, link } = await open(t, 5), record = from.chats.get(sessionKey)!;
   const entry = answer("now", "t0", "", { state: "running" });
