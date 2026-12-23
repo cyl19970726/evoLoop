@@ -14,6 +14,7 @@ import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgLeaderWorkWriter, readLeaderWorkTask } from "../src/work-index.ts";
 import { PgResidentQueue } from "../src/queues.ts";
+import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
@@ -815,4 +816,19 @@ test("a Run reserved before the prerequisite was ever handed over does not count
     expectedVersion: await version(dependent), input: "Do it." });
   assert.equal(held.status === "rejected" && held.code, "TASK_DEPENDENCY_BLOCKED", JSON.stringify(held));
   assert.doesNotMatch((await indexRow(dependent)).nextAction, /本件已开工/);
+});
+
+// The project event stream (migration 199) hears of all three through leader_work_change: a client reads the Task again.
+test("handed over, the agreed use and each record of use reach the project event stream as changes of the Task", async () => {
+  const { taskId, deliveryId, merge } = await accepted(92, plan());
+  merge();
+  const tasksHeard = async (work: () => Promise<unknown>) => {
+    const start = await projectEventHead(pool, projectId);
+    await work();
+    return (await readProjectEvents(pool, projectId, start, 500)).rows
+      .flatMap(row => row.event.kind === "object.changed" && row.event.objectType === "task" ? [row.event.objectId] : []);
+  };
+  assert.ok((await tasksHeard(() => workflow.recordHandovers(projectId))).includes(taskId), "handed over");
+  assert.ok((await tasksHeard(() => apply({ type: "task.liveUse.plan", taskId, ...plan(), reason: "Agreed again" }))).includes(taskId), "agreed use");
+  assert.ok((await tasksHeard(() => apply(use(taskId, deliveryId, "good", "能用。"), user))).includes(taskId), "record of use");
 });

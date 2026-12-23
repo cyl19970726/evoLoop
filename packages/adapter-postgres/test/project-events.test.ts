@@ -107,6 +107,10 @@ test("every table with a project says whether it writes an event", async () => {
   assert.deepEqual(rows.filter(r => !r.writes && !silent[r.name]).map(r => r.name), [], "tables nobody decided about");
   assert.deepEqual(rows.filter(r => r.writes && silent[r.name]).map(r => r.name), [], "tables listed as silent that write events");
   assert.deepEqual(Object.keys(silent).filter(name => !rows.some(r => r.name === name)), [], "listed tables that do not exist");
+  // DEC-073 (migration 200): "handed over", the agreed use and each record of use feed leader_work_change, so they reach the stream
+  // as changes of their Task. They have no project_event_change trigger of their own; live-use.test.ts checks the events.
+  const liveUse = ["task_handover", "task_live_use", "task_live_use_plan"];
+  assert.deepEqual(rows.filter(r => liveUse.includes(r.name)).map(r => [r.name, r.writes]), liveUse.map(name => [name, true]));
 });
 
 test("a Task and its Document: one event per object and transaction, with the version, and none for work that rolled back", async () => {
