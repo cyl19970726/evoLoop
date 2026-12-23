@@ -90,7 +90,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ConfirmDialog open={unsent > 0} title="退出登录？" description={`还有 ${unsent} 段没发出去的话，退出后会删掉。`} confirmLabel="退出并删掉" danger
+      <ConfirmDialog open={unsent > 0} title="退出登录？" description={`还有 ${unsent} 段话没发出去，或不知道发到没有，退出后会删掉。`} confirmLabel="退出并删掉" danger
         onConfirm={() => { setUnsent(0); void logout(true); }} onCancel={() => setUnsent(0)} />
     </aside>
   );

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -16,16 +16,28 @@ export interface StoredOutgoing {
   state: OutgoingMessage["state"]; error: Failure | null; createdAt: string;
 }
 
-const parts = ["", "-wal", "-shm", "-journal"];
+/** The file itself is last: while a move is not finished it is still where it was. */
+const parts = ["-wal", "-shm", "-journal", ""];
 const removeFiles = (path: string): void => { for (const part of parts) rmSync(path + part, { force: true }); };
 /** Left beside a copy that turned out to be damaged while it was in use: it is made anew when it is opened next. */
 const damagedMark = (path: string): string => `${path}.damaged`;
-/** Copies that could not be used, with everything that belongs to them. */
-const setAsideBy = (path: string): string[] => {
-  try { return readdirSync(dirname(path)).filter(name => name.startsWith(`${basename(path)}.broken-`)).map(name => join(dirname(path), name)); } catch { return []; }
+/**
+ * Copies that could not be used, newest first. `moving`: the person's words in it may not be in the new copy yet; it is called `broken` only when they
+ * are on disk there. The number in the name is when it was set aside.
+ */
+const setAside = (path: string, as: "moving" | "broken"): string[] => {
+  const start = `${basename(path)}.${as}-`;
+  let names: string[];
+  try { names = readdirSync(dirname(path)); } catch { return []; }
+  const times = new Set(names.flatMap(name => name.startsWith(start) ? [Number.parseInt(name.slice(start.length), 10)] : []));
+  return [...times].filter(Number.isFinite).sort((a, b) => b - a).map(time => join(dirname(path), start + time));
 };
+const setAsideAt = (file: string): number => Number(file.slice(file.lastIndexOf("-") + 1));
+const moveFiles = (from: string, to: string): void => { for (const part of parts) if (existsSync(from + part)) renameSync(from + part, to + part); };
+/** Whether there is anything of a copy that may hold the person's words. */
+export const hasStoreFiles = (path: string): boolean => existsSync(path) || setAside(path, "moving").length > 0;
 /** Everything there is of a copy, also what was set aside. */
-export const deleteStoreFiles = (path: string): void => { removeFiles(path); rmSync(damagedMark(path), { force: true }); for (const file of setAsideBy(path)) rmSync(file, { force: true }); };
+export const deleteStoreFiles = (path: string): void => { for (const file of [path, ...setAside(path, "moving"), ...setAside(path, "broken")]) removeFiles(file); rmSync(damagedMark(path), { force: true }); };
 
 /** SQLite's own number for what went wrong, without the details; null when it was not SQLite. */
 const sqliteCode = (error: unknown): number | null => { const code = (error as { errcode?: unknown } | null)?.errcode; return typeof code === "number" ? code & 0xff : null; };
@@ -42,6 +54,8 @@ export function storageFailure(error: unknown): Failure {
 function open(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   try {
+    // Only for a new file: what is deleted later is given back to the disk (`dropChat`).
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL");
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     if (version > steps.length) throw new Unusable(`the copy on this computer was made by a newer version (${version})`);
@@ -78,7 +92,11 @@ export interface StoreDeps {
   onTrouble?(trouble: Failure | null): void;
   /** Trouble is over when nothing failed for this long: with little room left the small writes work and the large ones do not. */
   calmMs?: number | undefined;
+  /** For tests: how long after a keystroke the draft goes to disk. */
+  typedMs?: number | undefined;
 }
+/** What was set aside is kept this long, and no more than so many of them. */
+const keptDays = 60, keptAside = 3;
 /**
  * The local copy of one space. Synchronous: every call is a few rows. Everything here can be read again from the service, except drafts and outgoing.
  *
@@ -99,36 +117,48 @@ export class Store {
   private readonly unwritten: Words = { drafts: new Map(), outgoing: new Map() };
   private gathering = false;
   private failedAt = 0;
+  /** Set aside, and the words in them are not on disk here yet. */
+  private moving: string[] = [];
+  private typing: ReturnType<typeof setTimeout> | null = null;
 
   constructor(readonly path: string, private readonly deps: StoreDeps = {}) {
-    let rebuilt = false, db: DatabaseSync | null = null;
+    let db: DatabaseSync | null = null;
     try {
+      // The application ended in the middle of setting it aside.
+      for (const file of setAside(path, "moving")) if (!existsSync(file)) { if (existsSync(path)) moveFiles(path, file); else removeFiles(file); }
+      if (!existsSync(path)) rmSync(damagedMark(path), { force: true });
       if (existsSync(damagedMark(path))) throw new Unusable("it was found damaged while in use");
       db = open(path);
     } catch (error) {
       // 1: it can be read, but it is not made the way ours are.
       if (error instanceof Unusable || damaged(error) || sqliteCode(error) === 1) {
-        const old = `${path}.broken-${Date.now()}`, move = (from: string, to: string) => { for (const part of parts) if (existsSync(from + part)) renameSync(from + part, to + part); };
-        try {
-          move(path, old);
-          const words = wordsIn(old);
-          db = open(path);
-          rebuilt = true;
-          for (const [key, text] of words.drafts) this.unwritten.drafts.set(key, text);
-          for (const [id, row] of words.outgoing) this.unwritten.outgoing.set(id, row);
-          rmSync(damagedMark(path), { force: true });
-          if (!words.whole) this.trouble = { code: "STORAGE_REBUILT", message: "本机存的内容坏了，已经重建。没发出去的话可能没有找全，旧文件还留着。" };
-        } catch (again) {
-          // Put back: the next start tries again, and finds the words where they were.
-          if (!db) try { removeFiles(path); move(old, path); } catch { /* it stays where it is */ }
-          error = again;
-        }
+        try { moveFiles(path, `${path}.moving-${Date.now()}`); rmSync(damagedMark(path), { force: true }); db = open(path); } catch (again) { error = again; }
       }
       if (!db) { db = open(":memory:"); this.inMemory = true; this.trouble = this.leftAlone(error); }
     }
-    this.db = db; this.rebuilt = rebuilt;
-    if (this.unwritten.drafts.size || this.unwritten.outgoing.size) this.keep(() => undefined, undefined);
+    this.db = db;
+    this.rebuilt = !this.inMemory && this.takeOver();
   }
+  /**
+   * Brings the person's words over from what was set aside. When the application ends before they are on disk, the next start does it again; words that
+   * are here already are newer and stay. `taken` is written with them: without it, what was sent or deleted since would come back.
+   */
+  private takeOver(): boolean {
+    const found = setAside(this.path, "moving"), taken = new Set(this.all("SELECT file FROM taken").map(row => String(row.file)));
+    this.moving = found.filter(file => !taken.has(basename(file)));
+    for (const file of found) if (!this.moving.includes(file)) this.settled(file);
+    for (const file of this.moving) {
+      const words = wordsIn(file), drafts = this.drafts(), outgoing = new Set(this.outgoing().map(row => row.operationId));
+      for (const [key, text] of words.drafts) if (!drafts.has(key)) this.unwritten.drafts.set(key, text);
+      for (const [id, row] of words.outgoing) if (!outgoing.has(id)) this.unwritten.outgoing.set(id, row);
+      if (!words.whole) this.trouble = { code: "STORAGE_REBUILT", message: "本机存的内容坏了，已经重建。没发出去的话可能没有找全，旧文件还留着。" };
+    }
+    if (!this.moving.length) return false;
+    this.keep(() => undefined, undefined);
+    return true;
+  }
+  /** Its words are on disk in the new copy. When it cannot be renamed now, the next start does it. */
+  private settled(file: string): void { try { moveFiles(file, file.replace(/\.moving-(\d+)$/, ".broken-$1")); } catch { /* `taken` says that it is done */ } }
   private leftAlone(error: unknown): Failure {
     const { code } = storageFailure(error);
     return { code, message: `${code === "STORAGE_FULL" ? "这台电脑的磁盘满了，" : ""}本机存的内容打不开，文件没有动，以前没发出去的话还在里面。聊天照常能用，这次写的退出后就没有了。` };
@@ -140,15 +170,21 @@ export class Store {
   keep<T>(work: () => T, otherwise: T): T {
     if (this.db.isTransaction) return work();
     if (!this.db.isOpen) return otherwise;
+    // What was sent, and which way, has to survive the power going off as well: otherwise it would look as if it had not gone out, and go out twice.
+    // On a Mac only `fullfsync` waits for the disk itself. It takes some milliseconds, so everything else is written the usual way.
+    const surely = !this.inMemory && (this.unwritten.outgoing.size > 0 || this.moving.length > 0);
     try {
+      if (surely) this.db.exec("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON");
       const value = this.transaction(() => {
         // Before: what `work` writes now is new. After: `work` may add words of its own.
         if (this.missed) { this.run("UPDATE resource SET stale = 1"); this.run("UPDATE chat SET stale = 1"); }
         const done = work();
         for (const [key, text] of this.unwritten.drafts) this.writeDraft(key, text);
         for (const [id, row] of this.unwritten.outgoing) this.writeOutgoing(id, row);
+        for (const file of this.moving) this.run("INSERT OR IGNORE INTO taken(file) VALUES (?)", basename(file));
         return done;
       });
+      for (const file of this.moving.splice(0)) this.settled(file);
       this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear();
       if (this.trouble && !this.inMemory && this.trouble.code !== "STORAGE_REBUILT" && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.deps.onTrouble?.(null); }
       return value;
@@ -157,7 +193,7 @@ export class Store {
       this.missed = true;
       this.failed(error);
       return otherwise;
-    }
+    } finally { if (surely && this.db.isOpen) this.db.exec("PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF"); }
   }
   private failed(error: unknown): void {
     if (damaged(error) && !this.inMemory) try { writeFileSync(damagedMark(this.path), ""); } catch { /* found again when it is opened next */ }
@@ -180,8 +216,9 @@ export class Store {
   private wipe(work: () => void): void {
     if (this.keep(() => { work(); return true; }, false) || this.inMemory) return;
     const drafts = this.drafts(), outgoing = this.outgoing(), permissions = this.permissions();
-    this.db.close(); this.prepared.clear(); removeFiles(this.path);
-    try { this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.trouble = storageFailure(error); this.deps.onTrouble?.(this.trouble); }
+    this.db.close(); this.prepared.clear();
+    // Neither written nor deleted: the client does it again at its next start (client.ts, `cleanKept`).
+    try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.trouble = storageFailure(error); this.deps.onTrouble?.(this.trouble); }
     for (const [key, text] of drafts) this.unwritten.drafts.set(key, text);
     for (const row of outgoing) this.unwritten.outgoing.set(row.operationId, row);
     this.keep(() => { if (permissions) this.setPermissions(permissions); }, undefined);
@@ -249,16 +286,33 @@ export class Store {
   keepOnlyOwnWords(): boolean {
     this.wipe(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); this.run("UPDATE sync SET position = NULL, last_seen_at = NULL, permissions = 'null'"); });
     // What was set aside holds the same, and the words in it were taken over.
-    for (const file of setAsideBy(this.path)) rmSync(file, { force: true });
+    // Words that could not be written are only there: `cleanKept` comes back for it.
+    for (const file of setAside(this.path, "broken")) removeFiles(file);
     return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0;
   }
-  /** What the person wrote and nobody has: drafts, and messages the service refused. */
-  unsent(): number { return this.drafts().size + this.outgoing("chat").filter(row => row.state === "refused").length; }
-  /** What was not opened for this long is not worth its place. */
-  deleteUnused(days = 60): void {
-    const before = new Date(Date.now() - days * 86_400_000).toISOString();
-    this.keep(() => { this.run("DELETE FROM chat WHERE used_at < ?", before); this.run("DELETE FROM resource WHERE id <> '' AND used_at < ?", before); }, undefined);
-    for (const file of setAsideBy(this.path)) try { if (statSync(file).mtime.toISOString() < before) rmSync(file, { force: true }); } catch { /* gone already */ }
+  /** What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. */
+  unsent(): number { return this.drafts().size + this.outgoing("chat").filter(row => row.state !== "waiting").length; }
+  /** What was not opened for this long is not worth its place. `open`: on screen now, whenever that was. */
+  deleteUnused(open: ReadonlySet<string> = new Set()): void {
+    const since = Date.now() - keptDays * 86_400_000, before = new Date(since).toISOString();
+    this.keep(() => {
+      for (const row of this.all("SELECT session_key FROM chat WHERE used_at < ?", before)) if (!open.has(String(row.session_key))) this.run("DELETE FROM chat WHERE session_key = ?", String(row.session_key));
+      this.run("DELETE FROM resource WHERE id <> '' AND used_at < ?", before);
+    }, undefined);
+    setAside(this.path, "broken").forEach((file, index) => { if (index >= keptAside || setAsideAt(file) < since) try { removeFiles(file); } catch { /* the next time */ } });
+  }
+  /** What this copy takes on disk, without the space that was freed in it. */
+  bytes(): number { const row = this.get("SELECT (page_count - freelist_count) * page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size"); return Number(row?.bytes ?? 0); }
+  /** The conversation nobody opened for the longest time. */
+  oldestChat(open: ReadonlySet<string>): { key: string; usedAt: string } | null {
+    for (const row of this.all("SELECT session_key, used_at FROM chat ORDER BY used_at LIMIT ?", open.size + 1)) if (!open.has(String(row.session_key))) return { key: String(row.session_key), usedAt: String(row.used_at) };
+    return null;
+  }
+  /** Lets go of one conversation and gives its place on disk back. False: it could not be written. */
+  dropChat(key: string): boolean {
+    const done = this.keep(() => { this.run("DELETE FROM chat WHERE session_key = ?", key); return true; }, false);
+    try { if (done) this.db.exec("PRAGMA incremental_vacuum"); } catch { /* the place is used again all the same */ }
+    return done;
   }
 
   // ---- Conversations -----------------------------------------------------------------------------------------------------------
@@ -295,15 +349,16 @@ export class Store {
   turns(key: string, ids: string[]): WorkspaceTurn[] {
     return ids.flatMap(id => { const row = this.get("SELECT body FROM chat_turn WHERE session_key = ? AND turn_id = ?", key, id); return row ? [JSON.parse(String(row.body)) as WorkspaceTurn] : []; });
   }
-  /** Keeps the newest `keep` native entries; what is older is read again from the service when somebody scrolls there. */
-  trimChat(key: string, keep: number): void {
+  /** Keeps the newest `keep` native entries; what is older is read again from the service when somebody scrolls there. True: some were let go. */
+  trimChat(key: string, keep: number): boolean {
     const edge = this.get("SELECT place FROM chat_entry WHERE session_key = ? AND place IS NOT NULL ORDER BY place DESC LIMIT 1 OFFSET ?", key, keep);
-    if (!edge) return;
-    this.keep(() => {
+    if (!edge) return false;
+    return this.keep(() => {
       this.run("DELETE FROM chat_entry WHERE session_key = ? AND place <= ?", key, Number(edge.place));
       this.run("DELETE FROM chat_turn WHERE session_key = ? AND turn_id NOT IN (SELECT json_extract(body, '$.turnId') FROM chat_entry WHERE session_key = ? AND json_extract(body, '$.turnId') IS NOT NULL)", key, key);
       this.run("UPDATE chat SET older_cursor = '?' WHERE session_key = ?", key);
-    }, undefined);
+      return true;
+    }, false);
   }
 
   // ---- What the person sent -------------------------------------------------------------------------------------------------------
@@ -317,6 +372,14 @@ export class Store {
   deleteOutgoing(operationId: string): void { this.own(() => this.unwritten.outgoing.set(operationId, null)); }
   /** Whether what was last said about this operation is on disk. */
   hasWritten(operationId: string): boolean { return !this.inMemory && !this.unwritten.outgoing.has(operationId); }
+  /**
+   * Words that are gone here but not on the disk: at the next start they would be back in this chat, as if they had not been sent. `target` as in its
+   * operations, `draftKey` its draft.
+   */
+  wouldReturn(target: string, draftKey: string): boolean {
+    if (this.unwritten.drafts.get(draftKey) === "" && this.get("SELECT 1 FROM draft WHERE key = ?", draftKey)) return true;
+    return [...this.unwritten.outgoing].some(([id, row]) => !row && this.get("SELECT 1 FROM outgoing WHERE operation_id = ? AND target = ?", id, target));
+  }
   private own(note: () => void): void { note(); if (!this.gathering) this.keep(() => undefined, undefined); }
   private writeOutgoing(operationId: string, row: StoredOutgoing | null): void {
     if (!row) { this.run("DELETE FROM outgoing WHERE operation_id = ?", operationId); return; }
@@ -332,12 +395,20 @@ export class Store {
   }
   draft(key: string): string { return this.unwritten.drafts.get(key) ?? String(this.get("SELECT text FROM draft WHERE key = ?", key)?.text ?? ""); }
   setDraft(key: string, text: string): void { this.own(() => this.unwritten.drafts.set(key, text)); }
+  /** While the person types: here at once, on disk a moment later, or when the copy is closed. */
+  typed(key: string, text: string): void {
+    this.unwritten.drafts.set(key, text);
+    this.typing ??= setTimeout(() => { this.typing = null; this.keep(() => undefined, undefined); }, this.deps.typedMs ?? 300);
+  }
   private writeDraft(key: string, text: string): void {
     if (!text) { this.run("DELETE FROM draft WHERE key = ?", key); return; }
     this.run("INSERT INTO draft(key, text, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at", key, text, new Date().toISOString());
   }
 
-  close(): void { if (this.db.isOpen) this.db.close(); }
+  close(): void {
+    if (this.typing) { clearTimeout(this.typing); this.typing = null; this.keep(() => undefined, undefined); }
+    if (this.db.isOpen) this.db.close();
+  }
   /** Closes the copy and removes its files. */
   destroy(): void { this.close(); deleteStoreFiles(this.path); }
 }

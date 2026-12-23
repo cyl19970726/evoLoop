@@ -1,0 +1,336 @@
+/** What has to hold before somebody lives with it for weeks: power that goes off, words that must not go out twice, room that runs out. */
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import type { ChatTarget, PendingOperation } from "../src/shared/bridge";
+import { requestHandler } from "../src/main/requests";
+import { Store, type StoredOutgoing } from "../src/main/store";
+import { answer, minute, turn, uuid, type FakeService } from "./fixture/service";
+import { bodies, client, Seen, seeApp, seeChat, seeLink, service, signedIn, tempDir, token } from "./fixture/setup";
+
+const sessionId = uuid(200), sessionKey = `owned:${sessionId}` as const, target: ChatTarget = { sessionKey }, frame = { at: "", sessionId, sessionKey, seatId: null }, draftKey = `chat:${sessionKey}`;
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+const upTo = (count: number) => Array.from({ length: count }, (_, n) => `第 ${n} 句`);
+const until = async (fits: () => boolean, what: string) => { for (const limit = Date.now() + 4000; !fits();) { assert.ok(Date.now() < limit, what); await pause(3); } };
+const talk = (from: FakeService, count: number, key: string = sessionKey) => { from.chats.set(key, { native: upTo(count).map((body, n) => answer(`a${n}`, "t0", body)), pending: [], turns: [turn("t0", "running", minute(0))] }); };
+async function open(t: TestContext, count: number, tuning: object = {}) {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir, undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, link: { firstWaitMs: 20, silenceMs: 2000 }, ...tuning } });
+  talk(from, count);
+  const spaceId = await signedIn(app, from), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  return { dir, from, app, spaceId, chat, link: seeLink(app, spaceId), request: requestHandler(app, async () => undefined), path: join(dir, "spaces", `${spaceId}.sqlite`) };
+}
+const inside = (store: Store) => (store as unknown as { db: DatabaseSync }).db;
+const files = (path: string, as: string) => readdirSync(dirname(path)).filter(name => name.includes(`.${as}-`) && !/-(wal|shm|journal)$/.test(name));
+const latch = () => { let release = () => undefined as void; const done = new Promise<void>(resolve => { release = resolve; }); return { done, release }; };
+const readings = (from: FakeService) => from.requests.filter(path => path.includes("/timeline")).length;
+const words = (n: number, more: Partial<StoredOutgoing> = {}): StoredOutgoing =>
+  ({ operationId: uuid(n), kind: "chat", target: JSON.stringify(target), messageId: uuid(n + 50), request: { content: `第 ${n} 段`, way: "queue", interject: false, expectedTurnId: null }, state: "unconfirmed", error: null, createdAt: minute(n), ...more });
+
+// ---- Words that move to a new file ---------------------------------------------------------------------------------------------------------
+
+test("the application ends after a copy was set aside and before the words are over: the next start brings them, and what is there already stays", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "旧的一半"); old.setDraft("chat:y", "只有旧的有"); old.putOutgoing(words(1)); old.close();
+  renameSync(path, `${path}.moving-1000`);
+  const fresh = new Store(join(dirname(path), "b.sqlite")); fresh.setDraft("chat:x", "新的一半"); fresh.close();
+  renameSync(join(dirname(path), "b.sqlite"), path);
+  const store = new Store(path); t.after(() => store.close());
+  assert.ok(store.rebuilt);
+  assert.equal(store.draft("chat:x"), "新的一半"); assert.equal(store.draft("chat:y"), "只有旧的有");
+  assert.deepEqual(store.outgoing(), [words(1)]);
+  assert.deepEqual(files(path, "moving"), []); assert.deepEqual(files(path, "broken"), ["a.sqlite.broken-1000"]);
+});
+
+test("the application ends when the words are over and the old file is not renamed yet: what was sent or deleted since does not come back", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "写了一半"); old.putOutgoing(words(1)); old.close();
+  renameSync(path, `${path}.moving-1000`);
+  const second = new Store(path); second.setDraft("chat:x", ""); second.deleteOutgoing(uuid(1)); second.close();
+  renameSync(`${path}.broken-1000`, `${path}.moving-1000`);
+  const third = new Store(path); t.after(() => third.close());
+  assert.equal(third.draft("chat:x"), ""); assert.deepEqual(third.outgoing(), []);
+  assert.deepEqual(files(path, "broken"), ["a.sqlite.broken-1000"]);
+});
+
+test("the application ends in the middle of setting a copy aside: it is finished first, so nothing that was only in the log is lost", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "只在日志里");
+  // As they are on disk while it is in use, without the tidying up of a normal end.
+  const now = ["", "-wal"].map(part => readFileSync(path + part)); old.close();
+  assert.ok(now[1]!.length > 0);
+  writeFileSync(path, now[0]!); writeFileSync(`${path}.moving-1000-wal`, now[1]!); writeFileSync(`${path}.damaged`, "");
+  const store = new Store(path);
+  assert.equal(store.draft("chat:x"), "只在日志里"); assert.ok(!existsSync(`${path}.damaged`));
+  store.close();
+  const again = new Store(path); t.after(() => again.close());
+  assert.equal(again.rebuilt, false, "once is enough"); assert.equal(files(path, "broken").length, 1);
+});
+
+test("no room while the words move: they are shown, the old file keeps its name, and it is done when there is room", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "写了一半"); old.close();
+  renameSync(path, `${path}.moving-1000`);
+  const real = DatabaseSync.prototype.exec;
+  let full = true;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) { if (full && sql === "BEGIN IMMEDIATE") throw Object.assign(new Error("full"), { errcode: 13 }); real.call(this, sql); });
+  const first = new Store(path);
+  assert.equal(first.draft("chat:x"), "写了一半"); assert.equal(first.trouble?.code, "STORAGE_FULL");
+  assert.deepEqual(files(path, "moving"), ["a.sqlite.moving-1000"]);
+  first.close(); full = false;
+  const second = new Store(path); t.after(() => second.close());
+  assert.equal(second.draft("chat:x"), "写了一半"); assert.deepEqual(files(path, "moving"), []);
+});
+
+test("of the files that were set aside the newest three stay, and none longer than sixty days", t => {
+  const path = join(tempDir(t), "a.sqlite"), store = new Store(path), day = 86_400_000, now = Date.now(); t.after(() => store.close());
+  const names = [1, 2, 3, 4].map(n => now - n * day), old = now - 61 * day;
+  for (const time of [...names, old]) for (const part of ["", "-wal"]) writeFileSync(`${path}.broken-${time}${part}`, "x");
+  store.deleteUnused();
+  assert.deepEqual(readdirSync(dirname(path)).filter(name => name.includes(".broken-")).sort(), names.slice(0, 3).flatMap(time => [`a.sqlite.broken-${time}`, `a.sqlite.broken-${time}-wal`]).sort());
+  for (const time of names.slice(0, 3)) for (const part of ["", "-wal"]) renameSync(`${path}.broken-${time}${part}`, `${path}.broken-${time - 60 * day}${part}`);
+  store.deleteUnused();
+  assert.deepEqual(files(path, "broken"), []);
+});
+
+test("the token is taken away and the copy cannot be opened just then: what the service said goes at the next start, the person's words stay", async t => {
+  const { dir, from, app, path } = await open(t, 5), view = seeApp(app), before = from.tokens.get(token)!;
+  const store = app.opened(app.view().currentId!)!.store;
+  store.setDraft(draftKey, "还没发的话");
+  await until(() => store.entriesBefore(sessionKey, null, 10).length === 5, "the chat is on disk");
+  chmodSync(path, 0o000);
+  from.tokens.delete(token); from.drop();
+  await view.until(item => item.spaces.length === 0);
+  app.stop(); chmodSync(path, 0o600);
+  assert.ok(existsSync(path));
+  const again = client(t, dir); await again.start();
+  const copy = new DatabaseSync(path, { readOnly: true });
+  assert.equal(copy.prepare("SELECT count(*) AS n FROM chat_entry").get()!.n, 0); assert.equal(copy.prepare("SELECT count(*) AS n FROM resource").get()!.n, 0);
+  copy.close();
+  assert.ok(!readFileSync(path).includes("第 3 句"), "not even as bytes that nobody points to");
+  from.tokens.set(token, before);
+  assert.equal(again.opened(await signedIn(again, from))!.store.draft(draftKey), "还没发的话");
+});
+
+// ---- Nothing goes out twice ------------------------------------------------------------------------------------------------------------------
+
+test("what was sent waits for the disk itself; what can be read again does not", t => {
+  const store = new Store(join(tempDir(t), "a.sqlite")), real = DatabaseSync.prototype.exec, said: string[] = []; t.after(() => store.close());
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql === "COMMIT") said.push(`${this.prepare("PRAGMA synchronous").get()!.synchronous}${this.prepare("PRAGMA fullfsync").get()!.fullfsync}`);
+    real.call(this, sql);
+  });
+  store.putOutgoing(words(1)); store.setPosition(5, minute(1)); store.setDraft("chat:x", "字");
+  assert.deepEqual(said, ["21", "10", "10"]);
+});
+
+test("the disk was full before anything was sent and an old draft is on it: the words do not go, because the draft would be back at the next start", async t => {
+  const { dir, from, app, spaceId, chat, request } = await open(t, 5), { store } = app.opened(spaceId)!;
+  store.setDraft(draftKey, "要发的话");
+  await pause(40);
+  inside(store).exec("PRAGMA query_only = ON");
+  assert.ok((await request("chat.send", { spaceId, target, content: "要发的话", whenBusy: "queue" })).ok);
+  await chat.until(item => item.data!.outgoing[0]?.state === "refused");
+  assert.deepEqual(from.written, []);
+  app.stop();
+  const again = client(t, dir); await again.start();
+  assert.equal(again.opened(spaceId)!.store.draft(draftKey), "要发的话", "there, and never sent: the same story on both sides");
+});
+
+test("the disk was full before anything was sent and nothing older is on it: the words go", async t => {
+  const { from, app, spaceId, request } = await open(t, 5), db = inside(app.opened(spaceId)!.store);
+  await pause(40);
+  db.exec("PRAGMA query_only = ON");
+  assert.ok((await request("chat.send", { spaceId, target, content: "盘满也能说", whenBusy: "queue" })).ok);
+  await until(() => from.written.length === 1, "it goes out");
+  db.exec("PRAGMA query_only = OFF");
+});
+
+test("said again while the disk is full: not sent, because the one that was refused would be back", async t => {
+  const { from, app, spaceId, chat, request } = await open(t, 5), db = inside(app.opened(spaceId)!.store);
+  from.refuse = { status: 409, code: "NOT_NOW" };
+  assert.ok((await request("chat.send", { spaceId, target, content: "再说一次", whenBusy: "queue" })).ok);
+  const refused = await chat.until(item => item.data!.outgoing[0]?.state === "refused");
+  await pause(40);
+  db.exec("PRAGMA query_only = ON");
+  assert.ok((await request("chat.retry", { spaceId, operationId: refused.data!.outgoing[0]!.operationId })).ok);
+  await chat.until(item => item.data!.outgoing[0]?.error?.code === "NOT_SENT");
+  assert.deepEqual(from.written, []);
+  db.exec("PRAGMA query_only = OFF");
+});
+
+test("a command whose answer was lost turns out to be refused: it is said, also after a restart, until the person has seen it", async t => {
+  const { dir, from, app, spaceId, request } = await open(t, 5), operations = (of: typeof app) => new Seen<PendingOperation[]>(send => of.watch({ kind: "operations", spaceId }, send));
+  const seen = operations(app);
+  from.loseAnswer = true;
+  const command = { type: "session.message.cancel", messageId: uuid(7), expectedVersion: 1, reason: "不用了" };
+  const reply = await request("command.run", { spaceId, command });
+  assert.ok(reply.ok, JSON.stringify(reply)); assert.equal((reply.value as { status: string }).status, "unconfirmed");
+  // The service had written down that it said no.
+  from.settle({ status: "rejected", code: "MESSAGE_ALREADY_READ", message: "它已经读过了。" });
+  const [item] = await seen.until(list => list[0]?.state === "refused");
+  assert.equal(item!.error!.message, "它已经读过了。");
+  app.stop();
+  const again = client(t, dir); await again.start();
+  const later = operations(again);
+  assert.equal(later.last![0]!.state, "refused");
+  assert.ok((await requestHandler(again, async () => undefined)("operation.dismiss", { spaceId, operationId: item!.operationId })).ok);
+  assert.deepEqual(later.last, []);
+});
+
+test("quit right after the last keystroke: it is there at the next start", async t => {
+  const { dir, app, spaceId, request } = await open(t, 5, { typedMs: 60_000 });
+  void request("draft.write", { spaceId, key: draftKey, text: "写到最后一个" }); void request("draft.write", { spaceId, key: draftKey, text: "写到最后一个字" });
+  app.stop();
+  const again = client(t, dir); await again.start();
+  assert.equal(again.opened(spaceId)!.store.draft(draftKey), "写到最后一个字");
+});
+
+test("signing out counts what may not have arrived", async t => {
+  const { from, app, spaceId, chat, request } = await open(t, 5);
+  from.loseRequest = true;
+  assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
+  await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1 } });
+});
+
+// ---- Room ----------------------------------------------------------------------------------------------------------------------------------------
+
+test("the copies grow too large: the conversation nobody opened for the longest time goes, the one on screen stays", async t => {
+  const { from, app, spaceId, path } = await open(t, 5, { mostBytes: 600_000 }), { store } = app.opened(spaceId)!;
+  await until(() => store.chat(sessionKey) !== null, "the chat on screen is on disk");
+  for (const n of [1, 2]) {
+    const key = `owned:${uuid(200 + n)}`;
+    store.putChat(key, { title: "旧", olderCursor: null, messagesCursor: null, readAt: minute(0), stale: false });
+    store.putEntries(key, upTo(100).map((body, at) => ({ key: `k${at}`, place: at, at: null, entry: answer(`k${at}`, "t", body.repeat(200)) })), [], []);
+    inside(store).prepare("UPDATE chat SET used_at = ? WHERE session_key = ?").run(minute(n), key);
+  }
+  inside(store).prepare("UPDATE chat SET used_at = ? WHERE session_key = ?").run(minute(0), sessionKey);
+  const before = store.bytes(); assert.ok(before > 600_000, `${before}`);
+  await app.tidy();
+  assert.ok(store.bytes() <= 600_000); assert.equal(store.chat(`owned:${uuid(201)}`), null); assert.ok(store.chat(`owned:${uuid(202)}`)); assert.ok(store.chat(sessionKey));
+  assert.equal(Number(inside(store).prepare("PRAGMA freelist_count").get()!.freelist_count), 0, "the place is given back to the disk");
+  assert.ok(existsSync(path)); assert.ok(from.origin);
+});
+
+test("a conversation that stays open for days: the older part leaves the memory, and scrolling up brings it back without a hole", async t => {
+  const { from, app, spaceId, chat } = await open(t, 5, { inMemory: { most: 60, keep: 20, quietMs: 60_000 } }), record = from.chats.get(sessionKey)!;
+  for (let n = 5; n < 100; n += 1) {
+    const entry = answer(`a${n}`, "t0", `第 ${n} 句`);
+    record.native.push(entry); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never });
+    if (n % 10 === 0) await pause(10);
+  }
+  await chat.until(item => bodies(item).at(-1) === "第 99 句" && bodies(item).length <= 60);
+  assert.deepEqual(bodies(chat.last), upTo(100).slice(-bodies(chat.last).length)); assert.equal(chat.last!.data!.older, "more");
+  const before = readings(from);
+  app.opened(spaceId)!.engine.older(target);
+  await chat.until(item => bodies(item).length === 100);
+  assert.deepEqual(bodies(chat.last), upTo(100)); assert.equal(readings(from), before, "from the copy on this computer");
+});
+
+test("somebody is reading further up: nothing is taken away from there", async t => {
+  const { from, app, spaceId, chat } = await open(t, 80, { inMemory: { most: 60, keep: 20, quietMs: 60_000 } });
+  app.opened(spaceId)!.engine.older(target);
+  await chat.until(item => bodies(item).length === 80);
+  const entry = answer("a80", "t0", "第 80 句"); from.chats.get(sessionKey)!.native.push(entry); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never });
+  await chat.until(item => bodies(item).at(-1) === "第 80 句"); await pause(40);
+  assert.deepEqual(bodies(chat.last), upTo(81));
+});
+
+test("more comes while a conversation is being read than is held: it is read once more and is whole", async t => {
+  const { from, chat, link } = await open(t, 5), record = from.chats.get(sessionKey)!, gate = latch(), before = readings(from);
+  from.hold.set(`/session-work/${encodeURIComponent(sessionKey)}/timeline`, gate.done);
+  from.drop();
+  await link.until(item => item.state === "offline"); await link.until(item => item.state === "online");
+  await until(() => readings(from) > before, "it is being read");
+  record.native.push(answer("now", "t0", "", { state: "running" }));
+  from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: record.native.at(-1) as never });
+  for (let n = 0; n < 5200; n += 1) { from.grow(sessionKey, "now", "字"); if (n % 500 === 0) await pause(1); }
+  await pause(200);
+  from.hold.clear(); gate.release();
+  await chat.until(item => item.freshness === "current" && bodies(item).at(-1)?.length === 5200);
+  from.grow(sessionKey, "now", "完");
+  await chat.until(item => bodies(item).at(-1)?.length === 5201);
+  assert.deepEqual(bodies(chat.last).slice(0, 5), upTo(5));
+});
+
+// ---- Waiting for the next try -----------------------------------------------------------------------------------------------------------------------
+
+test("readings failed for a while and the next try is far away: something new brings it nearer, but not at once", async t => {
+  const { from, chat } = await open(t, 5, { againMs: 60 }), path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, before = readings(from);
+  from.broken.set(path, { status: 503, code: "RESULT_UNCONFIRMED" });
+  from.emit({ kind: "object.changed", objectType: "run", objectId: uuid(7), revision: 1, sessionId, seatId: null });
+  // 60, 120, 240, 480, 960, and then almost two seconds.
+  await until(() => readings(from) === before + 6, "it failed six times");
+  from.broken.clear();
+  await pause(30);
+  const next = answer("a5", "t0", "第 5 句"), from_ = Date.now(); from.chats.get(sessionKey)!.native.push(next);
+  from.emit({ kind: "object.changed", objectType: "run", objectId: uuid(7), revision: 2, sessionId, seatId: null });
+  await chat.until(item => item.freshness === "current" && bodies(item).at(-1) === "第 5 句");
+  assert.ok(Date.now() - from_ < 900, `it took ${Date.now() - from_} ms`);
+});
+
+// ---- Text the model gave up ----------------------------------------------------------------------------------------------------------------------------
+
+test("the model's connection broke in the middle of an answer and it wrote it anew: the first half goes, also from this computer", async t => {
+  const { from, app, spaceId, chat } = await open(t, 5), record = from.chats.get(sessionKey)!, half = answer("half", "t0", "先写了一"), send = (entry: object) => from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: entry as never });
+  send({ ...half, state: "running" }); send({ ...half, state: "interrupted" });
+  await chat.until(item => bodies(item).at(-1) === "先写了一");
+  const whole = answer("whole", "t0", "先写了一半，又写完了"); record.native.push(whole); send(whole);
+  await chat.until(item => bodies(item).length === 7);
+  record.turns = [turn("t0", "completed", minute(0))]; from.send({ kind: "chat.turn", ...frame, turn: record.turns[0]! } as never);
+  await chat.until(item => bodies(item).length === 6);
+  assert.deepEqual(bodies(chat.last), [...upTo(5), "先写了一半，又写完了"]);
+  await until(() => app.opened(spaceId)!.store.entriesBefore(sessionKey, null, 50).length === 6, "it is gone from the copy");
+});
+
+test("the same during a break: nobody said that the half was given up, and it goes all the same", async t => {
+  const { from, chat, link } = await open(t, 5), record = from.chats.get(sessionKey)!, half = answer("half", "t0", "先写了一", { state: "running" });
+  record.native.push(half); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: half as never });
+  await chat.until(item => bodies(item).at(-1) === "先写了一");
+  from.drop(); record.native.pop(); record.native.push(answer("whole", "t0", "写完了"));
+  await link.until(item => item.state === "offline"); await link.until(item => item.state === "online");
+  await chat.until(item => item.freshness === "current" && bodies(item).at(-1) === "写完了");
+  assert.deepEqual(bodies(chat.last), [...upTo(5), "写完了"]);
+});
+
+test("the person stopped the agent: what it had written stays", async t => {
+  const { from, chat } = await open(t, 5), record = from.chats.get(sessionKey)!, half = answer("half", "t0", "写到这里", { state: "interrupted" });
+  record.native.push(half); from.send({ kind: "chat.item", ...frame, turnId: "t0", entry: half as never });
+  record.turns = [turn("t0", "interrupted", minute(0))]; const before = readings(from);
+  from.send({ kind: "chat.turn", ...frame, turn: record.turns[0]! } as never);
+  await until(() => readings(from) > before, "it is read"); await chat.until(item => item.freshness === "current");
+  assert.deepEqual(bodies(chat.last), [...upTo(5), "写到这里"]);
+});
+
+// ---- Asking what this identity may see --------------------------------------------------------------------------------------------------------------------
+
+test("the application ends while it is asked what this identity may see: the answer changes nothing", async t => {
+  const { dir, from, app, spaceId } = await open(t, 5), gate = latch(), index = join(dir, "identities.json");
+  await pause(60);
+  from.hold.set("/api/session", gate.done);
+  const asked = from.requests.length; from.drop();
+  await until(() => from.requests.slice(asked).includes("/api/session"), "it is asked");
+  app.stop();
+  const before = readFileSync(index, "utf8");
+  from.tokens.get(token)!.permissions = ["task"]; from.hold.clear(); gate.release();
+  await pause(60);
+  assert.equal(readFileSync(index, "utf8"), before); assert.equal(app.opened(spaceId), null, "nothing is opened again");
+});
+
+test("signed in anew while the old question is still open: the old answer changes nothing", async t => {
+  const { from, app, spaceId } = await open(t, 5), gate = latch(), narrow = { ...from.tokens.get(token)!, permissions: ["task"] };
+  await pause(60);
+  from.tokens.set("wider-token", { ...from.tokens.get(token)! }); from.tokens.set(token, narrow);
+  from.hold.set("/api/session", gate.done);
+  const asked = from.requests.length; from.drop();
+  await until(() => from.requests.slice(asked).includes("/api/session"), "it is asked");
+  from.hold.clear();
+  const reply = await app.login(from.origin, "wider-token"); assert.ok(reply.ok);
+  await seeChat(app, spaceId, target).until(item => item.freshness === "current");
+  const { store } = app.opened(spaceId)!; gate.release();
+  await pause(60);
+  assert.equal(app.opened(spaceId)!.store, store, "it was not opened again"); assert.ok(store.permissions()!.permissions.includes("session")); assert.ok(store.chat(sessionKey));
+});

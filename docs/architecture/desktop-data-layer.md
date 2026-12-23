@@ -72,7 +72,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 ## 4. 发话
 
 ```tsx
-const [text, setText] = useDraft(chatDraftKey(target));       // 边写边存，重开还在，断网也在
+const [text, setText] = useDraft(chatDraftKey(target));       // 每个字都交给主进程，退出、重开、断网都在
 const reply = await ask("chat.send", { spaceId, target, content: text });
 if (!reply.ok) show(reply.error.message);                      // 断网是 OFFLINE：没发，草稿还在
 ```
@@ -87,6 +87,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
 | `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
 
+发走以后，这句话和它走的路要先真正写到磁盘上，断电也不会被当成没发过。写不下时：磁盘上没有会在重开后又冒出来的旧字，照发；有，就不发，标成 `refused`。
+
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
 
 ## 5. 其他操作
@@ -95,7 +97,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行三种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`。要加就改 `pageCommandTypes`。
+项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。现在放行三种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`。要加就改 `pageCommandTypes`。
 
 `ask` 不抛错，看 `ok`。打开外面的链接用 `ask("external.open", { url })`，只放行 `https:` 和 `mailto:`。
 
@@ -107,7 +109,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | 打开没看过的 | `data: null`，`saved` |
 | 发话、命令 | `OFFLINE`，不发也不排队 |
 | 写草稿 | 照常 |
-| 连着，但有一次没读成 | `failed`，旧内容照样在；隔 2、4、8 秒这样再读，最长隔 1 分钟，不停。只有服务自己说 401、403、404 才不再读 |
+| 连着，但有一次没读成 | `failed`，旧内容照样在；隔 2、4、8 秒这样再读，最长隔 1 分钟，不停；这时有新事件，缩到最多几秒。只有服务自己说 401、403、404 才不再读 |
 | 连上以后 | 自动核对，变了的换成新的，不清屏 |
 
 ## 7. 几个项目同时登录
@@ -144,7 +146,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 | 发生什么 | 令牌 | 读来的内容 | 没发的话 |
 | --- | --- | --- | --- |
-| 退出登录（这个身份的所有项目一起退） | 删 | 删 | 删；有的话先问一次 |
+| 退出登录（这个身份的所有项目一起退） | 删 | 删 | 删；有的话先问一次，不知道发到没有的也算 |
 | 令牌失效 | 删 | 删 | 留着；同一个身份再登录就回来，别的身份看不到 |
 | 不再是项目成员 | 留；没有别的项目了就删 | 删这个项目的 | 留着，同上 |
 | 权限变小 | 留 | 删 | 留着 |
@@ -154,12 +156,25 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 **只认服务自己的拒绝。** 401 要带 `UNAUTHENTICATED`，403 要带 `FORBIDDEN`，才算令牌失效或没权限。中间的代理、占了同一个端口的别的程序说什么都当“连不上”，不退出、不删东西。
 
+令牌失效时万一库打不开、删不掉，下次启动会再删一次，只留没发的话。
+
+**有上限。**
+
+| 什么 | 最多 | 超过时 |
+| --- | --- | --- |
+| 一段聊天在本机 | 5000 条 | 离开时删最旧的，往上翻再向服务读 |
+| 没打开过的聊天和对象 | 60 天 | 删掉，打开时再读 |
+| 几个项目加起来 | 512 MB | 从最久没看的聊天删起，开着的不动；每小时看一次 |
+| 一段开着的聊天在内存 | 3000 条 | 留最新 1000 条，其余从本机一份读回来；一小时内往上翻过就不动 |
+
+**写到一半断掉的字。** 智能体和模型之间断线，会从头再写一遍，断掉的那段不进服务的记录。客户端读到记录里没有它，就从画面和本机去掉。人点停止留下的半段在记录里，照样留着。
+
 **本机存不下或打不开时，聊天照常能用。** 原因在 `useApp().storage`，由 `App.tsx` 写在窗口最下面，页面不用管。
 
 | 出了什么事 | 客户端怎么做 |
 | --- | --- |
 | 运行中写不进去：磁盘满、没有权限 | 连接不断，内容和刚写的话先放在内存里。能写了，下一次写时补上话，读来的内容标过期重读 |
-| 打开时发现文件坏了，或来自更新的版本 | 旧文件改名 `….broken-时间` 留着，另建一份，能读出来的草稿和没结果的话搬过去。旧文件 60 天没动过就删，退出登录时一起删 |
+| 打开时发现文件坏了，或来自更新的版本 | 旧文件先改名 `….moving-时间`，另建一份，能读出来的草稿和没结果的话搬过去；写到磁盘上了才改名 `….broken-时间`。中途断电，下次启动接着搬，新的一份里已有的不覆盖。`.broken-` 只留最近 3 份、60 天，退出登录时一起删 |
 | 打开时因为别的原因打不开 | 不动文件，这次只用内存 |
 | 要删的内容写不进“删除” | 整个文件删掉，没发的话写进新的一份 |
 
@@ -175,7 +190,7 @@ apps/desktop/
                  api.ts（唯一加令牌的地方）、team.ts（席位接口合入后只改这里）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
   src/preload/   只把两个函数交给页面
   src/renderer/  页面：data/（取数）、shell/（侧栏和页头）、login/、list/（LongList）、pages/（C2 写这里）
-  test/          单元测试；breaks.test.ts 试断开、读失败、磁盘满、别人占了端口；fixture/service.ts 是假服务
+  test/          单元测试；breaks.test.ts 试断开、读失败、磁盘满、别人占了端口，install.test.ts 试断电、不发两遍、上限；fixture/service.ts 是假服务
   scripts/       build.mjs 构建，look.ts 对着假服务开一遍并截图；
                  stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，measure.ts 量快慢，
                  hour.ts 放一小时再回来，away.ts 量关着窗的开销，
@@ -188,7 +203,7 @@ apps/desktop/
 
 | 命令 | 试什么 |
 | --- | --- |
-| `node --import tsx --test apps/desktop/test/*.test.ts` | 主进程逻辑对着假服务，不用 Electron，约 3 秒；检查里跑的是这个 |
+| `node --import tsx --test apps/desktop/test/*.test.ts` | 主进程逻辑对着假服务，不用 Electron，约 5 秒；检查里跑的是这个 |
 | `npm run build --workspace @evoloop/desktop` | 类型和打包 |
 | `npm run look --workspace @evoloop/desktop -- 图片目录` | 开真的 Electron 走一遍并截图；用临时目录和假钥匙串，不碰装好的客户端 |
 | `node --import tsx apps/desktop/scripts/stand/stand.ts up 目录` | 起真的协调服务、自己的 PostgreSQL，造两倍于现有实例的数据，约 10 秒。`down` 全部停掉并删除。要 `npm run build` 过，`EVOLOOP_PG_BIN_DIR` 指向 PostgreSQL 18 |

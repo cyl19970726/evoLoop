@@ -85,6 +85,42 @@ export class ChatLog {
     this.version += 1;
   }
 
+  /**
+   * After the end of the record was read: text the model began and gave up is not in it, and goes. A connection that breaks makes the model write the
+   * answer anew under another name; the half from before is only shown until then. What the person stopped stays in the record, and so here.
+   * `asked`: what was being written, or cut off, when the reading was asked for; anything newer may be missing in it. `whole`: it reaches the beginning.
+   */
+  dropGivenUp(asked: ReadonlySet<string>, record: WorkspaceEntry[], live: SessionTimelinePage["live"], whole: boolean): void {
+    if (!asked.size) return;
+    const read = new Set(record.map(entryKey)), known = new Set(live.entries.map(entryKey)), at = this.native.flatMap((entry, index) => read.has(entryKey(entry)) ? [index] : []);
+    const first = whole ? 0 : at[0] ?? this.native.length, last = at.at(-1) ?? -1, gone = new Set<WorkspaceEntry>();
+    for (let index = first; index < this.native.length; index += 1) {
+      const entry = this.native[index]!, key = entryKey(entry);
+      if (!asked.has(key) || read.has(key) || !this.unfinished(entry)) continue;
+      const over = index < last || entry.turnId !== null && ended(this.turns.get(entry.turnId)?.state ?? "unknown");
+      if (entry.state === "interrupted" ? over : !known.has(key) && (over || live.freshness === "live")) gone.add(entry);
+    }
+    if (gone.size) this.drop(entry => gone.has(entry));
+  }
+  private unfinished(entry: WorkspaceEntry): entry is Extract<WorkspaceEntry, { kind: "message" | "reasoning" }> {
+    return (entry.kind === "message" && entry.role === "assistant" || entry.kind === "reasoning") && (entry.state === "running" || entry.state === "interrupted");
+  }
+  /** Text that is being written or was cut off. */
+  halves(): Set<string> { return new Set(this.native.filter(entry => this.unfinished(entry)).map(entryKey)); }
+  /** Lets go of all but the newest `keep` native entries, in memory only: the local copy has them. Returns the keys that went. */
+  letGo(keep: number): string[] {
+    const left = this.native.slice(0, -keep).map(entryKey);
+    if (!left.length) return [];
+    this.native = this.native.slice(-keep);
+    for (const key of left) this.byKey.delete(key);
+    const turns = new Set(this.native.map(entry => entry.turnId)), since = this.oldestAt();
+    for (const id of [...this.turns.keys()]) if (!turns.has(id) && !this.dirtyTurns.has(id)) this.turns.delete(id);
+    // Saved messages from before are shown again together with what they stand beside.
+    for (const [id, message] of [...this.saved]) if (since && message.occurredAt && message.occurredAt < since && message.state !== "pending" && !this.dirty.has(id)) this.saved.delete(id);
+    this.version += 1;
+    return left;
+  }
+
   /** Whether a page touches what is here, so there is no hole between them. */
   touches(entries: WorkspaceEntry[]): boolean { return entries.some(entry => this.byKey.has(entryKey(entry))); }
   /** Merges a page, oldest first. What is not known goes where the page has it: beside the known ones, or above everything, or at the end. */
@@ -111,7 +147,7 @@ export class ChatLog {
     live.entries.forEach((entry, index) => {
       if (this.byKey.has(entryKey(entry))) this.take(entry);
       // Older ones that are not here belong above the window.
-      else if (index > last && (last >= 0 || !this.native.length || entry.state === "running" || entry.turnId !== null && entry.turnId === live.activeTurnId)) this.insert(this.native.length, [entry]);
+      else if (!(entry.state === "interrupted" && this.unfinished(entry)) && index > last && (last >= 0 || !this.native.length || entry.state === "running" || entry.turnId !== null && entry.turnId === live.activeTurnId)) this.insert(this.native.length, [entry]);
     });
     this.mergeTurns(live.turns.filter(turn => this.turns.has(turn.id) || this.native.some(entry => entry.turnId === turn.id)));
   }

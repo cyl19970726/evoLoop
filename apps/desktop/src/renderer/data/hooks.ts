@@ -73,35 +73,30 @@ export function useOperations(): PendingOperation[] {
 }
 
 /** The box that shows a draft now, so words put back into the draft from elsewhere appear in it. */
-const boxes = new Map<string, { save(): Promise<unknown>; show(text: string): void }>();
+const boxes = new Map<string, { show(text: string): void }>();
 /** Takes a message that was not sent back into the box, before what is written there. */
 export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
-  const box = boxes.get(`${spaceId}:${chatDraftKey(target)}`);
-  await box?.save();
   const reply = await ask("chat.edit", { spaceId, operationId });
-  if (reply.ok) box?.show(reply.value.text);
+  if (reply.ok) boxes.get(`${spaceId}:${chatDraftKey(target)}`)?.show(reply.value.text);
 }
 
-/** Words not sent yet. Saved on this computer while typing; still there after a restart, offline too. */
+/** Words not sent yet. The main process has every keystroke, so nothing is lost when the application is quit; still there after a restart, offline too. */
 export function useDraft(key: string): [text: string, set: (text: string) => void] {
   const { id: spaceId } = useSpace();
   const [state, setState] = useState({ key: "", text: "" });
-  const typed = useRef(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pending = useRef<(() => Promise<unknown>) | null>(null);
+  const typed = useRef(false);
   useEffect(() => {
     let here = true;
     typed.current = false;
-    const name = `${spaceId}:${key}`, save = async () => { clearTimeout(timer.current); const write = pending.current; pending.current = null; await write?.(); };
-    const box = { save, show: (text: string) => { typed.current = true; setState({ key, text }); } };
+    const name = `${spaceId}:${key}`, box = { show: (text: string) => { typed.current = true; setState({ key, text }); } };
     boxes.set(name, box);
     void ask("draft.read", { spaceId, key }).then(reply => { if (here && !typed.current && reply.ok) setState({ key, text: reply.value.text }); });
-    return () => { here = false; if (boxes.get(name) === box) boxes.delete(name); void save(); };
+    return () => { here = false; if (boxes.get(name) === box) boxes.delete(name); };
   }, [spaceId, key]);
   const set = useCallback((text: string) => {
     typed.current = true;
     setState({ key, text });
-    clearTimeout(timer.current);
-    pending.current = () => ask("draft.write", { spaceId, key, text });
-    timer.current = setTimeout(() => { void pending.current?.(); pending.current = null; }, 300);
+    void ask("draft.write", { spaceId, key, text });
   }, [spaceId, key]);
   return [state.key === key ? state.text : "", set];
 }

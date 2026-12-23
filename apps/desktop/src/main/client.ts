@@ -8,7 +8,7 @@ import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
 import { Space, type SpaceDeps } from "./space";
-import { deleteStoreFiles, storageFailure, Store, type Permissions } from "./store";
+import { deleteStoreFiles, hasStoreFiles, storageFailure, Store, type Permissions } from "./store";
 import { writePrivate, type Vault } from "./vault";
 
 /** One person or agent on one service: one token, one or more projects. The token itself is only in the vault. */
@@ -42,8 +42,11 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs">> & { calmMs?: number };
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
 }
+
+/** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
+const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
 
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
 export class Client {
@@ -58,6 +61,7 @@ export class Client {
   private indexTrouble: Failure | null = null;
   private visible = true;
   private readonly watchers = new Map<symbol, { topic: Topic; send: (message: unknown) => void; leave: (() => void) | null }>();
+  private tidying: ReturnType<typeof setInterval> | null = null;
   /** Opening and closing happen one after the other. */
   private turn: Promise<unknown> = Promise.resolve();
 
@@ -92,8 +96,34 @@ export class Client {
 
   // ---- Opening ---------------------------------------------------------------------------------------------------------------
 
-  start(): Promise<void> { return this.inTurn(async () => this.settle()); }
-  stop(): void { for (const id of [...this.checks.keys()]) this.uncheck(id); for (const id of [...this.live.keys()]) this.closeSpace(id); }
+  start(): Promise<void> {
+    this.tidying ??= setInterval(() => { void this.tidy(); }, tidyMs);
+    return this.inTurn(async () => { this.settle(); this.cleanKept(); void this.tidy(); });
+  }
+  /** What is kept after the token or the project was taken away holds the person's words and nothing else. Where that could not be done then, it is done now. */
+  private cleanKept(): void {
+    const before = this.saved.kept ?? [], kept = before.filter(({ spaceId }) => {
+      const path = this.storePath(spaceId);
+      if (!hasStoreFiles(path)) return false;
+      const store = new Store(path), some = store.keepOnlyOwnWords();
+      store.close();
+      if (!some) deleteStoreFiles(path);
+      return some;
+    });
+    if (kept.length !== before.length) { this.saved.kept = kept; this.writeSaved(); }
+  }
+  /** Lets go of what was not used for long, and of the oldest when there is too much. One at a time, so nothing waits for it. */
+  async tidy(): Promise<void> {
+    for (const { store, engine } of this.live.values()) store.deleteUnused(engine.openChats());
+    for (;;) {
+      const all = [...this.live.values()];
+      if (all.reduce((sum, { store }) => sum + store.bytes(), 0) <= (this.deps.tuning?.mostBytes ?? mostBytes)) return;
+      const oldest = all.flatMap(({ store, engine }) => { const chat = store.oldestChat(engine.openChats()); return chat ? [{ store, ...chat }] : []; }).sort((a, b) => a.usedAt.localeCompare(b.usedAt))[0];
+      if (!oldest?.store.dropChat(oldest.key)) return;
+      await new Promise(done => setImmediate(done));
+    }
+  }
+  stop(): void { if (this.tidying) clearInterval(this.tidying); this.tidying = null; for (const id of [...this.checks.keys()]) this.uncheck(id); for (const id of [...this.live.keys()]) this.closeSpace(id); }
   /** The computer woke up: no connection from before is trusted. */
   woke(): void { for (const { engine, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had") engine.link.retry(); }
   /** "Try again" by the person: with a locked keychain that means asking the keychain again. */
@@ -139,12 +169,11 @@ export class Client {
     const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
     // Without the directory the copy cannot be opened either, and says so.
     try { mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 }); } catch { /* see above */ }
-    const store = new Store(this.storePath(info.id), { onTrouble: () => { if (this.live.get(info.id)?.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs }), before = store.permissions();
+    const store = new Store(this.storePath(info.id), { onTrouble: () => { if (this.live.get(info.id)?.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs, typedMs: this.deps.tuning?.typedMs }), before = store.permissions();
     // Less than before: what is stored goes. More: all of it is read again.
     if (before && narrower(before, identity.permissions)) store.deleteContent();
     else if (before && JSON.stringify(before) !== JSON.stringify(identity.permissions)) store.markAllStale();
     store.setPermissions(identity.permissions);
-    store.deleteUnused();
     const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
     const mine = () => this.live.get(info.id)?.store === store;
     const engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible, network: () => this.deps.network?.() ?? true,
@@ -243,7 +272,7 @@ export class Client {
       if (keep.some(item => item.id === project.id)) continue;
       const spaceId = spaceIdOf(identity.origin, project.id, identity.actorId), path = this.storePath(spaceId);
       this.closeSpace(spaceId, true);
-      if (keepWords && existsSync(path)) {
+      if (keepWords && hasStoreFiles(path)) {
         const store = new Store(path), some = store.keepOnlyOwnWords();
         store.close();
         if (some) { this.saved.kept = [...(this.saved.kept ?? []).filter(item => item.spaceId !== spaceId), { identityId: identity.id, spaceId }]; continue; }
