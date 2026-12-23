@@ -7,8 +7,8 @@ import test, { type TestContext } from "node:test";
 import type { ChatTarget, PendingOperation } from "../src/shared/bridge";
 import { requestHandler } from "../src/main/requests";
 import { Store, type StoredOutgoing } from "../src/main/store";
-import { answer, minute, turn, uuid, type FakeService } from "./fixture/service";
-import { bodies, client, Seen, seeApp, seeChat, seeLink, service, signedIn, tempDir, token } from "./fixture/setup";
+import { answer, minute, otherProjectId, projectId, turn, uuid, type FakeService } from "./fixture/service";
+import { bodies, client, see, Seen, seeApp, seeChat, seeLink, service, signedIn, tempDir, token } from "./fixture/setup";
 
 const sessionId = uuid(200), sessionKey = `owned:${sessionId}` as const, target: ChatTarget = { sessionKey }, frame = { at: "", sessionId, sessionKey, seatId: null }, draftKey = `chat:${sessionKey}`;
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -104,6 +104,31 @@ test("no room while the words move, and then no new file can be made either: the
   assert.equal(again.draft("chat:x"), "写了一半");
 });
 
+test("what was set aside cannot be read just now: it is not taken for done, and is found when it can", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "写了一半"); old.close();
+  renameSync(path, `${path}.moving-1000`); chmodSync(`${path}.moving-1000`, 0o000);
+  const first = new Store(path);
+  assert.equal(first.trouble?.code, "STORAGE_UNREAD"); assert.deepEqual(files(path, "moving"), ["a.sqlite.moving-1000"]);
+  first.setDraft("chat:y", "这次写的");
+  assert.deepEqual(first.unsent(), { unsent: 1, unreadable: true });
+  assert.equal(first.keepOnlyOwnWords(), true, "the words in it are a reason to keep the copy");
+  first.close(); chmodSync(`${path}.moving-1000`, 0o600);
+  const second = new Store(path); t.after(() => second.close());
+  assert.equal(second.draft("chat:x"), "写了一半"); assert.equal(second.draft("chat:y"), "这次写的"); assert.equal(second.trouble, null);
+  assert.deepEqual(files(path, "moving"), []);
+});
+
+test("closed when there is room again: what could not be written before goes to disk", t => {
+  const path = join(tempDir(t), "a.sqlite"), store = new Store(path);
+  inside(store).exec("PRAGMA query_only = ON");
+  store.setDraft("chat:x", "写不进去的"); store.putOutgoing(words(1));
+  assert.ok(!store.hasWritten(uuid(1)));
+  inside(store).exec("PRAGMA query_only = OFF"); store.close();
+  const again = new Store(path); t.after(() => again.close());
+  assert.equal(again.draft("chat:x"), "写不进去的"); assert.deepEqual(again.outgoing(), [words(1)]);
+});
+
 test("of the files that were set aside the newest three stay, and none longer than sixty days", t => {
   const path = join(tempDir(t), "a.sqlite"), store = new Store(path), day = 86_400_000, now = Date.now(); t.after(() => store.close());
   const names = [1, 2, 3, 4].map(n => now - n * day), old = now - 61 * day;
@@ -134,6 +159,56 @@ test("the token is taken away and the copy cannot be opened just then: what the 
   assert.equal(again.opened(await signedIn(again, from))!.store.draft(draftKey), "还没发的话");
 });
 
+/** The project is taken from this identity, which keeps another one, or given back. */
+const given = async (from: FakeService, app: ReturnType<typeof client>, spaceId: string, yes: boolean) => {
+  from.tokens.get(token)!.projectIds = yes ? [projectId, otherProjectId] : [otherProjectId];
+  from.drop();
+  await until(() => (app.opened(spaceId) !== null) === yes, yes ? "it is back" : "it is gone");
+};
+
+test("a project is taken away with a draft in it and given back: the copy is in use again, and the next start leaves it alone", async t => {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir), index = () => JSON.parse(readFileSync(join(dir, "identities.json"), "utf8")) as { kept?: unknown[] };
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId]; talk(from, 5);
+  const spaceId = await signedIn(app, from);
+  app.opened(spaceId)!.store.setDraft(draftKey, "还没发的话");
+  await seeLink(app, spaceId).until(item => item.state === "online"); await pause(60);
+  await given(from, app, spaceId, false);
+  assert.equal(index().kept!.length, 1);
+  const kept = index().kept;
+  await given(from, app, spaceId, true);
+  assert.deepEqual(index().kept, []);
+  assert.equal(app.opened(spaceId)!.store.draft(draftKey), "还没发的话");
+  await seeLink(app, spaceId).until(item => item.state === "online");
+  assert.ok((await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "还没发的话", whenBusy: "queue" })).ok);
+  await until(() => from.written.length === 1 && app.opened(spaceId)!.store.outgoing()[0]?.state === "waiting", "it was sent");
+  app.opened(spaceId)!.store.deleteOutgoing(app.opened(spaceId)!.store.outgoing()[0]!.operationId);
+  app.stop();
+  // As the version before this one left it.
+  writeFileSync(join(dir, "identities.json"), JSON.stringify({ ...index(), kept }));
+  const second = client(t, dir); await second.start();
+  second.opened(spaceId)!.store.setDraft(draftKey, "新写的"); second.stop();
+  assert.deepEqual(index().kept, []);
+  const third = client(t, dir); await third.start();
+  assert.equal(third.opened(spaceId)!.store.draft(draftKey), "新写的");
+});
+
+test("signing out counts the words of a project that was taken away, and says when a copy cannot be read", async t => {
+  const dir = tempDir(t), from = await service(t), app = client(t, dir), other = async (of: typeof app) => of.logout(of.view().currentId!, false);
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId]; talk(from, 5);
+  const spaceId = await signedIn(app, from), path = join(dir, "spaces", `${spaceId}.sqlite`);
+  app.opened(spaceId)!.store.setDraft(draftKey, "还没发的话");
+  await seeLink(app, spaceId).until(item => item.state === "online"); await pause(60);
+  await given(from, app, spaceId, false);
+  assert.deepEqual(await other(app), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
+  await given(from, app, spaceId, true);
+  app.stop(); chmodSync(path, 0o000);
+  const again = client(t, dir); await again.start();
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true } });
+  chmodSync(path, 0o600);
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } }, "by now it can be read");
+  assert.ok((await again.logout(spaceId, true)).ok); assert.deepEqual(readdirSync(join(dir, "spaces")), []);
+});
+
 // ---- Nothing goes out twice ------------------------------------------------------------------------------------------------------------------
 
 test("what was sent waits for the disk itself; what can be read again does not", t => {
@@ -144,6 +219,8 @@ test("what was sent waits for the disk itself; what can be read again does not",
   });
   store.putOutgoing(words(1)); store.setPosition(5, minute(1)); store.setDraft("chat:x", "字");
   assert.deepEqual(said, ["21", "10", "10"]);
+  // What was sent is copied from the log into the file at any later time, and only there after that.
+  assert.equal(inside(store).prepare("PRAGMA checkpoint_fullfsync").get()!.checkpoint_fullfsync, 1);
 });
 
 test("the disk was full before anything was sent and an old draft is on it: the words do not go, because the draft would be back at the next start", async t => {
@@ -179,6 +256,18 @@ test("said again while the disk is full: not sent, because the one that was refu
   await chat.until(item => item.data!.outgoing[0]?.error?.code === "NOT_SENT");
   assert.deepEqual(from.written, []);
   db.exec("PRAGMA query_only = OFF");
+});
+
+test("the disk is full and a message that arrived cannot be crossed off: the next one goes, because the old one would come back as sent", async t => {
+  const { from, app, spaceId, request } = await open(t, 5), { store } = app.opened(spaceId)!;
+  assert.ok((await request("chat.send", { spaceId, target, content: "第一句", whenBusy: "queue" })).ok);
+  await until(() => store.outgoing()[0]?.state === "waiting", "the first one arrived"); await pause(40);
+  inside(store).exec("PRAGMA query_only = ON");
+  // The agent has read it, and it is in the conversation: it leaves the list.
+  store.deleteOutgoing(store.outgoing()[0]!.operationId);
+  assert.ok((await request("chat.send", { spaceId, target, content: "第二句", whenBusy: "queue" })).ok);
+  await until(() => from.written.length === 2, "the second one goes out");
+  inside(store).exec("PRAGMA query_only = OFF");
 });
 
 test("a command whose answer was lost turns out to be refused: it is said, also after a restart, until the person has seen it", async t => {
@@ -228,7 +317,7 @@ test("signing out counts what may not have arrived", async t => {
   from.loseRequest = true;
   assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
-  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1 } });
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
 });
 
 // ---- Room ----------------------------------------------------------------------------------------------------------------------------------------
@@ -292,6 +381,19 @@ test("more comes while a conversation is being read than is held: it is read onc
 });
 
 // ---- Waiting for the next try -----------------------------------------------------------------------------------------------------------------------
+
+test("a reading failed: it is tried again after the first wait, then after twice that, and so on", async t => {
+  const { from, app, spaceId } = await open(t, 5, { againMs: 150 }), path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, goals = "/goals", count = (what: string) => from.requests.filter(item => item.includes(what)).length;
+  const times: Record<string, number[]> = { "/timeline": [], [goals]: [] }, start = { "/timeline": count("/timeline"), [goals]: count(goals) } as Record<string, number>;
+  const watch = setInterval(() => { for (const what of Object.keys(times)) while (times[what]!.length < count(what) - start[what]!) times[what]!.push(Date.now()); }, 2); t.after(() => clearInterval(watch));
+  for (const item of [path, goals]) from.broken.set(item, { status: 503, code: "RESULT_UNCONFIRMED" });
+  from.emit({ kind: "object.changed", objectType: "run", objectId: uuid(7), revision: 1, sessionId, seatId: null });
+  see(app, spaceId, { name: "goals" });
+  await until(() => Object.values(times).every(list => list.length >= 3), "both were tried three times");
+  for (const [what, [first, second, third]] of Object.entries(times)) {
+    assert.ok(second! - first! < 260, `${what}: the second try after ${second! - first!} ms`); assert.ok(third! - second! >= 280, `${what}: the third after ${third! - second!} ms`);
+  }
+});
 
 test("readings failed for a while and the next try is far away: something new brings it nearer, but not at once", async t => {
   const { from, chat } = await open(t, 5, { againMs: 60 }), path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, before = readings(from);

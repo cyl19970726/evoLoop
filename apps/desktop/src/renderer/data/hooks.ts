@@ -1,11 +1,12 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
+import { DraftBox } from "./draft";
 import { ask, topicValue, watchTopic } from "./store";
 
 export { ask } from "./store";
@@ -72,31 +73,14 @@ export function useOperations(): PendingOperation[] {
   return useTopic<{ kind: "operations"; spaceId: string }, PendingOperation[]>({ kind: "operations", spaceId }) ?? [];
 }
 
-/** The box that shows a draft now, so words put back into the draft from elsewhere appear in it. */
-const boxes = new Map<string, { show(text: string): void }>();
 /** Takes a message that was not sent back into the box, before what is written there. */
 export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
   const reply = await ask("chat.edit", { spaceId, operationId });
-  if (reply.ok) boxes.get(`${spaceId}:${chatDraftKey(target)}`)?.show(reply.value.text);
+  if (reply.ok) DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
 }
 
 /** Words not sent yet. The main process has every keystroke, so nothing is lost when the application is quit; still there after a restart, offline too. */
 export function useDraft(key: string): [text: string, set: (text: string) => void] {
-  const { id: spaceId } = useSpace();
-  const [state, setState] = useState({ key: "", text: "" });
-  const typed = useRef(false);
-  useEffect(() => {
-    let here = true;
-    typed.current = false;
-    const name = `${spaceId}:${key}`, box = { show: (text: string) => { typed.current = true; setState({ key, text }); } };
-    boxes.set(name, box);
-    void ask("draft.read", { spaceId, key }).then(reply => { if (here && !typed.current && reply.ok) setState({ key, text: reply.value.text }); });
-    return () => { here = false; if (boxes.get(name) === box) boxes.delete(name); };
-  }, [spaceId, key]);
-  const set = useCallback((text: string) => {
-    typed.current = true;
-    setState({ key, text });
-    void ask("draft.write", { spaceId, key, text });
-  }, [spaceId, key]);
-  return [state.key === key ? state.text : "", set];
+  const { id: spaceId } = useSpace(), box = useMemo(() => new DraftBox(spaceId, key), [spaceId, key]);
+  return [useSyncExternalStore(box.subscribe, box.text), box.type];
 }

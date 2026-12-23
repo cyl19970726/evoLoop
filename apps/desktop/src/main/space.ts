@@ -253,10 +253,11 @@ export class Space {
     else if (this.mayRead()) this.schedule(item, this.deps.gatherMs ?? 100);
     this.emit(item);
   }
-  private schedule(item: Open, wait: number): void {
+  /** `retry`: the next try after one that failed, which keeps its own time. */
+  private schedule(item: Open, wait: number, retry = false): void {
     if (item.reading) return;
     // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
-    const spacing = this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 ? now : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
+    const spacing = this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
     if (item.timer) { if (item.due <= due) return; clearTimeout(item.timer); }
     item.due = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
@@ -290,7 +291,7 @@ export class Space {
     item.reading = false; item.error = failure;
     if (!live()) return;
     if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
-    else if (!final) this.schedule(item, item.retry.next());
+    else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
   }
 

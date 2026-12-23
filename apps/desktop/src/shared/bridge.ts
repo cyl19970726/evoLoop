@@ -182,7 +182,8 @@ export const requestSchemas = {
   "account.login": z.strictObject({ address: z.string().trim().min(1).max(2048), token: z.string().trim().min(1).max(4096) }),
   /**
    * Deletes the token and everything stored for this identity on this computer, in all its projects, the person's unsent words included. When there
-   * are such words, or some of which nobody knows whether they arrived, it does nothing and says how many; ask the person once, then come again with `discardUnsent`.
+   * are such words, or some of which nobody knows whether they arrived, it does nothing and says how many
+   * (`unreadable`: and that there may be more, in a file that cannot be read now); ask the person once, then come again with `discardUnsent`.
    */
   "account.logout": z.strictObject({ spaceId, discardUnsent: z.boolean().default(false) }),
   "account.dismissNotice": z.strictObject({}),
@@ -221,7 +222,7 @@ export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
 export interface RequestValues {
   "account.login": { spaceId: string };
-  "account.logout": { signedOut: boolean; unsent: number };
+  "account.logout": { signedOut: boolean; unsent: number; unreadable: boolean };
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;

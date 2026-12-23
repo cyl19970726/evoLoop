@@ -169,10 +169,11 @@ class Room {
   /** Something may be missing between what is here and what comes next. */
   interrupted(): void { this.joined = false; this.breaks += 1; this.touched(); }
   linkChanged(): void { this.retry.reset(); if (this.deps.mayRead() && (this.stale || this.readAt === null)) this.schedule(0); this.changed(); }
-  private schedule(wait: number): void {
+  /** `retry`: the next try after one that failed, which keeps its own time. */
+  private schedule(wait: number, retry = false): void {
     if (this.reading || this.closed || !this.deps.mayRead()) return;
     // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
-    const now = Date.now(), due = wait === 0 ? now : Math.max(now + wait, this.lastReadAt + (this.error ? this.retry.soon : this.deps.spacingMs ?? 1000));
+    const now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, this.lastReadAt + (this.error ? this.retry.soon : this.deps.spacingMs ?? 1000));
     if (this.readTimer) { if (this.readDue <= due) return; clearTimeout(this.readTimer); }
     this.readDue = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
@@ -217,8 +218,8 @@ class Room {
     if (!failure) this.deps.onRead(this.target, this.log);
     if (!failure) { this.retry.reset(); if (this.again) this.schedule(this.deps.gatherMs ?? 100); }
     // The runtime that keeps the record may be starting: nothing will announce that it can be read again.
-    else if (failure === historyGone) this.schedule(5000);
-    else if (!final) this.schedule(this.retry.next());
+    else if (failure === historyGone) this.schedule(5000, true);
+    else if (!final) this.schedule(this.retry.next(), true);
     this.changed(); this.saveSoon();
   }
   /** After a reading: what the stream brought meanwhile goes in, in its order. `covered`: so many of them the reading knew already. */

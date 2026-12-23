@@ -8,7 +8,7 @@ import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
 import { Space, type SpaceDeps } from "./space";
-import { deleteStoreFiles, hasStoreFiles, storageFailure, Store, type Permissions } from "./store";
+import { deleteStoreFiles, hasStoreFiles, storageFailure, Store, unsentInCopy, type Permissions } from "./store";
 import { writePrivate, type Vault } from "./vault";
 
 /** One person or agent on one service: one token, one or more projects. The token itself is only in the vault. */
@@ -103,6 +103,8 @@ export class Client {
   /** What is kept after the token or the project was taken away holds the person's words and nothing else. Where that could not be done then, it is done now. */
   private cleanKept(): void {
     const before = this.saved.kept ?? [], kept = before.filter(({ spaceId }) => {
+      // In use: never touched from here.
+      if (this.live.has(spaceId)) return false;
       const path = this.storePath(spaceId);
       if (!hasStoreFiles(path)) return false;
       const store = new Store(path), some = store.keepOnlyOwnWords();
@@ -154,7 +156,10 @@ export class Client {
   private settle(): void {
     for (const identity of [...this.saved.identities]) if (!this.deps.vault.has(identity.id))
       this.forget(identity, { code: "KEYCHAIN_UNAVAILABLE", message: "这台电脑上没有登录信息了，请重新登录。" });
-    const all = this.spaces(), current = all.find(item => item.id === this.saved.currentId) ?? all[0] ?? null;
+    const all = this.spaces();
+    // Theirs again, with the words that were kept: from now on this is a copy in use.
+    if (this.saved.kept?.some(item => all.some(({ id }) => id === item.spaceId))) { this.saved.kept = this.saved.kept.filter(item => !all.some(({ id }) => id === item.spaceId)); this.writeSaved(); }
+    const current = all.find(item => item.id === this.saved.currentId) ?? all[0] ?? null;
     if ((current?.id ?? null) !== this.saved.currentId) { this.saved.currentId = current?.id ?? null; this.writeSaved(); }
     for (const id of [...this.live.keys()]) if (!all.some(item => item.id === id)) this.closeSpace(id);
     // The open one first: it is the one on screen.
@@ -281,19 +286,22 @@ export class Client {
     }
   }
 
-  logout(spaceId: string, discardUnsent: boolean): Promise<Reply<{ signedOut: boolean; unsent: number }>> {
+  logout(spaceId: string, discardUnsent: boolean): Promise<Reply<{ signedOut: boolean; unsent: number; unreadable: boolean }>> {
     return this.inTurn(async () => {
       const info = this.spaces().find(item => item.id === spaceId);
-      if (!info) return fail<{ signedOut: boolean; unsent: number }>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
+      if (!info) return fail<{ signedOut: boolean; unsent: number; unreadable: boolean }>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-      const unsent = [...this.live.values()].reduce((sum, space) => sum + (space.identityId === identity.id ? space.store.unsent() : 0), 0);
-      if (unsent && !discardUnsent) return { ok: true as const, value: { signedOut: false, unsent } };
+      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => space.store.unsent()),
+        // Projects that were taken away, with words that are out of sight.
+        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => unsentInCopy(this.storePath(item.spaceId)))];
+      const unsent = words.reduce((sum, item) => sum + item.unsent, 0), unreadable = words.some(item => item.unreadable);
+      if ((unsent || unreadable) && !discardUnsent) return { ok: true as const, value: { signedOut: false, unsent, unreadable } };
       this.forget(identity, null);
       for (const item of this.saved.kept ?? []) if (item.identityId === identity.id) deleteStoreFiles(this.storePath(item.spaceId));
       this.saved.kept = this.saved.kept?.filter(item => item.identityId !== identity.id);
       this.writeSaved();
       this.settle();
-      return { ok: true as const, value: { signedOut: true, unsent } };
+      return { ok: true as const, value: { signedOut: true, unsent, unreadable } };
     });
   }
   /** The token first: whatever happens after, nobody can use it from here. `why` null: the person signed out. */

@@ -28,14 +28,17 @@ function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; wait
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state?.dot ?? "bg-idle"}`} />} />;
 }
 
+const unsentWords = ({ unsent, unreadable }: { unsent: number; unreadable: boolean }): string =>
+  [unsent && `还有 ${unsent} 段话没发出去，或不知道发到没有。`, unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", "退出后都会删掉。"].filter(Boolean).join("");
+
 export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
   const decisions = useResource("decisions"), team = useResource("team");
   const waiting = sessionsWaitingForYou(decisions.data);
-  const [unsent, setUnsent] = useState(0);
+  const [unsent, setUnsent] = useState<string | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
-    if (reply.ok && !reply.value.signedOut) setUnsent(reply.value.unsent);
+    if (reply.ok && !reply.value.signedOut) setUnsent(unsentWords(reply.value));
   };
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
@@ -90,8 +93,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ConfirmDialog open={unsent > 0} title="退出登录？" description={`还有 ${unsent} 段话没发出去，或不知道发到没有，退出后会删掉。`} confirmLabel="退出并删掉" danger
-        onConfirm={() => { setUnsent(0); void logout(true); }} onCancel={() => setUnsent(0)} />
+      <ConfirmDialog open={unsent !== null} title="退出登录？" description={unsent ?? ""} confirmLabel="退出并删掉" danger
+        onConfirm={() => { setUnsent(null); void logout(true); }} onCancel={() => setUnsent(null)} />
     </aside>
   );
 }

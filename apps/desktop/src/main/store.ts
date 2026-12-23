@@ -56,7 +56,9 @@ function open(path: string): DatabaseSync {
   try {
     // Only for a new file: what is deleted later is given back to the disk (`dropChat`).
     db.exec("PRAGMA auto_vacuum = INCREMENTAL");
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
+    // `checkpoint_fullfsync`: `keep` turns `fullfsync` on only for what must not be lost. A checkpoint copies that into the file and then writes over the
+    // log it came from, at any later time; without this it would not wait for the disk, and the only copy could be the one that is lost (sqlite.org/pragma.html).
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;");
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
     if (version > steps.length) throw new Unusable(`the copy on this computer was made by a newer version (${version})`);
     for (let next = version; next < steps.length; next += 1) {
@@ -73,13 +75,18 @@ function open(path: string): DatabaseSync {
 
 /** What the person wrote: the only thing here that exists nowhere else. */
 interface Words { drafts: Map<string, string>; outgoing: Map<string, StoredOutgoing | null> }
-/** As much of it as can still be read from a copy that was set aside. `whole` false: something could not be. */
-function wordsIn(path: string): Words & { whole: boolean } {
-  const found: Words & { whole: boolean } = { drafts: new Map(), outgoing: new Map(), whole: true };
+/**
+ * As much of it as can still be read from a copy that is not in use. `whole` false: something is damaged and lost. `notNow`: it cannot be read for a reason
+ * that may pass, such as a full disk; there may be more in it than what is here.
+ */
+function wordsIn(path: string): Words & { whole: boolean; notNow: unknown } {
+  const found: Words & { whole: boolean; notNow: unknown } = { drafts: new Map(), outgoing: new Map(), whole: true, notNow: null };
+  // 1: it is not made the way ours are.
+  const failed = (error: unknown) => { if (damaged(error) || sqliteCode(error) === 1) found.whole = false; else found.notNow = error; };
   let db: DatabaseSync;
-  try { db = new DatabaseSync(path, { readOnly: true }); } catch { return { ...found, whole: false }; }
+  try { db = new DatabaseSync(path, { readOnly: true }); } catch (error) { failed(error); return found; }
   const each = (sql: string, take: (row: Record<string, unknown>) => void) => {
-    try { for (const row of db.prepare(sql).iterate()) { try { take(row); } catch { found.whole = false; } } } catch { found.whole = false; }
+    try { for (const row of db.prepare(sql).iterate()) { try { take(row); } catch { found.whole = false; } } } catch (error) { failed(error); }
   };
   each("SELECT key, text FROM draft", row => found.drafts.set(String(row.key), String(row.text)));
   each("SELECT * FROM outgoing ORDER BY created_at, operation_id", row => { const item = storedOutgoing(row); found.outgoing.set(item.operationId, item); });
@@ -87,6 +94,24 @@ function wordsIn(path: string): Words & { whole: boolean } {
   return found;
 }
 
+const unsettled = (row: StoredOutgoing | null): boolean => row !== null && row.kind === "chat" && row.state !== "waiting";
+/** What the person wrote and may be nowhere else, in files that are not in use. `unreadable`: there may be more, one of them cannot be read. */
+function unsentIn(files: string[]): { unsent: number; unreadable: boolean } {
+  const words = new Set<string>();
+  let unreadable = false;
+  for (const file of files) if (existsSync(file)) {
+    const { drafts, outgoing, whole, notNow } = wordsIn(file);
+    for (const key of drafts.keys()) words.add(`draft:${key}`);
+    for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
+    if (!whole || notNow !== null) unreadable = true;
+  }
+  return { unsent: words.size, unreadable };
+}
+/** The same for a copy that nobody has open. */
+export const unsentInCopy = (path: string): { unsent: number; unreadable: boolean } => unsentIn([path, ...setAside(path, "moving")]);
+
+/** Said until the application ends: it does not pass by itself. */
+const lasting = new Set(["STORAGE_REBUILT", "STORAGE_UNREAD"]);
 export interface StoreDeps {
   /** What is wrong with storing changed. */
   onTrouble?(trouble: Failure | null): void;
@@ -145,17 +170,20 @@ export class Store {
    */
   private takeOver(): boolean {
     const found = setAside(this.path, "moving"), taken = new Set(this.all("SELECT file FROM taken").map(row => String(row.file)));
-    this.moving = found.filter(file => !taken.has(basename(file)));
-    for (const file of found) if (!this.moving.includes(file)) this.settled(file);
-    for (const file of this.moving) {
-      const words = wordsIn(file), drafts = this.drafts(), outgoing = new Set(this.outgoing().map(row => row.operationId));
+    const open = found.filter(file => !taken.has(basename(file)));
+    for (const file of found) if (!open.includes(file)) this.settled(file);
+    for (const file of open) {
+      const words = wordsIn(file);
+      // All of it at the next start, or it would be taken for done with a part of the words.
+      if (words.notNow !== null) { this.trouble = { code: "STORAGE_UNREAD", message: "以前没发出去的话暂时读不出来，文件还留着，下次打开再找。" }; continue; }
+      this.moving.push(file);
+      const drafts = this.drafts(), outgoing = new Set(this.outgoing().map(row => row.operationId));
       for (const [key, text] of words.drafts) if (!drafts.has(key)) this.unwritten.drafts.set(key, text);
       for (const [id, row] of words.outgoing) if (!outgoing.has(id)) this.unwritten.outgoing.set(id, row);
       if (!words.whole) this.trouble = { code: "STORAGE_REBUILT", message: "本机存的内容坏了，已经重建。没发出去的话可能没有找全，旧文件还留着。" };
     }
-    if (!this.moving.length) return false;
-    this.keep(() => undefined, undefined);
-    return true;
+    if (this.moving.length) this.keep(() => undefined, undefined);
+    return open.length > 0;
   }
   /** Its words are on disk in the new copy. When it cannot be renamed now, the next start does it. */
   private settled(file: string): void { try { moveFiles(file, file.replace(/\.moving-(\d+)$/, ".broken-$1")); } catch { /* `taken` says that it is done */ } }
@@ -186,7 +214,7 @@ export class Store {
       });
       for (const file of this.moving.splice(0)) this.settled(file);
       this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear();
-      if (this.trouble && !this.inMemory && this.trouble.code !== "STORAGE_REBUILT" && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.deps.onTrouble?.(null); }
+      if (this.trouble && !this.inMemory && !lasting.has(this.trouble.code) && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.deps.onTrouble?.(null); }
       return value;
     } catch (error) {
       if (sqliteCode(error) === null) throw error;
@@ -288,10 +316,17 @@ export class Store {
     // What was set aside holds the same, and the words in it were taken over.
     // Words that could not be written are only there: `cleanKept` comes back for it.
     for (const file of setAside(this.path, "broken")) removeFiles(file);
-    return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0;
+    return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0 || setAside(this.path, "moving").length > 0;
   }
-  /** What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. */
-  unsent(): number { return this.drafts().size + this.outgoing("chat").filter(row => row.state !== "waiting").length; }
+  /**
+   * What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. Also those in
+   * files that could not be opened or read when this copy was: they go when the person signs out.
+   */
+  unsent(): { unsent: number; unreadable: boolean } {
+    const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
+    const there = unsentIn(this.inMemory ? [this.path, ...moving] : moving);
+    return { unsent: here + there.unsent, unreadable: there.unreadable };
+  }
   /** What was not opened for this long is not worth its place. `open`: on screen now, whenever that was. */
   deleteUnused(open: ReadonlySet<string> = new Set()): void {
     const since = Date.now() - keptDays * 86_400_000, before = new Date(since).toISOString();
@@ -373,12 +408,12 @@ export class Store {
   /** Whether what was last said about this operation is on disk. */
   hasWritten(operationId: string): boolean { return !this.inMemory && !this.unwritten.outgoing.has(operationId); }
   /**
-   * Words that are gone here but not on the disk: at the next start they would be back in this chat, as if they had not been sent. `target` as in its
-   * operations, `draftKey` its draft.
+   * Words that are gone here but not on the disk, and that would be back in this chat at the next start as if they had not been sent: the draft, a message
+   * that was refused, or one that had not taken any way. Others come back as sent, whatever became of them. `target` as in its operations, `draftKey` its draft.
    */
   wouldReturn(target: string, draftKey: string): boolean {
     if (this.unwritten.drafts.get(draftKey) === "" && this.get("SELECT 1 FROM draft WHERE key = ?", draftKey)) return true;
-    return [...this.unwritten.outgoing].some(([id, row]) => !row && this.get("SELECT 1 FROM outgoing WHERE operation_id = ? AND target = ?", id, target));
+    return [...this.unwritten.outgoing].some(([id, row]) => !row && this.get("SELECT 1 FROM outgoing WHERE operation_id = ? AND target = ? AND (state = 'refused' OR state = 'sending' AND json_extract(request, '$.way') IS NULL)", id, target));
   }
   private own(note: () => void): void { note(); if (!this.gathering) this.keep(() => undefined, undefined); }
   private writeOutgoing(operationId: string, row: StoredOutgoing | null): void {
@@ -406,7 +441,10 @@ export class Store {
   }
 
   close(): void {
-    if (this.typing) { clearTimeout(this.typing); this.typing = null; this.keep(() => undefined, undefined); }
+    if (this.typing) clearTimeout(this.typing);
+    this.typing = null;
+    // The last letters, and what could not be written before: there may be room by now.
+    if (this.unwritten.drafts.size || this.unwritten.outgoing.size) this.keep(() => undefined, undefined);
     if (this.db.isOpen) this.db.close();
   }
   /** Closes the copy and removes its files. */
