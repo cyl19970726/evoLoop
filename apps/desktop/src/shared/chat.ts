@@ -59,3 +59,31 @@ export function entryPatches(sessionKey: ChatSegment["sessionKey"], before: read
   }
   return patches;
 }
+
+const same = (before: unknown, after: unknown): boolean => before === after || JSON.stringify(before) === JSON.stringify(after);
+/**
+ * What turns one reading of a chat made of several stretches into the next. Null: the stretches themselves are others, so the whole is sent.
+ * A patch names a Session and not a stretch, so with two stretches of one Session the whole is sent as well.
+ */
+export function chatPatches(before: Snapshot<ChatView>, after: Snapshot<ChatView>): ChatPatch[] | null {
+  const from = before.data, to = after.data;
+  if (!from || !to || from.segments.length !== to.segments.length || new Set(to.segments.map(segment => segment.sessionKey)).size !== to.segments.length) return null;
+  const patches: ChatPatch[] = [];
+  const { segments: _from, ...had } = from, { segments: _to, ...has } = to;
+  const set = Object.fromEntries(Object.entries(has).filter(([name, value]) => !same(had[name as keyof typeof had], value))) as Partial<typeof has>;
+  if (Object.keys(set).length) patches.push({ op: "view", set });
+  for (const [index, now] of to.segments.entries()) {
+    const old = from.segments[index]!, { sessionKey } = now;
+    if (old.sessionKey !== sessionKey || old.unreadable !== now.unreadable || !same(old.handover, now.handover)) return null;
+    const entries = entryPatches(sessionKey, old.entries, now.entries);
+    if (!entries) return null;
+    patches.push(...entries);
+    const turns = new Map(old.turns.map(turn => [turn.id, turn]));
+    for (const turn of now.turns) { if (turns.get(turn.id) !== turn) patches.push({ op: "turn", sessionKey, turn }); turns.delete(turn.id); }
+    // A patch cannot take one away.
+    if (turns.size) return null;
+  }
+  const { data: _had, ...was } = before, { data: _has, ...is } = after;
+  if (!same(was, is)) patches.push({ op: "snapshot", set: is });
+  return patches;
+}

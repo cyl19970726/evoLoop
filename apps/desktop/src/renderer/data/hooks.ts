@@ -88,7 +88,7 @@ export function useOperations(): PendingOperation[] {
 
 /** Takes a message that was not sent back into the box, before what is written there. */
 export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<void> {
-  const reply = await ask("chat.edit", { spaceId, operationId });
+  const reply = await ask("chat.edit", { spaceId, operationId, into: target });
   if (reply.ok) DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
 }
 

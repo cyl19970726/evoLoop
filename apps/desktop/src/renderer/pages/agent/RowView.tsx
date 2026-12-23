@@ -4,6 +4,8 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone } from "../../data/hooks";
+import { Withdraw } from "./Withdraw";
+import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
@@ -27,6 +29,7 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
+    case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
@@ -58,10 +61,11 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
   const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
+  const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   if (!mine) return (
-    <section aria-label={`${entry.author.label} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
+    <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
-        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : entry.author.label}
+        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
         {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt, zone)}</time>}
       </header>
       <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
@@ -74,7 +78,7 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
         {media}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
           <span>排队中{waiting ? `：${waiting}` : ""}</span>
-          {entry.id.startsWith("message:") && <button type="button" className={quietButton} onClick={() => withdraw(entry.id.slice("message:".length))}>撤回</button>}
+          {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
         </p>}
         {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
         {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
@@ -103,11 +107,11 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 }
 
 function Handover({ at, by, reason }: { at: string; by: string; reason: string }) {
-  const zone = useZone();
+  const zone = useZone(), { me } = useChatActions();
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 换了主会话，{by}{reason ? `：${reason}` : ""}</span>
+      <span>{readTime(at, zone)} 换了主会话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );
@@ -287,7 +291,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
         </li>)}
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
+      {latest && hold?.state !== "released" && <p>{!hold ? why.next : hold.why ? hold.why : hold.state === "unreleasable" ? "它停住了。" : why.retry ? "它停住了，放行以后才能接着做。" : `${why.next}处理好以后再放行。`}</p>}
       {latest && hold && <ReleaseInCard hold={hold} />}
       {latest && why.retry && !hold && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>

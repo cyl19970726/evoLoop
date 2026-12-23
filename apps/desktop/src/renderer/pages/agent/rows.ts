@@ -98,6 +98,8 @@ const stops: Record<string, Stopped> = {
   unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
 };
 const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
+/** What stopped it in a few words, for when the service's sentence could not be read. */
+export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
 export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
   const failure = turn.failure;
   if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
@@ -119,6 +121,7 @@ export function waitReason(code: string | null | undefined, reason: string | nul
 
 export type Row =
   | { kind: "handover"; id: string; at: string; by: string; reason: string }
+  | { kind: "gap"; id: string }
   /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
   | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
@@ -181,6 +184,7 @@ export function rowBuilder() {
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover }, handover.at);
+      if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
       const lastOf = new Map<string, number>();
       segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });

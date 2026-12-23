@@ -72,6 +72,16 @@ test("opened again: the conversation is there before any answer, also without a 
   assert.deepEqual(outgoing(saved as never), []);
 });
 
+test("the older part is refused while the newer part is here: a line says so, and nothing more is asked", async t => {
+  const { from, spaceId, chat, request } = await open(t, 700);
+  from.broken.set(`/session-work/${encodeURIComponent(sessionKey)}/timeline`, { status: 403, code: "FORBIDDEN" });
+  await request("chat.older", { spaceId, target });
+  await chat.until(item => item.data!.older !== "loading" && item.data!.older !== "more");
+  assert.equal(chat.last!.data!.older, "end");
+  assert.equal(chat.last!.data!.segments[0]!.unreadable, true);
+  assert.equal(bodies(chat.last).length, 50, "what was read stays");
+});
+
 test("scrolling up reads on, from the copy first, and still works after the service was restarted", async t => {
   const { dir, from, app, spaceId, chat, request } = await open(t, 700);
   assert.equal(bodies(chat.last).length, 50);
@@ -179,6 +189,46 @@ test("said into a running Turn: it stands in the conversation at once, and only 
   from.send({ kind: "chat.turn", ...frame, turn: turn("run", "completed", minute(1)) });
   await chat.until(item => item.data!.segments[0]!.entries.some(entry => entry.nativeItemId === `steer-${id}` && entry.kind === "message"));
   assert.equal(bodies(chat.last).filter(body => body === "换个做法").length, 1);
+});
+
+test("words said into a Turn that the record does not name yet are not lost when the conversation has to be read anew", async t => {
+  const { from, chat, send } = await open(t, 5);
+  const record = from.chats.get(sessionKey)!;
+  record.turns.push(turn("run", "running", minute(1))); record.native.push(step("s1", "run"));
+  from.direct = { mode: "steer", expectedTurnId: "run" };
+  await send("换个做法");
+  await chat.until(() => !outgoing(chat).length && bodies(chat.last).includes("换个做法"));
+  record.native = record.native.filter(entry => !entry.nativeItemId?.startsWith("steer-"));
+  for (let n = 100; n < 1100; n += 1) record.native.push(answer(`a${n}`, "t9", `第 ${n} 句`));
+  from.drop();
+  await chat.until(item => bodies(item).includes("第 1099 句") && item.freshness === "current");
+  assert.ok(!bodies(chat.last).includes("第 100 句"), "read anew from the end");
+  assert.equal(bodies(chat.last).filter(body => body === "换个做法").length, 1);
+});
+
+test("a choice the service never heard of is let go after a while, so that it can be made again", async t => {
+  const { from, request, spaceId, app } = await open(t, 2);
+  const commands = () => app.opened(spaceId)!.store.outgoing("command");
+  from.loseRequest = true;
+  const reply = await request("command.run", { spaceId, command: { type: "session.message.cancel", messageId: uuid(700), expectedVersion: 1, reason: "使用者撤回" } });
+  assert.equal(reply.ok && (reply.value as { status: string }).status, "unconfirmed");
+  await new Promise(done => setTimeout(done, 1500));
+  assert.equal(commands().length, 1, "it may still be on its way");
+  const now = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => now() + 60_000);
+  const until = now() + 20_000;
+  while (commands().length && now() < until) await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(commands(), []);
+});
+
+test("words refused because the Turn before them is still being checked wait in the queue instead", async t => {
+  const { from, chat, send } = await open(t, 5);
+  from.direct = { mode: "steer", expectedTurnId: "run" };
+  from.refuse = { status: 409, code: "TURN_UNSETTLED" };
+  await send("核对完再看这个");
+  await chat.until(() => outgoing(chat)[0]?.state === "refused" || from.written.length > 0);
+  assert.notEqual(outgoing(chat)[0]?.state, "refused");
+  assert.deepEqual(from.written.map(item => item.body.type), ["session.message.post"]);
 });
 
 test("the answer to a message is lost: it is looked up by its ID and never sent twice", async t => {

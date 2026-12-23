@@ -43,11 +43,13 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
       return done;
     },
     "chat.older": input => inSpace(input.spaceId, space => { space.engine.older(input.target); return null; }),
+    "chat.away": input => inSpace(input.spaceId, space => { space.engine.away(input.target, input.away); return null; }),
     "chat.entry": async input => { const space = client.opened(input.spaceId); return space ? space.engine.entry(input.sessionKey, input.turnId, input.nativeItemId) : { ok: false, error: gone }; },
     "chat.media": async input => { const space = client.opened(input.spaceId); return space ? space.engine.media(input.sessionKey, input.mediaId, input.variant) : { ok: false, error: gone }; },
     "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait)),
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
-    "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId)),
+    "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),
+    "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
     "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
   };

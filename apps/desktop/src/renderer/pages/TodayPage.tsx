@@ -6,10 +6,12 @@ import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
+import type { Snapshot } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
+import { useTrust } from "./trust";
 import { progressOf, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
@@ -26,46 +28,60 @@ function useNow(): number {
 const doingShown = 8, doneShown = 24;
 
 /** Under a list that does not show everything: how many more, or only that there are more. */
-function More({ rest, whole }: { rest: number; whole: boolean }) {
-  if (whole && rest <= 0) return null;
-  return <p className="text-label text-text-secondary">{whole ? `还有 ${rest} 件` : "还有更多"}</p>;
+function More({ rest, more }: { rest: number; more: boolean }) {
+  if (!more && rest <= 0) return null;
+  return <p className="text-label text-text-secondary">{more ? "还有更多" : `还有 ${rest} 件`}</p>;
 }
+
+/** Never read and not going to be for now: without a word, the block would look like there is nothing. */
+const missed = (read: Snapshot<unknown>): boolean => !read.data && (read.freshness === "failed" || read.freshness === "saved");
+const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-warning">{what}</p>;
+/** What is shown was read before, and reading it again failed. */
+const stale = (read: Snapshot<unknown>): boolean => !!read.data && read.freshness === "failed";
 
 export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => void }) {
   const { id: spaceId } = useSpace();
-  const decisions = useResource("decisions"), team = useResource("team").data, work = useResource("openWork").data, closings = useResource("closings").data;
-  const goals = useResource("goals").data, stages = useResource("stages").data, milestones = useResource("milestones").data;
+  const decisions = useResource("decisions"), teamRead = useResource("team"), workRead = useResource("openWork"), closingsRead = useResource("closings");
+  const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones");
+  const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
   const now = useNow(), zone = useZone(), today = dayOf(now, zone);
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
   const past = turned(closings, now, zone), link = useLink().state;
   useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
 
-  const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null;
+  const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null, trust = useTrust(decisions);
   const waiting = open ? waitingInOrder(open) : [];
   const members = team?.members ?? [];
   const memberOf = (sessionId: string): TeamMember | undefined => members.find(member => member.sessionIds.includes(sessionId));
-  const memberOfRole = (roleId: string): TeamMember | undefined => members.find(member => member.roleId === roleId);
+  // With two seats of one role a Task does not say whose it is: nobody is named rather than the first.
+  const memberOfRole = (roleId: string): TeamMember | undefined => { const of = members.filter(member => member.roleId === roleId); return of.length === 1 ? of[0] : undefined; };
 
   const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
   const closed = closings && !past ? closings : null;
   const finished = closed?.tasks.slice(0, doneShown) ?? [];
   const { details, readers } = useTaskDetails([...underWay.slice(0, doingShown), ...finished].map(task => task.id));
   // A number is given only when everything it counts was read.
-  const workWhole = !!work && !work.more, doneWhole = !!closed && !closed.more;
+  const workWhole = !!work && !work.more && !!team && workRead.freshness !== "failed" && teamRead.freshness !== "failed";
+  const doneWhole = !!closed && !closed.more && closingsRead.freshness !== "failed";
+  // A day that turned without a connection, or with the new day unreadable: the block stays and says so.
+  const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
+  const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
   const owners = new Set(underWay.map(task => task.owner));
   const others = members.filter(member => (member.state === "working" || member.state === "blocked") && !owners.has(member.roleId));
   const done = finished.map(task => {
     const detail = details.get(task.id);
     return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
   });
-  const here = answeredHere();
-  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today) ?? [];
-  const answeredElsewhere = answeredToday.filter(item => !here.has(item.id));
+  const here = new Set(answeredHere(spaceId).map(item => item.id));
+  // A service that does not list them says nothing about how many there were.
+  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today);
+  const answeredElsewhere = answeredToday?.filter(item => !here.has(item.id)) ?? [];
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
-  const busy = underWay.length > 0 || others.length > 0 || work?.more === true;
-  const busySide = busy || done.length > 0 || closed?.more === true || answeredElsewhere.length > 0;
+  const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
+  const busySide = busy || done.length > 0 || closed?.more === true || closedMissed || closedOld || answeredElsewhere.length > 0;
+  const aimsSide = aims.length > 0 || missed(goalsRead);
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -74,26 +90,29 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
           {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? decisions.error?.message : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
-          {open && !waiting.length && (
+          {open && trust === "old" && <Missed what={waiting.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
+          {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
+          {open && !waiting.length && trust === "fresh" && (
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
               <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
               <p className="text-heading">没有等你的事</p>
               <dl className="ml-auto flex gap-8">
-                {[...workWhole ? [["在做", underWay.length + others.filter(member => member.state === "working").length]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ["今天定过", answeredToday.length]].map(([name, count]) =>
+                {[...workWhole ? [["在做", underWay.length + others.filter(member => member.state === "working").length]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ...answeredToday ? [["今天定过", answeredToday.length]] : []].map(([name, count]) =>
                   <div key={name} className="flex flex-col items-end"><dt className="order-2 text-caption text-muted-foreground">{name}</dt><dd className="text-heading tabular-nums">{count}</dd></div>)}
               </dl>
             </div>
           )}
           <Waiting items={waiting} total={waiting.length} now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
-          <div className={`grid items-start gap-5 ${aims.length && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
+          <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {busy && <Section name="正在做" count={workWhole ? underWay.length + others.length : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} onOpenAgent={onOpenAgent} />}
-                <More rest={underWay.length - doingShown} whole={workWhole} />
+                {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} />}
               </Section>}
-              {closed && (done.length > 0 || closed.more) && <Section name="今天办完的" count={doneWhole ? closed.tasks.length : undefined}>
+              {closedMissed && <Section name="今天办完的"><Missed /></Section>}
+              {closed && (done.length > 0 || closed.more || closedOld) && <Section name="今天办完的" count={doneWhole ? closed.tasks.length : undefined}>
                 {done.length > 0 && <Done items={done} />}
-                <More rest={closed.tasks.length - doneShown} whole={doneWhole} />
+                {closedOld ? <Missed what="没读到最新的" /> : <More rest={closed.tasks.length - doneShown} more={closed.more === true} />}
               </Section>}
               {answeredElsewhere.length > 0 && <Section name="今天定过的" count={answeredElsewhere.length}>
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
@@ -106,8 +125,9 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
                 </ul>
               </Section>}
             </div>}
-            {aims.length > 0 && <Section name="目标">
-              <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
+            {aimsSide && <Section name="目标">
+              {missed(goalsRead) && <Missed />}
+              {aims.length > 0 && <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
                 {aims.map(goal => {
                   const stage = stages?.find(item => item.goalId === goal.id && item.state === "active");
                   const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
@@ -124,8 +144,9 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
                     </li>
                   );
                 })}
-              </ul>
+              </ul>}
               {goals?.nextCursor && <p className="text-label text-text-secondary">还有更多</p>}
+              {aims.length > 0 && (missed(stagesRead) || missed(milestonesRead)) && <Missed what="进度没读到" />}
             </Section>}
           </div>
         </div>

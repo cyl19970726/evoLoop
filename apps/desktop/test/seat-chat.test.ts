@@ -23,26 +23,35 @@ function world() {
     return found;
   };
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
-  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>();
-  const reading = (key: SessionKey): Snapshot<ChatView> => unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
+  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>(), refused = new Set<string>(), held = new Set<string>();
+  const gone = new Map<string, Snapshot<ChatView>["freshness"]>();
+  const reading = (key: SessionKey): Snapshot<ChatView> => gone.has(key) ? { data: null, readAt: null, freshness: gone.get(key)!, error: gone.get(key) === "failed" ? { code: "FORBIDDEN", message: "不能读这个会话。" } : null }
+    : refused.has(key) ? { data: room(key).view, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读这个会话。" } }
+    : unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
   const tell = (key: SessionKey) => { for (const listener of room(key).listeners) listener({ kind: "snapshot", snapshot: reading(key) }); };
   let seat: ResourceTypes["seat"] | null = null;
   /** What a reading of older stretches answers; thrown when it is an error. */
   let earlier: unknown = new Error("nothing older");
   const chats = new SeatChats({
     api: { read: async () => { if (earlier instanceof Error) throw earlier; return earlier; } } as never, projectId: "p",
-    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); } },
+    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); }, away: (key, who, on) => { if (on) held.add(`${who} ${key}`); else held.delete(`${who} ${key}`); } },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
-    outgoing: () => outgoing,
-    refresh: () => undefined, opened: () => undefined,
+    outgoing: target => target === seatTargetKey("seat-1") ? outgoing : [],
+    refresh: () => undefined, me: "项目所有者", opened: () => undefined, seatRead: () => undefined,
     shown: (_target, ids) => shown.push(...ids),
   });
   const segment = (seq: number, sessionKey: SessionKey, from: string | null, to: string | null, fromSessionKey: SessionKey | null) =>
     ({ seq, sessionKey, from, to, againFrom: null as string | null, handover: fromSessionKey ? { at: from!, by: "统筹", reason: "换一个会话接着做", fromSessionKey, toSessionKey: sessionKey, transfers: [], missingGrants: [] } : null });
   let pushed: Snapshot<ChatView> | undefined;
   return {
-    chats, outgoing, shown, asked, pushed: () => pushed!.data!,
+    /** Refused, with words still on their way to it: there is a view, and nothing was ever read. */
+    refusedWithWords: (key: SessionKey) => { room(key).view = { ...room(key).view, outgoing: [{ operationId: "o", messageId: "o", content: "还没落定", createdAt: minute(1), state: "unconfirmed", error: null }] }; refused.add(key); tell(key); },
+    /** The newer part was read; the older one is refused. */
+    halfGone: (key: SessionKey) => { const found = room(key); found.view = { ...found.view, older: "end", segments: [{ ...found.view.segments[0]!, unreadable: true }] }; tell(key); },
+    chats, outgoing, shown, asked, pushed: () => pushed!.data!, kept: () => [...held].map(item => item.split(" ")[1]!).sort(),
     unread: (key: SessionKey) => { unread.add(key); },
+    /** Nothing of this Session can be had: refused, or not on this computer while offline. */
+    lost: (key: SessionKey, freshness: "failed" | "saved") => { gone.set(key, freshness); tell(key); },
     /** What the Session's chat now holds, in place of what it held. */
     put: (key: SessionKey, entries: never[], older: ChatView["older"] = "end") => { const found = room(key); unread.delete(key); found.view = { ...found.view, older, segments: [{ ...found.view.segments[0]!, entries }] }; tell(key); },
     /** The stretches as the service would give them, newest first. */
@@ -202,6 +211,8 @@ test("after two changes of Session nothing of the stretch in the middle is skipp
   w.chats.older("seat-1");
   // The middle one has not been read: nothing older than it may be put under it.
   assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
+  w.chats.older("seat-1");
+  assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
   w.put("owned:b", [ran("b2", "tb", 15, "中间的后半")], "more");
   assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
   w.chats.older("seat-1");
@@ -233,6 +244,103 @@ test("a batch with nothing of this stretch in it is read past: more is asked unt
   assert.deepEqual(w.asked, ["owned:b", "owned:b"]);
 });
 
+test("ten readings with nothing of the stretch in them, and the reading stops until it is asked for again", async () => {
+  const w = world(), other = (n: number) => ran(`o${n}`, `to${n}`, 30, "离任以后的别的活");
+  const batch = (count: number) => w.put("owned:b", Array.from({ length: count }, (_, n) => other(count - n)), "more");
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  batch(1);
+  w.held([w.segment(2, "owned:c", at(20), null, "owned:b"), w.segment(1, "owned:b", at(10), at(20), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  for (let n = 2; n <= 14; n += 1) {
+    batch(n);
+    await new Promise(done => setImmediate(done));
+    // The page, seeing that there is more, asks as well: that does not start the count again.
+    if (w.pushed().older === "more") w.chats.older("seat-1");
+  }
+  assert.equal(w.pushed().older, "paused");
+  const asked = w.asked.length;
+  assert.ok(asked >= 10 && asked <= 14, `asked ${asked} times`);
+  batch(15);
+  await new Promise(done => setImmediate(done));
+  assert.equal(w.asked.length, asked, "nothing is read while paused");
+  w.chats.older("seat-1");
+  assert.equal(w.asked.length, asked + 1);
+  assert.equal(w.pushed().older, "more");
+});
+
+test("a stretch that cannot be had says so and the ones above it are still reached; offline is not a reading", () => {
+  const w = world();
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+  w.lost("owned:b", "saved");
+  w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  assert.notEqual(w.pushed().older, "loading", "offline: nothing is being read");
+  w.lost("owned:b", "failed");
+  w.chats.older("seat-1");
+  assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, 0], ["owned:c", false, 1]]);
+});
+
+for (const [name, lose] of [["refused while words are still on their way to it", "refusedWithWords"], ["read in part, the older part refused", "halfGone"]] as const) {
+  test(`a stretch ${name}: the line says it cannot be read and the ones above are reached`, () => {
+    const w = world();
+    w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+    w.say("owned:b", lose === "halfGone" ? [ran("b", "tb", 15, "后半段")] : []);
+    w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+    w[lose]("owned:b");
+    w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+    w.watch();
+    w.chats.older("seat-1");
+    assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, !!segment.unreadable, segment.entries.length]), [["owned:a", false, 1], ["owned:b", true, lose === "halfGone" ? 1 : 0], ["owned:c", false, 1]]);
+  });
+}
+
+test("away from the end of a seat's chat: every Session it follows keeps all of it, the ones revealed later too", () => {
+  const w = world();
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.say("owned:b", [ran("b", "tb", 15, "中间")]);
+  w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+  w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  const leave = w.watch();
+  w.chats.away("seat-1", true);
+  w.chats.older("seat-1");
+  assert.deepEqual(w.kept(), ["owned:a", "owned:b", "owned:c"]);
+  w.chats.away("seat-1", false);
+  assert.deepEqual(w.kept(), []);
+  w.chats.away("seat-1", true);
+  leave();
+  assert.deepEqual(w.kept(), [], "nobody is looking any more");
+});
+
+test("a change in a seat's chat travels as what changed, and adds up to the same chat for everybody looking", () => {
+  const w = world();
+  w.say("owned:old", Array.from({ length: 50 }, (_, n) => said(`a${n}`, 1, `旧的 ${n}`)));
+  w.say("owned:new", [said("b", 11, "新的")]);
+  w.hold(true);
+  const pushes: ChatPush[] = [];
+  let mine: Snapshot<ChatView> | undefined, theirs: Snapshot<ChatView> | undefined;
+  w.chats.watch("seat-1", push => { pushes.push(push); mine = applyChat(mine, push); });
+  const first = mine!.data!.segments[0]!.entries[0];
+  pushes.length = 0;
+  const sent = () => pushes.map(push => push.kind === "patches" ? push.patches.map(patch => patch.op).join(",") : push.kind).join(" ");
+
+  w.outgoing.push({ operationId: "o1", messageId: "m1", content: "等会儿做", createdAt: at(30), state: "waiting", error: null });
+  w.chats.changed(seatTargetKey("seat-1"));
+  assert.equal(sent(), "view");
+  w.say("owned:new", [said("c", 31, "又一句")]);
+  assert.equal(sent(), "view entry");
+  w.chats.changed();
+  assert.equal(sent(), "view entry", "nothing changed: nothing is sent");
+  assert.equal(mine!.data!.segments[0]!.entries[0], first, "what did not change keeps its identity");
+
+  w.chats.watch("seat-1", push => { theirs = applyChat(theirs, push); });
+  w.say("owned:new", [said("d", 32, "两边都有")]);
+  assert.deepEqual(mine!.data, theirs!.data);
+  assert.deepEqual(lines(mine!.data!).at(-1)!.words, ["新的", "又一句", "两边都有"]);
+});
+
 test("the start of a stretch is not taken as read for a time cut to the second, or for words still waiting", () => {
   const changed = "2026-01-01T08:10:00.500Z";
   for (const [name, entries] of [["整秒", [ran("a", "t", 10, "同一秒里说的")]], ["排着的话", [ran("p", "t0", 5, "早先排下的", { state: "pending" }), ran("b", "t", 15, "后面的")]]] as const) {
@@ -256,13 +364,24 @@ function seated(from: FakeService) {
   from.routes = (method, path, body) => {
     if (path === "/seats") return { status: 200, body: [summary()] };
     if (path === `/seats/${seatId}`) return { status: 200, body: { seat: summary(), segments: [...segments].reverse(), olderSeq: null } };
-    if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [] };
+    if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [...messages.values()].filter(message => message.state === "held") };
     if (path === `/seats/${seatId}/messages` && method === "POST") {
       const taken = (state.takes || state.doubts) && body!.whenBusy === "interject";
-      const saved = { seatId, messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
+      const saved = { seatId, senderActorId: "项目所有者", messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
         held: null, waiting: null, sending: false, unconfirmed: state.doubts ? { code: "DELIVERY_UNCONFIRMED", reason: "没确认它收到" } : null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
       messages.set(body!.messageId, saved);
-      if (!taken) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
+      if (state.holds) Object.assign(saved, { state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null, held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] } });
+      if (!taken && !state.holds) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
+      return { status: 200, body: saved };
+    }
+    const [, taken] = /\/messages\/([^/]+)\/cancel$/.exec(path) ?? [];
+    if (taken && method === "POST") {
+      const saved = messages.get(taken)!;
+      if (saved.state !== "held") return { status: 409, body: { code: "SEAT_MESSAGE_NOT_HELD", message: "这句话已经送进会话，不能在席位这里撤回。" } };
+      // The reason it is held can change between reading and taking back: the version goes up.
+      if (state.shifts) { state.shifts = false; saved.version = (saved.version as number) + 1; }
+      if (body!.expectedVersion !== saved.version) return { status: 409, body: { code: "VERSION_CONFLICT", message: "message changed", currentVersion: saved.version } };
+      Object.assign(saved, { state: "cancelled", held: null, version: (saved.version as number) + 1 });
       return { status: 200, body: saved };
     }
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
@@ -270,8 +389,23 @@ function seated(from: FakeService) {
   };
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
-  const state = { takes: false, doubts: false };
+  const state = { takes: false, doubts: false, holds: false, shifts: false };
   return { seatId, first, second, chatOf,
+    holds() { state.holds = true; },
+    shifts() { state.shifts = true; },
+    /** Kept at the seat from somewhere else. */
+    keeps(messageId: string, senderActorId: string, content: string) {
+      messages.set(messageId, { seatId, senderActorId, messageId, content, state: "held", delivery: null, sessionId: null, sessionKey: null, sessionMessageId: null,
+        held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] }, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 });
+      from.emit({ kind: "object.changed", objectType: "message", objectId: messageId, sessionId: current, seatId, version: 1 } as never);
+    },
+    /** It goes in, and nothing has said so yet. */
+    goesQuietly() { for (const message of messages.values()) if (message.state === "held") message.state = "sent"; },
+    /** What the seat kept goes into the Turn that runs now. */
+    letGo() {
+      for (const message of messages.values()) if (message.state === "held") Object.assign(message, { state: "sent", delivery: "interjected", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: message.messageId, held: null, updatedAt: minute(31) });
+      from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(602), sessionId: current, seatId, version: 3 } as never);
+    },
     /** A Turn is running and takes what is said into it. */
     takes() { state.takes = true; },
     /** Words said into the Turn are written down, and nobody can say whether they arrived. */
@@ -344,6 +478,63 @@ test("words a seat took into a running Turn while nobody looked are in the conve
   const again = seeChat(app, spaceId, target);
   await again.until(item => item.freshness === "current" && item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "发完就走").length === 1, "in the conversation, once, with no waiting row");
   assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+});
+
+test("words the seat kept and later put into a Turn stop waiting here: the seat is asked about them by their ID", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.holds();
+  await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "扣住的话", whenBusy: "interject" });
+  await chat.until(item => item.data!.outgoing[0]?.error?.code === "RECOVERY_BLOCKED", "kept at the seat, with why");
+  seat.letGo();
+  await chat.until(item => item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "扣住的话").length === 1, "in the conversation, once");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+  const asked = () => from.requests.filter(path => /\/seats\/[^/]+\/messages\/[^/?]+$/.test(path)).length;
+  const before = asked();
+  await new Promise(done => setTimeout(done, 400));
+  assert.equal(asked(), before, "nothing left to ask about, and asking does not set off more asking");
+});
+
+test("words the seat keeps can be taken back by whoever said them, also when they changed in between", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.holds();
+  await request("chat.send", { spaceId, target, content: "扣住的话", whenBusy: "interject" });
+  await chat.until(item => item.data!.outgoing[0]?.held === true, "offered to be taken back");
+  seat.shifts();
+  const reply = await request("chat.withdraw", { spaceId, seatId: seat.seatId, messageId: chat.last!.data!.outgoing[0]!.messageId });
+  assert.deepEqual(reply, { ok: true, value: null });
+  await chat.until(item => item.data!.outgoing.length === 0, "gone");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+});
+
+test("taking back words that have gone in says why it did not happen, and somebody else's are not drawn as one's own", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.keeps(uuid(700), "另一个人", "别人说的");
+  seat.keeps(uuid(701), "项目所有者", "我在别处说的");
+  await chat.until(item => item.data!.outgoing.length === 2, "both wait here");
+  assert.deepEqual(chat.last!.data!.outgoing.map(item => [item.content, !!item.other, !!item.held]).sort(), [["别人说的", true, false], ["我在别处说的", false, true]].sort());
+  seat.goesQuietly();
+  const reply = await request("chat.withdraw", { spaceId, seatId: seat.seatId, messageId: uuid(701) });
+  assert.equal(!reply.ok && reply.error.code, "SEAT_MESSAGE_NOT_HELD");
+});
+
+test("words to a Session of the seat that were refused are listed in the seat's chat, and can be put back into its box", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  from.refuse = { status: 403, code: "FORBIDDEN" };
+  await request("chat.send", { spaceId, target: { sessionKey: `owned:${seat.first}` }, content: "关于“发布方式”：等一等", whenBusy: "interject", wait: true });
+  await chat.until(item => item.data!.outgoing.some(row => row.state === "refused" && row.content.includes("等一等")), "said here too");
+  const reply = await request("chat.edit", { spaceId, operationId: chat.last!.data!.outgoing[0]!.operationId, into: target });
+  assert.equal(reply.ok, true);
+  const draft = await request("draft.read", { spaceId, key: `chat:seat:${seat.seatId}` });
+  assert.match((draft as { value: { text: string } }).value.text, /等一等/);
+  await chat.until(item => item.data!.outgoing.length === 0);
 });
 
 const saidToSeat = (from: FakeService) => from.written.filter(item => /\/seats\/[^/]+\/messages$/.test(item.path)).length;

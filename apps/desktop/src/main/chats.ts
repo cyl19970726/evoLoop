@@ -70,7 +70,8 @@ class Room {
   /** Counts the breaks: a reading that was under way during one does not join anything. */
   private breaks = 0;
   private readonly retry: Again;
-  private paging: "no" | "yes" | "failed" = "no";
+  /** `gone`: what is above was refused or is no longer there. */
+  private paging: "no" | "yes" | "failed" | "gone" = "no";
   private error: Failure | null = null;
   private readTimer: ReturnType<typeof setTimeout> | null = null;
   private readDue = 0;
@@ -146,9 +147,12 @@ class Room {
     for (const key of kept) log.dirty.add(key);
     this.letGo();
   }
+  /** Those looking who are not at the end: what they read is further up, and stays. */
+  private readonly away = new Set<string>();
+  hold(who: string, away: boolean): void { if (away) this.away.add(who); else this.away.delete(who); }
   private letGo(): void {
     const { most, keep, quietMs } = this.deps.inMemory ?? inMemory, { log } = this;
-    if (this.closed || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
+    if (this.closed || this.away.size || this.reading || this.paging === "yes" || log.native.length <= most || Date.now() - this.olderAt < quietMs) return;
     // Not on disk yet: another time.
     if (log.native.slice(0, -keep).some(entry => log.dirty.has(entryKey(entry)))) return;
     for (const key of log.letGo(keep)) this.places.delete(key);
@@ -243,8 +247,11 @@ class Room {
     if (native && !wasEmpty && page.entries.length && !log.touches(last.entries)) {
       // More was said meanwhile than is read at once: what is here would leave a hole. It can be read again from above.
       cut = true;
+      // Said into a running Turn from here: the service keeps no message of it that could be read again.
+      const said = [...log.saved.values()].filter(message => message.clientId !== null && message.id === `message:${message.clientId}`);
       log.clear(); this.places.clear(); this.moreStored = false;
       this.deps.store.deleteChat(this.key); log.removed.clear();
+      log.mergeSaved(said);
     }
     const fresh = !log.native.length;
     if (fresh) this.olderCursor = native ? last.nextCursor : page.messagesCursor;
@@ -260,7 +267,7 @@ class Room {
   /** One more stretch above: from the local copy, then from the service. */
   async older(): Promise<void> {
     this.olderAt = Date.now();
-    if (this.paging === "yes" || this.closed || !this.hasMore()) return;
+    if (this.paging === "yes" || this.paging === "gone" || this.closed || !this.hasMore()) return;
     const first = this.log.native[0], place = first && this.places.get(entryKey(first));
     if (this.moreStored && place !== undefined) { this.restore(this.deps.store.entriesBefore(this.key, place, windowSize)); this.changed(); return; }
     if (!this.deps.mayRead()) return;
@@ -286,7 +293,7 @@ class Room {
         await this.olderMessages();
       }
       this.paging = "no";
-    } catch { this.paging = "failed"; }
+    } catch (error) { this.paging = error instanceof ServiceError && (error.status === 403 || error.status === 404) ? "gone" : "failed"; }
     if (this.closed) return;
     this.changed(); this.saveSoon();
   }
@@ -402,8 +409,8 @@ class Room {
     const sessionId = this.key.startsWith("owned:") ? this.key.slice("owned:".length) : null;
     return {
       data: shown || outgoing.length ? {
-        title: this.title, segments: [{ sessionKey: this.key, handover: null, entries, turns: [...log.turns.values()] }],
-        older: this.paging === "yes" ? "loading" : this.paging === "failed" ? "failed" : more ? "more" : "end",
+        title: this.title, segments: [{ sessionKey: this.key, ...this.paging === "gone" ? { unreadable: true as const } : {}, handover: null, entries, turns: [...log.turns.values()] }],
+        older: this.paging === "yes" ? "loading" : this.paging === "failed" ? "failed" : this.paging !== "gone" && more ? "more" : "end",
         // Why it waits is in the saved message.
         outgoing: outgoing.map(item => { const saved = log.saved.get(`message:${item.messageId}`); return item.state === "waiting" && saved?.blockedReason ? { ...item, error: { code: saved.blockedCode ?? "WAITING", message: saved.blockedReason } } : item; }),
         session: sessionId === null ? null : deps.sessionState(sessionId),
@@ -426,6 +433,8 @@ class Room {
 function difference(before: Snapshot<ChatView>, after: Snapshot<ChatView>): ChatPatch[] | null {
   if (!before.data || !after.data) return !before.data && !after.data ? settings(before, after) : null;
   const patches = settings(before, after), old = before.data.segments[0]!, now = after.data.segments[0]!, { sessionKey } = now;
+  // A patch cannot say that a part is out of reach.
+  if (old.unreadable !== now.unreadable) return null;
   if (old.entries !== now.entries) { const some = entryPatches(sessionKey, old.entries, now.entries); if (!some) return null; patches.push(...some); }
   const turns = new Map(old.turns.map(turn => [turn.id, turn]));
   if (now.turns.length < old.turns.length) return null;
@@ -457,6 +466,8 @@ export class Chats {
     return () => { leave(); if (!mine.watched && this.rooms.get(sessionKey) === mine) { this.rooms.delete(sessionKey); mine.close(); } };
   }
   older(sessionKey: string): void { void this.rooms.get(sessionKey)?.older(); }
+  /** `who`: the chat that shows this Session, its own or a seat's. */
+  away(sessionKey: string, who: string, away: boolean): void { this.rooms.get(sessionKey)?.hold(who, away); }
   frame(frame: LiveProjectEvent): void { const room = this.rooms.get(frame.sessionKey); if (room) room.frame(frame); else this.mark(frame.sessionKey); }
   private mark(key: string): void { if (!this.marked.has(key)) { this.marked.add(key); this.deps.store.markChatStale(key); } }
   /** A message, direct input or Run of this Session changed. */

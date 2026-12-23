@@ -3,7 +3,7 @@ import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
-import type { ResourceName, ResourceRef } from "../shared/resources";
+import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
@@ -14,6 +14,8 @@ interface Source {
   read(api: Api, projectId: string, id: string, before?: unknown): Promise<unknown>;
   /** The object's version inside the answer, so an event about a version already here is not read twice. Absent: every event makes it stale. */
   version?(body: never): number | null;
+  /** A part of it could not be read just now: it is read again, though nothing changes meanwhile. */
+  partial?(body: never): boolean;
 }
 /** `id` is a UUID here: the page's request was checked before it came this far. */
 const from = (path: (id: string) => string): Source["read"] => (api, projectId, id) => api.read(projectPath(projectId, path(id)));
@@ -44,15 +46,18 @@ const readSeat: Source["read"] = async (api, projectId, id) => {
 const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
-  return { gate: view.gate, hold: view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null };
+  const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
+  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {} };
 };
-/** Only for the words: without them the stop is still shown. */
-async function readHold(api: Api, path: string): Promise<{ code: string; reason: string | null } | null> {
+/** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
+async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
-    if (able && holds.has(able.reasonCode)) return { code: able.reasonCode, reason: able.detail ?? null };
+    // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease === true };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
-    if (able?.reasonCode !== "SESSION_INPUT_BUSY" || tries === 5) return null;
+    if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able ? null : undefined;
+    if (tries === 5) return undefined;
     await new Promise(done => setTimeout(done, 200));
   }
 }
@@ -80,7 +85,7 @@ export const sources: Record<ResourceName, Source> = {
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
-  recovery: { read: readRecovery },
+  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   discussion: { read: from(id => `/discussions/${id}`) },

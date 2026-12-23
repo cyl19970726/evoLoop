@@ -28,7 +28,7 @@ export interface OutboxDeps {
 }
 const sessionIdOf = (target: string): string => (JSON.parse(target) as { sessionKey: string }).sessionKey.slice("owned:".length);
 const notSent: Failure = { code: "NOT_SENT", message: "没有发出去。" };
-const notKept: Failure = { code: "NOT_SENT", message: "本机记不下这条，没有发出去。" };
+const notKept = (trouble: Failure | null): Failure => ({ code: "NOT_SENT", message: `本机记不下这条，没有发出去。${trouble?.code === "STORAGE_FULL" ? "先腾出一点磁盘空间，再发一次。" : ""}` });
 /** The project was closed while something was on its way. */
 class Closed extends Error {}
 /** Which way the words go could not be written down. */
@@ -39,7 +39,7 @@ const doubtful = "DELIVERY_UNCONFIRMED";
 const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIRECT_GRANT_MISSING", "NATIVE_ADMISSION_MISSING", "NATIVE_UNAVAILABLE", "NATIVE_CAPABILITY_UNKNOWN",
   "DIRECT_RUNTIME_UNAVAILABLE", "PROVIDER_HELD", "SESSION_NOT_READY",
   // The Session is stopped until someone releases it, or still recovering: said before anything is written or sent.
-  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]);
+  "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS", "TURN_UNSETTLED"]);
 /** No answer, or an answer that does not say whether it was done. */
 const unclear = (error: unknown): boolean => !(error instanceof ServiceError) || error.status >= 500 || error.status === 408 || error.status === 429;
 
@@ -97,9 +97,9 @@ export class Outbox {
     return row;
   }
   /** `again`: not because it is settled, but because the person says the same words again or takes them back. */
-  private remove(row: StoredOutgoing, again = false): void {
+  private remove(row: StoredOutgoing, again = false, againIn = row.target): void {
     if (this.closed || !this.rows.includes(row) && !this.find(row.operationId)) return;
-    this.deps.store.deleteOutgoing(row.operationId, again ? row.target : null);
+    this.deps.store.deleteOutgoing(row.operationId, again ? againIn : null);
     this.rows = this.rows.filter(item => item.operationId !== row.operationId);
     this.deps.onChanged(row.kind === "chat" ? row.target : null);
   }
@@ -135,8 +135,31 @@ export class Outbox {
       return;
     }
     // Kept by the service: it has it, whatever it is still doing with it.
-    this.put({ ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error });
+    const next: StoredOutgoing = { ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error };
+    // Asked again and nothing new: nothing is read again for it, or the asking would set itself off.
+    if (JSON.stringify(next) === JSON.stringify(now)) return;
+    this.put(next);
     if (state === "unconfirmed") this.lookSoon(); else if (this.deps.isOpen(row.target!)) this.deps.onArrived(row.target!);
+  }
+  /** The seat answered about words of its own: a row of them here follows. */
+  heardSeat(target: string, message: SeatMessage): void {
+    const row = this.rows.find(item => item.kind === "chat" && item.target === target && item.messageId === message.messageId);
+    if (row) this.heardFromSeat(row, message);
+  }
+  /**
+   * The seat was read: what waits here and is neither kept there nor unconfirmed there has moved on since it was last asked about, into a
+   * Turn or into a Session's queue. Asked by its ID which.
+   */
+  seatRead(target: string, listed: ReadonlySet<string>): void {
+    for (const row of this.rows) if (row.kind === "chat" && row.target === target && row.state === "waiting" && !(row.request as ChatRequest).taken && !listed.has(row.messageId!)) void this.askSeat(row);
+  }
+  private async askSeat(row: StoredOutgoing): Promise<void> {
+    if (this.closed || this.busyRows.has(row.operationId) || !this.deps.mayRead()) return;
+    this.busyRows.add(row.operationId);
+    try { await this.lookUp(row); }
+    // Not read this time: the next reading of the seat asks again.
+    catch (error) { if (!this.closed && error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code); }
+    finally { this.busyRows.delete(row.operationId); }
   }
   /** A Session's chat is open: what it took while it was closed is put into it. */
   opened(sessionKey: string): void {
@@ -178,11 +201,12 @@ export class Outbox {
     }
     return { ok: true, value: null };
   }
-  edit(operationId: string, draftKey: string): Reply<{ text: string }> {
+  /** `into`: the chat whose draft takes the words, when that is not the one they were sent to. */
+  edit(operationId: string, draftKey: string, into?: string): Reply<{ text: string }> {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
-    store.together(() => { store.setDraft(draftKey, text); this.remove(row, true); });
+    store.together(() => { store.setDraft(draftKey, text); this.remove(row, true, into ?? row.target); });
     return { ok: true, value: { text } };
   }
 
@@ -193,7 +217,7 @@ export class Outbox {
     try { await this.tryDeliver(row); }
     catch (error) {
       if (this.closed) return;
-      const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept : failureOf(error);
+      const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept(this.deps.store.trouble) : failureOf(error);
       if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
       // Not allowed now says nothing about the time before.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
@@ -347,8 +371,14 @@ export class Outbox {
       return;
     }
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.
-    const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`));
+    const found = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`)).catch(error => {
+      // A choice nobody has heard of half a minute on is let go, and may be made again: should the first still arrive, the second is refused by its version.
+      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > 30_000) return null;
+      throw error;
+    });
     if (!still()) return;
+    if (!found) { this.remove(row); return; }
+    const { result } = found;
     if (row.kind === "chat") this.posted(row, result);
     // Whoever asked for it was told that nobody knows. That it was refused has to be said, or it would be taken for done.
     else if (result.status === "rejected") this.put({ ...row, state: "refused", error: { code: result.code, message: result.message } });

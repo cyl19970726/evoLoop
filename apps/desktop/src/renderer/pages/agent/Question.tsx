@@ -8,8 +8,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useSpace } from "../../data/hooks";
+import { ask, useOperations, useSpace } from "../../data/hooks";
 import { digitKey } from "./keys";
+import { refusalWords } from "./words";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -47,6 +48,21 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
   const [sending, setSending] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const busy = useRef(false);
+  // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
+  const [unsure, setUnsure] = useState<string | null>(null);
+  const asked = useOperations().find(operation => operation.operationId === unsure);
+  const asking = asked?.state === "sending" || asked?.state === "unconfirmed", refused = asked?.state === "refused" ? asked.error : null;
+  useEffect(() => {
+    if (!unsure || asking) return;
+    const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
+    // Looked up later and turned down: the card says so, so it is not said a second time below the page.
+    if (refused) { open(refusalWords(refused)); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
+    // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
+    // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
+    void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
+    const timer = setTimeout(() => open("还没确认收到，可以再选一次。"), 6000);
+    return () => clearTimeout(timer);
+  }, [unsure, asking, refused, spaceId]);
 
   const submit = async (answers: Record<string, string>) => {
     if (busy.current || !online) return;
@@ -60,9 +76,11 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
     const reply = await ask("command.run", { spaceId, command });
     busy.current = false;
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
-    if (reply.ok && reply.value.status === "unconfirmed") { setTrouble("还没确认收到，正在核对。"); return; }
+    if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
-    setTrouble(!reply.ok ? reply.error.message : reply.value.status === "rejected" ? reply.value.error.message : null);
+    // Nothing was taken: each part is open to be chosen again, by the number keys as well.
+    setChosen({});
+    setTrouble(!reply.ok ? refusalWords(reply.error) : reply.value.status === "rejected" ? refusalWords(reply.value.error) : null);
   };
   const choose = (part: Part, label: string) => {
     const next = { ...chosen, [part.id]: label };
@@ -117,8 +135,8 @@ function Instead({ title, to, online }: { title: string; to: ChatTarget; online:
     // This card does not show the chat: it waits for the service before it says the words were said.
     const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject", wait: true });
     busy.current = false; setSending(false);
-    if (!reply.ok) setTrouble(reply.error.message);
-    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error?.message ?? "服务没有收"}`);
+    if (!reply.ok) setTrouble(refusalWords(reply.error));
+    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error ? refusalWords(reply.value.error) : "服务没有收"}`);
     else { setOutcome(reply.value.state === "unconfirmed" ? "还没确认它收到" : "说给它了"); setOpen(false); setWords(""); }
   };
   return (
