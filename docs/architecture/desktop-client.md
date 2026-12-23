@@ -156,6 +156,8 @@
 | 本机一份 | SQLite |
 | 聊天 | 席位登记、按席位发话、按任期读历史 |
 
+接口细节、续传和错误码见[项目事件流](project-events.md)，两处不一样时以那一页为准。
+
 事件字段草案（接口建议 `GET /api/projects/:projectId/events/stream?after=`）：
 
 | 字段 | 含义 |
