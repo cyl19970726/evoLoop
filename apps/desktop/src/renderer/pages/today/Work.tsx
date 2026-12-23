@@ -1,13 +1,15 @@
 /** 正在做 and 今天办完的: who is on what and how far, and what got finished today. */
 import type { ReactNode } from "react";
-import type { Task, TaskDetail } from "@evoloop/contracts";
+import type { TaskDetail } from "@evoloop/contracts";
 import { Check, Circle } from "lucide-react";
+import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
 import { sessionStates } from "../../shell/state";
 import { taskFacts, type TaskStep } from "../task";
 import { toneDot } from "../agent/TaskCard";
 import { since } from "./order";
 
+/** `count`: only when it is the total. */
 export function Section({ name, count, children }: { name: string; count?: number; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex flex-col gap-2">
@@ -22,13 +24,13 @@ const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border
 const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
 
 export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }: {
-  tasks: Task[]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work, or stopped, on no Task listed here. */ others: TeamMember[];
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work, or stopped, on no Task listed here. */ others: TeamMember[];
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
       {tasks.map(task => {
-        const detail = details.get(task.id), member = memberOfRole(task.owner);
+        const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
         const facts = detail ? taskFacts(detail) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
@@ -65,14 +67,15 @@ export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }
   );
 }
 
-export function Done({ items }: { items: Array<{ id: string; title: string; used: boolean }> }) {
+/** `used` null: the Task's record is not read yet, so neither word is said. */
+export function Done({ items }: { items: Array<{ id: string; title: string; used: boolean | null }> }) {
   return (
     <ul className={`${box} grid min-[1100px]:grid-cols-2 px-2 py-1.5`}>
       {items.map(item => (
         <li key={item.id} className="flex min-h-[34px] items-center gap-2.5 px-2">
           {item.used ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
           <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          <span className="flex-none text-label text-text-secondary">{item.used ? "用过了" : "完成"}</span>
+          {item.used !== null && <span className="flex-none text-label text-text-secondary">{item.used ? "用过了" : "完成"}</span>}
         </li>
       ))}
     </ul>

@@ -1,5 +1,6 @@
 /** What waits for the person, in the order to see to it, and how long it has waited. */
 import type { DecisionItem, DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import { askedNow } from "../../../shared/team";
 import type { Pending } from "../agent/Question";
 
 export type Waiting =
@@ -18,7 +19,7 @@ export function waitingInOrder(decisions: DecisionsForMe): Waiting[] {
   const rank = (item: Waiting) => item.kind === "turn" ? 0 : item.kind === "decision" ? 1 : 2;
   const due = (item: Waiting) => item.kind === "decision" && item.item.expiresAt ? item.item.expiresAt : "9999";
   const all: Waiting[] = [
-    ...(decisions.sessionQuestions ?? []).filter(question => question.questions.length > 0).map(question => ({ kind: "turn" as const, question })),
+    ...askedNow(decisions).map(question => ({ kind: "turn" as const, question })),
     ...decisions.items.map((item): Waiting => item.kind === "decision_request" ? { kind: "decision", item } : { kind: "other", item }),
   ];
   return all.sort((a, b) => rank(a) - rank(b) || due(a).localeCompare(due(b)) || waitingSince(a).localeCompare(waitingSince(b)));
@@ -28,6 +29,3 @@ export function since(at: string, now: number): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   return minutes < 1 ? "不到 1 分钟" : minutes < 60 ? `${minutes} 分钟` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} 小时` : `${Math.floor(minutes / 1440)} 天`;
 }
-
-/** The day in Beijing, to tell what is today's. */
-export const day = (at: string | number): string => new Date(at).toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });

@@ -33,7 +33,7 @@ test("every kind of object the service reports makes something stale that a page
     ({ kind: "object.changed", seq: 1, at: "", objectType, objectId: uuid(1), revision: 3, sessionId: uuid(2), seatId: null }) satisfies StoredProjectEvent;
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
-    task: [`task:${uuid(1)}`, "tasks:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "decisions:"],
+    task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "milestones:", "decisions:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [`session:${uuid(1)}`, "team:"],
     message: [`session:${uuid(2)}`], direct_input: [`session:${uuid(2)}`], run: [`session:${uuid(2)}`], seat: ["team:"],
   });

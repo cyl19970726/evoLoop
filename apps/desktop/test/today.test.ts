@@ -3,6 +3,7 @@ import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { taskFacts } from "../src/renderer/pages/task";
 import { since, waitingId, waitingInOrder } from "../src/renderer/pages/today/order";
+import { waitingCount } from "../src/shared/team";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
 
@@ -11,6 +12,13 @@ test("what holds an agent comes first, then what runs out soonest, then what has
   const decisions = { observedAt: at(0), items: [{ kind: "stage_proposal", id: "stage", title: "s", at: at(0) }, request("old", 1), request("soon", 9, at(60)), request("new", 5)],
     sessionQuestions: [{ id: "turn", at: at(30), questions: [{ id: "q", question: "哪里" }] }] } as unknown as DecisionsForMe;
   assert.deepEqual(waitingInOrder(decisions).map(waitingId), ["turn", "soon", "old", "new", "stage"]);
+});
+
+test("the number beside 今天 and what 今天 draws are the same things", () => {
+  const decisions = { items: [{ kind: "stage_proposal", id: "stage", title: "s", at: at(0) }],
+    sessionQuestions: [{ id: "asks", at: at(1), questions: [{ id: "q", question: "哪里" }] }, { id: "empty", at: at(2), questions: [] }] } as unknown as DecisionsForMe;
+  assert.equal(waitingCount(decisions), waitingInOrder(decisions).length);
+  assert.equal(waitingCount(decisions), 2);
 });
 
 test("how long something has waited, in the largest unit that fits", () => {

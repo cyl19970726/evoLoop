@@ -21,7 +21,19 @@ const team = useResource("team");             // 团队里的智能体
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
 | `decisions`、`team` | 不要 | `task`、`document`、`goal` | 要 |
-| `tasks`、`documents`、`goals`、`stages` | 不要，只有第一页；`nextCursor` 不为空就是还有 | `role`、`discussion`、`session` | 要（`session` 用会话 ID，不是 key） |
+| 下表的列表 | 不要 | `role`、`discussion`、`session` | 要（`session` 用会话 ID，不是 key） |
+
+列表一次读多少（按编号排的，第一页不是最新的）：
+
+| 名字 | 最多 | 读不全时 |
+| --- | --- | --- |
+| `tasks`、`documents` | 一页 100 | `nextCursor` 不为空 |
+| `goals` | 500 | `nextCursor` 不为空 |
+| `stages`、`milestones` | 全部 | — |
+| `openWork`：没完的任务，最急的在前 | 1000 | `more` |
+| `closings`：按这台电脑的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+
+读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
 `freshness` 四种：
 
