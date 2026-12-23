@@ -362,8 +362,14 @@ export class Outbox {
       return;
     }
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.
-    const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`));
+    const found = await api.read<Operation>(projectPath(projectId, `/operations/${row.operationId}`)).catch(error => {
+      // A choice nobody has heard of half a minute on is let go, and may be made again: should the first still arrive, the second is refused by its version.
+      if (row.kind === "command" && error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND" && Date.now() - Date.parse(row.createdAt) > 30_000) return null;
+      throw error;
+    });
     if (!still()) return;
+    if (!found) { this.remove(row); return; }
+    const { result } = found;
     if (row.kind === "chat") this.posted(row, result); else this.remove(row);
   }
 }

@@ -25,7 +25,7 @@ const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "comple
 const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) =>
   ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
 
-interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown }
+interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -38,7 +38,7 @@ const bridge = `function (given) {
       // Held until the test says how the service answered.
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
-    "command.run": () => ({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }),
+    "command.run": () => window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
@@ -84,11 +84,12 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
     [`resource:inputs:${sessionId}`]: read([]),
+    ...scene.resources,
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
+  if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
   await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
-  await new Promise(done => setTimeout(done, 2000)); console.log("DEBUG", JSON.stringify((await page.locator("body").innerText()).slice(0, 300)), JSON.stringify(problems), (await page.content()).slice(0, 600));
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
   const sent = (name: string): Promise<any[]> => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).map((item: any) => item[1]), name);
@@ -153,6 +154,45 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"));
     const [command] = await sent("command.run");
     assert.deepEqual([command.command.type, command.command.answer], ["decision.request.answer", "页头右侧"]);
+  });
+
+  await t.test("an answer nobody can confirm does not leave the card stuck once the question of it is settled", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
+    await page.evaluate("window.lost = true");
+    await first.click();
+    await card.getByText("还没确认收到，正在核对。").waitFor();
+    await page.evaluate(() => (window as any).push("operations", [{ operationId: "lost-1", type: "decision.request.answer", createdAt: "", state: "unconfirmed" }]));
+    assert.equal(await first.isDisabled(), true, "still being asked about");
+    await page.evaluate(() => (window as any).push("operations", []));
+    await card.getByText("没查到它收到了，可以再选一次。").waitFor({ timeout: 5_000 });
+    assert.equal(await first.isDisabled(), false);
+    await page.evaluate("window.lost = false");
+    await first.click();
+    assert.equal((await sent("command.run")).length, 2);
+  });
+
+  await t.test("today: what could not be read is said, and no number is given for it", async t => {
+    const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
+      resources: { "resource:openWork": failed, "resource:closings": failed, "resource:goals": failed } });
+    await page.getByRole("button", { name: "今天" }).click();
+    await page.getByText("没有等你的事").waitFor();
+    for (const name of ["正在做", "今天办完的", "目标"]) await page.getByRole("region", { name }).getByText("没读到").waitFor({ timeout: 5_000 });
+    const counted = await page.locator("dl").innerText();
+    assert.equal(counted.includes("在做") || counted.includes("今天办完"), false, counted);
+  });
+
+  await t.test("what was answered on the Today page stays there for that day only", async t => {
+    // A minute before midnight in the project's zone.
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])], clock: "2026-01-01T15:59:00Z" });
+    await page.getByRole("button", { name: "今天" }).click();
+    await page.getByRole("button", { name: /页面顶部/ }).click();
+    await page.evaluate((snapshot: unknown) => (window as any).push("resource:decisions", snapshot), read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }));
+    const line = page.getByRole("status").filter({ hasText: "搜索框放哪里" });
+    await line.waitFor();
+    await page.clock.fastForward("02:00");
+    await line.waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("a request without options is answered in words", async t => {

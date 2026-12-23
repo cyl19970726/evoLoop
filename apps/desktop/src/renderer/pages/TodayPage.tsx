@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
+import type { Snapshot } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
@@ -31,10 +32,15 @@ function More({ rest, whole }: { rest: number; whole: boolean }) {
   return <p className="text-label text-text-secondary">{whole ? `还有 ${rest} 件` : "还有更多"}</p>;
 }
 
+/** Never read and not going to be for now: without a word, the block would look like there is nothing. */
+const missed = (read: Snapshot<unknown>): boolean => !read.data && (read.freshness === "failed" || read.freshness === "saved");
+const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-warning">{what}</p>;
+
 export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => void }) {
   const { id: spaceId } = useSpace();
-  const decisions = useResource("decisions"), team = useResource("team").data, work = useResource("openWork").data, closings = useResource("closings").data;
-  const goals = useResource("goals").data, stages = useResource("stages").data, milestones = useResource("milestones").data;
+  const decisions = useResource("decisions"), teamRead = useResource("team"), workRead = useResource("openWork"), closingsRead = useResource("closings");
+  const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones");
+  const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
   const now = useNow(), zone = useZone(), today = dayOf(now, zone);
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
@@ -52,20 +58,23 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const finished = closed?.tasks.slice(0, doneShown) ?? [];
   const { details, readers } = useTaskDetails([...underWay.slice(0, doingShown), ...finished].map(task => task.id));
   // A number is given only when everything it counts was read.
-  const workWhole = !!work && !work.more, doneWhole = !!closed && !closed.more;
+  const workWhole = !!work && !work.more && !!team && workRead.freshness !== "failed" && teamRead.freshness !== "failed";
+  const doneWhole = !!closed && !closed.more && closingsRead.freshness !== "failed";
+  const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && closingsRead.freshness === "failed";
   const owners = new Set(underWay.map(task => task.owner));
   const others = members.filter(member => (member.state === "working" || member.state === "blocked") && !owners.has(member.roleId));
   const done = finished.map(task => {
     const detail = details.get(task.id);
     return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
   });
-  const here = answeredHere();
+  const here = new Set(answeredHere(spaceId).map(item => item.id));
   const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today) ?? [];
   const answeredElsewhere = answeredToday.filter(item => !here.has(item.id));
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
-  const busy = underWay.length > 0 || others.length > 0 || work?.more === true;
-  const busySide = busy || done.length > 0 || closed?.more === true || answeredElsewhere.length > 0;
+  const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed;
+  const busySide = busy || done.length > 0 || closed?.more === true || closedMissed || answeredElsewhere.length > 0;
+  const aimsSide = aims.length > 0 || missed(goalsRead);
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -85,12 +94,13 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
             </div>
           )}
           <Waiting items={waiting} total={waiting.length} now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
-          <div className={`grid items-start gap-5 ${aims.length && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
+          <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {busy && <Section name="正在做" count={workWhole ? underWay.length + others.length : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} onOpenAgent={onOpenAgent} />}
-                <More rest={underWay.length - doingShown} whole={workWhole} />
+                {workMissed ? <Missed /> : <More rest={underWay.length - doingShown} whole={workWhole} />}
               </Section>}
+              {closedMissed && <Section name="今天办完的"><Missed /></Section>}
               {closed && (done.length > 0 || closed.more) && <Section name="今天办完的" count={doneWhole ? closed.tasks.length : undefined}>
                 {done.length > 0 && <Done items={done} />}
                 <More rest={closed.tasks.length - doneShown} whole={doneWhole} />
@@ -106,8 +116,9 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
                 </ul>
               </Section>}
             </div>}
-            {aims.length > 0 && <Section name="目标">
-              <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
+            {aimsSide && <Section name="目标">
+              {missed(goalsRead) && <Missed />}
+              {aims.length > 0 && <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
                 {aims.map(goal => {
                   const stage = stages?.find(item => item.goalId === goal.id && item.state === "active");
                   const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
@@ -124,8 +135,9 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
                     </li>
                   );
                 })}
-              </ul>
+              </ul>}
               {goals?.nextCursor && <p className="text-label text-text-secondary">还有更多</p>}
+              {aims.length > 0 && (missed(stagesRead) || missed(milestonesRead)) && <Missed what="进度没读到" />}
             </Section>}
           </div>
         </div>

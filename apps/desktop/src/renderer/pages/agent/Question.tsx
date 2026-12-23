@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useSpace } from "../../data/hooks";
+import { ask, useOperations, useSpace } from "../../data/hooks";
 import { digitKey } from "./keys";
 
 export type Pending =
@@ -47,6 +47,15 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
   const [sending, setSending] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const busy = useRef(false);
+  // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
+  const [unsure, setUnsure] = useState<string | null>(null);
+  const asking = useOperations().some(operation => operation.operationId === unsure && (operation.state === "sending" || operation.state === "unconfirmed"));
+  useEffect(() => {
+    if (!unsure || asking) return;
+    // An answer that got there takes the card away in a moment. A card still here may be answered again: the service takes only one.
+    const timer = setTimeout(() => { setUnsure(null); setSending(null); setChosen({}); setTrouble("没查到它收到了，可以再选一次。"); }, 1500);
+    return () => clearTimeout(timer);
+  }, [unsure, asking]);
 
   const submit = async (answers: Record<string, string>) => {
     if (busy.current || !online) return;
@@ -60,7 +69,7 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
     const reply = await ask("command.run", { spaceId, command });
     busy.current = false;
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
-    if (reply.ok && reply.value.status === "unconfirmed") { setTrouble("还没确认收到，正在核对。"); return; }
+    if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
     setTrouble(!reply.ok ? reply.error.message : reply.value.status === "rejected" ? reply.value.error.message : null);
   };

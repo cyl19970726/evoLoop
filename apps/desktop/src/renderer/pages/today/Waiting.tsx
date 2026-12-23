@@ -1,16 +1,32 @@
 /** 等你: the first one or two large, answered where they are; the rest in a row of small ones, brought up with a press. */
 import { useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { useLink } from "../../data/hooks";
+import { useLink, useSpace, useZone } from "../../data/hooks";
+import { topicValue, watchTopic } from "../../data/store";
+import { dayOf } from "../../../shared/day";
+import type { AppView } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { Question } from "../agent/Question";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
 
-export interface Answered { id: string; question: string; answer: string }
-/** What was answered here while the window lives: the line that stays behind. */
-let answered: Answered[] = [];
-/** So the list of the day's answers does not say these a second time. */
-export const answeredHere = (): ReadonlySet<string> => new Set(answered.map(item => item.id));
+export interface Answered { id: string; question: string; answer: string; at: number }
+/** What was answered here while the window lives, by project: the line that stays behind for the rest of that day. */
+const answered = new Map<string, Answered[]>();
+export const answeredHere = (spaceId: string): Answered[] => answered.get(spaceId) ?? [];
+
+const app = { kind: "app" } as const;
+let watching = false;
+function remember(spaceId: string, item: Answered): void {
+  // A project signed out of leaves nothing behind.
+  if (!watching) {
+    watching = true;
+    watchTopic<typeof app, AppView>(app, () => {
+      const open = (topicValue(app) as AppView | undefined)?.spaces.map(space => space.id);
+      if (open) for (const key of answered.keys()) if (!open.includes(key)) answered.delete(key);
+    }, (_before, message) => message);
+  }
+  answered.set(spaceId, [...answeredHere(spaceId), item]);
+}
 
 const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
 /** No space between two Chinese words, one before a number. */
@@ -21,13 +37,14 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
   items: Item[]; total: number; now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
 }) {
   const online = useLink().state === "online";
+  const { id: spaceId } = useSpace(), zone = useZone(), today = dayOf(now, zone);
   const [picked, setPicked] = useState<string | null>(null);
   const [, redraw] = useState(0);
   const chosen = items.find(item => waitingId(item) === picked);
   const large = chosen ? [chosen, ...items.filter(item => item !== chosen)].slice(0, 2) : items.slice(0, 2);
   const small = items.filter(item => !large.includes(item));
   const open = new Set(items.map(waitingId));
-  const receipts = answered.filter(item => !open.has(item.id));
+  const receipts = answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today);
 
   const card = (item: Item, index: number): ReactNode => {
     const member = memberOf(waitingSession(item) ?? "");
@@ -47,7 +64,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
       </section>
     );
     return <Question key={waitingId(item)} pending={item} keys={index === 0} online={online} className="flex flex-col" head={head} foot={foot}
-      onAnswered={(question, answer) => { answered = [...answered, { id: waitingId(item), question, answer }]; setPicked(null); redraw(value => value + 1); }} />;
+      onAnswered={(question, answer) => { remember(spaceId, { id: waitingId(item), question, answer, at: Date.now() }); setPicked(null); redraw(value => value + 1); }} />;
   };
 
   return (

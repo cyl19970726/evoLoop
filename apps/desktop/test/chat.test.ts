@@ -196,6 +196,21 @@ test("words said into a Turn that the record does not name yet are not lost when
   assert.equal(bodies(chat.last).filter(body => body === "换个做法").length, 1);
 });
 
+test("a choice the service never heard of is let go after a while, so that it can be made again", async t => {
+  const { from, request, spaceId, app } = await open(t, 2);
+  const commands = () => app.opened(spaceId)!.store.outgoing("command");
+  from.loseRequest = true;
+  const reply = await request("command.run", { spaceId, command: { type: "session.message.cancel", messageId: uuid(700), expectedVersion: 1, reason: "使用者撤回" } });
+  assert.equal(reply.ok && (reply.value as { status: string }).status, "unconfirmed");
+  await new Promise(done => setTimeout(done, 1500));
+  assert.equal(commands().length, 1, "it may still be on its way");
+  const now = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => now() + 60_000);
+  const until = now() + 20_000;
+  while (commands().length && now() < until) await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(commands(), []);
+});
+
 test("the answer to a message is lost: it is looked up by its ID and never sent twice", async t => {
   const { from, chat, send } = await open(t, 2);
   from.loseAnswer = true;
