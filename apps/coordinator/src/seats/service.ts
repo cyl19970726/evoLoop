@@ -62,11 +62,21 @@ function operationFor(...parts: string[]) {
   const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+const AHEAD_WAIT_MS = 10_000, INPUT_BUSY_TRIES = 20, INPUT_BUSY_PAUSE_MS = 100;
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+/** Settles with `work`, or after `ms` without it. */
+const within = async (work: Promise<void>, ms: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
+  clearTimeout(timer);
+};
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class SeatService {
   /** Words being delivered right now; one coordinator owns the database, so this is enough to keep two senders apart. */
   private readonly inFlight = new Map<string, Promise<SeatMessageRecord>>();
+  /** The last delivery started of one sender's words to one seat. */
+  private readonly lanes = new Map<string, Promise<void>>();
   /** Refused deliveries, by message: the pump waits longer each time while what it was refused over stays the same. */
   private readonly refusals = new Map<string, { fingerprint: string; tries: number; commands: number; notBefore: number }>();
   private readonly complaints = new Map<string, string>();
@@ -260,7 +270,8 @@ export class SeatService {
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null);
-        if (code) waiting = { code, reason: stopped ? `${stopped.reason}话已经排队，恢复后按先后顺序读。` : WAITING[code] };
+        if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，恢复后按先后顺序读。`, canRelease: stopped.canRelease }
+          : { code, reason: WAITING[code] };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
@@ -329,8 +340,16 @@ export class SeatService {
     const key = flightKey(row);
     const running = this.inFlight.get(key);
     if (running) return running;
-    const next = this.attempt(row, principal, whenBusy).finally(() => this.inFlight.delete(key));
+    // Words said while the sentence before them is still on its way wait for it: taken together they would find the Session's
+    // input taken and be queued instead of spoken into the Turn. A sentence that never answers holds nothing up for long.
+    const lane = `${row.projectId}\u0000${row.seatId}\u0000${row.senderActorId}`;
+    const ahead = this.lanes.get(lane);
+    const next = (ahead ? within(ahead, AHEAD_WAIT_MS) : Promise.resolve())
+      .then(() => this.attempt(row, principal, whenBusy)).finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, next);
+    const settled: Promise<void> = next.then(() => undefined, () => undefined)
+      .then(() => { if (this.lanes.get(lane) === settled) this.lanes.delete(lane); });
+    this.lanes.set(lane, settled);
     return next;
   }
 
@@ -346,7 +365,8 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason ? Promise.resolve(row)
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease
+      ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });
   }
   private hold(row: SeatMessageRecord, code: SeatHoldCode) {
@@ -436,8 +456,7 @@ export class SeatService {
     const { row, sessionId, targetId } = facts;
     if (row.state !== "held") { this.forget(row.messageId); return row; }
     // Words of an identity limited to some Sessions, for a seat with none: say now what would keep them from ever going.
-    if (!sessionId && principal?.sessionIds?.length)
-      return row.held?.code === "SEAT_NO_SESSION" ? row : this.save(row, { held: noSessionForRestricted(), waitCode: null });
+    if (!sessionId && await this.restricted(row, principal)) return this.keep(row, noSessionForRestricted());
     // Posted before the service could record it.
     if (facts.postedTo) return this.save(row, { state: "sent", delivery: "posted", sessionId: facts.postedTo,
       sessionMessageId: targetId, held: null, waitCode: null });
@@ -470,7 +489,12 @@ export class SeatService {
     if (problem) return refuse(problem.code);
 
     if (mayJoin && direct) {
-      const capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
+      // Someone else's input takes the Session for a moment only: ask again rather than queue for it.
+      let capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
+      for (let tries = 0; capability.reasonCode === "SESSION_INPUT_BUSY" && tries < INPUT_BUSY_TRIES; tries++) {
+        await pause(INPUT_BUSY_PAUSE_MS);
+        capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
+      }
       if (capability.available && capability.mode === "steer") {
         const command = { inputId: targetId, operationId: row.operationId, content: row.content,
           ...(row.context ? { context: row.context } : {}), expectedTurnId: capability.expectedTurnId };
@@ -484,7 +508,9 @@ export class SeatService {
             // Nothing was reserved, so nothing was sent: queue it below.
             if ((await this.stored(row)).state !== "sent") {
               if (!(error instanceof DomainError)) throw error;
-              break;
+              if (error.code !== "SESSION_INPUT_BUSY" || tries >= INPUT_BUSY_TRIES) break;
+              await pause(INPUT_BUSY_PAUSE_MS);
+              continue;
             }
             // Proof that nothing left: thrown before the native call, or the adapter refused before writing.
             const busy = error instanceof DomainError && error.code === "SESSION_INPUT_BUSY";
@@ -547,6 +573,15 @@ export class SeatService {
       return await this.deps.signer(projectId, sessionId) ? "MESSAGE_GRANT_MISSING" : "RECIPIENT_UNIDENTIFIED";
     this.complain(row, new Error(`refused with ${code}`));
     return "DELIVERY_REFUSED";
+  }
+
+  /** Whether the sender may only enter some Sessions: by the request's identity, or else by every configured one. */
+  private async restricted(row: SeatMessageRecord, principal: Principal | null): Promise<boolean> {
+    if (principal) return !!principal.sessionIds?.length;
+    if (row.senderOrigin === "hub") return false;
+    const entries = (await this.deps.identities()).filter(entry => entry.actorId === row.senderActorId && entry.projectIds.includes(row.projectId))
+      .map(principalFromAuthEntry).filter(entry => hasPermission(entry, row.projectId, "session"));
+    return entries.length > 0 && entries.every(entry => !!entry.sessionIds?.length);
   }
 
   /** Who held words are sent as later: the sender's identity as it is configured now, never a copy of an old right. */
