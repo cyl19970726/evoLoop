@@ -46,7 +46,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
   const open = new Set(items.map(waitingId));
   const receipts = answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today);
 
-  const card = (item: Item, index: number): ReactNode => {
+  const card = (item: Item): ReactNode => {
     const member = memberOf(waitingSession(item) ?? "");
     const by = member?.name ?? (item.kind === "other" ? kinds[item.item.kind] : null);
     const head = (
@@ -63,7 +63,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
         <p className="mt-auto border-t border-border px-3 py-2 text-label text-warning">要到工作台里处理</p>
       </section>
     );
-    return <Question key={waitingId(item)} pending={item} keys={index === 0} online={online} className="flex flex-col" head={head} foot={foot}
+    return <Question key={waitingId(item)} pending={item} online={online} className="flex flex-col" head={head} foot={foot}
       onAnswered={(question, answer) => { remember(spaceId, { id: waitingId(item), question, answer, at: Date.now() }); setPicked(null); redraw(value => value + 1); }} />;
   };
 

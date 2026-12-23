@@ -267,7 +267,44 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
 
   const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
 
-  await t.test("a request with options takes a press or a number outside a box, and nothing typed into it", async t => {
+  await t.test("what is typed on an agent's page without a click goes into the box, all of it, and chooses nothing", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下"), step(1)], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" }), here = () => box.evaluate((element: Element) => element === document.activeElement);
+    await page.getByRole("region", { name: "需要你选择" }).waitFor();
+    assert.equal(await here(), true, "the box has the focus from the start");
+    await page.keyboard.type("2点前给我");
+    assert.equal(await box.inputValue(), "2点前给我");
+    // A press on what takes no typing gives the focus back, so an input method is composing there when the first key comes.
+    for (const at of [page.getByText("看一下"), page.getByRole("button", { name: /跑了/ }), page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ })]) {
+      await at.click();
+      await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA", undefined, { timeout: 2_000 });
+    }
+    // And a key that still arrives elsewhere is not lost.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.type("3好");
+    assert.equal(await box.inputValue(), "2点前给我3好");
+    assert.equal((await sent("command.run")).length, 0);
+    await page.getByText("看一下").dblclick();
+    await page.waitForTimeout(100);
+    assert.notEqual(await page.evaluate(() => window.getSelection()!.toString()), "", "what is selected to be copied stays selected");
+  });
+
+  await t.test("a number key chooses only while a question's card has the focus, on its agent's page and on today's", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.waitFor();
+    await page.keyboard.press("1");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("2");
+    assert.equal((await sent("command.run")).length, 0, "outside the card a number does nothing");
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("2");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 3_000 });
+    assert.equal((await sent("command.run"))[0].command.answer, "页头右侧");
+  });
+
+  await t.test("a request with options takes a press or a number in its card, and nothing typed into a box", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
     const card = page.getByRole("region", { name: "需要你选择" }), box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await card.waitFor();
@@ -295,7 +332,8 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.deepEqual([said.target, said.content, said.wait], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", true]);
     assert.equal((await sent("command.run")).length, 0, "the request stays open");
 
-    await page.locator("body").evaluate((body: HTMLElement) => { (document.activeElement as HTMLElement | null)?.blur(); body.dispatchEvent(new KeyboardEvent("keydown", { key: "2", isComposing: true, bubbles: true })); });
+    await card.getByText("搜索框放哪里").click();
+    await card.evaluate((element: HTMLElement) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "2", isComposing: true, bubbles: true })));
     assert.equal((await sent("command.run")).length, 0, "a word being chosen is not a number key");
     await page.keyboard.press("2");
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"));
@@ -400,9 +438,11 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     const card = page.getByRole("region", { name: "需要你选择" });
     await card.waitFor();
     await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'decision request changed' }");
+    await card.getByText("搜索框放哪里").click();
     await page.keyboard.press("1");
     await card.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 5_000 });
     await page.evaluate("window.refuse = { code: 'SOMETHING_NEW', message: 'nope' }");
+    await card.getByText("搜索框放哪里").click();
     await page.keyboard.press("2");
     await card.getByText("服务没有收").waitFor({ timeout: 5_000 });
     assert.equal((await sent("command.run")).length, 2);

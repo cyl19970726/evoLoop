@@ -91,7 +91,7 @@ const until = async (fits: () => boolean, what: string) => { for (const limit = 
 const nothingRead = { sessionKey, sessionTitle: "对话", pending: [], turns: [], messagesCursor: null, observedAt: minute(1), partial: true, unsupportedKinds: [],
   live: { cursor: "", resetRequired: true, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null } };
 test("the work directory of a Session was removed: what is here stays, a line says the rest cannot be read, and it is not asked for again", async t => {
-  const { from, app, spaceId, chat } = await open(t, 700);
+  const { from, chat } = await open(t, 700);
   const path = `/session-work/${encodeURIComponent(sessionKey)}/timeline`, asked = () => from.requests.filter(item => item.includes("/timeline")).length;
   from.routes = (_method, at) => at === path ? { status: 200, body: recordRemoved(nothingRead) } : null;
   from.drop();
@@ -114,7 +114,7 @@ test("the directory is removed while the conversation is open: reading further u
 });
 
 test("a service without the field: the record is taken to be away for now, and asked for again", async t => {
-  const { from, app, chat } = await open(t, 700);
+  const { from, chat } = await open(t, 700);
   from.routes = (_method, at) => at === `/session-work/${encodeURIComponent(sessionKey)}/timeline` ? { status: 200, body: { ...recordRemoved(nothingRead), recordGone: undefined,
     limitations: ["工作目录已经不在，原生记录读不到。已保存的消息和回复仍可读。"] } } : null;
   const asked = () => from.requests.filter(item => item.includes("/timeline")).length;

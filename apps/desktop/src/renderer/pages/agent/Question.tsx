@@ -1,10 +1,10 @@
 /**
- * Something the agent waits for the person to choose. One press answers it; a number key does the same while the person is not in a box.
+ * Something the agent waits for the person to choose. One press answers it; a number key does the same while the focus is in the card.
  * An answer of one's own can be typed where the asker takes one. A request with options takes only those (the service refuses anything
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
@@ -36,10 +36,10 @@ function partsOf(pending: Pending): Part[] {
     options: (part.options ?? []).map(option => ({ label: option.label, shown: option.label.replace(advice, ""), note: option.description, advised: advice.test(option.label) })) }));
 }
 
-/** `keys`: this card takes the number keys. `onAnswered` gets what was said, for the line that stays behind. */
+/** `onAnswered` gets what was said, for the line that stays behind. */
 /** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
-export function Question({ pending, keys, online, onAnswered, talkTo, head, foot, className = "my-2.5" }: {
-  pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void;
+export function Question({ pending, online, onAnswered, talkTo, head, foot, className = "my-2.5" }: {
+  pending: Pending; online: boolean; onAnswered: (question: string, answer: string) => void;
   talkTo?: ChatTarget | undefined; head?: ReactNode; foot?: ReactNode; className?: string;
 }) {
   const { id: spaceId } = useSpace();
@@ -88,27 +88,20 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
     if (parts.every(item => next[item.id] !== undefined)) void submit(next);
   };
 
-  // Number keys, when nothing is being typed. The first part without an answer takes them.
-  const current = useRef<(digit: number) => void>(() => {});
-  current.current = digit => {
+  // Number keys while the focus is in this card, outside its boxes. The first part without an answer takes them.
+  const onKeyDown = (event: KeyboardEvent) => {
+    const digit = digitKey(event.nativeEvent);
+    if (digit === null) return;
+    event.preventDefault();
     const part = parts.find(item => chosen[item.id] === undefined);
     const option = part?.options[digit - 1];
     if (part && option && !sending) choose(part, option.label);
   };
-  useEffect(() => {
-    if (!keys) return;
-    const onKey = (event: KeyboardEvent) => {
-      const digit = digitKey(event);
-      if (digit === null) return;
-      event.preventDefault();
-      current.current(digit);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [keys]);
 
   return (
-    <section aria-label="需要你选择" aria-busy={sending !== null} className={`appear overflow-hidden rounded-lg border border-line-strong ${className}`}>
+    // A press anywhere on the card puts the focus in it, and its number keys with it.
+    <section aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
+      className={`appear overflow-hidden rounded-lg border border-line-strong ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>

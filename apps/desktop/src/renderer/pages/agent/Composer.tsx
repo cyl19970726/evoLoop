@@ -5,6 +5,7 @@ import { ArrowUp, Check, ChevronDown } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
+import { useTyping } from "./typing";
 
 const modes = { interject: { name: "插话" }, queue: { name: "排队" } } as const;
 export type Mode = keyof typeof modes;
@@ -15,6 +16,7 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
   const held = !!hold && hold.state !== "released";
+  useTyping(box);
 
   // As tall as its words, up to eight lines.
   useLayoutEffect(() => {

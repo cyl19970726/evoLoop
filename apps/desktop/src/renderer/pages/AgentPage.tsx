@@ -158,7 +158,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
-                {pending.map((item, index) => <Question key={pendingId(item)} pending={item} keys={index === 0} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
+                {pending.map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
