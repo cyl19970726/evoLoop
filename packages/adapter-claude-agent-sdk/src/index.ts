@@ -9,6 +9,7 @@ import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, Runti
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
+import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
@@ -122,6 +123,10 @@ interface LiveTurn {
   settled: boolean;
   /** Tool calls seen in this Turn and not yet answered, by call ID, so the result can complete the step the live stream showed running. */
   openTools: Map<string, RuntimeHistoryItem>;
+  /** The text and thinking blocks the model is writing, and the names of the finished ones. */
+  blocks: StreamedBlocks;
+  /** The last Item written to the ledger; the final answer usually repeats it. */
+  lastItem: RuntimeHistoryItem | null;
   release: () => void;
   done: Promise<void>;
 }
@@ -227,13 +232,14 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   onEvent(_listener: (event: RuntimeEvent) => void): () => void { return () => undefined; }
   private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
   /**
-   * Live steps of a running Turn: each assistant message's text, thinking and tool calls as they are observed, a tool call completed by its result,
-   * and the Turn's start and end. These are the entries the ledger holds a moment later; no reply is streamed character by character.
+   * Live steps of a running Turn: text and thinking as the model writes them, tool calls as they are observed, a tool call completed by its result,
+   * and the Turn's start and end. A finished step is the entry the ledger holds a moment later, under the identity it had from its first word.
    */
   onWorkspaceUpdate(listener: (event: WorkspaceRuntimeUpdate) => void): () => void {
     this.workspaceUpdates.add(listener); return () => this.workspaceUpdates.delete(listener);
   }
-  private emitWorkspace(binding: RuntimeBinding, live: LiveTurn, update: { kind: "entry"; entry: WorkspaceEntry } | { kind: "turn"; turn: import("@evoloop/contracts/session-timeline").WorkspaceTurn }): void {
+  private emitWorkspace(binding: RuntimeBinding, live: LiveTurn, update: { kind: "entry"; entry: WorkspaceEntry } | { kind: "turn"; turn: import("@evoloop/contracts/session-timeline").WorkspaceTurn } |
+    { kind: "text-delta"; itemId: string; delta: string } | { kind: "reasoning-delta"; itemId: string; delta: string; source: "thinking" }): void {
     if (!this.workspaceUpdates.size) return;
     const event = { projectId: binding.projectId, sessionId: binding.sessionId, threadId: binding.nativeThreadId, turnId: live.turnId,
       observedAt: this.now(), ...update } as WorkspaceRuntimeUpdate;
@@ -245,6 +251,14 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     entry.freshness = "live";
     entry.order = { kind: "live-item", key: entry.id, position: null, generation: null };
     return entry;
+  }
+  private emitStreamed(binding: RuntimeBinding, live: LiveTurn, changes: StreamedChange[]): void {
+    for (const change of changes) {
+      if (change.kind === "more") this.emitWorkspace(binding, live, change.type === "text" ? { kind: "text-delta", itemId: change.itemId, delta: change.text }
+        : { kind: "reasoning-delta", itemId: change.itemId, delta: change.text, source: "thinking" });
+      else this.emitWorkspace(binding, live, { kind: "entry", entry: { ...this.liveEntry(binding, live, change.item, "running"),
+        state: change.kind === "start" ? "running" : "interrupted" } });
+    }
   }
   /** bypassPermissions never asks; there is no approval stream to subscribe to. */
   onApprovalRequest(_listener: (request: RuntimeApprovalRequest) => void | Promise<void>): () => void { return () => undefined; }
@@ -548,7 +562,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const released = new Promise<void>(resolveRelease => { release = resolveRelease; });
     const live: LiveTurn = { binding, projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
       controller: new AbortController(), query: null, child: null, sent: false, blocked: false, onSent: null,
-      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(),
+      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(), blocks: new StreamedBlocks(), lastItem: null,
       context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null }, observed: false,
       release, done: Promise.resolve() };
     // Registered before any await so a concurrent read never mistakes this start for an orphan.
@@ -692,6 +706,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       // with) reach this adapter only with this option. A subagent that answers in plain text, without a tool call, was invisible: subagentModels
       // stayed empty. The adapter keeps only the model from those messages, never their content (see drive()).
       forwardSubagentText: true,
+      // Text and thinking as the model writes them. The finished messages still come whole, and the request to the model is the same.
+      includePartialMessages: true,
       ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
       ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
     };
@@ -702,6 +718,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       for await (const message of live.query!) {
         if (message.type === "system" && message.subtype === "init") await this.observeCapabilities(live, message);
         else if (message.type === "assistant" && message.parent_tool_use_id === null) await this.observeAssistant(live, message, binding);
+        else if (message.type === "stream_event") { if (message.parent_tool_use_id === null) this.emitStreamed(binding, live, live.blocks.accept(message.event, message.uuid)); }
         else if (message.type === "user" && message.parent_tool_use_id === null) this.observeToolResults(binding, live, message);
         // A subagent's own messages carry the model it answered with; only its model is kept, never its content.
         else if (message.type === "assistant") { const child = safeModel((message as { message?: { model?: unknown } }).message?.model); if (child) live.subagentModels.add(child); }
@@ -796,20 +813,21 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (answered) live.observedModel = answered;
     const content: unknown[] = Array.isArray(message.message?.content) ? message.message.content : [];
     const items: RuntimeHistoryItem[] = [];
-    content.forEach((block, index) => {
+    content.forEach(block => {
       const value = block as { type?: unknown; text?: unknown; id?: unknown; name?: unknown; thinking?: unknown };
       // Thinking text exactly as Claude returned it. Omitted (empty) or redacted thinking is recorded as unreadable,
       // never filled in; the signature and redacted data are not stored.
-      if (value.type === "thinking" || value.type === "redacted_thinking") items.push({ id: `${message.uuid}:${index}`, type: "reasoning",
+      if (value.type === "thinking" || value.type === "redacted_thinking") items.push({ id: live.blocks.finish(message.message.id, message.uuid, value.type, typeof value.thinking === "string" ? value.thinking : ""), type: "reasoning",
         source: "thinking", text: value.type === "thinking" && typeof value.thinking === "string" && value.thinking.trim() ? value.thinking : null,
         redacted: value.type === "redacted_thinking" });
-      else if (value.type === "text" && nonempty(value.text)) items.push({ id: `${message.uuid}:${index}`, type: "agentMessage", text: value.text, phase: "commentary" });
+      else if (value.type === "text" && nonempty(value.text)) items.push({ id: live.blocks.finish(message.message.id, message.uuid, "text", value.text), type: "agentMessage", text: value.text, phase: "commentary" });
       // Tool input can carry file contents or secrets; only the call identity is kept.
       else if (value.type === "tool_use" && nonempty(value.id)) items.push({ id: value.id, type: "toolCall", name: nonempty(value.name) ? value.name : null });
     });
     for (const item of items) {
       try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
+      live.lastItem = item;
       if (binding) {
         if (item.type === "toolCall") live.openTools.set(item.id, item);
         this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed") });
@@ -835,9 +853,13 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   }
 
   private async settle(live: LiveTurn, settlement: TurnSettlement, answer: { id: string; text: string } | null): Promise<void> {
-    if (answer && settlement.status === "completed")
-      await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId,
-        item: { id: answer.id, type: "agentMessage", text: answer.text, phase: "final_answer" } });
+    this.emitStreamed(live.binding, live, live.blocks.drop());
+    if (answer && settlement.status === "completed") {
+      // The result repeats the closing text. It is the same step, so it keeps the name that text was streamed under.
+      const last = live.lastItem, repeated = last?.type === "agentMessage" && last.text === answer.text;
+      const item: RuntimeHistoryItem = { id: repeated ? last.id : answer.id, type: "agentMessage", text: answer.text, phase: "final_answer" };
+      await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item });
+    }
     await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "turn.settled", at: this.now(), turnId: live.turnId, ...settlement });
     live.settled = true;
     this.emitWorkspace(live.binding, live, { kind: "turn", turn: { id: live.turnId, state: settlement.status, startedAt: null, completedAt: settlement.completedAtUtc,
