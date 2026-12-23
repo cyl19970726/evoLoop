@@ -46,3 +46,8 @@ test("words for a seat interject unless the sender asks to queue", () => {
 test("a change of main Session names the tenure it replaces", () => {
   assert.equal(seatAssignRequest.safeParse({ operationId: id, sessionId: id, reason: "换" }).success, false);
 });
+
+test("a segment from a service that does not send againFrom still shows its entries", () => {
+  const segment = { from: null, to: "2026-01-03T00:00:00.000Z" } as Parameters<typeof inSeatSegment>[0];
+  assert.equal(inSeatSegment(segment, "2026-01-02T00:00:00.000Z"), true);
+});

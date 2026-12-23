@@ -112,6 +112,7 @@ export interface SeatDetail {
 /**
  * When an entry counts as said, for `inSeatSegment`: the time its words entered the Session; without saved words behind it,
  * the start of its Turn (so a reply that finishes after the change stays with the question), else its own time.
+ * Use it together with `inSeatSegment`, always as a pair: a client does not compare times itself.
  */
 export function seatEntryTime(entry: { sentAt?: string; occurredAt: string | null },
   turn?: { sentAt?: string; startedAt: string | null } | null): string | null {
@@ -121,13 +122,15 @@ export function seatEntryTime(entry: { sentAt?: string; occurredAt: string | nul
  * Whether something at `at` (from `seatEntryTime`) belongs to the segment. No time at all: keep it. A time with no fraction
  * may have been cut to the second by the runtime, so it stands for that whole second: a segment keeps it when the two
  * overlap, and where a later stretch of the same Session begins within that second, the later one alone keeps it.
+ * `at` comes from `seatEntryTime`; use the two as a pair and do not compare times yourself. A segment from a service
+ * that does not yet send `againFrom` counts as having none.
  */
 export function inSeatSegment(segment: Pick<SeatSegment, "from" | "to" | "againFrom">, at: string | null): boolean {
   if (at === null) return true;
   const time = Date.parse(at), latest = time % 1000 === 0 ? time + 999 : time;
   if (segment.from !== null && latest < Date.parse(segment.from)) return false;
   if (segment.to !== null && time >= Date.parse(segment.to)) return false;
-  return segment.againFrom === null || latest < Date.parse(segment.againFrom);
+  return segment.againFrom == null || latest < Date.parse(segment.againFrom);
 }
 
 export interface SeatSuccessionPreview {
