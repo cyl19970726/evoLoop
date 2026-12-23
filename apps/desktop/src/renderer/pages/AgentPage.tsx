@@ -8,6 +8,7 @@ import { ask, chatDraftKey, editMessage, useChat, useDraft, useLink, useSpace, u
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
 import { readTime, sessionStates } from "../shell/state";
+import { Unfinished } from "../shell/Unfinished";
 
 /**
  * A stand-in for package C2 (canvas boards Agent, AgentWide): it reads and sends for real, and looks like nothing. C2 replaces this file and keeps
@@ -20,7 +21,8 @@ export function AgentPage({ member }: { member: TeamMember }) {
       <PageHead title={member.name}>
         {state && <><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />{state.word}</>}
       </PageHead>
-      {member.chat && <Chat target={member.chat} />}
+      <Unfinished>这一页的样子还没做，现在能看对话、发消息。</Unfinished>
+      {member.chat ? <Chat target={member.chat} /> : <p className="px-5 py-4">它现在没有打开的会话，还不能跟它说话。</p>}
     </>
   );
 }
@@ -37,14 +39,16 @@ function Line({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceE
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发送", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
 function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatTarget }) {
-  const { id: spaceId } = useSpace(), { operationId, state } = message;
+  const { id: spaceId } = useSpace(), { operationId, state, error } = message;
+  // Said into a Turn, and nobody can tell whether it arrived: saying it again is a new message.
+  const doubtful = error?.code === "DELIVERY_UNCONFIRMED";
   return (
     <div className="flex flex-col items-end gap-1 px-5 py-2">
       <p className="max-w-[80%] whitespace-pre-wrap rounded-lg bg-raised px-3 py-2">{message.content}</p>
       <p className="flex items-center gap-2 text-label text-text-secondary">
-        <span>{sendStates[state]}{state === "refused" && message.error ? `：${message.error.message}` : ""}</span>
-        {(state === "refused" || state === "unconfirmed") && <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.retry", { spaceId, operationId })}>再发一次</button>}
-        {state === "refused" && <button type="button" className="text-foreground hover:underline" onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
+        <span>{sendStates[state]}{(state === "refused" || doubtful) && error ? `：${error.message}` : ""}</span>
+        {(state === "refused" || state === "unconfirmed") && <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.retry", { spaceId, operationId })}>{doubtful ? "再说一遍" : "再发一次"}</button>}
+        {(state === "refused" || doubtful) && <button type="button" className="text-foreground hover:underline" onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
       </p>
     </div>
   );
@@ -63,7 +67,7 @@ function Chat({ target }: { target: ChatTarget }) {
           before={chat.data.older === "failed" && <p className="px-5 py-2 text-center text-label text-text-secondary">更早的没有读到。
             <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
           after={chat.data.outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)} />
-      ) : <div className="flex-1" />}
+      ) : <p role="status" className="flex-1 px-5 py-4">{chat.freshness === "failed" || chat.freshness === "saved" ? "" : "正在读对话"}</p>}
       {!following && <Button className="absolute bottom-24 left-1/2 -translate-x-1/2" onClick={() => list.current?.toEnd()}>回到最新</Button>}
       <Composer target={target} onSent={() => list.current?.toEnd()} />
     </div>

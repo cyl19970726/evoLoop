@@ -56,6 +56,9 @@ try {
   await wait(100);
   console.log(`text grew; distance from the end: ${await page.read(`${list}.scrollHeight - ${list}.clientHeight - ${list}.scrollTop`)}`);
   await page.picture(join(out, "4b-发话和回答.png"));
+  service.doubt = true;
+  await page.type("textarea", "先停一下"); await page.press("发送"); await page.until("再说一遍");
+  await page.picture(join(out, "4c-没确认收到.png"));
   console.log(`the Dock says ${await page.inMain("electron.app.getBadgeCount()")}`);
 
   await page.closeWindow();
