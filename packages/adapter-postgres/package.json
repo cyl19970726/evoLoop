@@ -16,6 +16,7 @@
     "./object-jump": "./dist/object-jump.js",
     "./leader-notice-packets": "./dist/leader-notice-packets.js",
     "./work-board": "./dist/work-board.js",
+    "./project-events": "./dist/project-events.js",
     "./decisions-for-me": "./dist/decisions-for-me.js",
     "./message-groups": "./dist/message-groups.js",
     "./ordinary-run-submission": "./dist/ordinary-run-submission.js",

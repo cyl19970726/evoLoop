@@ -250,6 +250,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/project-events.md",
+      "title": "项目事件流",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",

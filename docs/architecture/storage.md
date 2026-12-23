@@ -216,6 +216,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `leader_notice_packet` / `_attempt` / `_item` / `_mode` | 089 | 一个包合并多条通知，每包不超过 8192 字节；每项有独立状态与版本，同一通知同时只在一个未结束的包里；每次送达尝试一行，消息 ID 与即时输入 ID 恰有其一 |
 | 视图 `leader_event_record` | 104、106、108 | 只记录、不是通知的事件：Run 已按请求停止、关注项已解决、通知撤回、队伍追加、开始、结束、直派记录 |
 | `sched_event` / `sched_event_floor` | 105、107 | 调度事件：与引起它的状态变化在同一事务里写一小行，序号与 `leader_work_change` 共用项目锁；只有元数据（种类、从谁到谁、Session、Task、主体种类与编号、前后状态），没有正文列，标题和链接读取时从主体表取。触发器挂在通知、通知包、Task、队伍项（Session 队伍和旧的批量队伍 `resident_queue_entry`）、Run、交付、消息、即时输入、验收安排、观察、关闭、复核表上。Session 队伍项的追加（`task.queued`）、恢复（`task.resumed`）、轮到开始（`task.turn`）、挂起（`task.held`）、撤下（`task.removed`）、移动（`task.reordered`）、Run 结束放行（`task.released`）都写事件；空闲时的即时输入开一轮，只记 `message.started`，不再同时记 `message.queued`。`sched_event_floor` 记每个项目被清理过的最高序号，游标低于它即 `resetRequired`。保留 30 天：协调服务在持有写锁时，启动后 1 分钟和之后每 6 小时调用 `purge_sched_event(days, batch)` |
+| `project_event` / `project_event_floor` | 199 | 项目事件：哪个对象变了、第几版，与变化在同一事务里写，没有标题和正文。序号在提交时才分配，用单独的 `project-event:<project>` 锁，所以项目内后取号的不会先提交。保留 7 天，见[项目事件流](project-events.md#7-服务这边) |
 
 ### 外部连接与出站
 
