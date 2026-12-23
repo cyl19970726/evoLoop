@@ -66,3 +66,16 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   for (const phase of ["retrying", "reworking", "message_pending"])
     assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
 });
+
+test("a release is offered only when it would do something", () => {
+  const can = (value: Parameters<typeof recoveryHold>[0]) => recoveryHold(value)!.canRelease;
+  assert.equal(can({ phase: "blocked" }), true);
+  assert.equal(can({ phase: "blocked", failureCategory: "quota_exhausted" }), true);
+  assert.equal(can({ phase: "blocked", providerHold: "quota_exhausted" }), false);
+  assert.equal(can({ phase: "blocked", providerHold: "authentication_failed" }), false);
+  assert.equal(can({ phase: "blocked", selfReleasing: true }), false);
+  assert.equal(can({ phase: "blocked", causeState: "unknown" }), false);
+  assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
+  assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);
+  for (const phase of ["retrying", "reworking", "message_pending", "awaiting_acceptance"]) assert.equal(can({ phase }), false);
+});

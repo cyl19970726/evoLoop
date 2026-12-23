@@ -263,14 +263,18 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 **停住的会话。** 恢复门没开时，空闲的 Session 不能直启：能力查询答 `available: false`，提交在写任何记录之前以同一代码拒绝（409），不会是“结果不明”；有轮次在跑时插话照常。代码和说给人看的原因由 `recoveryHold` 一处给出：
 
-| 情况 | 代码 | 原因里说什么 |
-| --- | --- | --- |
-| 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 |
-| 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对，不提放行 |
-| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复，不提放行 |
-| 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 |
-| 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 |
-| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复，不提放行 |
+| 情况 | 代码 | 原因里说什么 | `canRelease` |
+| --- | --- | --- | --- |
+| 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 | false |
+| 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false |
+| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复 | false |
+| 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false |
+| 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
+| 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |
+| 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 | false |
+| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复 | false |
+
+**给不给放行按钮只看 `canRelease`。** 原因来自停住或恢复时，即时输入的能力答复和席位的 `blocked`、`held`、`waiting` 都带它；别的原因不带。客户端只在它为 `true` 时给放行，不按代码值猜。它说的是这个会话的状态，能不能由当前这个人放行仍按权限判断。
 
 排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
 
