@@ -482,6 +482,23 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.doesNotMatch(await page.locator("body").innerText(), /要你点|放行|会话/);
   });
 
+  await t.test("offline, nothing is said to be going on, and Enter says why nothing was sent", async t => {
+    const running = chatOf([words("q", "看一下"), { ...step(1), state: "running", durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
+    const { page, sent } = await open(t, dist, { chat: running });
+    await page.locator("main header").getByRole("button", { name: /正在运行/ }).waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "offline", since: at(1) });
+    await page.locator("main header").getByRole("button", { name: "离线" }).waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在|运行中/);
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await box.fill("接上再说");
+    await box.press("Enter");
+    await page.getByText("离线，这句还没发，留在框里。接上以后再按回车。").waitFor({ timeout: 3_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await box.inputValue(), "接上再说");
+    await push(page, "link", { state: "online", chat: true });
+    await page.getByText("离线，这句还没发").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
     const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),

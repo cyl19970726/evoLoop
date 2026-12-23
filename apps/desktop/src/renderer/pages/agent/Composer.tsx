@@ -15,6 +15,9 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
   const [mode, setMode] = useState<Mode>("interject"), [trouble, setTrouble] = useState<string | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
+  // Enter with no connection: why nothing happened is said by the box, until it is back.
+  const [unsent, setUnsent] = useState(false);
+  if (unsent && !offline) setUnsent(false);
   const held = !!hold && hold.state !== "released";
   useTyping(box);
 
@@ -29,7 +32,8 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
     const content = text.trim();
-    if (!content || sending.current || offline) return;
+    if (!content || sending.current) return;
+    if (offline) { setUnsent(true); return; }
     sending.current = true;
     const reply = await ask("chat.send", { spaceId, target, content, whenBusy: held ? "queue" : busy ? mode : "interject", fromBox: true });
     sending.current = false;
@@ -45,6 +49,7 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
 
   return (
     <form onSubmit={event => void send(event)} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
+      {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">

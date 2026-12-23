@@ -94,7 +94,7 @@ const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMem
 
 function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
   useWholeMessage(sessionKey, entry);
-  const running = entry.state === "running";
+  const { offline } = useChatActions(), running = entry.state === "running" && !offline;
   const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
@@ -120,9 +120,9 @@ function Handover({ at, by, reason }: { at: string; by: string; reason: string }
 // ---- What it did --------------------------------------------------------------------------------------------------------------------------
 
 function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
-  const { toggle } = useChatActions();
+  const { toggle, offline } = useChatActions();
   const { words, failures } = groupSummary(row.steps, row.running);
-  const now = row.running ? row.steps.findLast(step => step.state === "running") : undefined;
+  const now = row.running && !offline ? row.steps.findLast(step => step.state === "running") : undefined;
   return (
     <div className="flex flex-col items-start gap-1 py-1">
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}

@@ -89,10 +89,12 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
 
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
+  // With no connection nothing is known to be going on.
+  const offline = link.state === "offline" || link.state === "stopped";
   const busy = view?.session === "working";
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
-  const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou, !!view && view.older !== "end");
+  const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end");
   // What reading further up changes, whatever row happens to be on top.
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
@@ -101,7 +103,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />, [latestFailure, hold]);
 
   const actions = useMemo<ChatActions>(() => ({
-    spaceId, me: space.actorId,
+    spaceId, me: space.actorId, offline,
     toggle: id => {
       const open = new Set(kept(name).open);
       // What a closed step held is let go: it is read again if it is opened again.
@@ -130,7 +132,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return member.roleId === roleId ? member : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, redraw, team, onOpenAgent]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, redraw, team, onOpenAgent]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -148,7 +150,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
   return (
     <ChatContext.Provider value={actions}>
-      <Header name={member.name} state={view?.session ?? member.state} asks={waiting} asked={pending[0] ? askedAbout(pending[0]) : ""} stopped={blockedOnYou} entries={last?.entries ?? []} turns={last?.turns ?? []} />
+      <Header name={member.name} offline={offline} state={view?.session ?? member.state} asks={waiting} asked={pending[0] ? askedAbout(pending[0]) : ""} stopped={blockedOnYou} entries={last?.entries ?? []} turns={last?.turns ?? []} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />

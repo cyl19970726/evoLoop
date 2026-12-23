@@ -7,6 +7,8 @@ export interface ChatActions {
   spaceId: string;
   /** The person at this computer. */
   me: string;
+  /** No connection: nothing is said to be going on. */
+  offline: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */
