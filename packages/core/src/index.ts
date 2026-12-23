@@ -52,6 +52,7 @@ import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
 export { taskAnswerInputBlock } from "./task-collaboration.js";
 import { applyQueue } from "./queues/index.js";
+export { HELD_FOR_HANDOVER } from "./queues/index.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { applyEvaluation, taskSignature } from "./evaluation/index.js";
@@ -60,6 +61,7 @@ export { RuntimeWorkflowService, describeTurnEffort, mergeRunActual } from "./ru
 export { applyProviderHoldRelease } from "./provider-hold.js";
 import type { Clock, ContentHasher, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { assertRequiredLines } from "./required-lines.js";
+const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET"]);
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
 import { applySessionRecovery, type RecoveryAuthority } from './session-recovery.js';
@@ -344,9 +346,9 @@ export class WorkflowService {
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
-        // A provider hold is a temporary state, not a decision about this command: nothing is journalled, so the same operation
-        // ID is evaluated afresh once the hold is released instead of replaying the refusal forever.
-        if (error instanceof DomainError && error.code === "PROVIDER_HELD") throw error;
+        // A provider hold, or a queue release or claim that cannot happen yet, is a temporary state, not a decision about this
+        // command: nothing is journalled, so the same operation ID is evaluated afresh later instead of replaying the refusal forever.
+        if (error instanceof DomainError && NOT_JOURNALLED.has(error.code)) throw error;
         if (error instanceof DomainError) {
           result = {
             status: "rejected", operationId: command.operationId, code: error.code,

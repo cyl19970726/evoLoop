@@ -19,6 +19,7 @@ import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
 import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
 import { LiveUseReminder } from "../../../apps/coordinator/src/completion/live-use-reminder.ts";
+import { ResidentQueuePump } from "../../../apps/coordinator/src/resident-queue/pump.ts";
 import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
 import { canonicalTaskInputJson, taskInputSignature } from "../../core/src/task-input.ts";
 import { reserveRuntime } from "../../core/src/runtime/reserve.ts";
@@ -700,4 +701,118 @@ test("renaming a daily copy keeps its wording and the line the service added", a
   await rename("改任务页（补做二）");
   const renamed = await task(copy.taskId);
   assert.deepEqual([renamed.acceptance, renamed.content], [before.acceptance, before.content]);
+});
+
+/** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */
+function pumpOn(queueId: string, beforeRelease?: () => Promise<unknown>) {
+  const errors: string[] = [];
+  let pending = beforeRelease;
+  const service = Object.assign(Object.create(queueFlow) as WorkflowService, {
+    listResidentQueues: async (principal: Principal, project: string) =>
+      (await queueFlow.listResidentQueues(principal, project)).filter(queue => queue.id === queueId),
+    execute: async (principal: Principal, command: Command) => {
+      if (command.type === "queue.release" && pending) { const once = pending; pending = undefined; await once(); }
+      return queueFlow.execute(principal, command);
+    },
+  });
+  const pump = new ResidentQueuePump({ workflow: service, credentials: async () => [lead], enabled: async () => true, canWrite: () => true,
+    pollIntervalMs: 60_000, onError: error => errors.push(String((error as Error).message)) });
+  return { errors, tick: () => pump.tick() };
+}
+const entriesOf = async (queueId: string) => (await uow.read(projectId, reader => reader.queue!.getResidentQueue(queueId)))!.entries
+  .sort((a, b) => a.position - b.position);
+/** A recovery gate that is busy with something else than this claim, then open again. */
+const gateBusy = (session: string) => pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',
+  cause_id=$3,cause_state='failed',reason='test: a failed message',version=version+1 WHERE project_id=$1 AND session_id=$2`,
+  [projectId, session, randomUUID()]);
+const gateOpen = (session: string) => pool.query(`UPDATE session_recovery_gate SET phase='open',cause_kind=NULL,cause_id=NULL,
+  cause_state=NULL,reason='',version=version+1 WHERE project_id=$1 AND session_id=$2`, [projectId, session]);
+async function claimedAndDelivered(extra: Record<string, unknown> = {}) {
+  const session = await freshSession(), first = await started(extra);
+  const queue = await queueOf(session, [first]);
+  const claimed = await queue.claim(0);
+  const deliveryId = await deliverRun(first, claimed.reserved, `doc://pump-${first}`);
+  return { session, first, queue, claimed, deliveryId };
+}
+const observe = (taskId: string, deliveryId: string, result: "used" | "failed") => apply({ type: "observation.record", taskId, deliveryId,
+  observer: checker.actorId, observerKind: "agent", result, evidence: "Looked again", reason: "Checked",
+  conditionResults: [result === "used" ? { number: 1, result: "passed" } : { number: 1, result: "failed", reason: "打不开" }] }, checker);
+
+test("a release the recovery gate cannot take yet leaves nothing behind: the pump releases once the gate is open", async () => {
+  const { session, first, queue, deliveryId } = await claimedAndDelivered();
+  await handOver(first, deliveryId);
+  const pump = pumpOn(queue.queueId);
+  await gateBusy(session);
+  await pump.tick(); await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await gateOpen(session);
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, [], "waiting is not an error");
+});
+
+test("sent back between the pump's read and the release, then judged used again: the next round releases", async () => {
+  const { first, queue, deliveryId } = await claimedAndDelivered();
+  await handOver(first, deliveryId);
+  const pump = pumpOn(queue.queueId, () => observe(first, deliveryId, "failed"));
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await observe(first, deliveryId, "used");
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, []);
+});
+
+test("an accepted release the recovery gate cannot take yet is retried too (the same fault, older than `used`)", async () => {
+  const { session, first, queue, deliveryId } = await claimedAndDelivered({ completionBoundary: "delivered" });
+  await apply(accept(first, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  await apply(await close(first, deliveryId));
+  const pump = pumpOn(queue.queueId);
+  await gateBusy(session);
+  await pump.tick(); await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await gateOpen(session);
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, []);
+});
+
+test("a queue item held because its handed-over prerequisite was sent back goes on by itself after the next handover", async () => {
+  const session = await freshSession(), first = await started(), next = await started();
+  const queue = await queueOf(session, [first, next]);
+  const claimed = await queue.claim(0);
+  const deliveryId = await deliverRun(first, claimed.reserved, `doc://pump-${first}`);
+  await handOver(first, deliveryId);
+  await queue.release(0, claimed.claimId!);
+  await observe(first, deliveryId, "failed");
+  const pump = pumpOn(queue.queueId);
+  await pump.tick(); await pump.tick(); await pump.tick();
+  const waiting = (await entriesOf(queue.queueId))[1]!;
+  assert.deepEqual([waiting.state, waiting.holdCode], ["held", "dependency"]);
+  assert.match(waiting.holdReason!, /重新交了以后，这一项自动接着走/);
+  assert.deepEqual(pump.errors, []);
+  await observe(first, deliveryId, "used");
+  await pump.tick();
+  const going = (await entriesOf(queue.queueId))[1]!;
+  assert.deepEqual([going.state, going.holdCode], ["claimed", null]);
+  assert.deepEqual(pump.errors, []);
+});
+
+test("a Run reserved before the prerequisite was ever handed over does not count as having been let through", async () => {
+  const session = await freshSession(), dependent = await started();
+  const early = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId: early, taskId: dependent, sessionId: session,
+    expectedVersion: await version(dependent), input: "Do it." });
+  await finishRun(early, "failed");
+  const later = await freshSession();
+  const { taskId, deliveryId, merge } = await accepted(91, plan());
+  await new PgLeaderWorkWriter(pool).setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId: dependent,
+    expectedTaskVersion: await version(dependent), expectedDependencyVersion: 0, dependsOnTaskIds: [taskId], reason: "Needs it after all" });
+  merge();
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  await apply(use(taskId, deliveryId, "bad", "打不开。"), user);
+  const held = await run({ type: "runtime.run.reserve", runId: randomUUID(), taskId: dependent, sessionId: later,
+    expectedVersion: await version(dependent), input: "Do it." });
+  assert.equal(held.status === "rejected" && held.code, "TASK_DEPENDENCY_BLOCKED", JSON.stringify(held));
+  assert.doesNotMatch((await indexRow(dependent)).nextAction, /本件已开工/);
 });

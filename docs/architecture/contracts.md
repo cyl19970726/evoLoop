@@ -438,7 +438,7 @@
 | `merged` | `delivered`，加上交付写明的 PR 已在主干 |
 | `used` | `delivered`；本轮交过 PR 的，最新交付须是本轮那一个 PR 且已在主干；再加当前交付上一条好的真用记录 |
 
-**一轮一个 PR。** `merged` 的任务始终绑一个 PR。`used` 的任务“交了”以后被退回（记“不好”，或验收者又记没做到）结束这一轮：那个 PR 已经合并，修复可以开新 PR；同一轮里换 PR 在交付时拒绝（`TASK_PR_MISMATCH`）。`used` 的任务也可以只交不是 PR 的成果。
+**一轮一个 PR。** `merged` 的任务始终绑一个 PR。`used` 的任务“交了”以后被退回（记“不好”，或验收者又记没做到）结束这一轮：那个 PR 已经合并，修复可以开新 PR；同一轮里换 PR 在交付时拒绝（`TASK_PR_MISMATCH`）。限制：PR 已合并、“交了”还没记下时验收者记 `failed`，这一轮不算结束，仍不能换新 PR（`merged` 档原来就是如此）。`used` 的任务也可以只交不是 PR 的成果。
 
 `used` 和 `merged` 一样，不能配验收前置 `release`（`ACCEPTANCE_PRECONDITION_CONFLICT`）：真用本来就在发布之后。`task.update` 可以改 `completionBoundary`，只限待处理并要任务决定权。`used` 的任务不能凭决定关闭，也不能用于“只需决定”的任务。
 
@@ -482,9 +482,15 @@
 
 **到日子。** `GET /api/projects/:projectId/live-use`（`work live-use [--due]`）一次读出全部“交了、还没有好记录”的任务：约定、交了的时间、`due`（约定时间已到）、`forYou`（约定的人是调用者）；到日子早的在前，没约定的在后。`work inbox` 的 `liveUses` 只列自己到日子的。约定时间一到，约定的人有受管会话的，系统发一条消息（每份交付、每版约定一次）；使用者本人没有受管会话，看这份清单。过期照样列着，不自动算过，也不自动关闭。今天页还没有接这份清单。
 
-**交了又被退回时的下游。** 按下游自己有没有开工分，和前置现在的状态无关。“已开工”指下游已经有过一次预留成功的 Run：预留本来就要过依赖检查，有过就说明当时放行过。开过工的不再拦，不管前置后来返工、记 `failed` 还是改标题出了新修订；没开过工的（待办，或 `task.start` 了但没预留过 Run）重新等前置“交了”。工作索引里依赖它的任务带 `dependencies[].liveUseFailed`，下一步写“前一件又没过”，开过工的另写“照做，由安排的人核对”。
+**交了又被退回时的下游。** 按下游自己有没有开工分，和前置现在的状态无关。“已开工”指下游在这个前置第一次“交了”以后，有过一次预留成功的 Run。更早的 Run（比如加依赖之前跑的）不算。开过工的不再拦，不管前置后来返工、记 `failed` 还是改标题出了新修订；没开过工的（待办，或 `task.start` 了但没有这样的 Run）重新等前置“交了”。工作索引里依赖它的任务带 `dependencies[].liveUseFailed`，下一步写“前一件又没过”，开过工的另写“照做，由安排的人核对”。
 
-**队列和恢复闸。** `handed_over` 放行认领和 `accepted` 一样清掉会话的恢复闸。闸还在处理别的事（不是开着，也不是正等这个认领）时，认领先留着，下一轮再放；“交了”照记。
+**队列和恢复闸。** `handed_over` 放行认领和 `accepted` 一样清掉会话的恢复闸。闸还在处理别的事（不是开着，也不是正等这个认领）时，认领先留着，下一轮再放；“交了”和验收照记。
+
+**“还放不了”不记账。** `queue.release` 此刻放不了（没验收通过、交了此刻不算数、闸在忙）时抛 `QUEUE_RELEASE_NOT_YET`，和 `PROVIDER_HELD` 一样不写操作日志，同一个操作号以后重新判断；水泵不当错误，下一轮再问。`accepted` 放行走同一规则（此前闸忙时记成 `STORAGE_REJECTED`，同号一直读回它）。
+
+**前置交了又被退回。** 队列里下一项挂成 `dependency`，原因写“前一件交了又被退回：它重新交了以后，这一项自动接着走”。这种挂起不用 Lead 解：水泵每轮再问，前置重新交了、闸开着就接着领；还不行时抛 `QUEUE_DEPENDENCY_NOT_YET`，不记账。其他原因的 `dependency` 挂起仍要解挂。
+
+限制：`queue.claim` 碰上闸忙仍记为 `SESSION_RECOVERY_REQUIRED`，同一操作号读回它，要改过队列或条目后才重新领（`used` 之前就是如此）。
 
 **改任务不动没改的验收。** `task.update` 没带 `acceptanceItems`、`notPass` 时，存着的验收文字和正文原样保留，系统追加的行（每日复制的迟启规则）不丢。
 
@@ -1081,6 +1087,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - `queue.extendBudget` 是受控恢复中有边界的显式追加：当前登记控制者以队列版本和旧上限做 CAS，记录新上限、理由与依据，保留累计 attempts、claim 及历史决定；变更后的队列版本须重新采纳。
 - `queue.retryFailed` 只针对原 claim 最新、已确认 `failed` 或 `interrupted` 的 Run，固定原失败 Run、Run 版本与 inputHash、Task 修订、Session gate 和原 claim。
 - `queue.continue.rework`：已完成 retry 且原 claim 仍等待验收时，独立复核可要求同 Task 返工。依据是业务输入变更时，控制者先修订并重新封存 Task 业务输入、amend 并 readopt 队列；依据是合法问答时，固定前一 Task 通道的真实问答。随后以 `queue.continue.rework` 固定 gate 版本、最近 completed Run 的 ID、version、inputHash、active 执行配置及依据。
+- `queue.release` 此刻放不了时拒绝（`QUEUE_RELEASE_NOT_YET`）且不记账。
 - `queue.unhold` 只处理仍可解除的普通 hold，不越过预算耗尽或 Session recovery gate。
 
 **不变量与失败保证。**

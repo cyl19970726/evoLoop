@@ -103,12 +103,13 @@ CREATE FUNCTION task_handed_over_delivery(project uuid, task_ref uuid) RETURNS u
     AND NOT task_delivery_sent_back(k.project_id,h.delivery_id)
 $$;
 
--- Whether a prerequisite no longer holds its dependent back for having been handed over. A dependent that once reserved a Run was let
--- through and stays through, whatever the prerequisite does afterwards; one that never did needs a handover that still counts.
+-- Whether a prerequisite no longer holds its dependent back for having been handed over. A dependent that reserved a Run after the
+-- prerequisite was first handed over was let through and stays through, whatever the prerequisite does afterwards. A Run from
+-- before that says nothing about this prerequisite: such a dependent needs a handover that still counts.
 CREATE FUNCTION task_prerequisite_handed_over(project uuid, dependent uuid, prerequisite uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT task_handed_over_delivery(project,prerequisite) IS NOT NULL OR (
-    EXISTS (SELECT 1 FROM task_handover h WHERE h.project_id=project AND h.task_id=prerequisite)
-    AND EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=project AND r.task_id=dependent))
+  SELECT task_handed_over_delivery(project,prerequisite) IS NOT NULL OR EXISTS (
+    SELECT 1 FROM runtime_run r WHERE r.project_id=project AND r.task_id=dependent AND r.created_at>=
+      (SELECT min(h.handed_over_at) FROM task_handover h WHERE h.project_id=project AND h.task_id=prerequisite))
 $$;
 
 -- The Leader work index sees a handover and a use as changes of the Task (and of the Tasks that wait for it).

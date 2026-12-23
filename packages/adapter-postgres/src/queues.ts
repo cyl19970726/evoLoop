@@ -174,7 +174,7 @@ export class PgResidentQueue {
     await this.client.query('SELECT session_recovery_slot_lock($1,$2)',[this.projectId,e.sessionId]);
     const gate=await this.client.query('SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2 FOR UPDATE',[this.projectId,e.sessionId]);
     if(gate.rows[0]?.phase!=='open')throw new DomainError('SESSION_RECOVERY_REQUIRED','Session recovery gate blocks a new queue claim');
-    if(!await this.residentQueueDependenciesMet(queueId,entryId)){await this.holdResidentQueueEntry(queueId,entryId,'dependency','prerequisite not accepted');return null;}
+    if(await this.residentQueueDependencies(queueId,entryId)!=='met'){await this.holdResidentQueueEntry(queueId,entryId,'dependency','prerequisite not accepted');return null;}
     try{await this.assertQueueVacant(e.taskId,e.sessionId);}catch(error){
       if(error instanceof Error&&error.message==='QUEUE_OCCUPIED'){
         await this.holdResidentQueueEntry(queueId,entryId,'occupied','Task or Session has an active queue claim');return null;
@@ -191,15 +191,21 @@ export class PgResidentQueue {
     await this.client.query('UPDATE resident_queue_entry SET state=\'claimed\',hold_code=NULL,hold_reason=NULL,claim_id=$4,version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3',[this.projectId,queueId,entryId,claimId]);
     await this.insertAttempt(claimId,1,attempt);return (await this.getResidentQueueClaim(claimId))!;
   }
-  async residentQueueDependenciesMet(queueId:string,entryId:string):Promise<boolean>{
-    const r=await this.client.query(`SELECT COALESCE(bool_and(d.state IS NOT DISTINCT FROM 'released' AND COALESCE(c.release_kind='accepted'
-        OR c.release_kind='handed_over' AND (EXISTS(SELECT 1 FROM task t WHERE t.project_id=c.project_id AND t.task_id=c.task_id AND t.state='done')
-          OR task_prerequisite_handed_over(e.project_id,e.task_id,c.task_id)),false)),true) AS met
+  async residentQueueDependencies(queueId:string,entryId:string):Promise<'met'|'handover_withdrawn'|'unmet'>{
+    const r=await this.client.query(`SELECT COALESCE(bool_and(met),true) AS met,
+        COALESCE(bool_and(met OR handed),true) AS only_handovers FROM (
+      SELECT d.state IS NOT DISTINCT FROM 'released' AND COALESCE(c.release_kind='accepted'
+          OR c.release_kind='handed_over' AND (EXISTS(SELECT 1 FROM task t WHERE t.project_id=c.project_id AND t.task_id=c.task_id AND t.state='done')
+            OR task_prerequisite_handed_over(e.project_id,e.task_id,c.task_id)),false) AS met,
+        COALESCE(c.release_kind='handed_over',false) AS handed
       FROM resident_queue_entry e CROSS JOIN LATERAL unnest(e.depends_on) AS needed(entry_id)
       LEFT JOIN resident_queue_entry d ON d.project_id=e.project_id AND d.queue_id=e.queue_id AND d.entry_id=needed.entry_id
       LEFT JOIN resident_queue_claim c ON c.project_id=d.project_id AND c.queue_id=d.queue_id AND c.entry_id=d.entry_id AND c.claim_id=d.claim_id
-      WHERE e.project_id=$1 AND e.queue_id=$2 AND e.entry_id=$3`,[this.projectId,queueId,entryId]);
-    return r.rows[0].met===true;
+      WHERE e.project_id=$1 AND e.queue_id=$2 AND e.entry_id=$3) needed`,[this.projectId,queueId,entryId]);
+    return r.rows[0].met===true?'met':r.rows[0].only_handovers===true?'handover_withdrawn':'unmet';
+  }
+  async liftResidentQueueDependencyHold(queueId:string,entryId:string):Promise<void>{
+    await this.client.query("UPDATE resident_queue_entry SET state='queued',hold_code=NULL,hold_reason=NULL,version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3 AND state='held' AND hold_code='dependency'",[this.projectId,queueId,entryId]);
   }
   private async insertAttempt(claimId:string,sequence:number,a:Omit<QueueAttempt,'projectId'|'claimId'|'sequence'|'reservedAt'|'actualRunTaskRevisionId'>):Promise<QueueAttempt>{const r=await this.client.query('INSERT INTO resident_queue_attempt(project_id,claim_id,sequence,run_id,operation_id,task_revision_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[this.projectId,claimId,sequence,a.runId,a.operationId,a.taskRevisionId]);return attemptOf(r.rows[0]);}
   async appendResidentQueueAttempt(claimId:string,a:Omit<QueueAttempt,'projectId'|'claimId'|'sequence'|'reservedAt'|'actualRunTaskRevisionId'>,maxRuns:number):Promise<QueueAttempt|null>{
@@ -238,16 +244,20 @@ export class PgResidentQueue {
     if((x.acceptance_mode&&(!e.useRequired||x.task_consumer&&x.task_consumer!==e.consumerId||
       run.rows[0].state!=='completed'||x.source_run_version!==run.rows[0].version))||
       (e.useRequired&&(!x.observation_id||x.result!=='used')))return false;
-    if(await this.input(this.client,this.projectId,e.taskId)!==e.sourceInputJson)return false;
+    if(await this.input(this.client,this.projectId,e.taskId)!==e.sourceInputJson||!await this.releaseGateOpen(claimId,e.sessionId))return false;
     await this.client.query("UPDATE resident_queue_claim SET release_kind='accepted',released_at=now(),delivery_id=$3,observation_id=$4,closure_id=$5 WHERE project_id=$1 AND claim_id=$2",[this.projectId,claimId,x.delivery_id,x.observation_id??null,x.closure_id]);
     await this.client.query("UPDATE resident_queue_entry SET state='released',version=version+1,updated_at=now() WHERE project_id=$1 AND queue_id=$2 AND entry_id=$3",[this.projectId,e.queueId,e.id]);return true;
   }
+  /** A recovery gate still working through this Session keeps the claim for a later round (the release trigger would refuse the
+   * write). Acceptance and handover stand; only the release waits. */
+  private async releaseGateOpen(claimId:string,sessionId:string):Promise<boolean>{
+    await this.client.query('SELECT session_recovery_slot_lock($1,$2)',[this.projectId,sessionId]);
+    const gate=(await this.client.query('SELECT phase,claim_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2 FOR UPDATE',[this.projectId,sessionId])).rows[0];
+    return !gate||gate.phase==='open'||gate.phase==='awaiting_acceptance'&&gate.claim_id===claimId;
+  }
   /** A `used` Task that is handed over waits for its use outside the queue: the next item does not wait for it (DEC-073). */
   private async releaseHandedOver(claimId:string,e:ResidentQueueEntry,runId:string):Promise<boolean>{
-    // A recovery gate that is still working through this Session keeps the claim; the next round releases it. The handover stands.
-    await this.client.query('SELECT session_recovery_slot_lock($1,$2)',[this.projectId,e.sessionId]);
-    const gate=(await this.client.query('SELECT phase,claim_id FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2 FOR UPDATE',[this.projectId,e.sessionId])).rows[0];
-    if(gate&&gate.phase!=='open'&&!(gate.phase==='awaiting_acceptance'&&gate.claim_id===claimId))return false;
+    if(!await this.releaseGateOpen(claimId,e.sessionId))return false;
     const handed=(await this.client.query(`SELECT d.delivery_id FROM delivery d WHERE d.project_id=$1 AND d.run_id=$3
       AND d.delivery_id=task_handed_over_delivery($1,$2)`,[this.projectId,e.taskId,runId])).rows[0];
     if(!handed||await this.input(this.client,this.projectId,e.taskId)!==e.sourceInputJson)return false;

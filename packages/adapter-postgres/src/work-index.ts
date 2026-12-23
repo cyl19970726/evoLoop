@@ -1383,7 +1383,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
           'liveUseFailed',${schema.liveUse ? `dt.state='in_progress' AND task_handed_over_delivery(d.project_id,d.depends_on_task_id) IS NULL
             AND EXISTS(SELECT 1 FROM task_handover h WHERE h.project_id=d.project_id AND h.task_id=d.depends_on_task_id
               AND task_delivery_sent_back(h.project_id,h.delivery_id))` : "false"},
-          'dependentStarted',EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=d.project_id AND r.task_id=d.task_id))
+          'dependentStarted',${schema.liveUse ? `EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=d.project_id AND r.task_id=d.task_id
+            AND r.created_at>=(SELECT min(h.handed_over_at) FROM task_handover h WHERE h.project_id=d.project_id
+              AND h.task_id=d.depends_on_task_id))` : "false"})
           ORDER BY dt.title,d.depends_on_task_id) AS items
         FROM task_dependency d JOIN task dt ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
         WHERE d.project_id=facts.project_id AND d.task_id=facts.task_id) dependencies ON true
