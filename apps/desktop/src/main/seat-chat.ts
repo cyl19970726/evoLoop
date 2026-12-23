@@ -4,7 +4,7 @@
  * where the next one took over.
  */
 import type { SeatDetail, SeatMessage, SeatSegment } from "@evoloop/contracts/seats";
-import { inSeatSegment } from "@evoloop/contracts/seats";
+import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatPatch, ChatPush, ChatSegment, ChatView, OutgoingMessage, Snapshot } from "../shared/bridge";
 import { applyChat } from "../shared/chat";
@@ -37,14 +37,21 @@ interface Part { snapshot: Snapshot<ChatView> | undefined; leave: () => void }
 /** The words an entry is, by their ID: a saved message, or what was typed into a Turn. */
 const idOfMessage = (entry: WorkspaceEntry): string | null => inputIdOf(entry) ?? (entry.id.startsWith("message:") ? entry.id.slice("message:".length) : null);
 
-/** When an entry counts as said, for the stretch it belongs to: the start of its Turn, so a reply that ends after the change stays with its question. */
-const saidAt = (turns: ChatSegment["turns"], entry: WorkspaceEntry): string | null => turns.find(turn => turn.id === entry.turnId)?.startedAt ?? entry.occurredAt;
+/** When an entry counts as said, for the stretch it belongs to (docs/architecture/agent-seats.md, 读聊天): the service's rule, not one of this page's. */
+const saidAt = (turns: ChatSegment["turns"], entry: WorkspaceEntry): string | null => seatEntryTime(entry, turns.find(turn => turn.id === entry.turnId));
+/**
+ * What the Session that holds the seat now (`live`) is still pushing carries no sending time: it is shown where it comes, and the next
+ * reading places it.
+ */
+const pushed = (segment: SeatSegment, live: string | null, entry: WorkspaceEntry): boolean => entry.freshness === "live" && segment.sessionKey === live;
 /** Whether the stretch shows the entry. */
-function belongs(segment: SeatSegment, moved: ReadonlySet<string>, turns: ChatSegment["turns"], entry: WorkspaceEntry): boolean {
+function belongs(segment: SeatSegment, live: string | null, moved: ReadonlySet<string>, turns: ChatSegment["turns"], entry: WorkspaceEntry): boolean {
   const message = idOfMessage(entry);
   if (message !== null && moved.has(message)) return false;
-  return inSeatSegment(segment, saidAt(turns, entry));
+  return pushed(segment, live, entry) ? segment.to === null : inSeatSegment(segment, saidAt(turns, entry));
 }
+const turnBelongs = (segment: SeatSegment, live: string | null, turn: ChatSegment["turns"][number]): boolean =>
+  turn.state === "running" && segment.sessionKey === live ? segment.to === null : inSeatSegment(segment, seatEntryTime({ occurredAt: turn.startedAt }, turn));
 
 class SeatRoom {
   private readonly listeners = new Set<(push: ChatPush) => void>();
@@ -70,6 +77,11 @@ class SeatRoom {
   private segments(): SeatSegment[] {
     const newest = this.source?.data?.detail.segments ?? [], known = new Set(newest.map(segment => segment.seq));
     return [...newest, ...this.earlier.filter(segment => !known.has(segment.seq))];
+  }
+  /** The Session that holds the seat now. */
+  private live(): string | null {
+    const head = this.segments()[0];
+    return head && head.to === null ? head.sessionKey : null;
   }
   private olderSeq(): number | null {
     return this.earlierSeq !== undefined ? this.earlierSeq : this.source?.data?.detail.olderSeq ?? null;
@@ -119,7 +131,7 @@ class SeatRoom {
   private hasMore(segment: SeatSegment, view: ChatView): boolean {
     if (view.older === "end") return false;
     const from = segment.from, { entries, turns } = view.segments[0]!;
-    return from === null || !entries.some(entry => { const at = saidAt(turns, entry); return at !== null && Date.parse(at) < Date.parse(from); });
+    return from === null || !entries.some(entry => { const at = pushed(segment, this.live(), entry) ? null : saidAt(turns, entry); return at !== null && Date.parse(at) < Date.parse(from); });
   }
 
   private view(): ChatView | null {
@@ -139,7 +151,7 @@ class SeatRoom {
       return { sessionKey: segment.sessionKey,
         handover: !cut && segment.handover && segment.handover.fromSessionKey ? { at: segment.handover.at, by: segment.handover.by, reason: segment.handover.reason } : null,
         // A Session that held the seat twice is two stretches: each has only its own Turns.
-        entries: (read?.entries ?? []).filter(entry => belongs(segment, moved[index]!, turns, entry)), turns: turns.filter(turn => inSeatSegment(segment, turn.startedAt)) };
+        entries: (read?.entries ?? []).filter(entry => belongs(segment, this.live(), moved[index]!, turns, entry)), turns: turns.filter(turn => turnBelongs(segment, this.live(), turn)) };
     }).reverse();
 
     const oldest = shown.at(-1), oldestView = oldest ? this.parts.get(oldest.sessionKey)?.snapshot?.data : null;
@@ -191,8 +203,8 @@ class SeatRoom {
     const read = part.snapshot?.data?.segments[0];
     if (!segment || !read) return;
     const moved = this.moved(segments)[index]!;
-    const shown = (entry: WorkspaceEntry | undefined) => !!entry && belongs(segment, moved, read.turns, entry);
-    const patches = push.patches.filter((patch: ChatPatch) => patch.op === "entry" ? shown(patch.entry) : patch.op === "text" ? shown(read.entries.find(entry => entry.id === patch.entryId)) : patch.op !== "turn" || inSeatSegment(segment, patch.turn.startedAt));
+    const shown = (entry: WorkspaceEntry | undefined) => !!entry && belongs(segment, this.live(), moved, read.turns, entry);
+    const patches = push.patches.filter((patch: ChatPatch) => patch.op === "entry" ? shown(patch.entry) : patch.op === "text" ? shown(read.entries.find(entry => entry.id === patch.entryId)) : patch.op !== "turn" || turnBelongs(segment, this.live(), patch.turn));
     // A new message of this computer's in the record: its row below has to go.
     const target = seatTargetKey(this.seatId), waiting = new Set(this.deps.outgoing(target).map(item => item.messageId));
     if (patches.some(patch => patch.op === "entry" && waiting.has(idOfMessage(patch.entry) ?? ""))) { this.arrange(); return; }

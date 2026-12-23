@@ -35,7 +35,7 @@ function world() {
     shown: (_target, ids) => shown.push(...ids),
   });
   const segment = (seq: number, sessionKey: SessionKey, from: string | null, to: string | null, fromSessionKey: SessionKey | null) =>
-    ({ seq, sessionKey, from, to, handover: fromSessionKey ? { at: from!, by: "统筹", reason: "换一个会话接着做", fromSessionKey, toSessionKey: sessionKey, transfers: [], missingGrants: [] } : null });
+    ({ seq, sessionKey, from, to, againFrom: null as string | null, handover: fromSessionKey ? { at: from!, by: "统筹", reason: "换一个会话接着做", fromSessionKey, toSessionKey: sessionKey, transfers: [], missingGrants: [] } : null });
   let pushed: Snapshot<ChatView> | undefined;
   return {
     chats, outgoing, shown, pushed: () => pushed!.data!,
@@ -150,6 +150,25 @@ test("older stretches that cannot be read are said to have failed, and can be as
   await new Promise(done => setImmediate(done));
   assert.deepEqual(lines(w.pushed()).map(item => item.words), [["早先的话"], ["现在的话"]]);
   assert.equal(w.pushed().older, "end");
+});
+
+test("words said right after the change stay, though their Turn reports its start to the second only", () => {
+  const w = world(), changed = "2026-01-01T08:10:00.500Z";
+  const turnOf = { id: "turn-9", state: "completed", startedAt: at(10), sentAt: "2026-01-01T08:10:00.700Z", completedAt: at(11), origin: null };
+  w.say("owned:new", [{ ...(said("9", 10, "紧接着说的") as object), sentAt: turnOf.sentAt } as never, { id: "native:a", kind: "message", role: "assistant", body: "紧接着的回复", turnId: "turn-9", occurredAt: null, origin: null } as never]);
+  w.turns("owned:new", [turnOf as never]);
+  w.held([w.segment(2, "owned:new", changed, null, "owned:old"), w.segment(1, "owned:old", null, changed, null)]);
+  w.watch();
+  assert.deepEqual(lines(w.pushed()).map(item => item.words), [[], ["紧接着说的", "紧接着的回复"]]);
+});
+
+test("what the Session of the seat is pushing now is shown, though it has no sending time yet", () => {
+  const w = world();
+  w.held([w.segment(2, "owned:new", at(10), null, "owned:old"), w.segment(1, "owned:old", null, at(10), null)]);
+  w.watch();
+  // Said into a Turn that had begun before the seat came to this Session.
+  w.stream("owned:new", { id: "native:b", kind: "message", role: "assistant", body: "正在写", turnId: "turn-early", occurredAt: at(5), freshness: "live", origin: null } as never);
+  assert.deepEqual(lines(w.pushed()).map(item => item.words), [[], ["正在写"]]);
 });
 
 /** The stand-in service with one seat: said words are written down and put into whichever Session holds it. */
