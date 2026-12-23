@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal, type ResidentQueue, type ResidentQueueEntry }
   from "@evoloop/contracts";
-import { HELD_FOR_HANDOVER, type WorkflowService } from "@evoloop/core";
+import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
 
 const terminal=new Set(["completed","failed","interrupted"]);
@@ -47,7 +47,7 @@ export class ResidentQueuePump {
     const entries=[...queue.entries].sort((a,b)=>a.position-b.position);
     for(const entry of entries){
       if(entry.state==="claimed"&&entry.claimId&&!entry.holdCode)await this.releaseIfAccepted(queue,entry,lead);
-      const waitsForHandover=entry.state==="held"&&entry.holdCode==="dependency"&&entry.holdReason===HELD_FOR_HANDOVER;
+      const waitsForHandover=entry.state==="held"&&entry.holdCode==="handover_withdrawn";
       if(entry.state!=="queued"&&!waitsForHandover)continue;
       if(await this.deps.messageBusy?.(queue.projectId,entry.sessionId))continue;
       if(entry.dependsOn.some(id=>entries.find(x=>x.id===id)?.state!=="released"))continue;
@@ -57,17 +57,22 @@ export class ResidentQueuePump {
       const generation=[queue.projectId,queue.id,entry.id,String(queue.adoptedVersion),String(entry.version)];
       const claimId=queueIntentId("claim",...generation);
       const runId=queueIntentId("run",...generation,"1");
-      const operationId=queueIntentId("run.reserve",...generation,"1");
-      let result;
-      try{result=await this.deps.workflow.execute(lead,{type:"queue.claim",projectId:queue.projectId,
+      const claim=(operationId:string)=>this.deps.workflow.execute(lead,{type:"queue.claim",projectId:queue.projectId,
         queueId:queue.id,entryId:entry.id,expectedVersion:queue.version,claimId,runId,
-        runOperationId:operationId,operationId});}
+        runOperationId:operationId,operationId});
+      let result;
+      try{
+        result=await claim(queueIntentId("run.reserve",...generation,"1"));
+        // Only a result saved by an older build can say this: it journalled a busy gate. Ask again under one more ID.
+        if(result.status==="rejected"&&result.code==="SESSION_RECOVERY_REQUIRED")
+          result=await claim(queueIntentId("run.reserve",...generation,"1","after-gate"));
+      }
       catch(error){
         if(error instanceof Error&&error.message==='SESSION_MESSAGE_BUSY')return;
         // A held provider starts nothing: the entry stays queued with no saved result and is claimed afresh after the release.
         if(error instanceof DomainError&&error.code==='PROVIDER_HELD')return;
-        // The entry still waits for its prerequisite's next handover; others may go on.
-        if(error instanceof DomainError&&error.code==='QUEUE_DEPENDENCY_NOT_YET')continue;
+        // The entry still waits for its prerequisite's next handover, or its Session's recovery gate is busy; others may go on.
+        if(error instanceof DomainError&&(error.code==='QUEUE_DEPENDENCY_NOT_YET'||error.code==='QUEUE_CLAIM_NOT_YET'))continue;
         throw error;
       }
       if(result.status==="rejected"&&!["QUEUE_NOT_ADOPTED","VERSION_CONFLICT","ENTRY_UNAVAILABLE"].includes(result.code))

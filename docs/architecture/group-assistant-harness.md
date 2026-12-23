@@ -169,9 +169,9 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **闸门不可用时发出的消息要补录。** 这类消息服务端起初没有记录。闸门恢复后，三种时机会把它补交给 `POST .../outbound/<ID>/late`：同一个操作重试；同一个群的下一次经闸门的发送（每次最多 20 条）；或者手动运行 `evoloop group late --group <群 ID>`。每次只补本群自己的记录，别的群的记录留给那个群的助手。服务端回 4xx（无权、群不存在、冲突、格式不对）的，本机记成放弃，不再提交，14 天后照常清理；连不上或 5xx 的，留到下一次。`/late` 和 `/outbound` 一样只许本群的助手或有管理权的人调用；服务端已有这条记录的，和 `/result` 一样只许原发送者或管理者写结果。服务端按 observe 判定（命中规则的记为 `would_block`），时间记成实际发出的时间（不晚于现在、不早于 7 天前），发送结果一并写上，`send_detail` 以“闸门不可用时发出”开头。所以它会进台账，也算进“最近发过的”和“问过的”历史。服务端其实已经判过这个操作的（只是应答没回来），以那次判定为准；那次判的是拦下时，记录保持拦下，不再写结果，这种情况只在本机记的模式已经过时才会出现。
 
-**刚从 observe 改成 enforce 时。** 本机记的模式要等下一次判定才更新，最长 24 小时。这期间闸门不可用，本机仍会按 observe 照发；服务端读不出配置时也按 observe 应答，CLI 会把它记 24 小时。所以把项目改成 enforce 时，要么删掉各台机器上的 `EVOLOOP_STATE_DIR/group-send/targets/`，要么等满 24 小时才算真正生效，并且这一天避开发布。
+**刚从 observe 改成 enforce 时。** 本机记的模式要等下一次判定才更新，最长 24 小时。这期间闸门不可用（包括服务端读不出配置，见下一段），本机仍会按 observe 照发。所以把项目改成 enforce 时，要么删掉各台机器上的 `EVOLOOP_STATE_DIR/group-send/targets/`，要么等满 24 小时才算真正生效，并且这一天避开发布。
 
-服务端读不出项目的闸门模式（配置文件缺失或不合法）时，按 observe 判定并记一条警告，不会因此拦下或返回 500。闸门自己给出的拒绝，比如拦下、没有权限、群不存在，是应答，不是故障，任何设置下都不发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
+服务端读不出闸门的配置（integrations 文件不合法，或者 `groupHarness` 这一段校验不过）时，什么都不判，`/outbound` 返回 503 `SEND_GATE_UNAVAILABLE` 并记一条警告。它不会按 observe 判：那样 enforce 项目的消息会全部放行。CLI 把它当作闸门不可用：本机 24 小时内记的是 observe 才发，记的是 enforce 或没有记录就不发。没有 integrations 文件、或者没有 `groupHarness` 段，是正常情况，按 observe 判。闸门自己给出的拒绝，比如拦下、没有权限、群不存在，是应答，不是故障，任何设置下都不发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
 
 **先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block` 逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
 
@@ -181,13 +181,15 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | --- | --- |
 | 超过 5 行 | 非空行多于 5。用 `--daily-todo` 发、且 harness 在 24 小时内给过本群带内容的待办单时，放宽到 10 行（标题加 8 项和一行说明） |
 | 含英文错误码 | 形如 `FORBIDDEN_X`、`TASK_ALREADY_DELIVERED` 的大写下划线词（至少两段是纯字母，所以 `TT_20261221_001` 这类单号不算），`XxxError`、`XxxException`，以及 `HTTP 403` 这类状态码 |
-| 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同，或字二元组的 Dice 相似度不低于 0.8 |
-| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群有相似度不低于 0.6 的已放行问句，且观察器在它放行之后又看到过本群更新的来信（按 wx-cli 事件游标比较，记在 `group_incoming_seen`）；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与） |
+| 跟最近 3 条重复 | 与本群最近 3 条已放行出站去掉空白和标点后相同；或者两条点到的单号、账号、三位以上数字和邮箱完全一样，并且字二元组的 Dice 相似度不低于 `repeatSimilarity`（默认 0.8）。只差一个单号或尾号的两条是两件事，不算重复 |
+| 问了对方已经答过的 | 是问句（含问号，或某行以“吗”“么”结尾），且（a）7 天内本群发出过同一个问题，并且被问的一方已经回答；或（b）命中某条有效做法的全部关键词（没有关键词的做法不参与）。“同一个问题”：两句点到的单号、账号、三位以上数字和邮箱完全一样（都没有也算一样；用 `-` 或 `_` 连起来的多段编号整串算一个，`TTE-20261223-001` 和 `-002` 是两单），并且相似度不低于 `questionSimilarity`（默认 0.6）。“被问的一方”：问句用 `@名字` 点了某位负责人（`groups[].owners` 的 `label`）时，只算这位负责人；否则算本群负责人以外的任何发言人；读不出发言人的消息不算。群没有配 `owners`（包括配置里没列出的群）时分不清谁是哪一方，这条（a）一律不成立。“回答”：群助手在问句放行之后才读到的、被问的一方发的消息（读到的时间要晚于放行；放行时已经读过群的，游标还要在那时最新的游标之后），本身不是问句（对方反问“K-9001 是哪个订单？”不算回答；已知限制：不带问号、也不以“吗”“么”结尾的反问，比如“K-9001 是哪个订单”，仍会被当成回答），并且对得上问题：问句点到了单号或数字的，回答里要出现其中一个；问句什么都没点的，回答和问句的相似度不低于 `answerSimilarity`（默认 0.3）。来信由观察器从群助手自己的读群命令里记下（`group_incoming_message`，迁移 202）。观察器在一轮结束后才入库，同一轮里先读群、再提问时，入库时间和游标都会晚于提问，所以按“读到的时间”判断：取那次读群命令的开始时间（Codex 的条目给出 `startedAtMs`，没有就用 `completedAtMs`）。运行时没给时间的来信一律不算回答，宁可放过，不错拦。这两个时间只在观察器读条目时才要（`listItems` 的 `commandTimes`）；其他调用方拿到的条目和以前逐字节一样，运行证据的摘要不受影响。命中时，说明里只引用那条来信的游标，不抄来信正文 |
 | 只有“在查”“请等” | 去掉标点和空白后只由“在查、在核、请等、稍等、收到、正在处理、我看下、马上”之类组成，且不含数字、单号或邮箱 |
 
 拦下时返回每条命中的规则和说明，群助手改写或不发。判定是确定的规则，不调用模型。
 
-**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
+**存储。** `group_outbound`：群、Session、出站 ID、正文（不超过 2000 字）及其摘要、类型（普通或待办单）、判定（放行、拦下，或观察模式下的 `would_block`）、命中的规则和说明、是否问句、是否带结果、判定时看到的最新来信游标、发送者、创建时间、发送结果和时间。正文、判定和规则不可改，只能写一次发送结果。`group_incoming_seen`：每群观察器看到的最新来信游标。
+
+**来信存什么、存多久、谁能读。** `group_incoming_message` 存游标、发言人（微信原始标识）、正文（截到 1000 字）、读到的时间（`read_at`，没有就是空）和观察器入库的时间（`seen_at`，按它清理）。只存配置 `groups` 里列出的群；名册里在岗、配置里没列的群只推进游标，不存正文。存之前去掉 NUL 等控制字符（换行和制表符保留），一条怪消息不会让这一轮的来信全部丢失。泵每小时删一次 `incomingRetentionDays`（默认 14 天，可设 7–30）之前看到的来信。没有读这张表的接口，判定说明里也不抄来信正文；能读到全文的只有直连数据库的人。图片、文件、转账类消息，wx-cli 给出文字（`text` 或 `content`）时也照存；这类消息的文字是什么格式还没核实。读接口 `GET .../group-harness/outbound?groupId&verdict&since`，CLI `evoloop group outbound`。
 
 ### 5.6 每轮记账
 
@@ -199,7 +201,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 ## 6. 配置与权限
 
-私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。协调服务入口经 `group-harness/wiring.ts` 读这份配置，每次用到都重新读：没有 `groupHarness`，或只有 `enabled: false` 的条目时，泵每轮只读一次配置，不碰任何 harness 表、运行时、任务或消息；Turn 的上下文原样不变；发送闸按 observe 判定（`group-harness-wiring.test.ts`）。
+私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。协调服务入口经 `group-harness/wiring.ts` 读这份配置，每次用到都重新读：没有 `groupHarness`，或只有 `enabled: false` 的条目时，泵每轮只读一次配置，不碰任何 harness 表、运行时、任务或消息；Turn 的上下文原样不变；发送闸按 observe 和默认阈值判定（`group-harness-wiring.test.ts`）。`groupHarness` 校验不过时，泵和 Turn 上下文也是这样，泵的日志写出错的路径和规则，同一个原因只打一次；发送闸则不判，返回 503（见 5.5）。
 
 ```json
 {
@@ -215,12 +217,14 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
     "takeover": { "signals": [{ "text": "检查下", "category": "ask" }, { "text": "重新", "category": "correct" }, { "text": "我来", "category": "do" }] },
     "orders": { "failuresBeforeReminder": 2, "stallHours": 48, "dailyTodoAt": "10:00", "dailyTodoLimit": 8 },
     "sendGate": "observe",
+    "gateRules": { "repeatSimilarity": 0.8, "questionSimilarity": 0.6, "answerSimilarity": 0.3 },
+    "incomingRetentionDays": 14,
     "groups": [{ "groupId": "<群名册登记项>", "owners": [{ "senderId": "<微信原始发言人标识>", "label": "负责人" }], "dailyTodo": true }]
   }]
 }
 ```
 
-`orders` 省略时取上面的默认值；`dailyTodoAt` 设为 `null` 关掉待办单，单个群用 `groups[].dailyTodo: false` 关掉（名册里在岗、配置里没列出的群默认发）。`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
+`groupHarness` 这一段校验不过（比如阈值超出范围）时，只有 harness 关掉：配置文件的其他部分照常生效，泵的日志写出错的路径和规则，不写取值，同一个原因只打一次；发送闸什么都不判，`/outbound` 返回 503，CLI 按闸门不可用处理；Turn 上下文不加 harness 部分。`orders` 省略时取上面的默认值；`dailyTodoAt` 设为 `null` 关掉待办单，单个群用 `groups[].dailyTodo: false` 关掉（名册里在岗、配置里没列出的群默认发）。`takeover.signals` 省略时用默认五个信号（检查下、为什么 记为问；重新、修一下 记为纠正；我来 记为自己动手）。补位记录只存 `label`，不存发言人标识。
 
 | 动作 | 谁能做 |
 | --- | --- |
@@ -241,6 +245,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
 | 196 | `group_outbound`、`group_incoming_seen` |
 | 197 | `group_turn_observation` 的记账列 `platform_writes`、`bypass_sends` 和读账用的索引 |
+| 202 | `group_incoming_message`：观察器看到的配置里列出的群的来信（游标、发言人、正文、读到的时间），供“问了对方已经答过的”判断谁答了什么，保留 `incomingRetentionDays` 天 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。
 

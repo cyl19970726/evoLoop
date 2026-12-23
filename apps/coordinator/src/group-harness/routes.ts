@@ -6,7 +6,7 @@ import { hasPermission, isProjectMember, type Principal } from "@evoloop/contrac
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
-import { OutboundRefusal, recordLateOutbound, sendGateModeOrObserve, submitOutbound, type LateOutboundStore, type SendGateMode } from "./outbound.js";
+import { DEFAULT_GATE_SETTINGS, OutboundRefusal, readSendGate, recordLateOutbound, SendGateUnavailable, submitOutbound, type GateSettings, type LateOutboundStore, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -32,6 +32,8 @@ const orderRef = z.string().trim().min(1).max(200).regex(/^[^\x00-\x1f\x7f]+$/);
 const keywords = z.array(z.string().trim().min(1).max(30)).max(5).default([]);
 /** The send gate's mode for one project: enforce only when its enabled groupHarness entry says so. */
 export type SendGateModeOf = (projectId: string) => Promise<SendGateMode>;
+/** The gate's thresholds and the group's owners for one project and group; throws when the configuration cannot be read. */
+export type GateSettingsOf = (projectId: string, groupId: string) => Promise<GateSettings>;
 export interface LateOutboundRouteDeps {
   service: Pick<WorkflowService, "getProject">;
   outbound(projectId: string): LateOutboundStore;
@@ -59,7 +61,7 @@ export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutbou
 }
 
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
-  sendGateMode: SendGateModeOf = async () => "observe"): void {
+  sendGateMode: SendGateModeOf = async () => "observe", gateSettings: GateSettingsOf = async () => DEFAULT_GATE_SETTINGS): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
@@ -180,16 +182,22 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
   });
 
   // The send gate (§5.5): judge one message before the CLI sends it, then record what the send command did.
-  app.post("/api/projects/:projectId/group-harness/outbound", async request => {
+  app.post("/api/projects/:projectId/group-harness/outbound", async (request, reply) => {
     const p = project(request.params);
     const body = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message") }).parse(request.body);
     const who = await groupHarnessReader(service, request.principal, p.projectId);
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
-    const mode = await sendGateModeOrObserve(() => sendGateMode(p.projectId),
-      error => request.log.warn({ code: "GROUP_SEND_GATE_MODE_UNREADABLE", projectId: p.projectId, err: error }, "send gate mode unreadable; observing"));
+    let gate: { mode: SendGateMode; settings: GateSettings };
+    try {
+      gate = await readSendGate(async () => ({ mode: await sendGateMode(p.projectId), settings: await gateSettings(p.projectId, body.groupId) }),
+        error => request.log.warn({ code: "SEND_GATE_UNAVAILABLE", projectId: p.projectId, err: error }, "send gate configuration unreadable; nothing judged"));
+    } catch (error) {
+      if (error instanceof SendGateUnavailable) return reply.code(503).send({ code: "SEND_GATE_UNAVAILABLE", message: error.message });
+      throw error;
+    }
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), mode);
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), gate.mode, gate.settings);
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   registerLateOutboundRoute(app, { service, now: () => clock.now(), outbound: projectId => new PgGroupOutbound(pool, projectId),

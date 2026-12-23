@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
+import type { ListItemsOptions, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
@@ -1971,7 +1971,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     return { data: turns as RuntimeTurn[], nextCursor: nonempty(result?.nextCursor) ? result.nextCursor : null };
   }
 
-  async listItems(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimePage<unknown>> {
+  async listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options: ListItemsOptions = {}): Promise<RuntimePage<unknown>> {
     this.owned(binding);
     if (!nonempty(turnId)) throw new RuntimeProtocolError("turn ID required");
     const result = object(await this.request("thread/items/list", { threadId: binding.nativeThreadId, turnId, limit: 100, ...(cursor ? { cursor } : {}) }));
@@ -1979,7 +1979,12 @@ export class CodexAppServerAdapter implements RuntimePort {
     const items = result.data.map(entry => {
       const wrapper = object(entry), item = object(wrapper?.item);
       if (wrapper?.turnId !== turnId || !item || !nonempty(item.id) || !nonempty(item.type)) throw new RuntimeProtocolError("item page does not match requested owned turn");
-      return item;
+      // Only when asked: a command's start and end, which the page keeps on the entry rather than the item (the group harness needs when a group
+      // read ran). Unasked, the item is returned as stored: run evidence digests these items.
+      if (!options.commandTimes || item.type !== "commandExecution") return item;
+      const valid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+      const times = Object.fromEntries((["startedAtMs", "completedAtMs"] as const).filter(key => !valid(item[key]) && valid(wrapper[key])).map(key => [key, wrapper[key]]));
+      return Object.keys(times).length ? { ...item, ...times } : item;
     });
     return { data: items, nextCursor: nonempty(result.nextCursor) ? result.nextCursor : null };
   }

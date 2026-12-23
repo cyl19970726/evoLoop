@@ -27,7 +27,7 @@ Accept: text/event-stream
 
 - 用 `fetch` 读流，不用 `EventSource`（它带不了 `Authorization`）。关掉这个请求的总超时。
 - 每帧是 `event: <kind>`、一行 `data: <JSON>`，存下来的事件和 `beat` 另有 `id: <序号>`。`data` 里也有 `kind`，只看 `data` 就够。
-- `after` 是整数，大于等于 0。也认 `Last-Event-ID` 请求头，两个都有时以请求头为准，和 `work-board/stream` 一样。
+- `after` 是整数，大于等于 0，只写数字；空着或写别的都回 400。也认 `Last-Event-ID` 请求头，两个都有时以请求头为准，和 `work-board/stream` 一样。
 - 不认识的 `kind` 忽略。`ready.protocol` 比自己认识的大就停下，提示升级客户端。
 
 帧的顺序：
@@ -201,4 +201,6 @@ SELECT project_event_invalidate_positions();
 
 **聊天文字多快到。** 在同一台机器上，用假的原生进程按 App Server 协议吐字，量到客户端收到为止：每 50 毫秒吐一段时，中位 0.8 毫秒，最慢 5.4 毫秒；每 5 毫秒吐一段时，中位 15 毫秒，最慢 32 毫秒，因为 30 毫秒内的文字会并成一帧。真实模型和真实网络的时间另加。
 
-**Claude 会话还没有逐字增量。** 它的适配器只给写完的整段，所以客户端收到的是 `chat.item`，不是 `chat.delta`。Claude Agent SDK 有开关 `includePartialMessages`，另开一件做。
+**Claude 会话也逐字出来。** 正文和思考都有 `chat.delta`。条目的编号是“模型消息编号 + 第几块”，从第一个字起到写完、到历史记录都是同一个；升级前的旧记录编号不变，照常读。工具只推名字、开始和结束，输入和结果都不推。
+
+**写到一半断了的那段。** 模型连接断开时，Claude 会重新问一次，从头再写。断掉的那段收到一条 `state: "interrupted"` 的 `chat.item`，重写的是另一条。断掉的那段不进历史记录，重读时间线后就没有了。使用者点停止则不同：已经写出的半段会留下。
