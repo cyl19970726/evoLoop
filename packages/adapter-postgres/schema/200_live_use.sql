@@ -1,6 +1,7 @@
 -- Three layers of done (DEC-073): acceptance items, the `used` completion boundary, "handed over", and live-use records.
 -- Additive: no existing row changes. Old Tasks keep their free-text acceptance and their boundary (NULL, `delivered` or `merged`).
--- Four CHECK constraints are replaced by wider ones; every value and row that was valid stays valid.
+-- Five CHECK constraints are replaced by wider ones; every value and row that was valid stays valid. One function of an earlier
+-- migration that decides what a release does is replaced as well.
 
 ALTER TABLE task_proposal DROP CONSTRAINT task_proposal_completion_boundary_check;
 ALTER TABLE task_proposal ADD CONSTRAINT task_proposal_completion_boundary_check
@@ -9,6 +10,12 @@ ALTER TABLE task_proposal
   ADD COLUMN acceptance_items jsonb CHECK(acceptance_items IS NULL OR jsonb_typeof(acceptance_items)='array'),
   ADD COLUMN not_pass text,
   ADD COLUMN task_size text CHECK(task_size IS NULL OR task_size IN ('small','normal','hard'));
+
+-- A threshold can be set for the new waiting phase.
+ALTER TABLE task_attention_threshold DROP CONSTRAINT task_attention_threshold_phase_check;
+ALTER TABLE task_attention_threshold ADD CONSTRAINT task_attention_threshold_phase_check
+  CHECK (phase IN ('unassigned','awaiting_ack','awaiting_run','run_reserved','running','awaiting_submission','awaiting_delivery',
+    'awaiting_publication','awaiting_acceptance','awaiting_live_use','rework','blocked','closed','cancelled','unknown'));
 
 -- The service's own finding that one Delivery is handed over (accepted, every condition checked, its PR on the main line).
 -- Written once per Delivery; it counts only while that Delivery is the latest one on the Task's current revision and has no `bad` use.
@@ -66,8 +73,25 @@ CREATE TRIGGER task_handover_immutable BEFORE UPDATE OR DELETE ON task_handover 
 CREATE TRIGGER task_live_use_plan_immutable BEFORE UPDATE OR DELETE ON task_live_use_plan FOR EACH ROW EXECUTE FUNCTION immutable_workflow_history();
 CREATE TRIGGER task_live_use_immutable BEFORE UPDATE OR DELETE ON task_live_use FOR EACH ROW EXECUTE FUNCTION immutable_workflow_history();
 
+-- Whether a Delivery was sent back: a `bad` use, or its latest observation that says something is not `used`. An observation that
+-- only could not check something, or that waits for the user's decision, says nothing about the work. Order is `sequence`, not time.
+-- The same rule as `deliverySentBack` in packages/core/src/live-use.ts.
+CREATE FUNCTION task_delivery_sent_back(project uuid, delivery_ref uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM task_live_use u WHERE u.project_id=project AND u.delivery_id=delivery_ref AND u.result='bad')
+    OR COALESCE((SELECT o.result<>'used' FROM consumer_observation o
+      WHERE o.project_id=project AND o.delivery_id=delivery_ref
+        AND (o.result IN ('used','failed') OR o.result='notUsed' AND o.review_verdict IS DISTINCT FROM 'owner'
+          AND NOT (o.review_verdict IS NULL AND to_jsonb(o)->'condition_review'->>'outsideConditions' IS NULL
+            AND jsonb_path_exists(to_jsonb(o),'$.condition_review.results[*] ? (@.result=="notChecked")')
+            AND NOT jsonb_path_exists(to_jsonb(o),'$.condition_review.results[*] ? (@.result=="failed")')
+            AND NULLIF((SELECT p.flow_name FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id
+                AND r.task_id=p.task_id AND r.revision_id=p.task_revision_id
+              WHERE p.project_id=o.project_id AND p.task_id=o.task_id ORDER BY r.version DESC LIMIT 1),'') IS NULL))
+      ORDER BY o.sequence DESC LIMIT 1), false)
+$$;
+
 -- The one definition of "handed over now", shared by the work index, the dependency gate and the queue: the latest Delivery of the
--- Task's current revision has a handover, no `bad` use, and no later `failed` observation that a later `used` did not answer.
+-- Task's current revision has a handover and was not sent back.
 CREATE FUNCTION task_handed_over_delivery(project uuid, task_ref uuid) RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT h.delivery_id FROM task k
     JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id FROM delivery d
@@ -76,21 +100,15 @@ CREATE FUNCTION task_handed_over_delivery(project uuid, task_ref uuid) RETURNS u
       ON latest.task_revision_id=k.current_revision_id
     JOIN task_handover h ON h.project_id=k.project_id AND h.delivery_id=latest.delivery_id
   WHERE k.project_id=project AND k.task_id=task_ref AND k.state='in_progress'
-    AND NOT EXISTS (SELECT 1 FROM task_live_use u WHERE u.project_id=k.project_id AND u.delivery_id=h.delivery_id AND u.result='bad')
-    AND NOT EXISTS (SELECT 1 FROM consumer_observation o
-      WHERE o.project_id=k.project_id AND o.delivery_id=h.delivery_id AND o.result='failed' AND o.created_at>h.handed_over_at
-        AND NOT EXISTS (SELECT 1 FROM consumer_observation n
-          WHERE n.project_id=o.project_id AND n.delivery_id=o.delivery_id AND n.result='used' AND n.sequence>o.sequence))
+    AND NOT task_delivery_sent_back(k.project_id,h.delivery_id)
 $$;
 
--- Whether a prerequisite no longer holds its dependent back for being handed over. A `bad` use blocks dependents that have not
--- started; one that already started keeps going.
+-- Whether a prerequisite no longer holds its dependent back for having been handed over. A dependent that once reserved a Run was let
+-- through and stays through, whatever the prerequisite does afterwards; one that never did needs a handover that still counts.
 CREATE FUNCTION task_prerequisite_handed_over(project uuid, dependent uuid, prerequisite uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT task_handed_over_delivery(project,prerequisite) IS NOT NULL OR EXISTS (
-    SELECT 1 FROM task d
-      JOIN task pre ON pre.project_id=d.project_id AND pre.task_id=prerequisite AND pre.state='in_progress'
-      JOIN task_live_use u ON u.project_id=d.project_id AND u.task_id=pre.task_id AND u.result='bad'
-    WHERE d.project_id=project AND d.task_id=dependent AND d.state='in_progress')
+  SELECT task_handed_over_delivery(project,prerequisite) IS NOT NULL OR (
+    EXISTS (SELECT 1 FROM task_handover h WHERE h.project_id=project AND h.task_id=prerequisite)
+    AND EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=project AND r.task_id=dependent))
 $$;
 
 -- The Leader work index sees a handover and a use as changes of the Task (and of the Tasks that wait for it).
@@ -135,3 +153,31 @@ ALTER TABLE resident_queue_claim ADD CONSTRAINT resident_queue_claim_release_kin
   CHECK(release_kind IN ('accepted','handed_over','bounded','stopped'));
 ALTER TABLE resident_queue_claim ADD CONSTRAINT resident_queue_claim_handover_evidence
   CHECK(release_kind IS DISTINCT FROM 'handed_over' OR delivery_id IS NOT NULL);
+
+-- A handover releases a claim as an acceptance does, so it clears the Session's recovery gate the same way. The service releases a
+-- handed-over claim only when the gate is open or waits for exactly this claim; otherwise the claim stays for a later round.
+CREATE OR REPLACE FUNCTION session_recovery_release() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE gate record;
+BEGIN
+  IF OLD.released_at IS NOT NULL OR NEW.released_at IS NULL THEN RETURN NEW; END IF;
+  PERFORM session_recovery_slot_lock(NEW.project_id,NEW.session_id);
+  SELECT * INTO gate FROM session_recovery_gate WHERE project_id=NEW.project_id AND session_id=NEW.session_id FOR UPDATE;
+  IF NEW.release_kind='bounded' THEN
+    IF gate.phase='awaiting_acceptance' AND gate.claim_id=NEW.claim_id THEN
+      UPDATE session_recovery_gate SET phase='blocked',
+        reason='Bounded original claim release requires explicit recovery review',version=version+1,updated_at=now()
+        WHERE project_id=NEW.project_id AND session_id=NEW.session_id;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.release_kind NOT IN ('accepted','handed_over') THEN RETURN NEW; END IF;
+  IF gate.phase='open' THEN RETURN NEW; END IF;
+  IF gate.phase<>'awaiting_acceptance' OR gate.claim_id IS DISTINCT FROM NEW.claim_id THEN
+    RAISE EXCEPTION 'Session recovery awaits original message and accepted release' USING ERRCODE='23514';
+  END IF;
+  UPDATE session_recovery_gate SET phase='open',cause_kind=NULL,cause_id=NULL,cause_state=NULL,
+    reason=CASE WHEN NEW.release_kind='handed_over' THEN 'Original queue claim released on handover' ELSE 'Accepted original queue claim released' END,
+    queue_id=NULL,claim_id=NULL,retry_run_id=NULL,resume_message_id=NULL,decision_operation_id=NULL,version=version+1,updated_at=now()
+    WHERE project_id=NEW.project_id AND session_id=NEW.session_id;
+  RETURN NEW;
+END $$;

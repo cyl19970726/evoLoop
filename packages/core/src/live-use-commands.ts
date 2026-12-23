@@ -74,6 +74,8 @@ export async function applyLiveUse({ tx, principal, command: c, now, nextId, mer
     effects: [{ kind: "task", entityId: task.id, version: task.version }],
   });
   if (c.type === "task.liveUse.plan") {
+    if ((await tx.listDeliveries(task.id)).some(delivery => (delivery.submittedByActorId ?? delivery.actorId) === c.by))
+      throw new DomainError("LIVE_USE_BY_AUTHOR", `${c.by} 交付过这件任务，记不了它的真用；约别人。`);
     const current = await store.getLiveUsePlan(task.id);
     await store.appendLiveUsePlan({ projectId: c.projectId, taskId: task.id, version: (current?.version ?? 0) + 1,
       by: c.by, dueAt: c.dueAt, where: c.where, actorId, reason: c.reason, createdAt: now });

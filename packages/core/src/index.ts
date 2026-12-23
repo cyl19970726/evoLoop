@@ -292,8 +292,12 @@ export class WorkflowService {
     authorizeCommand(principal, command);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
     const asksOwner = command.type === "observation.record" && command.verdict === "owner";
-    const projectOwner = asksOwner || command.type === "task.liveUse.record"
-      ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
+    // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
+    const projectOwner = command.type === "task.liveUse.record"
+      ? await this.deps.projectOwner?.(command.projectId).catch(() => {
+          throw new DomainError("PROJECT_OWNER_UNREADABLE", "读不到项目的使用者本人（projectOwners），这次真用记录没有记。修好配置后用同一个 operationId 重试。");
+        }) ?? null
+      : asksOwner ? await this.deps.projectOwner?.(command.projectId).catch(() => null) ?? null : null;
     const resolveRecipient = !!(asksOwner && projectOwner) || command.type === "decision.request.create" || command.type === "decision.request.recipient.resolve" ||
       command.type === "task.close" && !!this.deps.taskMethods?.resultReviewer;
     const previous = resolveRecipient ? await this.deps.uow.read(command.projectId, reader => reader.getOperation(command.operationId)) : null;
@@ -803,14 +807,18 @@ export class WorkflowService {
         const notPass = items ? (command.notPass === undefined ? priorProposal?.notPass : command.notPass ?? undefined) : undefined;
         if (command.notPass && !items)
           throw new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "notPass（什么不算过）和 acceptanceItems 一起写。");
-        const acceptance = items ? renderAcceptance(items, notPass) : command.acceptance ?? task.acceptance;
-        if (items && command.acceptance !== undefined && command.acceptance !== task.acceptance && command.acceptance !== acceptance)
+        // Items untouched: keep the stored wording and body, which may carry lines the service added (a daily copy's late-start rule).
+        const itemsKept = !!priorItems && command.acceptanceItems === undefined && command.notPass === undefined;
+        const rendered = items ? renderAcceptance(items, notPass) : undefined;
+        const acceptance = itemsKept ? task.acceptance : rendered ?? command.acceptance ?? task.acceptance;
+        if (items && command.acceptance !== undefined && command.acceptance !== task.acceptance && command.acceptance !== rendered)
           throw command.acceptanceItems === undefined
             ? new DomainError("ACCEPTANCE_ITEMS_OWNED", "这件任务的验收是按条目排出来的。改条目用 acceptanceItems；要退回一段文字，同时写 acceptanceItems: null。")
             : new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "acceptanceItems 和 acceptance 只写一种。");
         if (!items && priorItems && command.acceptance === undefined)
           throw new DomainError("ACCEPTANCE_ITEMS_CONFLICT", "acceptanceItems: null 要同时给一段 acceptance。");
-        const content = items ? contentWithAcceptance(command.content, items, notPass)
+        const content = itemsKept && command.content === task.content ? task.content
+          : items ? contentWithAcceptance(command.content, items, notPass)
           : priorItems ? stripAcceptanceBlock(command.content) : command.content;
         const taskSize = command.taskSize ?? priorProposal?.taskSize;
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
@@ -1471,6 +1479,9 @@ export class WorkflowService {
     const recorded: string[] = [], failed: unknown[] = [];
     for (const taskId of candidates) {
       try {
+        // Acceptance first, with the merge taken as given: only a Task that is otherwise handed over is worth reading the repository for.
+        await this.deps.uow.read(projectId, reader => assessHandover(reader, { projectId, taskId, now: this.deps.clock.now(),
+          nextId: () => this.deps.ids.next(), mergeFacts: async () => ({ state: "merged", mainCommit: "0".repeat(40), via: "ancestor", detail: "assumed" }) }));
         const toMerge = await this.deps.uow.read(projectId, async reader =>
           usedMergeDeliveries(reader, taskId, await reader.listDeliveries(taskId)));
         const merge = toMerge.length ? await completionView(projectId, "merged", toMerge, this.deps.mergeFacts) : null;

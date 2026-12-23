@@ -27,7 +27,7 @@ import { appendObservationRework } from "./task-dispatch-guard.js";
 import { flowRecipients, flowReturnedCommitObservation, flowVerdictRequired, flowVerdictReviewers, refuseWaitingForReviewAsFailure, requireFlowChecksUsed } from "./flow.js";
 import { askOwnerForVerdict, withdrawSettledOwnerQuestions } from "./decision-requests/index.js";
 import { flowVerdictResult, flowVerdictWords, reviewStepConditions } from "@evoloop/contracts/flow";
-import { deliveredPullRequest, requireGoodLiveUse, saysWhatWasSeen, sinceBadUse } from "./live-use.js";
+import { currentRound, deliveredPullRequest, judgingObservation, requireGoodLiveUse, saysWhatWasSeen } from "./live-use.js";
 
 type WorkflowCommand = Extract<
   Command,
@@ -235,8 +235,8 @@ const prDeliveries = <T extends PrDelivery>(deliveries: readonly T[]): T[] =>
 
 /** What a `used` Task must have on the main line: the current round's PR Deliveries, or none when the round delivered no PR. */
 export async function usedMergeDeliveries<T extends PrDelivery & { id: string }>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
-  const round = await sinceBadUse(reader, taskId, deliveries);
-  // Right after a bad use the round is empty: the Delivery that was found bad still stands for what there is to read.
+  const round = await currentRound(reader, taskId, deliveries);
+  // Right after a send-back the round is empty: the Delivery sent back still stands for what there is to read.
   const current = round.length ? round : deliveries.slice(-1);
   return deliveredPullRequest(current) ? prDeliveries(current) : [];
 }
@@ -763,7 +763,10 @@ export async function applyWorkflow({
           // listObservations preserves the service's persistent write order. Evaluate every permitted
           // observer's latest observation first, then require that the decisive used signer is the
           // declared consumer; a later failed or notUsed observation must not be filtered away.
-          const observed = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id).at(-1);
+          const recorded = (await tx.listObservations(task.id)).filter(x => x.deliveryId === latest.id);
+          // A handed-over `used` Delivery is judged as its handover is: a later "could not check" takes nothing back.
+          const observed = proposal?.completionBoundary === "used" && await tx.liveUse?.getHandover(latest.id)
+            ? judgingObservation(recorded, proposal.flowName) : recorded.at(-1);
           if (observed?.result !== "used" ||
               (proposal.consumer && observed.observer !== proposal.consumer) ||
               (queueAcceptance && observed.observer !== queueAcceptance.consumerId))

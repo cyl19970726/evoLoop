@@ -438,11 +438,13 @@
 | `merged` | `delivered`，加上交付写明的 PR 已在主干 |
 | `used` | `delivered`；本轮交过 PR 的，最新交付须是本轮那一个 PR 且已在主干；再加当前交付上一条好的真用记录 |
 
-**一轮一个 PR。** `merged` 的任务始终绑一个 PR。`used` 的任务一次“不好”结束这一轮：那个 PR 已经合并，修复可以开新 PR；同一轮里换 PR 在交付时拒绝（`TASK_PR_MISMATCH`）。`used` 的任务也可以只交不是 PR 的成果。
+**一轮一个 PR。** `merged` 的任务始终绑一个 PR。`used` 的任务“交了”以后被退回（记“不好”，或验收者又记没做到）结束这一轮：那个 PR 已经合并，修复可以开新 PR；同一轮里换 PR 在交付时拒绝（`TASK_PR_MISMATCH`）。`used` 的任务也可以只交不是 PR 的成果。
 
 `used` 和 `merged` 一样，不能配验收前置 `release`（`ACCEPTANCE_PRECONDITION_CONFLICT`）：真用本来就在发布之后。`task.update` 可以改 `completionBoundary`，只限待处理并要任务决定权。`used` 的任务不能凭决定关闭，也不能用于“只需决定”的任务。
 
-**“交了”由服务记下。** 合并事实只有协调器读仓库才知道，工作索引和队列的 SQL 读不到，所以要落一行 `task_handover`（任务、任务修订、交付、PR、头提交、主干提交、时间）。条件就是 `used` 档去掉真用记录那一条，再加现有的验收接力闸门。协调器的一个定时检查负责记；记真用时还没这一行，就当场查一次。不新增命令，不新增任务状态。一行只在它的交付仍是当前修订的最新交付、且没有 `bad` 记录时算数。只对 `used` 档记。
+**“交了”由服务记下。** 合并事实只有协调器读仓库才知道，工作索引和队列的 SQL 读不到，所以要落一行 `task_handover`（任务、任务修订、交付、PR、头提交、主干提交、时间）。条件就是 `used` 档去掉真用记录那一条，再加现有的验收接力闸门。协调器的一个定时检查负责记；记真用时还没这一行，就当场查一次。不新增命令，不新增任务状态。定时检查先看验收，验收够了才读仓库。只对 `used` 档记。
+
+**“交了”还算不算数只有一个判断。** 这一行的交付仍是当前修订的最新交付，且没有被退回。退回指：有一条 `bad` 记录；或按记录先后（`sequence`，不看时间）最新一条“说了话”的验收观察不是 `used`。说了话的观察是 `used`、`failed`，和要作者改的 `notUsed`；只是没核到的 `notUsed`、“要使用者定”的结论不算说话。工作索引、下游放行、队列、关闭规则和返工用同一个判断：`deliverySentBack`（`packages/core/src/live-use.ts`）和 SQL 函数 `task_delivery_sent_back`（迁移 200），有一条测试逐个情形对照。
 
 **验收条目。** `task.create`、`task.update` 加可选字段：
 
@@ -464,23 +466,27 @@
 
 - 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。每日复制的那一份沿用 `by`、`where`，`dueAt` 取它自己的执行时间。
 - 记录：`task.liveUse.record` 写 `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result`（`good`、`bad`）。谁用的取认证身份。
-- 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。
+- 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。读 `projectOwners` 出错时拒绝（`PROJECT_OWNER_UNREADABLE`），不退回按决定权认人。
 - 只记当前修订最新的交付（`STALE_DELIVERY`）；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。
-- 不能记的：给这项任务交过任何一次交付的身份（`LIVE_USE_BY_AUTHOR`）。
-- `bad`：任务仍是 `in_progress`，阶段回到返工；同一事务里给作者的会话队伍追加返工项（`session_line_entry.rework_live_use_id`）。同一产物、任务没改又交一次，按现有的 `RESUBMIT_REJECTED_ARTIFACT` 拒绝。这次“交了”不再算数：还没开工的下游重新等它；已经开工的不撤。
+- 不能记的：给这项任务交过任何一次交付的身份（`LIVE_USE_BY_AUTHOR`）；`task.liveUse.plan` 约到这样的身份当场拒绝。
+- `bad`：任务仍是 `in_progress`，阶段回到返工；同一事务里给作者的会话队伍追加返工项（`session_line_entry.rework_live_use_id`）。同一产物、任务没改又交一次，按现有的 `RESUBMIT_REJECTED_ARTIFACT` 拒绝。这次“交了”不再算数。
 
 **等真用期间。** 任务是 `in_progress`，工作阶段 `awaiting_live_use`，显示“交了，等真用”，轮到的人是约定的 `by`。不按阶段停留时长催办。还没约定时（选了 `used` 可以先不写约定）轮到安排的人，下一步写“约谁、什么时候、在哪真用”。
 
 | 哪里 | 改成 |
 | --- | --- |
-| 依赖、`waiting_task.open` | 前置任务有算数的“交了”即放行 |
+| 依赖、`waiting_task.open` | 前置任务有算数的“交了”即放行；交了的前置不再算“等前置” |
 | 驻留队列 `releaseRule: accepted` | 有算数的“交了”即放行，记 `release_kind: handed_over` |
 | 每日系列等上一份 | 上一份“交了”即算结束 |
 | Session 队伍 | 本来就按 `run_end` 放行，不改 |
 
 **到日子。** `GET /api/projects/:projectId/live-use`（`work live-use [--due]`）一次读出全部“交了、还没有好记录”的任务：约定、交了的时间、`due`（约定时间已到）、`forYou`（约定的人是调用者）；到日子早的在前，没约定的在后。`work inbox` 的 `liveUses` 只列自己到日子的。约定时间一到，约定的人有受管会话的，系统发一条消息（每份交付、每版约定一次）；使用者本人没有受管会话，看这份清单。过期照样列着，不自动算过，也不自动关闭。今天页还没有接这份清单。
 
-**记了“没用好”时的下游。** 工作索引里依赖它的任务带 `dependencies[].liveUseFailed`，下一步写“前一件真用没过”；直到它重新“交了”。
+**交了又被退回时的下游。** 按下游自己有没有开工分，和前置现在的状态无关。“已开工”指下游已经有过一次预留成功的 Run：预留本来就要过依赖检查，有过就说明当时放行过。开过工的不再拦，不管前置后来返工、记 `failed` 还是改标题出了新修订；没开过工的（待办，或 `task.start` 了但没预留过 Run）重新等前置“交了”。工作索引里依赖它的任务带 `dependencies[].liveUseFailed`，下一步写“前一件又没过”，开过工的另写“照做，由安排的人核对”。
+
+**队列和恢复闸。** `handed_over` 放行认领和 `accepted` 一样清掉会话的恢复闸。闸还在处理别的事（不是开着，也不是正等这个认领）时，认领先留着，下一轮再放；“交了”照记。
+
+**改任务不动没改的验收。** `task.update` 没带 `acceptanceItems`、`notPass` 时，存着的验收文字和正文原样保留，系统追加的行（每日复制的迟启规则）不丢。
 
 **读回。** `GET /tasks/:id` 的 `completion` 加 `handedOver` 和 `liveUse: {plan, records}`；工作索引的任务行加 `liveUse: {by, dueAt, where}`。
 

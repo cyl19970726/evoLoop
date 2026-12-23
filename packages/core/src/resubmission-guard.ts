@@ -1,5 +1,5 @@
 import { pullRequestBinding, pullRequestUrl, sendsNothingBack } from "@evoloop/contracts";
-import { sinceBadUse } from "./live-use.js";
+import { currentRound } from "./live-use.js";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 
@@ -85,7 +85,7 @@ export async function assertTaskPullRequest(reader: Reader, taskId: string,
   if (boundary === "used") {
     // A `used` Task may deliver something that is no pull request. Two pull requests in one round would leave it never handed over.
     if (!ref) return;
-    const round = pullRequestBinding(await sinceBadUse(reader, taskId, await reader.listDeliveries(taskId)));
+    const round = pullRequestBinding(await currentRound(reader, taskId, await reader.listDeliveries(taskId)));
     if (round.conflict || (round.url && round.url !== ref))
       throw new DomainError("TASK_PR_MISMATCH", `任务本轮已绑定 ${round.url}，请交付该 PR 的新提交。`);
     return;

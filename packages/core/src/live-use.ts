@@ -2,7 +2,7 @@
  * Three layers of done (DEC-073), the parts that are not tied to one command: acceptance items and their rendering, the check
  * before dispatch, what was seen, and who may record a real use.
  */
-import { hasDecisionAuthority, pullRequestUrl, type AcceptanceItem, type Delivery, type LiveUseStore, type Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, pullRequestUrl, sendsNothingBack, type AcceptanceItem, type ConsumerObservation, type Delivery, type LiveUseRecord, type LiveUseStore, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader } from "@evoloop/contracts/ports";
 
 // Markdown link definitions render as nothing. HTML comments would show: the task page renders with HTML off.
@@ -77,13 +77,39 @@ export function saysWhatWasSeen(value: string | undefined): boolean {
 export const deliveredPullRequest = (deliveries: readonly Pick<Delivery, "artifactRef">[]): boolean =>
   deliveries.some(delivery => !!pullRequestUrl(delivery.artifactRef) || /^#\d{1,9}$/.test(delivery.artifactRef.trim()));
 
+type Judged = Pick<ConsumerObservation, "result" | "reviewVerdict" | "conditionReview">;
+
+/** Whether an observation sends the Delivery back to its author. Not yet checkable, or waiting for the user's decision, does not. */
+export const sendsBack = (observation: Judged, flowName?: string | null): boolean => observation.result === "failed" ||
+  observation.result === "notUsed" && observation.reviewVerdict !== "owner" && !sendsNothingBack(observation, flowName);
+
+/** The observation a handed-over Delivery is judged by: the latest one that says something, in the order they were recorded. */
+export const judgingObservation = <T extends Judged>(observations: readonly T[], flowName?: string | null): T | undefined =>
+  observations.filter(observation => observation.result === "used" || sendsBack(observation, flowName)).at(-1);
+
 /**
- * The Deliveries of the current round of a `used` Task: those after the last one that was used and found bad. The bad one's
+ * Whether a Delivery was sent back, by real use or by its judging observation: the one answer behind "is the handover still good".
+ * `task_delivery_sent_back` (migration 200) is the same rule in SQL, and a test runs the two over the same cases.
+ */
+export function deliverySentBack(observations: readonly Judged[], uses: readonly Pick<LiveUseRecord, "result">[], flowName?: string | null): boolean {
+  const judging = judgingObservation(observations, flowName);
+  return uses.some(use => use.result === "bad") || !!judging && judging.result !== "used";
+}
+
+/**
+ * The Deliveries of the current round of a `used` Task: those after the last one that was handed over and then sent back. That one's
  * pull request is merged already, so its fix arrives as a new one; one round keeps one pull request, as a `merged` Task does.
  */
-export async function sinceBadUse<T extends Pick<Delivery, "id">>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
-  const bad = new Set((await reader.liveUse?.listLiveUses(taskId) ?? []).filter(use => use.result === "bad").map(use => use.deliveryId));
-  return deliveries.slice(deliveries.reduce((from, delivery, i) => bad.has(delivery.id) ? i + 1 : from, 0));
+export async function currentRound<T extends Pick<Delivery, "id">>(reader: Reader, taskId: string, deliveries: readonly T[]): Promise<T[]> {
+  if (!reader.liveUse) return [...deliveries];
+  const flowName = (await reader.getTaskProposal(taskId))?.flowName;
+  const observations = await reader.listObservations(taskId), uses = await reader.liveUse.listLiveUses(taskId);
+  for (let i = deliveries.length - 1; i >= 0; i--) {
+    const { id } = deliveries[i]!;
+    if (deliverySentBack(observations.filter(item => item.deliveryId === id), uses.filter(item => item.deliveryId === id), flowName) &&
+        await reader.liveUse.getHandover(id)) return deliveries.slice(i + 1);
+  }
+  return [...deliveries];
 }
 
 /**

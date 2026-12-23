@@ -205,7 +205,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
       consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
-      waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,
+      waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,waiting_task.handed_over AS waiting_task_handed_over,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       declared.completion_boundary,
       live_use.bad AS live_use_bad,live_use.waiting AS live_use_waiting,live_use.handed_at AS live_use_handed_at,
@@ -325,7 +325,9 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       : "(SELECT NULL::boolean bad,NULL::boolean waiting,NULL::timestamptz handed_at,NULL::text plan_by,NULL::timestamptz plan_due_at,NULL::text plan_where WHERE false)"} live_use ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
         (wt.state NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM task_closure wc
-          WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)) AS open
+          WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)${schema.liveUse ? `
+          AND task_handed_over_delivery(wt.project_id,wt.task_id) IS NULL` : ""}) AS open,
+        ${schema.liveUse ? "task_handed_over_delivery(wt.project_id,wt.task_id) IS NOT NULL" : "false"} AS handed_over
       FROM task wt WHERE follow_up_wait.waiting_on->>'kind'='task' AND wt.project_id=t.project_id
         AND wt.task_id::text=follow_up_wait.waiting_on->>'id') waiting_task ON true
     -- The declared consumer's latest observation, as in consumer_conclusion: did it send anything back?
@@ -443,13 +445,14 @@ function liveUseAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string
   return new Date(String(row.live_use_due_at)).getTime() <= Date.parse(observedAt)
     ? `约定的真用时间已过，还没记：催 ${row.live_use_by} 用过后记 task.liveUse.record，或用 task.liveUse.plan 改约；不会自动算过` : base;
 }
-/** A dependent learns that what it builds on did not survive real use; one that already started is not called back. */
+/** A dependent learns that what it builds on was sent back after its handover; one that already started is not called back. */
 function failedPrerequisiteAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
   if (phase === "closed" || phase === "cancelled") return base;
-  const failed = ((row.dependency_facts ?? []) as Array<{ title: string; liveUseFailed?: boolean }>).filter(item => item.liveUseFailed === true);
+  const failed = ((row.dependency_facts ?? []) as Array<{ title: string; liveUseFailed?: boolean; dependentStarted?: boolean }>)
+    .filter(item => item.liveUseFailed === true);
   if (!failed.length) return base;
-  const started = row.state === "in_progress" ? "；本件已开工，照做，由安排的人核对要不要跟着改" : "";
-  return `${base}；前一件真用没过：「${failed.map(item => item.title.slice(0, 60)).join("」「")}」正在返工${started}`;
+  const started = failed[0]!.dependentStarted ? "；本件已开工，照做，由安排的人核对要不要跟着改" : "";
+  return `${base}；前一件又没过：「${failed.map(item => item.title.slice(0, 60)).join("」「")}」正在返工${started}`;
 }
 /** What the Task declared about acceptance, with whether the delivery can be checked yet. Null when it declared nothing. */
 function acceptanceConvention(row: QueryResultRow): NonNullable<LeaderWorkTask["acceptanceConvention"]> | null {
@@ -959,6 +962,8 @@ function taskTiming(row: QueryResultRow, observedAt: string): LeaderWorkTaskTimi
   };
 }
 
+/** The next Task is not finished: waiting on it is over once it is handed over, but it is not done. */
+const nextUnfinished = (row: QueryResultRow): boolean => row.waiting_task_open === true || row.waiting_task_handed_over === true;
 function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReaderState | null {
   if (row.state !== "in_progress" || row.acceptance_mode !== "human_required" || !row.consumer) return null;
   const purpose = row.acceptance_purpose;
@@ -969,8 +974,8 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
   }, optionalIso(row.delivery_created_at)) : null;
   if (handoff && handoff.nextTaskId === row.waiting_task_id &&
       handoff.evidence.taskId === row.reader_evidence_task && handoff.evidence.revisionId === row.reader_evidence_revision &&
-      (row.reader_evidence_state === "done" || (handoff.evidence.taskId === handoff.nextTaskId && row.waiting_task_open === true))) {
-    const state = row.waiting_task_state === "cancelled" ? "cancelled" : row.waiting_task_open ? "open" : "done";
+      (row.reader_evidence_state === "done" || (handoff.evidence.taskId === handoff.nextTaskId && nextUnfinished(row)))) {
+    const state = row.waiting_task_state === "cancelled" ? "cancelled" : nextUnfinished(row) ? "open" : "done";
     return { kind: "followed", summary: handoff.summary, nextCheckAt: handoff.nextCheckAt, evidence: handoff.evidence,
       nextTask: { id: row.waiting_task_id, title: row.waiting_task_title, owner: row.waiting_task_owner, state } };
   }
@@ -1050,7 +1055,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       version: int(row.plan_version), actorId: row.plan_actor_id ?? null, updatedAt: optionalIso(row.plan_updated_at),
     },
     ...(row.live_use_by ? { liveUse: { by: String(row.live_use_by), dueAt: iso(row.live_use_due_at), where: String(row.live_use_where) } } : {}),
-    dependencies: ((row.dependency_facts ?? []) as Array<Record<string, unknown>>).map(({ liveUseFailed, ...fact }) =>
+    dependencies: ((row.dependency_facts ?? []) as Array<Record<string, unknown>>).map(({ liveUseFailed, dependentStarted: _started, ...fact }) =>
       ({ ...fact, ...(liveUseFailed === true ? { liveUseFailed: true as const } : {}) })) as LeaderWorkTask["dependencies"],
     dependencyVersion: int(row.dependency_version ?? 0),
     review: row.review_id ? {
@@ -1365,8 +1370,8 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
                 WHERE q.project_id=d.project_id AND q.task_id=d.depends_on_task_id AND q.release_kind='accepted'
                   AND a.task_revision_id=dt.current_revision_id${schema.liveUse ? `
               UNION ALL
-              SELECT h.handed_over_at FROM task_handover h WHERE h.project_id=d.project_id
-                AND h.delivery_id=task_handed_over_delivery(d.project_id,d.depends_on_task_id)` : ""}) x),
+              SELECT h.handed_over_at FROM task_handover h WHERE h.project_id=d.project_id AND h.task_id=d.depends_on_task_id
+                AND ${handedOverPrerequisite(schema)}` : ""}) x),
           'acceptanceSatisfied',EXISTS(SELECT 1 FROM task_closure c
             WHERE c.project_id=d.project_id AND c.task_id=d.depends_on_task_id
               AND c.task_revision_id=dt.current_revision_id)
@@ -1376,7 +1381,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
                 AND a.task_revision_id=dt.current_revision_id)
             OR ${handedOverPrerequisite(schema)},
           'liveUseFailed',${schema.liveUse ? `dt.state='in_progress' AND task_handed_over_delivery(d.project_id,d.depends_on_task_id) IS NULL
-            AND EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=d.project_id AND u.task_id=d.depends_on_task_id AND u.result='bad')` : "false"})
+            AND EXISTS(SELECT 1 FROM task_handover h WHERE h.project_id=d.project_id AND h.task_id=d.depends_on_task_id
+              AND task_delivery_sent_back(h.project_id,h.delivery_id))` : "false"},
+          'dependentStarted',EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=d.project_id AND r.task_id=d.task_id))
           ORDER BY dt.title,d.depends_on_task_id) AS items
         FROM task_dependency d JOIN task dt ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
         WHERE d.project_id=facts.project_id AND d.task_id=facts.task_id) dependencies ON true

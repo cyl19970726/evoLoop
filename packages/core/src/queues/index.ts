@@ -211,8 +211,7 @@ export async function applyQueue(tx:QueueTransaction,readerOrPrincipal:Reader|Pr
         throw error;
       }
     }
-    const dependencyFacts=await Promise.all(entry.dependsOn.map(async id=>{const d=queue.entries.find(x=>x.id===id);const c=d?.claimId?await tx.getResidentQueueClaim(d.claimId):null;return d?.state==='released'&&c?.releaseKind==='accepted';}));
-    const dependencies=dependencyFacts.every(Boolean);
+    const dependencies=await tx.residentQueueDependenciesMet(c.queueId,entry.id);
     const currentInputJson=task?canonicalTaskInputJson(await taskInputSignature(reader,task)):null;
     if(c.type==='queue.continue'&&c.answeredQuestions.length===0){
       const previousAttempt=attempts.at(-1);
