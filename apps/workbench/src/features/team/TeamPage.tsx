@@ -65,7 +65,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const histories = useDutyHistories(projectId, duties.roles);
   const reviews = useReviewNotes(projectId);
   const teamGroups = useTeamGroups(projectId, Date.now());
-  const reread = () => { teamGroups.reread(); void sessions.refetch(); void tasks.refetch(); void queues.refetch(); void usage.refetch(); duties.reread(); void decisions.refetch(); if (active) void handoffs.refetch(); void histories.refetch(); void reviews.refetch(); };
+  const reread = () => { teamGroups.reread(); void sessions.refetch(); void tasks.refetch(); void queues.refetch(); void usage.refetch(); duties.reread(); void decisions.refetch(); void applied.refetch(); if (active) void handoffs.refetch(); void histories.refetch(); void reviews.refetch(); };
   React.useEffect(() => { if (refresh) reread(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = useIsFetching({ queryKey: queryKeys.project(projectId) }) > 0;
   const now = Date.now();

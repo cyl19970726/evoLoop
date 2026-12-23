@@ -40,7 +40,9 @@ const settingKeys = ["skills", "can", "runtime"] as const;
 function settingsLines(settings: AppliedSettings): string[] {
   const spec = settings?.spec;
   if (!settings || !spec) return [];
-  const list = (name: string, values: readonly string[] | undefined, indent: string) => values ? [`${indent}${name}:`, ...values.map(value => `${indent}  - ${scalar(value)}`)] : [];
+  // An empty list is written `[]`: a bare key reads back as null, which the file's reader refuses (`can: []` grants no engine action).
+  const list = (name: string, values: readonly string[] | undefined, indent: string) => !values ? []
+    : values.length ? [`${indent}${name}:`, ...values.map(value => `${indent}  - ${scalar(value)}`)] : [`${indent}${name}: []`];
   return [...list("skills", spec.skills, ""), ...list("can", spec.can, ""),
     ...(spec.runtime ? ["runtime:", ...(spec.runtime.provider ? [`  provider: ${spec.runtime.provider}`] : []), ...list("models", spec.runtime.models, "  ")] : []),
     `settingsVersion: ${settings.version}`];

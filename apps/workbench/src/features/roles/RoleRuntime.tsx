@@ -29,13 +29,13 @@ export function RoleRuntime({ context, roleId }: { context: MutationContext; rol
   const error = read.error ? errorText(read.error) : "";
   const notice = savedRuntimeNotice(saved, read.isFetching, view ?? null);
   const shown = view ? presentRoleRuntime(view) : null;
-  return <PanelSection title="运行时与 skill" action={<Button size="compact" variant="ghost" disabled={read.isFetching} onClick={() => void read.refetch()}>
+  return <PanelSection title="运行时与 skill" action={<Button size="compact" variant="ghost" disabled={read.isFetching} onClick={() => { void read.refetch(); void applied.refetch(); }}>
     <RefreshCw aria-hidden="true" className={read.isFetching ? "animate-spin" : undefined} />{read.isFetching ? "读取中…" : "重新读取"}</Button>}>
     {settings && <div data-role-settings=""><FactList rows={([
       ["YAML 设定的 skill", settings.skills?.join("、")],
       ["YAML 设定的模型", settings.runtime?.models?.join("、")],
       ["YAML 设定的运行时", settings.runtime?.provider],
-      ["YAML 允许的工程动作", settings.can?.map(action => actionTypeLabel[action]).join("、")],
+      ["YAML 允许的工程动作", settings.can && (settings.can.map(action => actionTypeLabel[action]).join("、") || "无")],
     ] as [string, string | undefined][]).filter((row): row is [string, string] => !!row[1])} /></div>}
     {read.isPending && <p className={mutedText} role="status">正在读取运行时与 skill…</p>}
     {!error && notice && <p role="status" className="text-small text-text-secondary">{notice}</p>}

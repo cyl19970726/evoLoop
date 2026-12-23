@@ -253,6 +253,10 @@ test("Role YAML: what role.yml set besides the text comes along and is read back
   const changed = await parseRoleYaml(yaml.replace("gpt-6.1-sol", "gpt-6-luna"), role(), { ...facts, settings });
   assert.ok(changed.ready, "the text can still be revised");
   assert.match(changed.checks.find(check => check.ok === "warn")!.text, /evoloop project apply/);
+  const none = { version: 3, spec: { can: [] } };
+  const empty = roleYaml(role(), { version: 3, proposal: revised }, "改", none);
+  assert.deepEqual((parse(empty) as { can: unknown }).can, [], "granting no engine action is not the same as leaving it unset");
+  assert.equal((await parseRoleYaml(empty.replace('reason: ""', 'reason: "改"'), role(), { ...facts, settings: none })).checks.some(check => check.ok === "warn"), false);
   // A repository role file carries them although this page never read any.
   assert.ok((await parseRoleYaml(yaml, role(), facts)).ready);
 });
