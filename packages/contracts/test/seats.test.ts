@@ -1,4 +1,4 @@
-import { recoveryHold } from "@evoloop/contracts/session-messages";
+import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -78,4 +78,15 @@ test("a release is offered only when it would do something", () => {
   assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);
   for (const phase of ["retrying", "reworking", "message_pending", "awaiting_acceptance"]) assert.equal(can({ phase }), false);
+});
+
+test("only a note about a Turn that ended without a completion time is told to people", () => {
+  const note = (rest: string) => unsettledTurn(`${WAIT_FOR_UNDATED_TURN}：${rest}`);
+  assert.match(note("原轮次已中断，没有完成时间；等待线程连续 10 分钟没有新事件")!.reason, /中断了.*约 10 分钟/);
+  assert.match(note("原轮次已失败，没有完成时间；等待线程连续 10 分钟没有新事件")!.reason, /出错停了/);
+  // The thread is not quiet yet, so no time is promised.
+  for (const rest of ["原生线程仍在活动", "无法确认原生线程空闲或未加载"]) assert.doesNotMatch(note(rest)!.reason, /分钟/);
+  assert.equal(note("原轮次尚未确认结束"), null);
+  assert.equal(unsettledTurn("SESSION_BUSY: a turn is running"), null);
+  assert.equal(unsettledTurn(null), null);
 });

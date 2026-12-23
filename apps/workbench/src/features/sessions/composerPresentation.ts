@@ -68,6 +68,7 @@ const steerCauses: Record<string, string> = {
   PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
   RECOVERY_BLOCKED: "会话停住了，要放行",
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中",
+  TURN_UNSETTLED: "上一轮中断了，正在核对",
 };
 /** Refusals use a local category and retain the original wording separately when the service gives a code. */
 function steerNotice(direct: DirectInputCapability | null | undefined, pending: boolean): Pick<ComposerPlan, "steerNote" | "steerDetail"> {

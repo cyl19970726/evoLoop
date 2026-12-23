@@ -21,6 +21,7 @@ const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
   RECOVERY_BLOCKED: ["会话停住了，要放行。", "放行这个会话，话会按先后顺序自动送过去。", "或者给席位换一个主会话。"],
   RECOVERY_IN_PROGRESS: ["会话放行后还在恢复中。", "等它恢复好，话会按先后顺序自动送过去。"],
   PROVIDER_HELD: ["模型额度或登录暂停了，会话停着。", "恢复后，话会按先后顺序自动送过去。"],
+  TURN_UNSETTLED: ["上一轮中断了，正在核对。", "核对完放行这个会话，话会按先后顺序送过去。"],
   EARLIER_MESSAGE_HELD: ["排在前一句后面，会自己送出。", "前一句一直没送出时，先看它卡在哪。"],
   RECIPIENT_UNIDENTIFIED: ["还认不出接手的会话用哪个身份收话，话暂时送不进去。", "把同一职责里不用的旧会话关掉，话会自动送过去。", "或者请实例管理员给接手的会话单独配一个身份。"],
 };
@@ -30,9 +31,15 @@ export function seatBlock(code: SeatHoldCode): SeatBlock {
   return { code, reason, actions };
 }
 
-/** A stopped or recovering Session, in the words that fit why. */
-export const recoveryBlock = (held: RecoveryHold): SeatBlock => ({ code: held.code, reason: held.reason, canRelease: held.canRelease,
-  actions: held.code === "RECOVERY_IN_PROGRESS" ? [held.action] : [held.action, "或者给席位换一个主会话。"] });
+/**
+ * A stopped or recovering Session, in the words that fit why. Changing the main Session is suggested only where it helps: when
+ * the model service is the cause, only if there is a Session on another one to change to.
+ */
+export function recoveryBlock(held: RecoveryHold, otherProvider = false): SeatBlock {
+  const change = held.providerWide ? otherProvider ? "或者给席位换一个用别的模型服务的主会话。" : null
+    : held.code === "RECOVERY_BLOCKED" ? "或者给席位换一个主会话。" : null;
+  return { code: held.code, reason: held.reason, canRelease: held.canRelease, actions: change ? [held.action, change] : [held.action] };
+}
 
 /** The same seat without a main Session, for a sender who may only enter some Sessions. */
 export const noSessionForRestricted = (): SeatBlock => ({ code: "SEAT_NO_SESSION",
@@ -46,6 +53,8 @@ export const WAITING: Record<SeatWaitCode, string> = {
   PROVIDER_HELD: "模型额度或登录暂停了，已经排队，恢复后再读。",
   RECOVERY_BLOCKED: "会话停住了，要放行；话已经排队，放行后按顺序读。",
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中；话已经排队，恢复好就读。",
+  TURN_UNSETTLED: "上一轮中断了，正在核对；话已经排队。",
+  RATE_LIMITED: "模型服务一时没有容量，会自动再试。话已经排队，轮到时读。",
 };
 
 export const UNCONFIRMED = { code: "DELIVERY_UNCONFIRMED" as const, reason: "这句插话还没确认对方收到没有。",
