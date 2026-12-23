@@ -52,7 +52,6 @@ import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
 export { taskAnswerInputBlock } from "./task-collaboration.js";
 import { applyQueue } from "./queues/index.js";
-export { HELD_FOR_HANDOVER } from "./queues/index.js";
 import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { applyEvaluation, taskSignature } from "./evaluation/index.js";
@@ -61,7 +60,7 @@ export { RuntimeWorkflowService, describeTurnEffort, mergeRunActual } from "./ru
 export { applyProviderHoldRelease } from "./provider-hold.js";
 import type { Clock, ContentHasher, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { assertRequiredLines } from "./required-lines.js";
-const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET"]);
+const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET", "QUEUE_CLAIM_NOT_YET"]);
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
 import { applySessionRecovery, type RecoveryAuthority } from './session-recovery.js';

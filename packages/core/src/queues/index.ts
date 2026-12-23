@@ -28,8 +28,8 @@ export function evaluateQueueRelease(entry:ResidentQueueEntry,e:QueueReleaseEvid
   if(entry.releaseRule==='bounded_decision'&&e.boundedDecisionId&&e.boundedDecisionActorId&&e.boundedDecisionReason?.trim()&&e.nextResponsibility?.trim()&&e.taskState==='in_progress')return {ready:true,code:null,reason:null};
   return held('awaiting_acceptance','current delivery, consumer use and Task closure or bounded Lead decision are not verified');
 }
-/** The hold of an entry whose prerequisite was handed over and then sent back: nobody has to unhold it. */
-export const HELD_FOR_HANDOVER='前一件交了又被退回：它重新交了以后，这一项自动接着走';
+/** What a person reads on a `handover_withdrawn` hold. The code, not this sentence, is what lets the entry go on by itself. */
+const HELD_FOR_HANDOVER='前一件交了又被退回：它重新交了以后，这一项自动接着走';
 export interface QueueContext {nowUtc:string;nextId():string;recovery?:SessionRecoveryTransaction}
 export interface QueueResult {queueId:string;version:number;claimId:string|null;runId:string|null;held:QueueHoldCode|null}
 const fail=(code:string,message:string):never=>{throw Object.assign(new Error(message),{code});};
@@ -168,21 +168,23 @@ export async function applyQueue(tx:QueueTransaction,readerOrPrincipal:Reader|Pr
   }
   if(c.type==='queue.claim'||c.type==='queue.continue'){
     const recoveryGate=await reader.recovery?.getRecoveryGate(entry.sessionId);
-    if(entry.holdCode==='dependency'&&entry.holdReason===HELD_FOR_HANDOVER&&c.type==='queue.claim'&&
+    if(entry.holdCode==='handover_withdrawn'&&c.type==='queue.claim'&&
       (recoveryGate&&recoveryGate.phase!=='open'||await tx.residentQueueDependencies(c.queueId,entry.id)!=='met'))
       return fail('QUEUE_DEPENDENCY_NOT_YET','还接不下去：前一件没有重新交了，或这个会话的恢复闸在忙。这次没有记账。');
     const rework=c.type==='queue.continue'?c.rework:undefined;
     const awaitingRework=recoveryGate?.phase==='awaiting_acceptance'&&!!rework;
-    if(recoveryGate&&recoveryGate.phase!=='open'&&!awaitingRework)
-      return fail('SESSION_RECOVERY_REQUIRED','An explicit Session recovery decision is required');
+    const gateBusy=!!recoveryGate&&recoveryGate.phase!=='open'&&!awaitingRework;
+    if(gateBusy&&c.type==='queue.continue')return fail('SESSION_RECOVERY_REQUIRED','An explicit Session recovery decision is required');
     if(rework&&!awaitingRework)return fail('RECOVERY_NOT_AWAITING_ACCEPTANCE','Rework is allowed only after a recovered Run awaits acceptance');
-    const waiting=c.type==='queue.claim'&&entry.holdCode==='dependency'&&entry.holdReason===HELD_FOR_HANDOVER;
+    const waiting=c.type==='queue.claim'&&entry.holdCode==='handover_withdrawn';
     if(entry.holdCode&&!waiting)return fail('HOLD_REQUIRES_DECISION','Lead must explicitly unhold this entry');
     if(c.type==='queue.claim'&&queue.version!==c.expectedVersion)return fail('VERSION_CONFLICT','queue order changed');
     if(queue.adoptedVersion!==queue.version)return fail('QUEUE_NOT_ADOPTED','Lead must adopt current order');
     const claim=c.type==='queue.continue'?await tx.getResidentQueueClaim(c.claimId):null;
     if(c.type==='queue.continue'&&(!claim||claim.entryId!==entry.id||claim.releasedAt))return fail('CLAIM_MISMATCH','active Task claim required');
     if(c.type==='queue.claim'&&entry.state!=='queued'&&!waiting)return fail('ENTRY_UNAVAILABLE','entry is not queued');
+    // Every refusal above is a decision about this claim and is journalled. A busy gate passes on its own: nothing is journalled.
+    if(gateBusy)return fail('QUEUE_CLAIM_NOT_YET','现在还领不了：这个会话的恢复闸在忙。这次没有记账，闸开了再领。');
     const attempts=claim?await tx.listResidentQueueAttempts(claim.claimId):[];
     if(c.type==='queue.claim'&&await tx.countResidentQueueAttempts(c.queueId)>=queue.maxRuns){
       await tx.holdResidentQueueEntry(c.queueId,entry.id,'budget_exhausted','adopted queue run budget exhausted');
@@ -237,8 +239,13 @@ export async function applyQueue(tx:QueueTransaction,readerOrPrincipal:Reader|Pr
     const runBusy=(await reader.listRuntimeRuns()).some(r=>(r.taskId===entry.taskId||r.sessionId===entry.sessionId)&&!terminal.has(r.state)) || session?.state==='unknown';
     const gate=evaluateQueueEntry(entry,{currentTaskRevisionId:task?.currentRevisionId??null,taskState:task?.state??'other',sessionReady:session?.state==='ready',nativeThreadId:session?.nativeThreadId??null,bindingCurrent,grantCurrent,conflictingRun:runBusy,currentInputJson},dependencies==='met');
     // Exact input is supplied separately to avoid treating lifecycle revisions as input changes.
-    if(!gate.ready){await tx.holdResidentQueueEntry(c.queueId,entry.id,gate.code!,
-      c.type==='queue.claim'&&gate.code==='dependency'&&dependencies==='handover_withdrawn'?HELD_FOR_HANDOVER:gate.reason!);return result(queue,claim?.claimId??null,null,gate.code);}
+    if(!gate.ready){
+      // The prerequisite was handed over and then sent back: nobody has to unhold, the entry goes on after the next handover.
+      const withdrawn=c.type==='queue.claim'&&gate.code==='dependency'&&dependencies==='handover_withdrawn';
+      const code=withdrawn?'handover_withdrawn':gate.code!;
+      await tx.holdResidentQueueEntry(c.queueId,entry.id,code,withdrawn?HELD_FOR_HANDOVER:gate.reason!);
+      return result(queue,claim?.claimId??null,null,code);
+    }
     if(rework)await ctx.recovery!.authorizeRework(entry.sessionId,queue.id,entry.id,entry.taskId,c.claimId,rework.sourceRunId,
       rework.expectedSourceRunVersion,rework.expectedGateVersion,c.runId,c.operationId,principal.actorId,
       c.type==='queue.continue'?c.reason:'',rework.evidenceRef,ctx.nowUtc);
