@@ -8,7 +8,7 @@ import { readTime } from "../../shell/state";
 import { useChatActions } from "./context";
 import { Markdown } from "./Markdown";
 import { Media } from "./Media";
-import { duration, failed, failures, groupSummary, stepKind, stepTarget, stepVerbs, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, stoppedWords, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -18,13 +18,13 @@ export function RowView({ row, latestFailure }: { row: Row; latestFailure: boole
 
 function Content({ row, latestFailure }: { row: Row; latestFailure: boolean }) {
   switch (row.kind) {
-    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} />;
+    case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
-    case "failure": return <Failure turn={row.turn} tried={row.tried} latest={latestFailure} />;
+    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "working": return <Working />;
   }
@@ -46,12 +46,13 @@ export function Bubble({ tone, children, below }: { tone?: "queued" | "failed" |
 
 const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 
-function Input({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
+function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }) {
   const { me, withdraw } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
   const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
+  const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
   if (!mine) return (
     <section aria-label={`${entry.author.label} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
@@ -67,10 +68,11 @@ function Input({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspace
       below={<>
         {media}
         {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-          <span>排队中{entry.blockedReason ? `：${entry.blockedReason}` : ""}</span>
+          <span>排队中{waiting ? `：${waiting}` : ""}</span>
           {entry.id.startsWith("message:") && <button type="button" className={quietButton} onClick={() => withdraw(entry.id.slice("message:".length))}>撤回</button>}
         </p>}
-        {broke && <p role="alert" className="text-label text-destructive">没处理成{entry.failureReason ? `：${entry.failureReason}` : ""}</p>}
+        {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
+        {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
         {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
       </>}>
       {entry.body}
@@ -203,51 +205,83 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
 
 // ---- What happened to it --------------------------------------------------------------------------------------------------------------------
 
-const recordNames: Record<string, string> = { "Context compacted": "压缩了上下文", "Plan": "计划", "Page": "画了一个页面", "Image": "看了一张图",
-  "Subagent activity": "派了子任务", "Wait": "等了一会儿", "Review started": "开始复查", "Review ended": "复查结束", "Unsupported native item": "一条这里还画不出的记录" };
+/** The native source's records, in words. */
+const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图", "Image generation": "画了一张图",
+  "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
+/** A plan as the native source writes it: "1. [inProgress] step". */
+const planLine = /^\d+\.\s\[(pending|inProgress|completed|unknown)\]\s(.+)$/;
 
-function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
-  const [open, setOpen] = useState(false);
-  const name = recordNames[entry.label] ?? entry.label;
-  if (entry.kind === "plan" || entry.kind === "artifact") return (
-    <section aria-label={name} className="my-2.5 rounded-lg border border-border px-4 py-3">
-      <h3 className="mb-2 font-semibold">{name}</h3>
-      <div className="text-small leading-[1.7]"><Markdown source={entry.body} /></div>
+function Plan({ body }: { body: string }) {
+  const lines = body.split("\n").map(line => line.trim());
+  const steps = lines.flatMap(line => { const match = planLine.exec(line); return match ? [{ state: match[1]!, words: match[2]! }] : []; });
+  const rest = lines.filter(line => !planLine.test(line)).join("\n").trim();
+  const done = steps.filter(step => step.state === "completed").length;
+  return (
+    <section aria-label="计划" className="my-2.5 rounded-lg border border-border px-4 py-3">
+      <h3 className="flex items-baseline gap-2 font-semibold">计划{steps.length > 0 && <span className="text-caption font-normal text-muted-foreground">{done} / {steps.length}</span>}</h3>
+      {rest && <div className="mt-2 text-small leading-[1.7]"><Markdown source={rest} /></div>}
+      {steps.length > 0 && <ol className="mt-2 flex flex-col gap-1.5">
+        {steps.map((step, index) => <li key={index} className="flex items-center gap-2.5 text-label">
+          <span aria-hidden="true" className="flex w-4 flex-none justify-center">
+            {step.state === "completed" ? <Check size={13} className="text-(--role-green)" /> : <span className={`size-[7px] rounded-full ${step.state === "inProgress" ? "bg-running" : "bg-idle"}`} />}
+          </span>
+          <span className="sr-only">{step.state === "completed" ? "完成" : step.state === "inProgress" ? "进行中" : "未开始"}：</span>
+          <span className={step.state === "pending" ? "text-text-secondary" : "text-foreground"}>{step.words}</span>
+        </li>)}
+      </ol>}
     </section>
   );
+}
+
+function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
+  if (entry.kind === "plan") return <Plan body={entry.body} />;
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null;
+  if (entry.kind === "question" || entry.kind === "artifact") return (
+    <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
+  );
+  const name = entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
+  // A record with no words for it is left out; its pictures, if any, are not.
+  if (!name) return media;
   return (
     <div className="flex flex-col items-start py-1">
-      <div className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
+      <p className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
         <span aria-hidden="true" className="size-[5px] flex-none rounded-full bg-idle" />
-        {entry.body ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-sm hover:text-foreground">
-          {name}<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${open ? "rotate-90" : ""}`} /></button> : <span>{name}</span>}
+        <span>{name}</span>
         {entry.imageName && <span className="font-mono text-caption">{entry.imageName}</span>}
-      </div>
-      {open && <p className="appear pl-[13px] text-label text-text-secondary">{entry.body}</p>}
-      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null}
+      </p>
+      {media}
     </div>
   );
 }
 
-function Failure({ turn, tried, latest }: { turn: WorkspaceTurn; tried: Step[]; latest: boolean }) {
+function Failure({ turn, tried, last, latest }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean }) {
   const { say } = useChatActions();
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
   const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
+  const why = stoppedWords(turn), failure = turn.failure;
+  const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
     <section aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
-      <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className="text-destructive" />{failures[turn.failure!.category] ?? turn.failure!.summary}</h3>
-      {turn.failure!.message && <pre tabIndex={0} className="max-h-[120px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary">{turn.failure!.message}</pre>}
-      {tried.length > 0 && <ul aria-label="试过没过的" className="overflow-hidden rounded-md border border-border">
+      <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
+      {last && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span>{!failed(last) && <span className="flex-none text-muted-foreground">之后</span>}</p>}
+      {tried.length > (last && failed(last) ? 1 : 0) && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
         {tried.slice(-3).map(step => <li key={step.id} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
           <X size={13} aria-hidden="true" className="flex-none text-destructive" />
           <span className="min-w-0 flex-1 truncate font-mono">{stepTarget(step)}</span>
         </li>)}
       </ul>}
-      {latest && <div className="flex gap-2">
+      <p>{why.next}</p>
+      {latest && why.retry && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
         <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
       </div>}
+      {said && <details className="group/said">
+        <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
+          看详情<ChevronRight size={12} aria-hidden="true" className="transition-transform duration-150 group-open/said:rotate-90" />
+        </summary>
+        <pre tabIndex={0} className="mt-2 max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{said}</pre>
+      </details>}
     </section>
   );
 }

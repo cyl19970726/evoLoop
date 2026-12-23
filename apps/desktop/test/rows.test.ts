@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, groupSummary, rowBuilder, type Step } from "../src/renderer/pages/agent/rows";
+import { duration, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -52,4 +52,25 @@ test("a change of the main session is marked, and an answer to a choice sits whe
   const next = segment([said("s", 20, "input", "二", "t2")], [turn("t2", { state: "running" })], { sessionKey: "owned:s2", handover: { at: at(10), by: "使用者", reason: "换人" } } as Partial<ChatSegment>);
   const receipt = { id: "d1", at: at(5), question: "要吗", answer: "要" };
   assert.deepEqual(ids(rowBuilder()([old, next], closed, [receipt], true)), ["q", "r", "receipt:d1", "handover:owned:s2", "s", "working"]);
+});
+
+test("the service's own bookkeeping is not shown, and a stopped turn is one card", () => {
+  const notice = (id: string, second: number, label: string, nativeKind: string | null = null) => ({ ...common(id, second), kind: "notice", label, nativeKind, body: "说明", state: "completed" }) as unknown as WorkspaceEntry;
+  const rows = rowBuilder()([segment([notice("n1", 0, "未关联的原生输入", "userMessage"), said("r", 1, "assistant", "好"), notice("n2", 2, "Wait"), notice("n3", 3, "Unsupported native item"), notice("n4", 4, "Turn interrupted", "turnCompleted")],
+    [turn("t1", { state: "interrupted" })])], closed, [], false);
+  assert.deepEqual(ids(rows), ["r", "failure:t1"]);
+});
+
+test("why a turn stopped is said in words, and going on is offered only when it can help", () => {
+  const why = (category: string, message = "") => stoppedWords({ state: "failed", failure: { category, message, summary: "x", httpStatus: null, providerCode: null } });
+  assert.equal(why("connection_lost").title, "连不上模型");
+  assert.equal(why("connection_lost", "request timed out").title, "等模型超时了");
+  assert.deepEqual([why("quota_exhausted").title, why("quota_exhausted").retry], ["模型额度用完了", false]);
+  assert.equal(why("a_new_category").title, "运行它的程序出错了");
+  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮被停掉了");
+  assert.equal(messageFailure("quota_exhausted：Model provider quota or balance exhausted"), "模型额度用完了");
+  assert.equal(messageFailure("something in english"), "");
+  assert.equal(waitReason("SESSION_BUSY", "SESSION_BUSY: a turn is active"), "对方正忙");
+  assert.equal(waitReason(null, "NEW_CODE: 要先登录"), "要先登录");
+  assert.equal(waitReason(null, "NEW_CODE: not ready"), "");
 });

@@ -6,7 +6,7 @@ import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
 import { useResource } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { sessionStates, waitingForYou } from "../../shell/state";
-import { duration, failed, failures, stepKind, stepTarget, stepVerbs, type Step } from "./rows";
+import { duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
 
 /** Redraws every so often, for "so long by now". */
 function useNow(every: number): number {
@@ -31,7 +31,7 @@ export function Header({ name, state, asks, asked, stopped, entries, turns }: { 
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
       {running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
-        : turn?.failure ? <Status dot="bg-destructive" words={`停下了：${failures[turn.failure.category] ?? turn.failure.summary}`} steps={rows} />
+        : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停下了：${stoppedWords(turn).title}`} steps={rows} />
         : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
         : state ? <Status dot={sessionStates[state].dot} words={sessionStates[state].word} steps={rows} /> : null}
     </PageHead>

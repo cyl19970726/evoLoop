@@ -81,27 +81,64 @@ export function groupSummary(steps: readonly Step[], running: boolean): { words:
 export interface Detail { state: "loading" | "failed" | "ready"; input: string | null; output: string | null; error: string | null; message: string | null }
 export interface Receipt { id: string; at: string; question: string; answer: string }
 
-/** Why a Turn stopped, in words; a category not listed here keeps what the service wrote. */
-export const failures: Record<string, string> = {
-  quota_exhausted: "模型额度用完了", authentication_failed: "模型账号的登录失效了", rate_limited: "被模型服务限流了", provider_unavailable: "模型服务不可用",
-  provider_rejected: "模型服务拒绝了请求", connection_lost: "和模型服务的连接断了", context_window_exceeded: "对话太长，超过了上限", unsupported_model: "这个模型用不了",
-  native_failure: "运行它的程序出错了", unreported: "停了，没有给出原因",
+/** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
+export interface Stopped { title: string; next: string; retry: boolean }
+const goOn = "这一轮到此结束。可以让它接着做。";
+const stops: Record<string, Stopped> = {
+  quota_exhausted: { title: "模型额度用完了", next: "要给模型账号充值，或等额度恢复；在那之前再发也会停在这里。", retry: false },
+  budget_exceeded: { title: "这次的预算用完了", next: "要放宽预算才能接着做。", retry: false },
+  authentication_failed: { title: "模型账号的登录失效了", next: "要重新授权；在那之前再发也会停在这里。", retry: false },
+  unsupported_model: { title: "这个账号用不了现在的模型", next: "要换一个模型才能接着做。", retry: false },
+  rate_limited: { title: "被模型服务限流了", next: "过一会儿再让它接着做。", retry: true },
+  connection_lost: { title: "连不上模型", next: goOn, retry: true },
+  provider_unavailable: { title: "模型服务暂时不可用", next: goOn, retry: true },
+  provider_rejected: { title: "模型服务没接受这次请求", next: "原因在详情里。可以换一种办法。", retry: true },
+  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "让它接着做时会先压缩记忆。", retry: true },
+  native_failure: { title: "运行它的程序出错了", next: goOn, retry: true },
+  unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
 };
+const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
+export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
+  const failure = turn.failure;
+  if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
+  if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
+  return stops[failure.category] ?? stops.native_failure!;
+}
+/** A failure saved with a message reads "category：words"; the category is said in words. */
+export function messageFailure(reason: string | null | undefined): string {
+  const category = /^([a-z_]+)[：:]/.exec(reason ?? "")?.[1];
+  return category ? stops[category]?.title ?? "" : /[\u4e00-\u9fff]/.test(reason ?? "") ? reason! : "";
+}
+const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
+/** Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. */
+export function waitReason(code: string | null | undefined, reason: string | null | undefined): string {
+  if (code && waits[code]) return waits[code];
+  const words = (reason ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
+  return /[\u4e00-\u9fff]/.test(words) ? words : "";
+}
 
 export type Row =
   | { kind: "handover"; id: string; at: string; by: string; reason: string }
-  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
+  /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
+  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[] }
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
   | { kind: "working"; id: string };
 
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
-/** Nothing to show: reasoning nobody may read, and an answer that has not said a word and will not. */
+/**
+ * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
+ * its own), a wait, a record no page can draw, and the marker that a Turn stopped (the card for the Turn says that).
+ */
+const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Turn interrupted"]);
+const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
+/** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
 const silent = (entry: WorkspaceEntry): boolean =>
+  entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
   entry.kind === "reasoning" && (!entry.readable || entry.body.trim() === "") ||
   entry.kind === "message" && entry.role === "assistant" && entry.state !== "running" && entry.body === "" && !entry.media?.length;
 
@@ -148,16 +185,16 @@ export function rowBuilder() {
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined) }, entry.occurredAt);
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
         }
         if (entry.turnId && lastOf.get(entry.turnId) === index) {
           const turn = turns.get(entry.turnId);
-          if (turn?.failure) {
+          if (turn && badly(turn)) {
             flush();
-            const tried = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool" && failed(item));
-            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried }, turn.completedAt ?? entry.occurredAt);
+            const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });

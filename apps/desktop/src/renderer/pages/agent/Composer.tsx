@@ -27,7 +27,7 @@ export function Composer({ target, name, busy, onSent }: { target: ChatTarget; n
     const content = text.trim();
     if (!content || sending.current || offline) return;
     sending.current = true;
-    const reply = await ask("chat.send", { spaceId, target, content, whenBusy: mode });
+    const reply = await ask("chat.send", { spaceId, target, content, whenBusy: busy ? mode : "interject" });
     sending.current = false;
     setTrouble(reply.ok ? null : reply.error.message);
     if (reply.ok) { setText(""); onSent(); }
@@ -46,8 +46,8 @@ export function Composer({ target, name, busy, onSent }: { target: ChatTarget; n
         <textarea ref={box} aria-label={`给${name}发消息`} rows={1} value={text} placeholder={`给${name}发消息`} onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
         <div className="flex items-center justify-end gap-2">
-          {busy && text.trim() && <span className="mr-auto pl-1 text-caption text-muted-foreground">{modes[mode].note}</span>}
-          <DropdownMenu>
+          {/* Only while it is working is there a choice to make. */}
+          {busy && <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={`忙的时候：${modes[mode].name}`} className="flex h-[30px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
                 {modes[mode].name}<ChevronDown size={12} aria-hidden="true" />
@@ -61,7 +61,7 @@ export function Composer({ target, name, busy, onSent }: { target: ChatTarget; n
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
             <ArrowUp size={16} aria-hidden="true" />
