@@ -206,6 +206,16 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal((await sent("chat.send")).length, 0);
   });
 
+  await t.test("a release not sent for want of a connection stops saying so once it is back", async t => {
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await push(page, "link", { state: "offline" });
+    await page.evaluate("window.refuse = { code: 'OFFLINE', message: '现在连不上服务，没有发送。' }");
+    await release(page);
+    await page.getByText("没放行成：现在连不上服务，没有发送。").first().waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await page.getByText("没放行成：现在连不上服务，没有发送。").first().waitFor({ state: "detached", timeout: 3_000 });
+  });
+
   await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
     const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" };
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure })], { session: "blocked" }),

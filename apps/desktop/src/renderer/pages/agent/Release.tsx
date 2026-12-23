@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { goOn, notReleased, oweGoOn, releaseUnconfirmed } from "./goOn";
 import { refusalWords } from "./words";
 import { stopTitle } from "./rows";
@@ -75,6 +75,10 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     const timer = setTimeout(() => settle(null), 1500);
     return () => clearTimeout(timer);
   }, [unsure, checking, refused, spaceId]);
+
+  // "Cannot reach the service now" is not true any more once it is reached again.
+  const link = useLink().state;
+  useEffect(() => { if (link === "online") setSent(now => now?.trouble?.includes("连不上服务") ? { ...now, trouble: null } : now); }, [link]);
 
   const releaseRef = useRef(() => {});
   releaseRef.current = () => {
