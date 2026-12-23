@@ -30,6 +30,11 @@ try {
   for (let round = 0; round < 2; round += 1) { await page.press("今天"); await wait(65_000); for (const name of agents) { gone.push((await switchTo(page, name)).ms); await wait(100); } }
   say("60 秒以后再切，从本机文件读", gone);
 
+  const today: number[] = [], whole = `[...document.querySelectorAll("section[aria-label=正在做] [role=img]")].filter(item => item.getAttribute("aria-label").startsWith("走到")).length`;
+  for (let round = 0; round < 20; round += 1) { await switchTo(page, agents[round % agents.length]!); await wait(300); today.push(await toToday()); await wait(300); }
+  say("从智能体切到今天页，每行的进度都画出来", today);
+  console.log(`今天页上写着：${await page.read(`document.querySelector("section[aria-label=正在做] h2").innerText.replace(/\\s+/g, " ")`)}，画了 ${await page.read(whole)} 行，整页 ${await page.read(`document.querySelectorAll("main *").length`)} 个元素`);
+
   for (const [name, what] of [["统筹", "两万条的那段"], ["开发甲", "一轮 400 步的那段"]] as const) {
     await switchTo(page, name); await wait(500);
     for (const [way, distance] of [["往上翻，边翻边取旧的", 40_000], ["往下回", -40_000], ["再往上，都在内存里", 38_000]] as const) {
@@ -51,6 +56,16 @@ try {
   say("点开应用到看见上次的内容", opened);
   page = await Page.open(data); await warm(page);
 } finally { await page.close(); rmSync(data, { recursive: true, force: true }); }
+
+/** From the click on 今天 to the frame in which what is being done stands there, each with how far it is. */
+function toToday(): Promise<number> {
+  return page.read(`new Promise(done => {
+    const from = performance.now(); [...document.querySelectorAll("nav[aria-label=入口] button")][0].click();
+    const look = () => { const rows = [...document.querySelectorAll("section[aria-label=正在做] [role=img]")];
+      if (rows.length && rows.every(item => item.getAttribute("aria-label").startsWith("走到"))) requestAnimationFrame(() => done(performance.now() - from)); else requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  })`);
+}
 
 /** Scrolls as fast as a hard flick, `speed` pixels a second, and looks at every frame: how long it took, and whether rows covered the whole screen. */
 async function scroll(from: Page, distance: number, speed: number): Promise<{ frames: number[]; blank: number; rows: number }> {

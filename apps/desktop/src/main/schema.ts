@@ -71,4 +71,7 @@ CREATE TABLE outgoing (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
+`, `
+-- Copies that were set aside and whose words are in this one (main/store.ts). Written in the same transaction as the words.
+CREATE TABLE taken (file TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 `];
