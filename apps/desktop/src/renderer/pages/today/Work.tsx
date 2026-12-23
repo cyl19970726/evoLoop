@@ -4,7 +4,7 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { Check, Circle } from "lucide-react";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
-import { sessionStates } from "../../shell/state";
+import { stateNow } from "../../shell/state";
 import { taskFacts, type TaskStep } from "../task";
 import { toneDot } from "../agent/TaskCard";
 import { since } from "./order";
@@ -31,8 +31,8 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
-  onSeen: (taskId: string) => void;
+export function Doing({ tasks, details, others, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
+  onSeen: (taskId: string) => void; offline: boolean;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work on no Task listed here. */ others: TeamMember[];
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
@@ -62,7 +62,7 @@ export function Doing({ tasks, details, others, now, memberOfRole, stoppedRole, 
         );
       })}
       {others.map(member => {
-        const state = sessionStates.working;
+        const state = stateNow("working", offline);
         return (
           <li key={member.id} className="border-t border-border first:border-t-0">
             <button type="button" onClick={() => onOpenAgent(member.id)} className={line}>

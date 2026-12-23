@@ -134,7 +134,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} onSeen={onSeen} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {closedMissed && <Section name="今天办完的"><Missed /></Section>}

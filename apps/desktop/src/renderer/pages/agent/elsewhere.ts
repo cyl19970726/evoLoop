@@ -1,5 +1,5 @@
 /**
- * A request this window answered too late: the service had taken another answer first. What was chosen there is said where this person was
+ * A request this window answered too late: the service had taken another answer first, perhaps this person's own. What was chosen is said where this person was
  * looking, and only once it is read: a refusal for another reason says nothing here.
  */
 import { useSyncExternalStore } from "react";
@@ -17,7 +17,8 @@ export const useElsewhere = (): Elsewhere[] => useSyncExternalStore(watch, () =>
 const chosenIn = (data: unknown, id: string, sessionId: string | null): string | null => {
   if (sessionId === null) return (data as DecisionsForMe).recentlyAnswered?.find(item => item.id === id)?.answer ?? null;
   const input = (data as NativeInputView[]).find(item => item.id === id);
-  return input?.response ? input.questions.flatMap(question => input.response!.answers[question.id] ?? []).join("、") || null : null;
+  // One the system filled in (`by`) is nobody's choice.
+  return input?.response && !input.response.by ? input.questions.flatMap(question => input.response!.answers[question.id] ?? []).join("、") || null : null;
 };
 
 /** `sessionId`: the Session of a question of a running Turn; null for a request. */

@@ -24,6 +24,7 @@ import { useHold } from "./agent/Release";
 import { useElsewhere } from "./agent/elsewhere";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
+import { unsaidWait, useLate } from "./agent/late";
 import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason } from "./agent/rows";
 
 export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenAgent: (memberId: string) => void }) {
@@ -84,7 +85,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     const saved = [...closed, ...answeredInputs(inputs ?? []).filter(item => !listed.has(item.id))];
     const known = new Set(saved.map(item => item.id)), still = new Set(pending.map(pendingId));
     const tooLate = new Set(late.filter(item => item.spaceId === spaceId).map(item => item.id));
-    return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经在别处定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
+    return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
   }, [decisions, inputs, mine, pending, memo, memo.receipts.length, late, spaceId]);
 
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
@@ -98,14 +99,14 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
-  const { rows, left } = placeSending(built, going.map(message => ({ message, at: memo.sentAt.get(message.operationId)! })));
+  const { rows, left } = placeSending(built, new Map(segments.flatMap(segment => segment.turns.map(turn => [turn.id, turn] as const))), going.map(message => ({ message, at: memo.sentAt.get(message.operationId)! })));
   const placed = new Set(going.filter(item => !left.includes(item)).map(item => item.operationId));
   // What reading further up changes, whatever row happens to be on top.
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
   const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
-  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} onWithdrawn={withdrawn} /></div>
+  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
@@ -212,18 +213,21 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
 }
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
-function Outgoing({ message, target, onWithdrawn }: { message: OutgoingMessage; target: ChatTarget; onWithdrawn: (message: OutgoingMessage) => void }) {
+/** `begun`: the Turn these words began is under way, so they are not waiting. */
+function Outgoing({ message, target, begun = false, onWithdrawn }: { message: OutgoingMessage; target: ChatTarget; begun?: boolean; onWithdrawn: (message: OutgoingMessage) => void }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
   // "Sending" is said only when it takes a moment.
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 1200); return () => clearTimeout(timer); }, []);
+  const late = useLate(unsaidWait);
   const action = "rounded-sm px-1 text-foreground hover:underline";
   // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   // A saved reason reads "CODE: words": the words are for the person.
   const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? refusalWords(message.error) : "";
-  // Queued only when the service says why it waits; until then it is on its way, whichever it turns out to be.
-  const waits = state === "waiting" && !!message.error, going = state === "sending" || state === "waiting" && !message.error;
+  // Queued when the service says why it waits, or when a moment has passed and nothing has begun on it: then it can be taken back.
+  const unsaid = state === "waiting" && !message.error, waits = state === "waiting" && (!!message.error || !begun && late);
+  const going = state === "sending" || unsaid && !waits;
   const status = unsure ? message.error!.message : `${sendStates[going ? "sending" : state]}${why ? `：${why}` : ""}`;
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (
@@ -235,7 +239,7 @@ function Outgoing({ message, target, onWithdrawn }: { message: OutgoingMessage; 
   );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})}
-      below={(!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going ? "text-text-secondary" : "text-warning"}`}>
+      below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going ? "text-text-secondary" : "text-warning"}`}>
         <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
         {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
@@ -244,7 +248,7 @@ function Outgoing({ message, target, onWithdrawn }: { message: OutgoingMessage; 
           if (!trouble) onWithdrawn(message);
           return trouble;
         }} />
-          : waits && (!("seatId" in target) || message.queued) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
+          : waits && (!("seatId" in target) || message.queued || unsaid) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
       </p>}>
       {message.content}
     </Bubble>

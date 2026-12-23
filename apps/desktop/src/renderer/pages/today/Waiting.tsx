@@ -48,7 +48,7 @@ export function Waiting({ items, stops, now, memberOf, onOpenAgent }: {
   const open = new Set(items.map(waitingId));
   const late = useElsewhere().filter(item => item.spaceId === spaceId && dayOf(item.at, zone) === today);
   const receipts = [...answeredHere(spaceId).filter(item => !open.has(item.id) && dayOf(item.at, zone) === today),
-    ...late.filter(item => !open.has(item.id)).map(item => ({ id: item.id, question: item.title, answer: `已经在别处定了：${item.answer}`, at: item.at }))];
+    ...late.filter(item => !open.has(item.id)).map(item => ({ id: item.id, question: item.title, answer: `已经定了：${item.answer}`, at: item.at }))];
 
   const card = (item: Item): ReactNode => {
     const member = memberOf(waitingSession(item) ?? "");

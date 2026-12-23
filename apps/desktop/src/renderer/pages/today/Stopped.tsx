@@ -4,7 +4,7 @@ import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useChat } from "../../data/hooks";
 import { ReleaseInCard, useHold } from "../agent/Release";
-import { rowBuilder } from "../agent/rows";
+import { rowBuilder, stoppedWords } from "../agent/rows";
 import { outdated } from "../agent/stop";
 import { lastStop, stoppedWork, waitingWords } from "../agent/stoppedWork";
 import { inPlainWords } from "../agent/words";
@@ -17,17 +17,20 @@ export function StopCard({ stop, chat: target, onOpenAgent }: { stop: Stop; chat
   const chat = useChat(target), view = chat.data;
   const build = useRef(rowBuilder());
   const rows = view ? build.current(view.segments, { open: new Set(), details: new Map() }, [], false, view.older !== "end") : [];
-  const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, lastStop(rows), view?.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
+  const failed = lastStop(rows);
+  const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, failed, view?.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
+  // What the card of the stopped Turn is headed with in its chat.
+  const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
   return (
     <section aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold">
         <AlertTriangle size={14} aria-hidden="true" className="flex-none text-warning" />
-        <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了</span>
+        <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了{cause && `：${cause}`}</span>
       </h3>
       {hold && <>
-        {hold.state !== "released" && <p className="select-text">{hold.why ?? "它停住了。"}</p>}
+        {hold.state !== "released" && hold.why && <p className="select-text">{hold.why}</p>}
         <ReleaseInCard hold={unread ? { ...hold, releasing: true } : hold} />
       </>}
     </section>
@@ -35,10 +38,10 @@ export function StopCard({ stop, chat: target, onOpenAgent }: { stop: Stop; chat
 }
 
 /** Why it stands, for one the person here cannot set going. */
-const standing = ({ state, why }: Stop): string => state === null ? "停住的原因没读到"
+const standing = ({ state, why, cause }: Stop): string => state === null ? "没读到原因"
   : state === "outdated" ? outdated
-  : state === "unpermitted" ? "要统筹来点“让它接着做”。"
-  : why ? inPlainWords(why) : "它停住了。";
+  : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
+  : why ? inPlainWords(why) : cause ?? "没读到原因";
 
 export function StoppedList({ stops, onOpenAgent }: { stops: Stop[]; onOpenAgent: (memberId: string) => void }) {
   return (

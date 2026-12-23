@@ -7,7 +7,7 @@ import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
-import { sessionStates, waitingForYou } from "./state";
+import { stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -21,12 +21,12 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
   );
 }
 
-function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; waiting: Set<string>; here: boolean; onOpen: () => void }) {
+function MemberRow({ member, waiting, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; offline: boolean; here: boolean; onOpen: () => void }) {
   const asks = member.sessionIds.some(id => waiting.has(id));
   // Two things at once: the dot says whether it is working, the words say whether it waits for you.
-  const state = member.state ? sessionStates[member.state] : null;
+  const state = member.state ? stateNow(member.state, offline) : null;
   // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
-  const dot = asks && member.state !== "working" && member.state !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
+  const dot = asks && (offline || member.state !== "working") && member.state !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
   const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
@@ -84,7 +84,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
         <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
           {!team.data && team.error && <p className="px-2.5 text-label text-text-secondary">{team.error.message}</p>}
         </nav>

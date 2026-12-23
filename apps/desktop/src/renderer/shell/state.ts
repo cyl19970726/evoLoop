@@ -10,3 +10,7 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
+
+/** With no connection nothing is known to be going on: an agent last seen working is not said to be. */
+export const stateNow = (state: ProjectSessionState, offline: boolean): { word: string; dot: string } =>
+  offline && (state === "working" || state === "starting") ? { word: "离线", dot: "bg-idle" } : sessionStates[state];

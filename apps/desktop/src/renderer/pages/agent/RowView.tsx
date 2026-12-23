@@ -1,4 +1,5 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
+import { unsaidWait, useLate } from "./late";
 import { useState, type ReactNode, useMemo } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -60,8 +61,8 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const { me, withdraw, held } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
-  // Held by a stop, everything saved waits.
-  const pending = entry.state === "pending", queued = pending && (waits || held), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
+  // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
+  const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;

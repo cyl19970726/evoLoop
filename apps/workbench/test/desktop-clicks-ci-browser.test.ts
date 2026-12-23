@@ -398,7 +398,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await toToday(page);
     const waiting = page.getByRole("region", { name: "等你" }), card = waiting.getByRole("region", { name: "开发甲停住了" });
     await card.waitFor({ timeout: 3_000 });
-    assert.match(await card.innerText(), /它停住了/);
+    await card.getByRole("heading", { name: "开发甲 停住了：连不上模型" }).waitFor({ timeout: 3_000 });
     assert.equal(await page.getByText("没有等你的事").count(), 0);
     assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
     await card.getByRole("button", { name: "让它接着做" }).click();
@@ -413,7 +413,7 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     for (const [recovery, said] of [
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", canRelease: false } }, "模型服务一时没有容量，它暂停着，会自动恢复。"],
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法让它接着做，请先升级服务"],
-      [{ gate: gate("blocked"), hold: null, unread: true }, "停住的原因没读到"],
+      [{ gate: gate("blocked"), hold: null, unread: true }, "没读到原因"],
     ] as const) {
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
@@ -466,8 +466,8 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       await page.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 3_000 });
       await push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyExpired: [],
         recentlyAnswered: [{ id: uuid(400), title: "搜索框放哪里", answer: "页面顶部", at: new Date().toISOString(), state: "answered", sessionId }] }));
-      await page.getByText("已经在别处定了：页面顶部").waitFor({ timeout: 3_000 });
-      assert.equal(await page.getByText("已经在别处定了").count(), 1);
+      await page.getByText("已经定了：页面顶部").waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByText("已经定了").count(), 1);
     }
   });
 
@@ -510,10 +510,12 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [going] })) });
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...before, { ...step(2, "t2"), state: "running", durationMs: null }],
       [turn(), turn({ id: "t2", state: "running", startedAt: at(31), completedAt: null })], { outgoing: [going], session: "working" })) });
+    // While the Turn runs nothing says whose it is; its origin is read with the record.
     await page.getByText("step 2").first().waitFor({ timeout: 3_000 });
     const top = async (text: string) => (await page.getByRole("main").getByText(text, { exact: true }).last().boundingBox())!.y;
     assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
-    await page.getByText("正在发").waitFor({ timeout: 3_000 });
+    // The Turn is under way: nothing is said of these words any more, however long it takes.
+    await page.waitForTimeout(2_500);
     assert.equal(await page.getByText("排队中").count(), 0);
     assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
     // The service says why it waits: now it is queued.
@@ -569,6 +571,81 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await done.getByText("办完 30", { exact: true }).waitFor({ timeout: 3_000 });
     await doing.getByRole("button", { name: "收起" }).click();
     assert.equal(await doing.getByRole("listitem").count(), 8);
+  });
+
+  await t.test("words just sent stay at the end when the new Turn is something else's, or began before them", async t => {
+    const messageId = uuid(73), going = { operationId: messageId, messageId, content: "看一下导出", createdAt: at(30), state: "waiting", error: null };
+    const before = [words("q", "看一下"), step(1)];
+    for (const other of [{ startedAt: at(31), origin: { kind: "run", id: uuid(90), taskId: null, taskRevisionId: null, initiatingActorId: null } }, { startedAt: at(20), origin: null }]) {
+      const { page } = await open(t, dist, { chat: chatOf(before, [turn()]) });
+      await page.getByText("看一下", { exact: true }).waitFor();
+      await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [going] })) });
+      await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...before, { ...step(2, "t2"), state: "running", durationMs: null }],
+        [turn(), turn({ id: "t2", state: "running", completedAt: null, ...other })], { outgoing: [going], session: "working" })) });
+      const top = async (text: string) => (await page.getByRole("main").getByText(text, { exact: true }).last().boundingBox())!.y;
+      await page.getByText("step 2").first().waitFor({ timeout: 3_000 });
+      assert.ok(await top("看一下导出") > await top("step 2"), JSON.stringify(other));
+    }
+  });
+
+  await t.test("words that wait with no reason said can be taken back after a moment", async t => {
+    const messageId = uuid(74), going = { operationId: messageId, messageId, content: "等一下再看", createdAt: at(30), state: "waiting", error: null };
+    const saved = { ...words("message:" + uuid(75), "记录里的那句"), state: "pending", turnId: null, occurredAt: at(5) };
+    for (const chat of [chatOf([words("q", "看一下")], [turn()], { outgoing: [going] }), chatOf([words("q", "看一下"), saved], [turn()])]) {
+      const { page } = await open(t, dist, { chat });
+      await page.getByText("正在发").waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
+      await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 4_000 });
+      assert.equal(await page.getByText("正在发").count(), 0);
+      await page.getByText("排队中").waitFor({ timeout: 1_000 });
+    }
+  });
+
+  await t.test("today and the chat: a reading from before the stop does not say it is over", async t => {
+    const old = { gate: gate("open"), hold: null };
+    for (const freshness of ["checking", "failed", "saved"]) {
+      const recovery = { data: old, readAt: at(1), freshness, error: null };
+      const day = stoppedDay(null);
+      const { page } = await open(t, dist, { ...day, resources: { ...day.resources, [`resource:recovery:${sessionId}`]: recovery } });
+      // In its chat: it is stopped, and nothing is offered on an old reading.
+      await page.getByText("开发甲停住了。现在发的话先排着。").waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
+      await toToday(page);
+      await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      await page.getByText("没读到原因").waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByText("没有等你的事").count(), 0);
+      assert.match(await page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
+      // Read now, and nothing holds it any more.
+      await push(page, `resource:recovery:${sessionId}`, read(old));
+      await page.getByText("1 个停住了").waitFor({ state: "detached", timeout: 3_000 });
+    }
+  });
+
+  await t.test("offline, no state word says an agent is running", async t => {
+    const member = { id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:team": read({ members: [member] }),
+      "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }) } });
+    const team = page.getByRole("navigation", { name: "团队" });
+    await team.getByText("运行中").waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "offline", since: at(1) });
+    await team.getByText("离线").waitFor({ timeout: 3_000 });
+    assert.equal(await team.getByText("运行中").count(), 0);
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
+    await page.getByRole("region", { name: "正在做" }).waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await page.locator("#root").innerText(), /运行中/);
+  });
+
+  await t.test("an answer the system filled in is not told as somebody's choice", async t => {
+    const question = { id: uuid(500), sessionId, version: 1, turnId: "t1", itemId: null, questions: [{ id: "where", header: "", question: "搜索框放哪里", isOther: false, options: [{ label: "页面顶部", description: "" }, { label: "页头右侧", description: "" }] }],
+      isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1) };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn({ state: "running", completedAt: null })], { session: "working" }),
+      resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] }), [`resource:inputs:${sessionId}`]: read([question]) } });
+    await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'changed' }");
+    await page.getByRole("button", { name: /页头右侧/ }).click();
+    await page.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 3_000 });
+    await push(page, `resource:inputs:${sessionId}`, read([{ ...question, state: "answered", response: { operationId: uuid(501), actorId: "system", by: "answer_timeout", savedAt: new Date().toISOString(), answers: { where: ["页面顶部"] } } }]));
+    await page.waitForTimeout(500);
+    assert.equal(await page.getByText("已经定了").count(), 0);
   });
 
   await t.test("today: what could not be read is said, and no number is given for it", async t => {

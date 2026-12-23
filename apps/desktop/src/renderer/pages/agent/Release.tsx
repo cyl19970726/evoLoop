@@ -9,6 +9,7 @@ import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } fro
 import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
 import { inPlainWords, refusalWords } from "./words";
 import { stopTitle } from "./rows";
+import { sinceStop } from "../today/useStops";
 import { outdated, stopLine, stopState, type StopState } from "./stop";
 
 export interface Hold {
@@ -51,7 +52,9 @@ function planOf(work: Stopped | null, queued: number): string {
 /** Null: nothing holds this Session. `held`: what the team says, for the moment before the reason is read. */
 export function useHold(target: ChatTarget, sessionId: string | null, held: boolean, work: Stopped | null, queued: number): Hold | null {
   const { id: spaceId } = useSpace();
-  const recovery = useResourceIf("recovery", sessionId).data;
+  const read = useResourceIf("recovery", sessionId);
+  // Told it is stopped, an older reading that says otherwise is from before the stop.
+  const recovery = held ? sinceStop(read) ?? undefined : read.data;
   const gate: SessionRecoveryGate | null = recovery?.gate ?? null, stop = recovery?.hold ?? null;
   const mayRelease = useResource("me").data?.mayRelease;
   const [sent, setSent] = useState<{ cause: string; turn: string | null; releasing: boolean; done: boolean; trouble: string | null; unsure?: string } | null>(null);

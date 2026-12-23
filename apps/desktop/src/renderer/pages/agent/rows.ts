@@ -274,13 +274,24 @@ export interface SentAt { turns: ReadonlySet<string>; idle: boolean }
 
 /**
  * Words sent to an agent with nothing running begin a Turn, and its steps are read before the words are. They stand above it from the start,
- * where the record will have them, so nothing moves when it arrives. A Turn with words of its own in the record is not one of these.
+ * where the record will have them, so nothing moves when it arrives. Not above a Turn known to be somebody else's: one with words of its own,
+ * one whose origin names something else, or one that began before these were sent. Then they stay at the end.
  */
-export function placeSending(rows: readonly Row[], sending: ReadonlyArray<{ message: OutgoingMessage; at: SentAt }>): { rows: Row[]; left: OutgoingMessage[] } {
+export function placeSending(rows: readonly Row[], turns: ReadonlyMap<string, WorkspaceTurn>, sending: ReadonlyArray<{ message: OutgoingMessage; at: SentAt }>): { rows: Row[]; left: OutgoingMessage[] } {
   const placed = [...rows], left: OutgoingMessage[] = [];
   const spoken = new Set(rows.flatMap(row => row.kind === "input" && row.entry.turnId ? [row.entry.turnId] : []));
   for (const { message, at } of sending) {
-    const place = placed.findIndex(row => { const turn = turnOf(row); return turn ? !at.turns.has(turn) && !spoken.has(turn) : row.kind === "working" && at.idle; });
+    const theirs = (id: string): boolean => {
+      const turn = turns.get(id), origin = turn?.origin;
+      // A second of slack: some runtimes say when a Turn began to the second only.
+      return spoken.has(id) || !!origin && !(origin.kind === "message" && origin.id === message.messageId)
+        || !!turn?.startedAt && Date.parse(turn.startedAt) < Date.parse(message.createdAt) - 1000;
+    };
+    const fresh = [...turns.keys()].filter(id => !at.turns.has(id));
+    const place = placed.findIndex(row => {
+      const turn = turnOf(row);
+      return turn ? !at.turns.has(turn) && !theirs(turn) : row.kind === "working" && at.idle && !fresh.some(theirs);
+    });
     if (place < 0) left.push(message);
     else placed.splice(place, 0, { kind: "sending", id: `sending:${message.operationId}`, message });
   }
