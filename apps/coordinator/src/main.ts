@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { WorkflowService } from "@evoloop/core";
 import { canonicalTaskInputJson, taskInputSignature } from "@evoloop/core/task-input";
-import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions } from "@evoloop/adapter-postgres";
+import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, heldSeatProjects } from "@evoloop/adapter-postgres";
 import { getLeaderNotice, listLeaderNotices, recoverRejectedLeaderNotice } from "@evoloop/adapter-postgres/leader-result-notices";
 import { pgLeaderResultStore } from "./leader-results/store.js";
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
@@ -33,6 +33,8 @@ import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
 import { gitMergeFacts } from "./completion/merge-facts.js";
+import { HandoverPump } from "./completion/handover-pump.js";
+import { LiveUseReminder } from "./completion/live-use-reminder.js";
 import { CloseReadyPump } from "./completion/close-ready-pump.js";
 import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { MachineCredentialSource, unusedDefaultCredentials } from "./hub/credentials.js";
@@ -76,6 +78,8 @@ import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking"
 import { DomainError } from "@evoloop/contracts/ports";
 import { DrainControl, isInstanceMaintainer } from "./drain/service.js";
 import { createCommunicationAuthority } from "./session-messages/communication.js";
+import { SeatDeliveryPump } from "./seats/pump.js";
+import { SeatService } from "./seats/service.js";
 import { createSenderWriter } from "./session-messages/sender-writer.js";
 import type { Principal } from "@evoloop/contracts";
 import { LocalBlobStore } from "@evoloop/adapter-local-blobs";
@@ -93,7 +97,7 @@ import { readWorkStatuses } from "./orchestration/work-status.js";
 import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
-import { projectEventHead, purgeProjectEvents, readProjectEvents } from "@evoloop/adapter-postgres/project-events";
+import { projectEventHead, purgeProjectEvents, readProjectEvents, seatSessions } from "@evoloop/adapter-postgres/project-events";
 import { projectEventRetentionDays } from "@evoloop/contracts/project-events";
 import { ProjectEventHub } from "./project-events/hub.js";
 import { LiveChatFeed } from "./project-events/live.js";
@@ -158,7 +162,7 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
-import { remindDueRechecks } from "./task-attention/recheck.js";
+import { managedSessionOf, remindDueRechecks } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
 import { escalateFlowChecks, listDeclaredRecipients, listFlowRecipients, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
@@ -880,7 +884,7 @@ const workBoardReads = {
 };
 const schedEventHub = new SchedEventHub({ head: projectId => headSeq(pool, projectId), read: (projectId, after, limit) => readSchedEvents(pool, projectId, { after, limit }) },
   1000, () => reconciliationLog("Work board event stream needs a re-read."));
-const projectEventReads = { head: (projectId: string) => projectEventHead(pool, projectId), read: (projectId: string, after: number, limit: number) => readProjectEvents(pool, projectId, after, limit) };
+const projectEventReads = { head: (projectId: string) => projectEventHead(pool, projectId), read: (projectId: string, after: number, limit: number) => readProjectEvents(pool, projectId, after, limit), seats: (projectId: string) => seatSessions(pool, projectId) };
 const projectEventHub = new ProjectEventHub(projectEventReads, 1000, () => reconciliationLog("Project event stream needs a re-read."));
 const liveChat = new LiveChatFeed(runner ?? undefined);
 const runSchedRetention = () => {
@@ -928,6 +932,21 @@ const closeReadyPump = new CloseReadyPump({
   onlyClosingLeft: (projectId, taskId) => onlyClosingLeft(pool, projectId, taskId), refusal: (projectId, taskId, deliveryId) => service.closeRefusal(projectId, taskId, deliveryId),
   record: (projectId, item) => recordCloseReady(pool, projectId, item),
   canWrite: lease.canWrite, pollIntervalMs: 60_000, onError: () => console.error("Close-ready evaluation needs source reconciliation.") });
+// The Session an actor identifier stands for, and a message to it from the notice sender: recheck and live-use reminders.
+const reminderSession = {pool,requirementsRecipient:(id: string,sessionId: string)=>uow.read(id,async reader=>requirementsAttentionRecipient(reader,
+  await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE),await currentIdentity(),id,sessionId))};
+const postReminder = async (id: string,sessionId: string,content: string,messageId: string,operationId: string) => {
+  const target=(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id);
+  const sender=(await currentIdentity()).find(p=>p.actorId===target?.senderActorId&&mayAccessSession(p,id,sessionId));
+  return postAttentionMessage(service,sender??null,id,sessionId,content,messageId,operationId);
+};
+const liveUseReminder = new LiveUseReminder({ waiting: projectId => service.liveUseReminders(projectId),
+  session: (projectId, actorId) => managedSessionOf(reminderSession, projectId, actorId), post: postReminder });
+const handoverPump = new HandoverPump({
+  projects: async () => (await pool.query<{ project_id: string }>("SELECT project_id FROM project ORDER BY project_id")).rows.map(row => row.project_id),
+  record: (projectId, after) => service.recordHandovers(projectId, after),
+  remind: projectId => liveUseReminder.remind(projectId),
+  canWrite: lease.canWrite, pollIntervalMs: 30_000, onError: () => console.error("Handover check needs source reconciliation.") });
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
@@ -952,15 +971,9 @@ roleNoticeTimer.unref();
 const taskAttentionPump = new TaskAttentionPump({pool,canWrite:lease.canWrite,now:clock.now,
   projects:async()=> (await currentIdentity()).filter(p=>p.projectIds.some(projectId =>
     hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p=>p.projectIds),
-  remind:projectId=>remindDueRechecks({pool,canWrite:lease.canWrite,now:clock.now,
-    requirementsRecipient:(id,sessionId)=>uow.read(id,async reader=>requirementsAttentionRecipient(reader,
-      await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE),await currentIdentity(),id,sessionId)),
+  remind:projectId=>remindDueRechecks({...reminderSession,canWrite:lease.canWrite,now:clock.now,
     leaderSession:async id=>(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id)?.sessionId??null,
-    post:async(id,sessionId,content,messageId,operationId)=>{
-      const target=(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t=>t.projectId===id);
-      const sender=(await currentIdentity()).find(p=>p.actorId===target?.senderActorId&&mayAccessSession(p,id,sessionId));
-      return postAttentionMessage(service,sender??null,id,sessionId,content,messageId,operationId);
-    }},projectId),
+    post:postReminder},projectId),
   pollIntervalMs:30000,onError:()=>console.error("Task attention evaluation needs source reconciliation.")});
 // Alerts that leave the workbench (Task 5da8b6d9). Read-only on the system it reports on; the outlet is private configuration.
 function attentionPostCheckedBy(checkRecipient: typeof requireAttentionRecipient): SessionAttentionDeps["post"] {
@@ -1362,6 +1375,33 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
     catch { return false; }
   },
 }) : undefined;
+// The web entry and seat delivery refuse a message with the same read-only check, before anything is journalled.
+const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string) => {
+  if (!mayAccessSession(principal, projectId, sessionId))
+    return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
+  try {
+    await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
+      origin:principal.origin, action:"message", taskId}));
+    return null;
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    return {code:error.code, message:error.message};
+  }
+};
+// Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
+const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
+  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true),
+  authority: messageSendAuthority,
+  revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
+  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
+  grants: async projectId => {
+    const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return { sessionMessages: current.sessionMessages, directInputs: current.directInputs, leaderResultNotices: current.leaderResultNotices,
+      fromTeam: !!current.teamTaskChannels?.has(projectId), messagesEnabled: !!current.sessionMessages?.enabled,
+      hubGrant: (actorId, sessionId) => !!current.sessionMessages?.grants.some(grant => grant.enabled && grant.senderKind === "hub" &&
+        grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
+  } });
+const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => heldSeatProjects(pool), canWrite: lease.canWrite });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;
@@ -1387,7 +1427,7 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
-const app = await buildServer({ service, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
+const app = await buildServer({ service, seats: seatService, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
   acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
@@ -1419,6 +1459,8 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
     if (command.type === "session.message.post") void messagePump?.nudge();
+    // A team.yml apply may have moved seats: send what was waiting for the new Session.
+    if (command.type === "team.configure") void seatPump.nudge();
   },
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
   leaderNotices: {
@@ -1535,18 +1577,7 @@ const app = await buildServer({ service, credentials, observeAcceptanceIdentity:
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
     skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
     claudeContextMode: runtimeConfig?.claude?.contextMode ?? null }, principal, projectId, roleId),
-  messageSendAuthority: async (principal, projectId, sessionId, taskId) => {
-    if (!mayAccessSession(principal, projectId, sessionId))
-      return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
-    try {
-      await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
-        origin:principal.origin, action:"message", taskId}));
-      return null;
-    } catch (error) {
-      if (!(error instanceof DomainError)) throw error;
-      return {code:error.code, message:error.message};
-    }
-  },
+  messageSendAuthority,
   sessionPreparation: async input => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const cli=current.runtime?.enabled ? await prepareMaterialCli(current.runtime.materialCli,input,
@@ -1599,8 +1630,8 @@ const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.e
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop();
-    messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
+  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
+    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
@@ -1611,7 +1642,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); taskAttentionPump.start(); opsAlertPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

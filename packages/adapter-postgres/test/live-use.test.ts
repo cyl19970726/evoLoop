@@ -1,0 +1,834 @@
+// Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import "../../../scripts/test-database-guard.mjs";
+// DEC-073 against a real database and a real git repository: acceptance items, "handed over", the record of real use.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import pg from "pg";
+import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
+import type { Command, CommandResult, Principal } from "@evoloop/contracts";
+import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { PgLeaderWorkWriter, readLeaderWorkTask } from "../src/work-index.ts";
+import { PgResidentQueue } from "../src/queues.ts";
+import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
+import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
+import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
+import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
+import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
+import { LiveUseReminder } from "../../../apps/coordinator/src/completion/live-use-reminder.ts";
+import { ResidentQueuePump } from "../../../apps/coordinator/src/resident-queue/pump.ts";
+import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
+import { canonicalTaskInputJson, taskInputSignature } from "../../core/src/task-input.ts";
+import { reserveRuntime } from "../../core/src/runtime/reserve.ts";
+import { deliverySentBack } from "../../core/src/live-use.ts";
+
+const url = process.env.TEST_DATABASE_URL;
+if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname))
+  throw new Error("dedicated evoloop_*_test database required");
+const schema = `live_use_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+const uow = new PostgresUnitOfWork(pool);
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+const dir = mkdtempSync(join(tmpdir(), "evoloop-live-use-"));
+const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test",
+  "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+const commit = (name: string) => { writeFileSync(join(dir, name), name); git("add", name); git("commit", "-q", "-m", `add ${name}`); return git("rev-parse", "HEAD"); };
+
+const projectId = randomUUID();
+const roleId = randomUUID();
+const sessionId = randomUUID();
+const businessActors = new Map<string, string>();
+const deps = {
+  uow,
+  clock: { now: () => new Date().toISOString() },
+  ids: { next: randomUUID },
+  hasher: { hash },
+  sessionLineBusinessActor: async (_projectId: string, id: string) => businessActors.get(id) ?? null,
+  mergeFacts: gitMergeFacts(() => [{ projectId, root: dir }]),
+  requireCompletionBoundary: true,
+};
+const workflow = new WorkflowService(deps);
+const runtime = new RuntimeWorkflowService(deps);
+const all: Principal["permissions"] = ["task", "document", "session"];
+const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: [...all, "management"], decisions: true };
+const worker: Principal = { actorId: "worker", projectIds: [projectId], permissions: all, decisions: true };
+const checker: Principal = { actorId: "checker", projectIds: [projectId], permissions: all };
+const user: Principal = { actorId: "person", projectIds: [projectId], permissions: all, identityKind: "human" };
+
+before(async () => {
+  await migrate(url!, schema);
+  git("init", "-q", "-b", "main"); git("remote", "add", "origin", "git@github.com:owner/repo.git"); commit("base");
+  await apply({ type: "project.create", title: "Three layers of done" });
+  const revisionId = randomUUID();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc,trial_started_at_utc)
+      VALUES($1,$2,1,$3,'trial','lead',now(),now()+interval '1 day',now())`, [projectId, roleId, revisionId]);
+    await client.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+      VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','trial',now(),now()+interval '1 day')`, [projectId, roleId, revisionId]);
+    await client.query("COMMIT");
+  } finally { client.release(); }
+  await apply({ type: "runtime.session.reserve", sessionId, roleId, cwd: "/tmp/live-use", authorizationScope: "project",
+    sandbox: "danger-full-access", approvalPolicy: "never" }, worker);
+  await runtime.beginSessionCreate(projectId, sessionId);
+  const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)))!;
+  await runtime.bindSession(projectId, sessionId, {
+    owner: "evoloop-codex-app-server", projectId, sessionId, roleId, cwd: "/tmp/live-use",
+    authorizationScope: "project", nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}`,
+    resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy,
+      executionProfileRevisionId: saved.executionProfile!.revision.revisionId },
+  });
+  businessActors.set(sessionId, worker.actorId);
+});
+
+after(async () => {
+  await pool.end();
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try { await client.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await client.end(); }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const run = (data: Record<string, unknown>, principal: Principal = lead): Promise<CommandResult> =>
+  workflow.execute(principal, { operationId: randomUUID(), ...data, projectId } as Command)
+    .catch(error => ({ status: "rejected", operationId: "", code: (error as { code?: string }).code ?? "ERROR", message: String(error.message ?? error) }));
+async function apply(data: Record<string, unknown>, principal: Principal = lead) {
+  const result = await run(data, principal);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+  return result as Extract<CommandResult, { status: "applied" }>;
+}
+async function refused(code: string, data: Record<string, unknown>, principal: Principal = lead) {
+  const result = await run(data, principal);
+  assert.equal(result.status, "rejected", JSON.stringify(result));
+  const rejection = result as { code: string; message: string };
+  assert.equal(rejection.code, code, rejection.message);
+  return rejection.message;
+}
+
+const task = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!;
+const version = async (taskId: string) => (await task(taskId)).version;
+const read = (taskId: string) => workflow.getTask(lead, projectId, taskId);
+const indexRow = async (taskId: string) => (await readLeaderWorkTask(pool, projectId, taskId))!;
+const blockers = (taskId: string) => uow.read(projectId, reader => reader.listTaskDependencyBlockers!(taskId));
+
+const base = (taskId: string) => ({ type: "task.create", taskId, owner: roleId, consumer: checker.actorId,
+  title: "改任务页", content: "## 出了什么事\n看不到做到哪。", completionBoundary: "used" });
+const items = [
+  { how: "打开任务页", expect: "看到进度线" },
+  { how: "点“交了”那一格", expect: "看到交付和检查记录" },
+];
+const plan = () => ({ by: user.actorId, dueAt: new Date(Date.now() + 86_400_000).toISOString(), where: "任务页" });
+
+type Reserve = (runId: string, expectedVersion: number) => Promise<unknown>;
+const ordinary = (taskId: string): Reserve => (runId, expectedVersion) =>
+  apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion, input: "Do it." });
+async function deliver(taskId: string, artifact: { artifactRef: string; artifactRevision: string; contentHash: string }, reserve = ordinary(taskId), runId: string = randomUUID()) {
+  await reserve(runId, await version(taskId));
+  await runtime.beginDispatch(projectId, runId);
+  const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
+  await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "Fixed result", { completedAtUtc: new Date().toISOString() });
+  const expectedVersion = await version(taskId), operationId = randomUUID();
+  const intent = { ...artifact, technicalResult: "passed" as const, technicalEvidence: "CI green", reason: "Delivered" };
+  await seedSealingWorkerSubmission(pool, projectId, taskId, runId, worker.actorId, operationId, expectedVersion, intent);
+  return (await apply({ type: "delivery.record", operationId, taskId, runId, expectedVersion, ...intent }, worker)).revisionId!;
+}
+const passed = [{ number: 1, result: "passed", seen: "任务页最上面有一条进度线" }, { number: 2, result: "passed", seen: "点开后列出了交付和检查结论" }];
+const accept = (taskId: string, deliveryId: string, conditionResults: unknown = passed) => ({ type: "observation.record", taskId, deliveryId,
+  observer: checker.actorId, observerKind: "agent", result: "used", evidence: "Opened the page", reason: "Checked", conditionResults });
+const close = async (taskId: string, deliveryId: string) => ({ type: "task.close", taskId, deliveryId, expectedVersion: await version(taskId),
+  acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
+const use = (taskId: string, deliveryId: string, result: "good" | "bad", seen: string) => ({ type: "task.liveUse.record", taskId, deliveryId,
+  usedAt: new Date().toISOString(), where: "任务页", seen, result });
+
+test("a Task with a missing side registers but is not dispatched or started; old wording writes pass", async () => {
+  const taskId = randomUUID();
+  await refused("ACCEPTANCE_ITEMS_CONFLICT", { ...base(taskId), acceptance: "text", acceptanceItems: items });
+  await refused("ACCEPTANCE_ITEMS_CONFLICT", base(taskId));
+  await apply({ ...base(taskId), acceptanceItems: [items[0], { how: "点那一格" }], notPass: "旧任务打不开" });
+  for (const command of [
+    { type: "task.start", taskId, expectedVersion: 1, reason: "Start" },
+    { type: "line.append", sessionId, taskId, expectedTaskVersion: 1, reason: "Queue" },
+    { type: "task.assignment.set", taskId, expectedTaskVersion: 1, target: { kind: "owned", sessionId }, recipientActorId: worker.actorId, expectedVersion: 0, reason: "Assign" },
+  ]) assert.match(await refused("ACCEPTANCE_ITEM_INCOMPLETE", command), /第 2 条缺“应该看到”/);
+
+  const first = await read(taskId);
+  assert.equal(first.task.acceptance, "1. 怎么试：打开任务页；应该看到：看到进度线\n2. 怎么试：点那一格；应该看到：（没写）\n\n什么不算过：旧任务打不开");
+  assert.match(first.task.content, /\| 1 \| 打开任务页 \| 看到进度线 \|/);
+  assert.match(first.task.content, /\| 2 \| 点那一格 \| （没写） \|/);
+
+  const update = async (extra: Record<string, unknown>) => ({ type: "task.update", taskId, expectedVersion: await version(taskId), title: "改任务页",
+    content: (await task(taskId)).content, owner: roleId, reason: "Edit", ...extra });
+  // An old caller writes back what it read: the same acceptance and the body with its table.
+  await apply(await update({ acceptance: (await task(taskId)).acceptance }));
+  await refused("ACCEPTANCE_ITEMS_OWNED", await update({ acceptance: "换一段话" }));
+  await apply(await update({ acceptanceItems: items, notPass: null }));
+  await refused("NOT_PASS_REQUIRED", { type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start" });
+  await apply(await update({ taskSize: "small" }));
+  await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start" });
+  const now = await read(taskId);
+  assert.equal(now.task.content.match(/## 怎样算完成/g)?.length, 1, "the table is rewritten, not appended again");
+  assert.equal(now.proposal?.taskSize, "small");
+});
+
+test("accepted and merged is handed over, not done; a bad use sends it back; a good one closes it", async () => {
+  const taskId = randomUUID(), dependent = randomUUID();
+  await apply({ ...base(taskId), acceptanceItems: items, notPass: "旧任务打不开", liveUsePlan: plan() });
+  await apply({ ...base(dependent), completionBoundary: "delivered", acceptanceItems: items, taskSize: "small" });
+  await new PgLeaderWorkWriter(pool).setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId: dependent,
+    expectedTaskVersion: 1, expectedDependencyVersion: 0, dependsOnTaskIds: [taskId], reason: "Needs it" });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  // A rework entry goes back into the author's Session line, so the line has to exist.
+  await apply({ type: "line.append", sessionId, taskId, expectedTaskVersion: 2, reason: "Line" });
+  const queued = (await workflow.listSessionLineEntries(lead, projectId, sessionId))[0]!;
+  await apply({ type: "line.remove", entryId: queued.id, expectedVersion: queued.version, reason: "Run it directly" });
+
+  git("checkout", "-q", "-b", "feature"); const head = commit("feature"); git("checkout", "-q", "main");
+  const artifact = { artifactRef: "https://github.com/owner/repo/pull/7", artifactRevision: head, contentHash: "a".repeat(64) };
+  const deliveryId = await deliver(taskId, artifact);
+  await refused("CONDITION_SEEN_REQUIRED", accept(taskId, deliveryId, [{ number: 1, result: "passed" }, { number: 2, result: "passed" }]), checker);
+  await refused("CONDITION_SEEN_REQUIRED", accept(taskId, deliveryId, [passed[0], { number: 2, result: "passed", seen: "通过。" }]), checker);
+  await apply(accept(taskId, deliveryId), checker);
+
+  // Not merged yet: not handed over, and not closable.
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, []);
+  await refused("MERGE_NOT_VERIFIED", await close(taskId, deliveryId));
+  await refused("LIVE_USE_NOT_HANDED_OVER", use(taskId, deliveryId, "good", "看到了"), user);
+  assert.equal((await blockers(dependent)).length, 1);
+
+  git("merge", "--no-ff", "-q", "-m", "Merge pull request #7 from owner/feature", "feature");
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [], "written once");
+  let detail = await read(taskId);
+  assert.equal(detail.task.state, "in_progress");
+  assert.equal(detail.completion?.boundary, "used");
+  assert.equal(detail.completion?.met, false);
+  assert.equal(detail.completion?.handedOver?.deliveryId, deliveryId);
+  assert.match(detail.completion!.reason, /交了，等真用/);
+  let row = await indexRow(taskId);
+  assert.equal(row.phase, "awaiting_live_use");
+  assert.equal(row.responsible.id, user.actorId);
+  assert.equal(row.liveUse?.where, "任务页");
+  assert.deepEqual(await blockers(dependent), [], "handed over releases the dependent");
+  assert.equal((await indexRow(dependent)).dependencies[0]!.acceptanceSatisfied, true);
+  await refused("LIVE_USE_MISSING", await close(taskId, deliveryId));
+  assert.equal((await workflow.closeRefusal(projectId, taskId, deliveryId))?.code, "LIVE_USE_MISSING");
+
+  await refused("LIVE_USE_BY_AUTHOR", use(taskId, deliveryId, "good", "看到了"), worker);
+  await refused("LIVE_USE_NOT_ALLOWED", use(taskId, deliveryId, "good", "看到了"), checker);
+  const bad = (await apply(use(taskId, deliveryId, "bad", "进度线点不开。"), user)).revisionId!;
+  row = await indexRow(taskId);
+  assert.equal(row.phase, "rework");
+  assert.match(row.nextAction, /真用下来不好/);
+  assert.equal((await read(taskId)).completion?.handedOver, null);
+  assert.equal((await blockers(dependent)).length, 1, "a dependent that has not started waits again");
+  const entry = (await workflow.listSessionLineEntries(lead, projectId, sessionId)).find(item => item.taskId === taskId)!;
+  assert.equal(entry.source, "rework");
+  assert.equal(entry.reworkLiveUseId, bad);
+  const record = (await read(taskId)).completion!.liveUse!.records[0]!;
+  assert.match(reworkBlock(projectId, taskId, { deliveryId, observationId: null, observation: null, liveUse: { id: bad, record } }, 2000),
+    /进度线点不开/);
+  await apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Redo by hand" });
+
+  await apply({ type: "task.reopen", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+  await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+  await refused("RESUBMIT_REJECTED_ARTIFACT", { type: "delivery.record", taskId, expectedVersion: await version(taskId), ...artifact,
+    technicalResult: "passed", technicalEvidence: "CI green", reason: "Again" }, worker);
+  // PR #7 is merged already, so the fix arrives as a new PR.
+  git("checkout", "-q", "-b", "fix"); const fixed = commit("fix"); git("checkout", "-q", "main");
+  git("merge", "--no-ff", "-q", "-m", "Merge pull request #8 from owner/fix", "fix");
+  const second = await deliver(taskId, { artifactRef: "https://github.com/owner/repo/pull/8", artifactRevision: fixed, contentHash: "b".repeat(64) });
+  // Within one round a Task still keeps one PR: a second one would leave it never handed over, so it is refused when delivered.
+  await refused("TASK_PR_MISMATCH", { type: "delivery.record", taskId, expectedVersion: await version(taskId), artifactRef: "https://github.com/owner/repo/pull/9",
+    artifactRevision: fixed, contentHash: "f".repeat(64), technicalResult: "passed", technicalEvidence: "CI green", reason: "Another PR" }, worker);
+  await apply(accept(taskId, second), checker);
+  await refused("STALE_DELIVERY", use(taskId, deliveryId, "good", "看到了"), user);
+  // A record before the periodic check hands it over on the spot.
+  await apply(use(taskId, second, "good", "点开能看到每一步。"), user);
+  detail = await read(taskId);
+  assert.equal(detail.completion?.met, true);
+  assert.equal((await indexRow(taskId)).phase, "awaiting_close");
+  await apply(await close(taskId, second));
+  detail = await read(taskId);
+  assert.equal(detail.task.state, "done");
+  assert.equal(detail.completion?.met, true);
+  assert.deepEqual(detail.completion?.liveUse?.records.map(item => item.result), ["bad", "good"]);
+  assert.deepEqual(await blockers(dependent), []);
+});
+
+test("a free-text Task with the old boundary closes as before; used without a PR hands over on the acceptance alone", async () => {
+  const old = randomUUID(), research = randomUUID();
+  await apply({ ...base(old), completionBoundary: "delivered", acceptance: "1. 页面能打开" });
+  await apply({ type: "task.start", taskId: old, expectedVersion: 1, reason: "Start" });
+  const delivery = await deliver(old, { artifactRef: "repo://old", artifactRevision: "r1", contentHash: "c".repeat(64) });
+  await apply(accept(old, delivery, [{ number: 1, result: "passed" }]), checker);
+  await apply(await close(old, delivery));
+  assert.equal((await read(old)).task.content, base(old).content, "no table is added to a free-text Task");
+
+  await apply({ ...base(research), acceptance: "1. 结论能读" });
+  await refused("LIVE_USE_NOT_EXPECTED", { type: "task.liveUse.plan", taskId: old, ...plan(), reason: "no" });
+  await apply({ type: "task.start", taskId: research, expectedVersion: 1, reason: "Start" });
+  const report = await deliver(research, { artifactRef: "doc://report", artifactRevision: "r1", contentHash: "d".repeat(64) });
+  await apply(accept(research, report, [{ number: 1, result: "passed" }]), checker);
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [research]);
+  const unplanned = await indexRow(research);
+  assert.equal(unplanned.responsible.kind, "leader", "nobody is agreed to use it yet");
+  assert.match(unplanned.nextAction, /约谁、什么时候、在哪真用/);
+  await apply({ type: "task.liveUse.plan", taskId: research, ...plan(), reason: "Agreed" });
+  assert.equal((await indexRow(research)).responsible.id, user.actorId);
+});
+
+async function onClient<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try { await client.query("BEGIN"); const result = await run(client); await client.query("COMMIT"); return result; }
+  catch (error) { await client.query("ROLLBACK"); throw error; }
+  finally { client.release(); }
+}
+
+test("a queue claim is released once its Task is handed over", async () => {
+  const taskId = randomUUID(), queueId = randomUUID(), entryId = randomUUID(), claimId = randomUUID();
+  const runId = randomUUID(), runOperationId = randomUUID();
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开" });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  await pool.query(`INSERT INTO role_session_binding(project_id,binding_id,role_id,session_id,role_revision_id,actor_id,note,created_at_utc)
+    SELECT $1,$2,$3,$4,current_revision_id,'lead','owned',now() FROM role_definition WHERE project_id=$1 AND role_id=$3`,
+    [projectId, randomUUID(), roleId, sessionId]);
+  const revision = (await task(taskId)).currentRevisionId;
+  const source = await uow.read(projectId, async reader => canonicalTaskInputJson(await taskInputSignature(reader, (await reader.getTask(taskId))!)));
+  const queued = (client: pg.PoolClient) => new PgResidentQueue(client, projectId, async () => true,
+    async () => source, async () => true, async () => true);
+  await onClient(async client => {
+    const queue = queued(client);
+    await queue.createResidentQueue({ projectId, id: queueId, version: 1, adoptedVersion: null, maxRuns: 1, reason: "one", actorId: "lead",
+      entries: [{ projectId, queueId, id: entryId, taskId, taskRevisionId: revision, sourceInputJson: source, sessionId, roleId,
+        position: 0, dependsOn: [], consumerId: checker.actorId, useRequired: true, releaseRule: "accepted", state: "queued",
+        holdCode: null, holdReason: null, claimId: null, version: 1 }] });
+    await queue.adoptResidentQueue(queueId, 1, "lead");
+    assert.ok(await queue.claimResidentQueue(queueId, entryId, 1, claimId, { runId, operationId: runOperationId, taskRevisionId: revision }));
+  });
+  const delivery = await deliver(taskId, { artifactRef: "doc://queued", artifactRevision: "r1", contentHash: "e".repeat(64) },
+    (_, expectedVersion) => uow.transaction(projectId, async tx => {
+      const reserved = await reserveRuntime({ tx, principal: lead, now: new Date().toISOString(), nextId: randomUUID, hash,
+        command: { type: "runtime.run.reserve", projectId, operationId: runOperationId, runId, taskId, sessionId, expectedVersion, input: "Do it." },
+        queueClaim: { claimId, runId, operationId: runOperationId, taskId, sessionId, actorId: lead.actorId } });
+      await tx.insertOperation({ projectId, id: runOperationId, actorId: lead.actorId, commandHash: hash("queue fixture"),
+        commandType: "queue.claim", result: reserved.result, createdAt: new Date().toISOString() });
+    }), runId);
+  assert.equal(await onClient(client => queued(client).releaseResidentQueueAccepted(claimId)), false, "nobody has accepted it yet");
+  await apply(accept(taskId, delivery, [{ number: 1, result: "passed" }]), checker);
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
+  assert.equal(await onClient(client => queued(client).releaseResidentQueueAccepted(claimId)), true);
+  assert.equal((await onClient(client => queued(client).getResidentQueueClaim(claimId)))?.releaseKind, "handed_over");
+});
+
+test("a daily copy keeps the items, the size and the person who will use it", async () => {
+  const taskId = randomUUID(), first = "2027-01-07T00:00:00.000Z", second = "2027-01-08T00:00:00.000Z";
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: plan() });
+  await onClient(client => new PgTaskTimingQueries(client, projectId)
+    .create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, lead.actorId, new Date().toISOString()));
+  const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, lead.actorId, roleId, taskTimingScopeId(taskId));
+  await tick(first);
+  const copy = (await tick(second))[0]!;
+  assert.equal(copy.created, true);
+  const made = await read(copy.taskId);
+  assert.equal(made.proposal?.completionBoundary, "used");
+  assert.equal(made.proposal?.taskSize, "hard");
+  assert.equal(made.proposal?.notPass, "旧任务打不开");
+  assert.deepEqual(made.proposal?.acceptanceItems, items);
+  assert.equal(made.completion?.liveUse?.plan?.by, user.actorId);
+  assert.equal(made.completion?.liveUse?.plan?.dueAt, second);
+});
+
+/** A started `used` Task whose PR is accepted; merging it is the caller's step. */
+async function accepted(number: number, liveUsePlan: Record<string, unknown>) {
+  const taskId = randomUUID(), branch = `work-${number}`;
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开", liveUsePlan });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  git("checkout", "-q", "-b", branch); const head = commit(branch); git("checkout", "-q", "main");
+  const deliveryId = await deliver(taskId, { artifactRef: `https://github.com/owner/repo/pull/${number}`, artifactRevision: head,
+    contentHash: hash(branch) });
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const merge = () => git("merge", "--no-ff", "-q", "-m", `Merge pull request #${number} from owner/${branch}`, branch);
+  return { taskId, deliveryId, merge };
+}
+async function dependentOn(prerequisite: string) {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), completionBoundary: "delivered", acceptance: "1. 页面能打开" });
+  await new PgLeaderWorkWriter(pool).setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId,
+    expectedTaskVersion: 1, expectedDependencyVersion: 0, dependsOnTaskIds: [prerequisite], reason: "Needs it" });
+  return taskId;
+}
+
+test("an unreadable repository hands nothing over; a passed date is listed and told once; dependents learn of a bad use", async () => {
+  const past = () => new Date(Date.now() - 60_000).toISOString();
+  const { taskId, deliveryId, merge } = await accepted(10, { by: user.actorId, dueAt: past(), where: "任务页" });
+  merge();
+  renameSync(dir, `${dir}-away`);
+  try {
+    const round = await workflow.recordHandovers(projectId);
+    assert.deepEqual([round.recorded, round.failed], [[], []]);
+    assert.match((await read(taskId)).completion!.reason, /读不到/);
+    const row = await indexRow(taskId);
+    assert.equal(row.phase, "awaiting_close");
+    assert.match(row.nextAction, /completion\.reason/);
+  } finally { renameSync(`${dir}-away`, dir); }
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
+
+  const mine = (await workflow.liveUseWaiting(user, projectId)).items.find(item => item.taskId === taskId)!;
+  assert.deepEqual([mine.due, mine.forYou, mine.deliveryId], [true, true, deliveryId]);
+  assert.equal((await workflow.liveUseWaiting(lead, projectId)).items.find(item => item.taskId === taskId)!.forYou, false);
+  assert.match((await indexRow(taskId)).nextAction, /约定的真用时间已过/);
+
+  const sent: string[] = [];
+  const reminder = () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id),
+    session: async (_project, actorId) => actorId === user.actorId ? sessionId : null,
+    post: async (_project, _session, content, messageId) => { sent.push(`${messageId} ${content}`); return { ok: true }; } });
+  const one = reminder();
+  await one.remind(projectId); await one.remind(projectId);
+  assert.equal(sent.length, 1, "told once; the Task without a date or with a later one is not told");
+  assert.match(sent[0]!, /到日子该真用了/);
+  await reminder().remind(projectId);
+  assert.equal(sent[1], sent[0], "after a restart the same message identifier is posted, which the message ledger takes once");
+  await apply({ type: "task.liveUse.plan", taskId, by: user.actorId, dueAt: past(), where: "手机", reason: "改约" });
+  await one.remind(projectId);
+  assert.notEqual(sent[2]!.split(" ")[0], sent[0]!.split(" ")[0], "a new agreement is a new reminder");
+
+  const started = await dependentOn(taskId), waiting = await dependentOn(taskId);
+  await apply({ type: "task.start", taskId: started, expectedVersion: await version(started), reason: "Start" });
+  const itsRun = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId: itsRun, taskId: started, sessionId, expectedVersion: await version(started), input: "Do it." });
+  await finishRun(itsRun);
+  await apply(use(taskId, deliveryId, "bad", "打不开。"), user);
+  assert.equal((await workflow.liveUseWaiting(user, projectId)).items.some(item => item.taskId === taskId), false);
+  const going = await indexRow(started), held = await indexRow(waiting);
+  assert.equal(going.dependencies[0]!.liveUseFailed, true);
+  assert.match(going.nextAction, /前一件又没过.*本件已开工，照做/);
+  assert.deepEqual(await blockers(started), [], "a started dependent is not called back");
+  assert.match(held.nextAction, /前一件又没过/);
+  assert.doesNotMatch(held.nextAction, /本件已开工/);
+  assert.equal((await blockers(waiting)).length, 1);
+});
+
+test("the user themself is the configured owner with a person's credential; an agent's never counts", async () => {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), acceptance: "1. 结论能读", liveUsePlan: { ...plan(), by: "someone-agreed" } });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  const deliveryId = await deliver(taskId, { artifactRef: "doc://owner", artifactRevision: "r1", contentHash: hash("owner") });
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const owned = new WorkflowService({ ...deps, projectOwner: async () => "owner" });
+  const record = async (principal: Principal) => owned.execute(principal,
+    { ...use(taskId, deliveryId, "good", "读得懂。"), operationId: randomUUID(), projectId } as Command)
+    .then(result => result.status === "rejected" ? result.code : result.status, (error: { code?: string }) => error.code);
+  const person = (actorId: string): Principal => ({ actorId, projectIds: [projectId], permissions: all, identityKind: "human" });
+  assert.equal(await record(person("another-person")), "LIVE_USE_NOT_ALLOWED", "deciding about Tasks is not enough once an owner is configured");
+  assert.equal(await record({ actorId: "owner", projectIds: [projectId], permissions: all, decisions: true }), "LIVE_USE_NOT_ALLOWED");
+  assert.equal(await record(person("owner")), "applied");
+});
+
+// The queue commands go through the real service, with the authority a configured coordinator would give.
+const queueFlow = new WorkflowService({ ...deps,
+  uow: new PostgresUnitOfWork(pool, { grant: async () => true, binding: async () => true, lead: async () => true,
+    input: async (reader, id) => canonicalTaskInputJson(await taskInputSignature(reader, (await reader.getTask(id))!)) }),
+  collaborationAuthority: { actorForRole: async () => worker.actorId, isAuthorizedRoleActor: async () => true,
+    isProjectActor: async () => true, hasEngineeringActionGrant: async () => false } });
+
+/** A Session of its own, so that a claim or a recovery gate left by one test cannot hold another. */
+async function freshSession() {
+  const id = randomUUID();
+  await apply({ type: "runtime.session.reserve", sessionId: id, roleId, cwd: `/tmp/live-use-${id}`, authorizationScope: "project",
+    sandbox: "danger-full-access", approvalPolicy: "never" }, worker);
+  await runtime.beginSessionCreate(projectId, id);
+  const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(id)))!;
+  await runtime.bindSession(projectId, id, { owner: "evoloop-codex-app-server", projectId, sessionId: id, roleId, cwd: `/tmp/live-use-${id}`,
+    authorizationScope: "project", nativeThreadId: `thread-${id}`, nativeSessionId: `native-${id}`,
+    resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy,
+      executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
+  businessActors.set(id, worker.actorId);
+  await pool.query(`INSERT INTO role_session_binding(project_id,binding_id,role_id,session_id,role_revision_id,actor_id,note,created_at_utc)
+    SELECT $1,$2,$3,$4,current_revision_id,'lead','owned',now() FROM role_definition WHERE project_id=$1 AND role_id=$3`,
+    [projectId, randomUUID(), roleId, id]);
+  return id;
+}
+async function started(extra: Record<string, unknown> = {}) {
+  const taskId = randomUUID();
+  await apply({ ...base(taskId), acceptance: "1. 页面能打开", ...extra });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  return taskId;
+}
+async function finishRun(runId: string, state: "completed" | "failed" = "completed") {
+  await runtime.beginDispatch(projectId, runId);
+  const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
+  await runtime.recordTurn(projectId, runId, `turn-${runId}`, state, "Fixed result", { completedAtUtc: new Date().toISOString() });
+}
+/** The Delivery of a Run the queue already reserved. */
+async function deliverRun(taskId: string, runId: string, ref: string) {
+  await finishRun(runId);
+  const expectedVersion = await version(taskId), operationId = randomUUID();
+  const intent = { artifactRef: ref, artifactRevision: "r1", contentHash: hash(ref), technicalResult: "passed" as const,
+    technicalEvidence: "CI green", reason: "Delivered" };
+  await seedSealingWorkerSubmission(pool, projectId, taskId, runId, worker.actorId, operationId, expectedVersion, intent);
+  return (await apply({ type: "delivery.record", operationId, taskId, runId, expectedVersion, ...intent }, worker)).revisionId!;
+}
+async function queueOf(session: string, taskIds: string[], maxRuns = 5) {
+  const queueId = randomUUID(), entryIds = taskIds.map(() => randomUUID());
+  const execute = async (data: Record<string, unknown>) => {
+    const operationId = (data.operationId as string) ?? randomUUID();
+    const result = await queueFlow.execute(lead, { ...data, operationId, projectId, queueId } as Command);
+    assert.equal(result.status, "applied", JSON.stringify(result));
+    return (result as unknown as { queue?: { claimId: string | null; runId: string | null; held: string | null } }).queue!;
+  };
+  const queueVersion = async () => (await uow.read(projectId, reader => reader.queue!.getResidentQueue(queueId)))!.version;
+  // Each entry waits for the one before it.
+  await execute({ type: "queue.create", maxRuns, reason: "In order", entries: await Promise.all(taskIds.map(async (taskId, i) => ({
+    id: entryIds[i]!, taskId, taskRevisionId: (await task(taskId)).currentRevisionId, sessionId: session, roleId,
+    dependsOn: i ? [entryIds[i - 1]!] : [], consumerId: checker.actorId, useRequired: true, releaseRule: "accepted" }))) });
+  await execute({ type: "queue.adopt", expectedVersion: 1 });
+  const reserving = async (type: string, data: Record<string, unknown>) => {
+    const runId = randomUUID(), operationId = randomUUID();
+    return { ...await execute({ type, runId, operationId, runOperationId: operationId, expectedVersion: await queueVersion(), ...data }), reserved: runId };
+  };
+  return { queueId, entryIds,
+    claim: (i: number) => reserving("queue.claim", { entryId: entryIds[i], claimId: randomUUID() }),
+    retry: (i: number, data: Record<string, unknown>) => reserving("queue.retryFailed", { entryId: entryIds[i], ...data }),
+    release: (i: number, claimId: string) => execute({ type: "queue.release", entryId: entryIds[i], claimId }) };
+}
+const handOver = async (taskId: string, deliveryId: string) => {
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  assert.deepEqual((await workflow.recordHandovers(projectId)).recorded, [taskId]);
+};
+
+test("a queue item behind a handed-over one is claimed through queue.claim", async () => {
+  const session = await freshSession(), first = await started(), next = await started();
+  const queue = await queueOf(session, [first, next]);
+  const claimed = await queue.claim(0);
+  await handOver(first, await deliverRun(first, claimed.reserved, "doc://queue-first"));
+  await queue.release(0, claimed.claimId!);
+  const second = await queue.claim(1);
+  assert.deepEqual([second.held, second.runId], [null, second.reserved]);
+});
+
+test("a failed Run, its retry, the acceptance and the handover leave the Session open for the next item and an ordinary Run", async () => {
+  const session = await freshSession(), first = await started(), next = await started(), after = await started();
+  const queue = await queueOf(session, [first, next]);
+  const claimed = await queue.claim(0);
+  await finishRun(claimed.reserved, "failed");
+  const source = (await uow.read(projectId, reader => reader.getRuntimeRun(claimed.reserved)))!;
+  const gate = (await uow.read(projectId, reader => reader.recovery!.getRecoveryGate(session)))!;
+  assert.equal(gate.phase, "blocked");
+  const profile = (await uow.read(projectId, reader => reader.getRuntimeSession(session)))!.executionProfile!;
+  const retried = await queue.retry(0, { claimId: claimed.claimId, expectedGateVersion: gate.version, sourceRunId: source.id,
+    expectedSourceRunVersion: source.version, expectedTaskRevisionId: (await task(first)).currentRevisionId,
+    expectedExecutionProfileRevisionId: profile.revision.revisionId, expectedInputHash: source.inputHash,
+    resumeMessageId: null, evidenceRef: "review://retry", reason: "Retry the failed Run" });
+  await handOver(first, await deliverRun(first, retried.reserved, "doc://queue-retried"));
+  await queue.release(0, claimed.claimId!);
+  assert.equal((await uow.read(projectId, reader => reader.recovery!.getRecoveryGate(session)))!.phase, "open");
+  // Between two queue items the Session takes an ordinary Run again, then the next item is claimed.
+  const ordinaryRun = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId: ordinaryRun, taskId: after, sessionId: session,
+    expectedVersion: await version(after), input: "Do it." });
+  await finishRun(ordinaryRun);
+  const second = await queue.claim(1);
+  assert.deepEqual([second.held, second.runId], [null, second.reserved]);
+});
+
+test("after a bad use a dependent that never reserved a Run stays held, from todo through start to reserve", async () => {
+  const session = await freshSession();
+  const { taskId, deliveryId, merge } = await accepted(20, plan());
+  merge();
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  const unstarted = await dependentOn(taskId), running = await dependentOn(taskId);
+  const reserve = async (dependent: string) => run({ type: "runtime.run.reserve", runId: randomUUID(), taskId: dependent,
+    sessionId: session, expectedVersion: await version(dependent), input: "Do it." });
+  for (const dependent of [unstarted, running])
+    await apply({ type: "task.start", taskId: dependent, expectedVersion: await version(dependent), reason: "Start" });
+  const runId = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId, taskId: running, sessionId: session, expectedVersion: await version(running), input: "Do it." });
+  await finishRun(runId);
+  await apply(use(taskId, deliveryId, "bad", "打不开。"), user);
+
+  const held = await reserve(unstarted);
+  assert.equal(held.status === "rejected" && held.code, "TASK_DEPENDENCY_BLOCKED", JSON.stringify(held));
+  assert.deepEqual(await blockers(running), [], "it was let through once");
+  assert.match((await indexRow(running)).nextAction, /本件已开工，照做/);
+  assert.doesNotMatch((await indexRow(unstarted)).nextAction, /本件已开工/);
+  // Whatever happens to the prerequisite afterwards: a new revision of it does not call the started one back.
+  await apply({ type: "task.update", taskId, expectedVersion: await version(taskId), title: "改任务页（换了标题）",
+    content: (await task(taskId)).content, owner: roleId, reason: "Rename" });
+  assert.deepEqual(await blockers(running), []);
+  assert.equal((await blockers(unstarted)).length, 1);
+});
+
+test("handed over or sent back is one answer: the SQL function and the core rule agree on every case", async () => {
+  const checked = [{ number: 1, result: "passed" }];
+  const observe = (result: string, extra: Record<string, unknown> = {}) => (taskId: string, deliveryId: string) =>
+    apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent", result,
+      evidence: "Looked", reason: "Checked", ...extra }, checker);
+  const used = observe("used", { conditionResults: checked });
+  const failed = observe("failed", { conditionResults: [{ number: 1, result: "failed", reason: "打不开" }] });
+  const unchecked = observe("notUsed", { conditionResults: [{ number: 1, result: "notChecked" }] });
+  const changeNeeded = observe("notUsed", { conditionResults: [{ number: 1, result: "failed", reason: "少一栏" }] });
+  const outside = observe("notUsed", { conditionResults: checked, outsideConditions: true });
+  const bare = observe("notUsed");
+  const record = (result: "good" | "bad") => (taskId: string, deliveryId: string) => apply(use(taskId, deliveryId, result, "实际看到的"), user);
+  // 要使用者定 is only accepted from a Flow's reviewer, so the row is written as that command would leave it.
+  const ownerVerdict = async (_taskId: string, deliveryId: string) => {
+    const columns = (await pool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema=$1
+      AND table_name='consumer_observation' AND column_name<>'sequence'`, [schema])).rows.map(row => row.column_name as string).join(",");
+    await pool.query(`INSERT INTO consumer_observation(${columns}) SELECT ${columns} FROM (
+        SELECT (jsonb_populate_record(o,jsonb_build_object('observation_id',$2::uuid,'result','notUsed','review_verdict','owner'))).*
+        FROM consumer_observation o WHERE o.delivery_id=$1 ORDER BY o.sequence DESC LIMIT 1) copy`, [deliveryId, randomUUID()]);
+  };
+  const cases: [string, ((taskId: string, deliveryId: string) => Promise<unknown>)[], boolean][] = [
+    ["accepted", [], false],
+    ["then failed", [failed], true],
+    ["failed, then used again", [failed, used], false],
+    ["then not checkable yet", [unchecked], false],
+    ["failed, then not checkable", [failed, unchecked], true],
+    ["then not used, something to change", [changeNeeded], true],
+    ["then not used, outside the conditions", [outside], true],
+    ["then not used, saying nothing more", [bare], true],
+    ["then waiting for the user's decision", [ownerVerdict], false],
+    ["used well", [record("good")], false],
+    ["used badly", [record("bad")], true],
+    ["used badly, then accepted again", [record("bad"), used], true],
+  ];
+  for (const [name, steps, sentBack] of cases) {
+    const taskId = await started({ liveUsePlan: plan() });
+    const deliveryId = await deliver(taskId, { artifactRef: `doc://${name}`, artifactRevision: "r1", contentHash: hash(name) });
+    await handOver(taskId, deliveryId);
+    for (const step of steps) await step(taskId, deliveryId);
+    const inSql = (await pool.query("SELECT task_delivery_sent_back($1,$2) AS back, task_handed_over_delivery($1,$3) AS handed",
+      [projectId, deliveryId, taskId])).rows[0];
+    const inCore = await uow.read(projectId, async reader => deliverySentBack(
+      (await reader.listObservations(taskId)).filter(item => item.deliveryId === deliveryId),
+      (await reader.liveUse!.listLiveUses(taskId)).filter(item => item.deliveryId === deliveryId),
+      (await reader.getTaskProposal(taskId))?.flowName));
+    assert.deepEqual([inSql.back, inCore, inSql.handed], [sentBack, sentBack, sentBack ? null : deliveryId], name);
+    // Closing follows the same answer once there is a good record.
+    if (name === "then not checkable yet") {
+      await record("good")(taskId, deliveryId);
+      await apply(await close(taskId, deliveryId));
+    }
+  }
+});
+
+test("a failed acceptance after the handover ends the round: a new pull request may deliver, and started dependents keep going", async () => {
+  const session = await freshSession();
+  const { taskId, deliveryId, merge } = await accepted(30, plan());
+  merge();
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  const running = await dependentOn(taskId);
+  await apply({ type: "task.start", taskId: running, expectedVersion: await version(running), reason: "Start" });
+  const runId = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId, taskId: running, sessionId: session, expectedVersion: await version(running), input: "Do it." });
+  await finishRun(runId);
+  await apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent", result: "failed",
+    evidence: "Opened again", reason: "Broken", conditionResults: [{ number: 1, result: "failed", reason: "打不开" }] }, checker);
+  assert.deepEqual(await blockers(running), []);
+  assert.match((await indexRow(running)).nextAction, /前一件又没过.*本件已开工/);
+  assert.equal((await read(taskId)).completion?.handedOver, null);
+  // The failed acceptance queued the rework in the author's Session line; this round is redone by hand.
+  const entry = (await workflow.listSessionLineEntries(lead, projectId, sessionId)).find(item => item.taskId === taskId);
+  if (entry) await apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Redo by hand" });
+  await apply({ type: "task.reopen", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+  await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+  git("checkout", "-q", "-b", "work-31"); const head = commit("work-31"); git("checkout", "-q", "main");
+  const next = await deliver(taskId, { artifactRef: "https://github.com/owner/repo/pull/31", artifactRevision: head, contentHash: hash("work-31") });
+  await apply(accept(taskId, next, [{ number: 1, result: "passed" }]), checker);
+  git("merge", "--no-ff", "-q", "-m", "Merge pull request #31 from owner/work-31", "work-31");
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+});
+
+test("the repository is read only for an accepted Task, a plan cannot name the author, an unreadable owner refuses", async () => {
+  const read: number[] = [];
+  const counting = new WorkflowService({ ...deps, mergeFacts: async input => { read.push(input.pullRequest); return { state: "unreadable", detail: "not asked" }; } });
+  const taskId = await started({ liveUsePlan: plan() });
+  git("checkout", "-q", "-b", "work-40"); const head = commit("work-40"); git("checkout", "-q", "main");
+  const deliveryId = await deliver(taskId, { artifactRef: "https://github.com/owner/repo/pull/40", artifactRevision: head, contentHash: hash("work-40") });
+  await counting.recordHandovers(projectId);
+  assert.equal(read.includes(40), false, "nobody has accepted it yet");
+  await apply(accept(taskId, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  await counting.recordHandovers(projectId);
+  assert.equal(read.includes(40), true);
+
+  await refused("LIVE_USE_BY_AUTHOR", { type: "task.liveUse.plan", taskId, by: worker.actorId,
+    dueAt: new Date().toISOString(), where: "任务页", reason: "约作者" });
+  const blind = new WorkflowService({ ...deps, projectOwner: async () => { throw new Error("integrations file is broken"); } });
+  await assert.rejects(blind.execute(user, { ...use(taskId, deliveryId, "good", "看到了"), operationId: randomUUID(), projectId } as Command),
+    (error: { code?: string }) => error.code === "PROJECT_OWNER_UNREADABLE");
+});
+
+test("waiting on a handed-over Task is over, and a threshold can be set on the waiting phase", async () => {
+  const { taskId: prerequisite, merge } = await accepted(50, plan());
+  const waiting = await started({ completionBoundary: "delivered" });
+  const deliveryId = await deliver(waiting, { artifactRef: "doc://waiting", artifactRevision: "r1", contentHash: hash("waiting") });
+  await apply(accept(waiting, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  const current = await task(waiting);
+  await apply({ type: "task.attention.followUp.set", taskId: waiting, expectedTaskVersion: current.version,
+    expectedTaskRevisionId: current.currentRevisionId, expectedVersion: 0, reason: "Wait", waitingOn: { kind: "task", id: prerequisite },
+    decision: "waiting", actionTaken: "Waiting for the prerequisite", evidenceRef: null, nextCheckAt: null, releaseHandoff: null });
+  assert.equal((await indexRow(waiting)).phase, "awaiting_prerequisite");
+  merge();
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(prerequisite));
+  assert.equal((await indexRow(waiting)).phase, "awaiting_close");
+
+  await apply({ type: "task.attention.thresholds.set", reason: "Watch it", expectedVersion: 0, stageId: null, phase: "awaiting_live_use",
+    stageOverdueMs: 86_400_000, activityWithoutProgressMs: null, observationGapMs: null });
+});
+
+test("renaming a daily copy keeps its wording and the line the service added", async () => {
+  const taskId = randomUUID(), first = "2026-02-07T00:00:00.000Z", second = "2026-02-08T00:00:00.000Z";
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "small" });
+  await onClient(client => new PgTaskTimingQueries(client, projectId)
+    .create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, lead.actorId, new Date().toISOString()));
+  const tick = (at: string) => new PgTaskTimingStore(pool, { lateStartRuleFor: () => true })
+    .tick(projectId, at, lead.actorId, roleId, taskTimingScopeId(taskId));
+  await tick(first);
+  const copy = (await tick(second))[0]!;
+  const before = await task(copy.taskId);
+  assert.match(before.acceptance, /迟启规则/);
+  const rename = async (title: string) => apply({ type: "task.update", taskId: copy.taskId, expectedVersion: await version(copy.taskId),
+    title, content: before.content, owner: roleId, reason: "Rename" });
+  await rename("改任务页（补做）");
+  await apply({ type: "task.start", taskId: copy.taskId, expectedVersion: await version(copy.taskId), reason: "Start" });
+  await rename("改任务页（补做二）");
+  const renamed = await task(copy.taskId);
+  assert.deepEqual([renamed.acceptance, renamed.content], [before.acceptance, before.content]);
+});
+
+/** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */
+function pumpOn(queueId: string, beforeRelease?: () => Promise<unknown>) {
+  const errors: string[] = [];
+  let pending = beforeRelease;
+  const service = Object.assign(Object.create(queueFlow) as WorkflowService, {
+    listResidentQueues: async (principal: Principal, project: string) =>
+      (await queueFlow.listResidentQueues(principal, project)).filter(queue => queue.id === queueId),
+    execute: async (principal: Principal, command: Command) => {
+      if (command.type === "queue.release" && pending) { const once = pending; pending = undefined; await once(); }
+      return queueFlow.execute(principal, command);
+    },
+  });
+  const pump = new ResidentQueuePump({ workflow: service, credentials: async () => [lead], enabled: async () => true, canWrite: () => true,
+    pollIntervalMs: 60_000, onError: error => errors.push(String((error as Error).message)) });
+  return { errors, tick: () => pump.tick() };
+}
+const entriesOf = async (queueId: string) => (await uow.read(projectId, reader => reader.queue!.getResidentQueue(queueId)))!.entries
+  .sort((a, b) => a.position - b.position);
+/** A recovery gate that is busy with something else than this claim, then open again. */
+const gateBusy = (session: string) => pool.query(`UPDATE session_recovery_gate SET phase='blocked',cause_kind='message',
+  cause_id=$3,cause_state='failed',reason='test: a failed message',version=version+1 WHERE project_id=$1 AND session_id=$2`,
+  [projectId, session, randomUUID()]);
+const gateOpen = (session: string) => pool.query(`UPDATE session_recovery_gate SET phase='open',cause_kind=NULL,cause_id=NULL,
+  cause_state=NULL,reason='',version=version+1 WHERE project_id=$1 AND session_id=$2`, [projectId, session]);
+async function claimedAndDelivered(extra: Record<string, unknown> = {}) {
+  const session = await freshSession(), first = await started(extra);
+  const queue = await queueOf(session, [first]);
+  const claimed = await queue.claim(0);
+  const deliveryId = await deliverRun(first, claimed.reserved, `doc://pump-${first}`);
+  return { session, first, queue, claimed, deliveryId };
+}
+const observe = (taskId: string, deliveryId: string, result: "used" | "failed") => apply({ type: "observation.record", taskId, deliveryId,
+  observer: checker.actorId, observerKind: "agent", result, evidence: "Looked again", reason: "Checked",
+  conditionResults: [result === "used" ? { number: 1, result: "passed" } : { number: 1, result: "failed", reason: "打不开" }] }, checker);
+
+test("a release the recovery gate cannot take yet leaves nothing behind: the pump releases once the gate is open", async () => {
+  const { session, first, queue, deliveryId } = await claimedAndDelivered();
+  await handOver(first, deliveryId);
+  const pump = pumpOn(queue.queueId);
+  await gateBusy(session);
+  await pump.tick(); await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await gateOpen(session);
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, [], "waiting is not an error");
+});
+
+test("sent back between the pump's read and the release, then judged used again: the next round releases", async () => {
+  const { first, queue, deliveryId } = await claimedAndDelivered();
+  await handOver(first, deliveryId);
+  const pump = pumpOn(queue.queueId, () => observe(first, deliveryId, "failed"));
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await observe(first, deliveryId, "used");
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, []);
+});
+
+test("an accepted release the recovery gate cannot take yet is retried too (the same fault, older than `used`)", async () => {
+  const { session, first, queue, deliveryId } = await claimedAndDelivered({ completionBoundary: "delivered" });
+  await apply(accept(first, deliveryId, [{ number: 1, result: "passed" }]), checker);
+  await apply(await close(first, deliveryId));
+  const pump = pumpOn(queue.queueId);
+  await gateBusy(session);
+  await pump.tick(); await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "claimed");
+  await gateOpen(session);
+  await pump.tick();
+  assert.equal((await entriesOf(queue.queueId))[0]!.state, "released");
+  assert.deepEqual(pump.errors, []);
+});
+
+test("a queue item held because its handed-over prerequisite was sent back goes on by itself after the next handover", async () => {
+  const session = await freshSession(), first = await started(), next = await started();
+  const queue = await queueOf(session, [first, next]);
+  const claimed = await queue.claim(0);
+  const deliveryId = await deliverRun(first, claimed.reserved, `doc://pump-${first}`);
+  await handOver(first, deliveryId);
+  await queue.release(0, claimed.claimId!);
+  await observe(first, deliveryId, "failed");
+  const pump = pumpOn(queue.queueId);
+  await pump.tick(); await pump.tick(); await pump.tick();
+  const waiting = (await entriesOf(queue.queueId))[1]!;
+  assert.deepEqual([waiting.state, waiting.holdCode], ["held", "dependency"]);
+  assert.match(waiting.holdReason!, /重新交了以后，这一项自动接着走/);
+  assert.deepEqual(pump.errors, []);
+  await observe(first, deliveryId, "used");
+  await pump.tick();
+  const going = (await entriesOf(queue.queueId))[1]!;
+  assert.deepEqual([going.state, going.holdCode], ["claimed", null]);
+  assert.deepEqual(pump.errors, []);
+});
+
+test("a Run reserved before the prerequisite was ever handed over does not count as having been let through", async () => {
+  const session = await freshSession(), dependent = await started();
+  const early = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId: early, taskId: dependent, sessionId: session,
+    expectedVersion: await version(dependent), input: "Do it." });
+  await finishRun(early, "failed");
+  const later = await freshSession();
+  const { taskId, deliveryId, merge } = await accepted(91, plan());
+  await new PgLeaderWorkWriter(pool).setTaskDependencies(lead, projectId, { operationId: randomUUID(), projectId, taskId: dependent,
+    expectedTaskVersion: await version(dependent), expectedDependencyVersion: 0, dependsOnTaskIds: [taskId], reason: "Needs it after all" });
+  merge();
+  assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
+  await apply(use(taskId, deliveryId, "bad", "打不开。"), user);
+  const held = await run({ type: "runtime.run.reserve", runId: randomUUID(), taskId: dependent, sessionId: later,
+    expectedVersion: await version(dependent), input: "Do it." });
+  assert.equal(held.status === "rejected" && held.code, "TASK_DEPENDENCY_BLOCKED", JSON.stringify(held));
+  assert.doesNotMatch((await indexRow(dependent)).nextAction, /本件已开工/);
+});
+
+// The project event stream (migration 199) hears of all three through leader_work_change: a client reads the Task again.
+test("handed over, the agreed use and each record of use reach the project event stream as changes of the Task", async () => {
+  const { taskId, deliveryId, merge } = await accepted(92, plan());
+  merge();
+  const tasksHeard = async (work: () => Promise<unknown>) => {
+    const start = await projectEventHead(pool, projectId);
+    await work();
+    return (await readProjectEvents(pool, projectId, start, 500)).rows
+      .flatMap(row => row.event.kind === "object.changed" && row.event.objectType === "task" ? [row.event.objectId] : []);
+  };
+  assert.ok((await tasksHeard(() => workflow.recordHandovers(projectId))).includes(taskId), "handed over");
+  assert.ok((await tasksHeard(() => apply({ type: "task.liveUse.plan", taskId, ...plan(), reason: "Agreed again" }))).includes(taskId), "agreed use");
+  assert.ok((await tasksHeard(() => apply(use(taskId, deliveryId, "good", "能用。"), user))).includes(taskId), "record of use");
+});

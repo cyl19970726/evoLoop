@@ -61,6 +61,8 @@ export interface QueueTransaction extends QueueReader {
   holdResidentQueueEntry(queueId:string,entryId:string,code:QueueHoldCode,reason:string):Promise<void>;
   unholdResidentQueueEntry(queueId:string,entryId:string,expectedEntryVersion:number,decisionId:string,actorId:string,reason:string):Promise<void>;
   releaseResidentQueueAccepted(claimId:string):Promise<boolean>;
+  /** Whether every entry this one waits for is released: accepted, or handed over and still counting for this entry's Task. */
+  residentQueueDependencies(queueId:string,entryId:string):Promise<'met'|'handover_withdrawn'|'unmet'>;liftResidentQueueDependencyHold(queueId:string,entryId:string):Promise<void>;
   releaseResidentQueueBounded(claimId:string,decisionId:string,actorId:string,reason:string,nextResponsibility:string):Promise<boolean>;
   stopResidentQueueClaim(claimId:string,decisionId:string,actorId:string,expectedEntryVersion:number,expectedRunVersion:number,expectedGateVersion:number,sourceRunId:string,reason:string,nextResponsibility:string):Promise<boolean>;
 }
