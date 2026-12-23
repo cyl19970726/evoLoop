@@ -6,7 +6,7 @@ import type { ChatTarget } from "../../../shared/bridge";
 import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
 import { ReleaseAboveBox, type Hold } from "./Release";
 
-const modes = { interject: { name: "插话", note: "马上让它看到" }, queue: { name: "排队", note: "做完手上的再看" } } as const;
+const modes = { interject: { name: "插话" }, queue: { name: "排队" } } as const;
 export type Mode = keyof typeof modes;
 
 export function Composer({ target, name, busy, hold, onSent }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void }) {
@@ -59,7 +59,7 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
             <DropdownMenuContent align="end" side="top" className="w-[200px]">
               {(Object.keys(modes) as Mode[]).map(key => (
                 <DropdownMenuItem key={key} onSelect={() => setMode(key)}>
-                  <span className="min-w-0 flex-1">{modes[key].name}<span className="block text-caption text-muted-foreground">{modes[key].note}</span></span>
+                  <span className="min-w-0 flex-1">{modes[key].name}</span>
                   {mode === key && <Check size={13} aria-label="已选" />}
                 </DropdownMenuItem>
               ))}

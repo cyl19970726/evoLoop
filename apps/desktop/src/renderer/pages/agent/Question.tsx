@@ -10,6 +10,7 @@ import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useOperations, useSpace } from "../../data/hooks";
 import { digitKey } from "./keys";
+import { refusalWords } from "./words";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -71,7 +72,9 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
     if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
     setSending(null);
-    setTrouble(!reply.ok ? reply.error.message : reply.value.status === "rejected" ? reply.value.error.message : null);
+    // Nothing was taken: each part is open to be chosen again, by the number keys as well.
+    setChosen({});
+    setTrouble(!reply.ok ? refusalWords(reply.error) : reply.value.status === "rejected" ? refusalWords(reply.value.error) : null);
   };
   const choose = (part: Part, label: string) => {
     const next = { ...chosen, [part.id]: label };
@@ -126,8 +129,8 @@ function Instead({ title, to, online }: { title: string; to: ChatTarget; online:
     // This card does not show the chat: it waits for the service before it says the words were said.
     const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject", wait: true });
     busy.current = false; setSending(false);
-    if (!reply.ok) setTrouble(reply.error.message);
-    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error?.message ?? "服务没有收"}`);
+    if (!reply.ok) setTrouble(refusalWords(reply.error));
+    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error ? refusalWords(reply.value.error) : "服务没有收"}`);
     else { setOutcome(reply.value.state === "unconfirmed" ? "还没确认它收到" : "说给它了"); setOpen(false); setWords(""); }
   };
   return (

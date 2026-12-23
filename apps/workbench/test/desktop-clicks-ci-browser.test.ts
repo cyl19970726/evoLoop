@@ -38,12 +38,17 @@ const bridge = `function (given) {
       // Held until the test says how the service answered.
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
-    "command.run": () => window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
+    "external.open": () => null,
+    "command.run": () => window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
   window.evoloop = {
-    request: async (name, input) => { sent.push([name, input]); return { ok: true, value: answers[name] ? await answers[name](input) : null }; },
+    request: async (name, input) => {
+      sent.push([name, input]);
+      if (name === "external.open" && !input.url.startsWith("https:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "没有这个请求。" } };
+      return { ok: true, value: answers[name] ? await answers[name](input) : null };
+    },
     subscribe: (topic, listener) => {
       const key = keyOf(topic);
       if (!listeners.has(key)) listeners.set(key, new Set());
@@ -193,6 +198,37 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await line.waitFor();
     await page.clock.fastForward("02:00");
     await line.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("a refused answer is said in Chinese and the number keys still choose", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.waitFor();
+    await page.evaluate("window.refuse = { code: 'VERSION_CONFLICT', message: 'decision request changed' }");
+    await page.keyboard.press("1");
+    await card.getByText("情况刚变了，看一眼再试").waitFor({ timeout: 5_000 });
+    await page.evaluate("window.refuse = { code: 'SOMETHING_NEW', message: 'nope' }");
+    await page.keyboard.press("2");
+    await card.getByText("服务没有收").waitFor({ timeout: 5_000 });
+    assert.equal((await sent("command.run")).length, 2);
+  });
+
+  await t.test("names rather than identity codes, a list that starts where it says, and a link that cannot open says so", async t => {
+    const worker = "worker-00000000-0000-4000-8000-000000000999";
+    const told = { ...words("w", "接着做"), author: { kind: "actor", id: worker, label: worker } };
+    const answer = { id: "a", turnId: "t1", nativeItemId: "a", kind: "message", role: "assistant", phase: "final_answer", state: "completed", body: "3. 第三步\n4. 第四步\n\n[旧地址](http://example.com/x)", occurredAt: at(1), origin: null, clientId: null, author: { kind: "session", id: sessionId, label: "开发甲" }, freshness: "persisted", truncated: false };
+    // Busy, so the choice between cutting in and waiting is offered.
+    const chat = chatOf([told, answer], [turn()], { session: "working" });
+    chat.segments[0] = { ...chat.segments[0]!, handover: { at: at(0), by: worker, reason: "换班" } as never };
+    const { page } = await open(t, dist, { chat });
+    await page.getByRole("region", { name: "一个智能体 发来" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("separator").getByText("一个智能体：换班").waitFor({ timeout: 5_000 });
+    assert.equal((await page.locator("body").innerText()).includes("worker-"), false);
+    assert.equal(await page.locator("ol").getAttribute("start"), "3");
+    await page.getByRole("link", { name: "旧地址" }).click();
+    await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: /忙的时候/ }).click();
+    assert.equal((await page.getByRole("menu").innerText()).replace(/\s+/g, " ").trim(), "插话 排队");
   });
 
   await t.test("a request without options is answered in words", async t => {

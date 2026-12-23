@@ -5,6 +5,7 @@ import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone } from "../../data/hooks";
 import { Withdraw } from "./Withdraw";
+import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
@@ -60,10 +61,11 @@ function Input({ sessionKey, entry, stopped }: { sessionKey: SessionKey; entry: 
   const queued = entry.state === "pending", gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
+  const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   if (!mine) return (
-    <section aria-label={`${entry.author.label} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
+    <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
-        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : entry.author.label}
+        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
         {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt, zone)}</time>}
       </header>
       <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
@@ -105,11 +107,11 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 }
 
 function Handover({ at, by, reason }: { at: string; by: string; reason: string }) {
-  const zone = useZone();
+  const zone = useZone(), { me } = useChatActions();
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 换了主会话，{by}{reason ? `：${reason}` : ""}</span>
+      <span>{readTime(at, zone)} 换了主会话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

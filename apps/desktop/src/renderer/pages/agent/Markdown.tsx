@@ -35,8 +35,13 @@ export function blocksOf(source: string, shown: ReadonlySet<string> = new Set())
 const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
+  const [shut, setShut] = useState(false);
   if (!openable(href)) return <span>{children}</span>;
-  return <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); void ask("external.open", { url: href }); }}>{children}</a>;
+  const open = () => void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
+  return <>
+    <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
+    {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
+  </>;
 }
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
@@ -82,15 +87,15 @@ function inline(tokens: Token[]): ReactNode[] {
 
 /** The elements of one block's tokens. */
 function elements(tokens: Token[]): ReactNode[] {
-  const stack: Array<{ tag: string; hidden: boolean; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  const stack: Array<{ tag: string; hidden: boolean; start?: number; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
   const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
   tokens.forEach((token, index) => {
-    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, children: [] });
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, children: [] });
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (!made) return;
       if (made.hidden) { made.children.forEach(put); return; }
-      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined }, ...made.children);
+      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start }, ...made.children);
       put(made.tag === "table" ? <div key={index} className="overflow-x-auto rounded-lg border border-border" tabIndex={0}>{element}</div> : element);
     } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
     else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { refusalWords } from "./words";
 import { stopLine, stopState, type StopState } from "./stop";
 
 /** What the client says for the person after releasing, so that the stopped work is taken up again. */
@@ -81,7 +82,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
       } else if (reply.ok && reply.value.status === "unconfirmed") set(false, false, "还没确认放行，正在核对。");
       else {
         const error = !reply.ok ? reply.error : reply.value.status === "rejected" ? reply.value.error : null;
-        set(false, false, error ? refusals[error.code] ?? `没放行成：${error.message}` : null);
+        set(false, false, error ? refusals[error.code] ?? `没放行成：${refusalWords(error)}` : null);
       }
       void ask("resource.refresh", { spaceId, ref: { name: "recovery", id: sessionId } });
     })();

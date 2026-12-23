@@ -13,6 +13,7 @@ import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./agent/Withdraw";
+import { refusalWords } from "./agent/words";
 import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
@@ -100,7 +101,9 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
     spaceId, me: space.actorId,
     toggle: id => {
       const open = new Set(kept(name).open);
+      // What a closed step held is let go: it is read again if it is opened again.
       if (!open.delete(id)) open.add(id);
+      else if (kept(name).details.has(id)) kept(name).details = new Map([...kept(name).details].filter(([key]) => key !== id));
       kept(name).open = open;
       redraw();
     },
@@ -116,7 +119,8 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
       });
     },
     say: content => void ask("chat.send", { spaceId, target, content }),
-    memberOfRole: roleId => team?.members.find(item => item.roleId === roleId) ?? null,
+    // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.
+    memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return member.roleId === roleId ? member : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
   }), [spaceId, space.actorId, name, target, redraw, team, onOpenAgent]);
@@ -202,7 +206,7 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
   // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   // A saved reason reads "CODE: words": the words are for the person.
-  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? message.error.message : "";
+  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? refusalWords(message.error) : "";
   const status = unsure ? message.error!.message : `${sendStates[state]}${why ? `：${why}` : ""}`;
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (

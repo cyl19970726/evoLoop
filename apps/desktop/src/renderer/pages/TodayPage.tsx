@@ -51,7 +51,8 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const waiting = open ? waitingInOrder(open) : [];
   const members = team?.members ?? [];
   const memberOf = (sessionId: string): TeamMember | undefined => members.find(member => member.sessionIds.includes(sessionId));
-  const memberOfRole = (roleId: string): TeamMember | undefined => members.find(member => member.roleId === roleId);
+  // With two seats of one role a Task does not say whose it is: nobody is named rather than the first.
+  const memberOfRole = (roleId: string): TeamMember | undefined => { const of = members.filter(member => member.roleId === roleId); return of.length === 1 ? of[0] : undefined; };
 
   const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
   const closed = closings && !past ? closings : null;
