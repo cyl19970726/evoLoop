@@ -1,0 +1,126 @@
+/**
+ * Something the agent waits for the person to choose. One press answers it; a number key does the same; an answer of one's own can be
+ * typed. A question from a running Turn may have several parts: it is sent when each has an answer.
+ */
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
+import { ask, useSpace } from "../../data/hooks";
+
+export type Pending =
+  | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
+  | { kind: "turn"; question: SessionQuestion };
+
+export const pendingId = (pending: Pending): string => pending.kind === "decision" ? pending.item.id : pending.question.id;
+
+/** What is being asked, in a line, for the head of the page. */
+export const askedAbout = (pending: Pending): string => pending.kind === "decision" ? pending.item.title : pending.question.questions[0]?.question ?? "";
+
+interface Part { id: string; title: string; detail: string; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
+const advice = /\s*[（(](?:Recommended|推荐|建议)[）)]\s*$/i;
+function partsOf(pending: Pending): Part[] {
+  if (pending.kind === "decision") {
+    const { item } = pending;
+    return [{ id: item.id, title: item.title, detail: item.detail === item.title ? "" : item.detail, other: true,
+      options: item.options.map(label => ({ label, shown: label.replace(advice, ""), note: "", advised: advice.test(label) || label === item.defaultAnswer })) }];
+  }
+  return pending.question.questions.map(part => ({ id: part.id, title: part.question, detail: "", other: part.isOther || !part.options?.length,
+    options: (part.options ?? []).map(option => ({ label: option.label, shown: option.label.replace(advice, ""), note: option.description, advised: advice.test(option.label) })) }));
+}
+
+/** `keys`: this card takes the number keys. `onAnswered` gets what was said, for the line that stays behind. */
+export function Question({ pending, keys, online, onAnswered }: { pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void }) {
+  const { id: spaceId } = useSpace();
+  const parts = partsOf(pending);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const busy = useRef(false);
+
+  const submit = async (answers: Record<string, string>) => {
+    if (busy.current || !online) return;
+    busy.current = true; setTrouble(null);
+    const said = parts.map(part => answers[part.id]!.replace(advice, "")).join("、");
+    setSending(said);
+    const command = pending.kind === "decision"
+      ? { type: "decision.request.answer" as const, requestId: pending.item.id, expectedVersion: pending.item.version, answer: answers[parts[0]!.id]! }
+      : { type: "session.input.reply" as const, inputRequestId: pending.question.id, expectedVersion: pending.question.version,
+        answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
+    const reply = await ask("command.run", { spaceId, command });
+    busy.current = false;
+    if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
+    if (reply.ok && reply.value.status === "unconfirmed") { setTrouble("还没确认收到，正在核对。"); return; }
+    setSending(null);
+    setTrouble(!reply.ok ? reply.error.message : reply.value.status === "rejected" ? reply.value.error.message : null);
+  };
+  const choose = (part: Part, label: string) => {
+    const next = { ...chosen, [part.id]: label };
+    setChosen(next);
+    if (parts.every(item => next[item.id] !== undefined)) void submit(next);
+  };
+
+  // Number keys, when nothing is being typed. The first part without an answer takes them.
+  const current = useRef<(digit: number) => void>(() => {});
+  current.current = digit => {
+    const part = parts.find(item => chosen[item.id] === undefined);
+    const option = part?.options[digit - 1];
+    if (part && option && !sending) choose(part, option.label);
+  };
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || !/^[1-9]$/.test(event.key)) return;
+      const at = event.target as HTMLElement | null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && (at as HTMLInputElement).value !== "")) return;
+      event.preventDefault();
+      current.current(Number(event.key));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keys]);
+
+  return (
+    <section aria-label="需要你选择" aria-busy={sending !== null} className="appear my-2.5 overflow-hidden rounded-lg border border-line-strong">
+      {parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}
+      {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
+      {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
+      {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+    </section>
+  );
+}
+
+function PartView({ part, chosen, disabled, onChoose }: { part: Part; chosen: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
+  const [own, setOwn] = useState("");
+  // Two short choices stand side by side; more, or longer ones, one below the other.
+  const beside = part.options.length === 2 && part.options.every(option => option.shown.length <= 16 && !option.note);
+  const send = (event: FormEvent) => { event.preventDefault(); if (own.trim()) onChoose(own.trim()); };
+  return (
+    <div className="border-t border-border first:border-t-0">
+      <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold">
+        <span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" />
+        <span className="min-w-0 flex-1 select-text">{part.title}</span>
+      </h3>
+      {part.detail && <p className="select-text px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>}
+      <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
+        {part.options.map((option, index) => {
+          const picked = chosen === option.label;
+          return (
+            <button key={option.label} type="button" disabled={disabled} aria-pressed={picked} onClick={() => onChoose(option.label)}
+              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default ${beside && index ? "border-l" : ""} ${picked || option.advised && !chosen ? "bg-selected" : ""}`}>
+              <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
+              <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
+              {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}
+            </button>
+          );
+        })}
+      </div>
+      {part.other && (
+        <form onSubmit={send} className="flex items-center gap-3 border-t border-border px-3 py-1">
+          <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{part.options.length ? "✎" : ""}</span>
+          <input aria-label={`${part.title}：自己写回答`} value={own} onChange={event => setOwn(event.target.value)} placeholder="自己写" disabled={disabled}
+            className="h-[30px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          {own.trim() && <button type="submit" disabled={disabled} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">回答</button>}
+        </form>
+      )}
+    </div>
+  );
+}

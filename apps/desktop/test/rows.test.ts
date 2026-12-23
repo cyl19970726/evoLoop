@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { ChatSegment } from "../src/shared/bridge";
+import { duration, groupSummary, rowBuilder, type Step } from "../src/renderer/pages/agent/rows";
+
+const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
+const said = (id: string, second: number, role: "input" | "assistant", body: string, turnId = "t1") => ({ ...common(id, second, turnId), kind: "message", role, state: "completed", body }) as unknown as WorkspaceEntry;
+const ran = (id: string, second: number, name = "Command", more: Record<string, unknown> = {}, turnId = "t1") =>
+  ({ ...common(id, second, turnId), kind: "tool", name, summary: name, preview: id, state: "completed", exitCode: 0, durationMs: 1000, ...more }) as unknown as Step;
+const turn = (id: string, more: Partial<WorkspaceTurn> = {}) => ({ id, state: "completed", failure: null, completedAt: null, ...more }) as unknown as WorkspaceTurn;
+const segment = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")], more: Partial<ChatSegment> = {}) =>
+  ({ sessionKey: "owned:s1", handover: null, entries, turns, ...more }) as unknown as ChatSegment;
+const closed = { open: new Set<string>(), details: new Map() };
+const ids = (rows: { id: string }[]) => rows.map(row => row.id);
+
+test("the steps of a turn are one line, and become rows of their own when opened", () => {
+  const entries = [said("q", 0, "input", "看一下"), ran("a", 1, "Read file"), ran("b", 2, "Read file"), ran("c", 3), said("r", 5, "assistant", "好了")];
+  const build = rowBuilder();
+  assert.deepEqual(ids(build([segment(entries)], closed, [], false)), ["q", "steps:a", "r"]);
+  assert.deepEqual(ids(build([segment(entries)], { ...closed, open: new Set(["steps:a"]) }, [], false)), ["q", "steps:a", "step:a", "step:b", "step:c", "r"]);
+});
+
+test("a group counts what was done, how long it took and what did not work", () => {
+  const steps = [ran("a", 1, "Read"), ran("b", 3, "Read"), ran("c", 10, "Bash", { exitCode: 1, durationMs: 61_000 })];
+  assert.deepEqual(groupSummary(steps, false), { words: "读了 2 个文件，跑了 1 条命令，用时 1 分 10 秒", failures: 1 });
+  assert.equal(groupSummary(steps, true).words, "读了 2 个文件，跑了 1 条命令");
+  assert.equal(duration(400), "不到 1 秒");
+  assert.equal(duration(3_600_000), "1 小时");
+});
+
+test("a row that did not change is the same object, so the list does not draw it again", () => {
+  const first = said("q", 0, "input", "一"), second = said("r", 1, "assistant", "二");
+  const build = rowBuilder();
+  const before = build([segment([first, second])], closed, [], false);
+  const after = build([segment([first, { ...second, body: "二三" } as WorkspaceEntry])], closed, [], false);
+  assert.equal(after[0], before[0]);
+  assert.notEqual(after[1], before[1]);
+});
+
+test("a turn that failed says so after its last entry, with the steps that did not work", () => {
+  const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" } as unknown as WorkspaceTurn["failure"];
+  const rows = rowBuilder()([segment([said("q", 0, "input", "做"), ran("a", 1), ran("b", 2, "Command", { exitCode: 1 })], [turn("t1", { state: "failed", failure })])], closed, [], true);
+  assert.deepEqual(ids(rows), ["q", "steps:a", "failure:t1"]);
+  const last = rows.at(-1)!;
+  assert.equal(last.kind === "failure" && last.tried.map(step => step.id).join(), "b");
+});
+
+test("a change of the main session is marked, and an answer to a choice sits where it was given", () => {
+  const old = segment([said("q", 0, "input", "一"), said("r", 2, "assistant", "问题")]);
+  const next = segment([said("s", 20, "input", "二", "t2")], [turn("t2", { state: "running" })], { sessionKey: "owned:s2", handover: { at: at(10), by: "使用者", reason: "换人" } } as Partial<ChatSegment>);
+  const receipt = { id: "d1", at: at(5), question: "要吗", answer: "要" };
+  assert.deepEqual(ids(rowBuilder()([old, next], closed, [receipt], true)), ["q", "r", "receipt:d1", "handover:owned:s2", "s", "working"]);
+});
