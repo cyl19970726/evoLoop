@@ -83,7 +83,7 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
     starting.add(refuse);
     let access: Principal = admitted, position: number | undefined;
     const connection: Connection = {
-      end(code, retry) { if (closed) return; write({ kind: "closed", code, retry, at: new Date().toISOString() }); stop(); out.end(); setTimeout(() => out.destroy(), 5000).unref(); },
+      end(code, retry) { if (closed) return; write({ kind: "closed", code, retry, at: new Date().toISOString() }); stop(); out.end(); setTimeout(() => out.destroy(), 2000).unref(); },
       recheck(credentials) {
         const now = currentAccess(admitted, authorization, credentials);
         if (!now) connection.end("UNAUTHENTICATED", false);

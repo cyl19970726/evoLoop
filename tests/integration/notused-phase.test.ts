@@ -76,7 +76,7 @@ test("the work index, the Task list and the Task page agree: notUsed, failed and
 
   for (const item of [notUsed, failed, usedThenNot]) {
     assert.equal(row(item).phase, "rework"); assert.equal(row(item).timing.current.stage, "rework", "label and timeline stage agree");
-    assert.deepEqual([row(item).responsible.kind, row(item).responsible.id], ["role", actor]); assert.match(row(item).nextAction, /不需要再验收；在原 Task 安排返工并重新交付/);
+    assert.deepEqual([row(item).responsible.kind, row(item).responsible.id], ["role", actor]); assert.match(row(item).nextAction, /不需要再验收；在原任务安排返工并重新交付/);
   }
   assert.equal(row(redelivered).phase, "awaiting_acceptance"); assert.equal(row(noAnswer).phase, "awaiting_acceptance"); assert.equal(row(usedWait).phase, "awaiting_close");
   assert.deepEqual([index.counts.rework, index.counts.awaiting_acceptance, index.counts.awaiting_close], [3, 2, 1], "counts equal the rows");

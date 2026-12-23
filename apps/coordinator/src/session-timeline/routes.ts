@@ -9,6 +9,7 @@ const who=(principal:import('@evoloop/contracts').Principal|null)=>{
   if(!principal)throw new DomainError('FORBIDDEN','Authentication required');return principal;
 };
 export function registerSessionTimelineRoutes(app:FastifyInstance,service:SessionTimelineService,runner?:RuntimeRunner){
+  app.addHook('preClose',async()=>service.stopWaiting());
   app.get('/api/projects/:projectId/session-work/:key/timeline',request=>{
     const {projectId,key}=path.parse(request.params);
     const q=z.strictObject({cursor:z.string().min(1).max(8192).optional(),

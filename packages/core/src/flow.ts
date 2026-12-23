@@ -149,5 +149,5 @@ export async function requireFlowChecksUsed(tx: Transaction, proposal: { flowNam
   const missing = steps.filter(s => s.required && s.state !== "passed").map(s => s.verdict
     ? `${s.checkId} (${s.state === "waiting" ? "还没有结论" : flowVerdictWords[s.state as FlowVerdict]} @ ${delivery.artifactRevision.slice(0, 12)})`
     : s.actorId ? `${s.checkId} (${s.actorId})` : s.checkId);
-  if (missing.length) fail("FLOW_CHECKS_INCOMPLETE", `Every required check of Flow ${flow.name} v${flow.version} needs independent use of the current Delivery; waiting: ${missing.join(", ")}`);
+  if (missing.length) fail("FLOW_CHECKS_INCOMPLETE", `流转 ${flow.name} v${flow.version} 要求的检查还没做完，每一项都要有人对当前交付独立验收。还差：${missing.join("、")}`);
 }

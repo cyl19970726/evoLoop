@@ -1,0 +1,41 @@
+/* The colours and corners of the canvas (boards Agent, Today): neutral near-black, colour only for state. Only tokens of @evoloop/ui are
+   set here, so its components follow. The workbench keeps its own blue-black palette. The only place in this client with colour literals. */
+:root[data-theme="dark"] {
+  --surface-sunken: #0c0d0f;
+  --background: #111214;
+  --surface-raised: #17181b;
+  --surface-muted: #15171b;
+  --surface-field: #15171b;
+  --surface-selected: #1f2125;
+  --selected-on-shell: #1f2125;
+  --text: #e8e9ec;
+  --text-secondary: #b0b4bd;
+  --text-muted: #8d929c;
+  --border: #25272c;
+  --border-strong: #363940;
+  --ink: #e8e9ec;
+  --on-ink: #111214;
+  --accent: #6b9cf0;
+  --accent-strong: #94b8f5;
+  --accent-soft: #1f2125;
+  --on-accent: #111214;
+  --running: #6b9cf0;
+  --warning: #cfa04c;
+  --danger: #e0717a;
+  --role-green: #5fb287;
+  --idle: #4a4f58;
+  --user-bubble: #1f2125;
+  --on-user-bubble: #e8e9ec;
+  --brand: #e8e9ec;
+  --on-brand: #111214;
+  --brand-hover: #ffffff;
+  --brand-pressed: #cfd3da;
+  --brand-soft: #111214;
+  --on-brand-soft: #e8e9ec;
+  --brand-soft-hover: #1b1d21;
+  --brand-soft-pressed: #1f2125;
+  --radius-control: 6px;
+  --radius-row: 6px;
+  --radius-card: 8px;
+  --radius-panel: 10px;
+}

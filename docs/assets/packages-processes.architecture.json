@@ -3,7 +3,7 @@
   "diagram_type": "architecture",
   "meta": {
     "title": "代码包怎样装配成进程",
-    "subtitle": "协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台和 CLI 只是客户端",
+    "subtitle": "协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台、Mac 客户端和 CLI 只是客户端",
     "locale": "zh-CN",
     "output": "docs/assets/packages-processes.html",
     "quality_profile": "showcase",
@@ -13,6 +13,20 @@
     "animation": "none"
   },
   "components": [
+    {
+      "id": "desk",
+      "type": "frontend",
+      "label": "apps/desktop",
+      "sublabel": "Mac 应用 · contracts + ui",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        210,
+        68
+      ]
+    },
     {
       "id": "wb",
       "type": "frontend",
@@ -248,6 +262,12 @@
     }
   ],
   "connections": [
+    {
+      "from": "desk",
+      "to": "api",
+      "label": "查询、命令、事件流",
+      "variant": "emphasis"
+    },
     {
       "from": "wb",
       "to": "api",

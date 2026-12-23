@@ -221,8 +221,8 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
   const dependencyBlockers = await tx.listTaskDependencyBlockers?.(task.id) ?? [];
   if (dependencyBlockers.length)
     throw new DomainError("TASK_DEPENDENCY_BLOCKED",
-      `Task dependencies require current acceptance before dispatch: ${dependencyBlockers.slice(0, 3)
-        .map(item => `${item.title} (${item.currentRevisionId})`).join(", ")}`);
+      `前置任务还没到位，现在不能派发。一般的前置要验收通过并关闭；要真用过才算完成的前置，要先“交了”。还差：${dependencyBlockers.slice(0, 3)
+        .map(item => `${item.title} (${item.currentRevisionId})`).join("、")}`);
   // Keep queue/dependency failures in their existing order, then apply the shared delivery guard before any write.
   // Evaluation reserves are a controlled internal route: each attempt derives a fresh Task revision and a fresh Session.
   // An adopted resident-queue claim has its own reviewed gate. All other ordinary reserves must pass the guard, except

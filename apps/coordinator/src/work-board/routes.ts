@@ -46,6 +46,10 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
     return request.principal;
   };
   const project = (value: unknown) => z.object({ projectId: z.uuid() }).parse(value);
+  // Without this the service would wait for every stream's client to hang up, and for every long poll to run out, before it can stop.
+  let stopping = false;
+  const onStop = new Set<() => void>();
+  app.addHook("preClose", async () => { stopping = true; for (const stop of [...onStop]) stop(); });
   const seq = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
   app.get("/api/projects/:projectId/work-board", async request => {
@@ -66,13 +70,17 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
       ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}), ...(q.category ? { category: q.category } : {}) });
     let page = await read();
     // Long poll: nothing new yet, so wait on the shared hub (no query of its own) for the next event or the timeout.
-    if (q.wait > 0 && q.after !== undefined && !page.resetRequired && !page.items.length) {
+    if (!stopping && q.wait > 0 && q.after !== undefined && !page.resetRequired && !page.items.length) {
       let wake: () => void = () => undefined;
       const woken = new Promise<void>(resolve => { wake = resolve; });
       const timer = setTimeout(wake, q.wait * 1000);
-      const unsubscribe = await deps.hub.subscribe(p.projectId, { onEvents: () => wake(), onReset: () => wake() });
+      onStop.add(wake);
       request.raw.once("close", wake);
-      try { await woken; } finally { clearTimeout(timer); unsubscribe(); }
+      let unsubscribe = () => {};
+      try {
+        unsubscribe = await deps.hub.subscribe(p.projectId, { onEvents: () => wake(), onReset: () => wake() });
+        await woken;
+      } finally { clearTimeout(timer); onStop.delete(wake); unsubscribe(); }
       page = await read();
     }
     void reply;
@@ -96,16 +104,24 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
     let live = false;
     const push = (items: SchedEvent[]) => { for (const e of items) if (sent === undefined || e.seq > sent) { write("sched", e, e.seq); sent = e.seq; } };
     const reset = (head: number) => { write("reset", { resetRequired: true, head }); sent = head; };
-    const unsubscribe = await deps.hub.subscribe(p.projectId, { onEvents: items => { if (live) push(items); else pending.push(...items); }, onReset: head => { if (!closed) reset(head); } });
-    const beat = setInterval(() => { if (!closed) out.write(": keep-alive\n\n"); }, deps.keepAliveMs ?? 15000);
-    beat.unref();
-    const end = () => { if (closed) return; closed = true; clearInterval(beat); unsubscribe(); out.end(); };
+    let beat: NodeJS.Timeout | undefined, unsubscribe = () => {};
+    const end = () => { if (closed) return; closed = true; clearInterval(beat); unsubscribe(); onStop.delete(stop); out.end(); };
+    // The last frame says why; the client reconnects from its position. One that does not read is cut off two seconds later.
+    const stop = () => { if (closed) return; write("closed", { code: "SHUTTING_DOWN", retry: true }); end(); setTimeout(() => out.destroy(), 2000).unref(); };
     request.raw.once("close", end);
+    onStop.add(stop);
+    if (stopping) return stop();
+    const release = await deps.hub.subscribe(p.projectId, { onEvents: items => { if (live) push(items); else pending.push(...items); }, onReset: head => { if (!closed) reset(head); } });
+    if (closed) return release();
+    unsubscribe = release;
+    beat = setInterval(() => { if (!closed) out.write(": keep-alive\n\n"); }, deps.keepAliveMs ?? 15000);
+    beat.unref();
     try {
       // Catch up from the caller's position to now, then hand over to the shared loop (events that arrived meanwhile are filtered by seq).
       if (sent !== undefined) {
         for (;;) {
           const page = await deps.reads.events(p.projectId, { after: sent, limit: 200 });
+          if (closed) return;
           if (page.resetRequired) { reset(page.head); break; }
           push(page.items);
           if (!page.more) break;
@@ -114,7 +130,7 @@ export function registerWorkBoardRoutes(app: FastifyInstance, deps: WorkBoardRou
       push(pending.splice(0));
       live = true;
       write("ready", { head: sent ?? null });
-    } catch (error) { write("error", { code: error instanceof DomainError ? error.code : "ERROR" }); end(); }
+    } catch (error) { if (closed) return; write("error", { code: error instanceof DomainError ? error.code : "ERROR" }); end(); }
   });
 
   app.get("/api/projects/:projectId/work-board/metrics", async request => {
