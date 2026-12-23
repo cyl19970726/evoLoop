@@ -1,5 +1,5 @@
 import { DomainError } from "@evoloop/contracts/ports";
-import { providerOfOwner, type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeBinding, type RuntimeCapabilities, type RuntimeModelList,
+import { providerOfOwner, type ListItemsOptions, type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeBinding, type RuntimeCapabilities, type RuntimeModelList,
   type RuntimeProvider, type RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import type { ManagedRuntime } from "./runner.js";
 
@@ -179,7 +179,9 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   resume(binding: RuntimeBinding, spec: RuntimeSessionSpec) { return this.forBinding(binding).resume(binding, spec); }
   inspect(binding: RuntimeBinding) { return this.forBinding(binding).inspect(binding); }
   listTurns(binding: RuntimeBinding, cursor?: string) { return this.forBinding(binding).listTurns(binding, cursor); }
-  listItems(binding: RuntimeBinding, turnId: string, cursor?: string) { return this.forBinding(binding).listItems(binding, turnId, cursor); }
+  listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options?: ListItemsOptions) {
+    return options ? this.forBinding(binding).listItems(binding, turnId, cursor, options) : this.forBinding(binding).listItems(binding, turnId, cursor);
+  }
   startTurn(...args: Parameters<ManagedRuntime["startTurn"]>) { return this.forBinding(args[0]).startTurn(...args); }
   interruptTurn(binding: RuntimeBinding, turnId: string) { return this.forBinding(binding).interruptTurn(binding, turnId); }
   registerBinding(binding: RuntimeBinding) { return this.forBinding(binding).registerBinding(binding); }

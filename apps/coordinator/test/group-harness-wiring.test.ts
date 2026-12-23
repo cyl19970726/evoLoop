@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { groupHarnessConfigurationSchema, type GroupHarnessEntry } from "../src/group-harness/configuration.ts";
 import type { HarnessContextStore } from "../src/group-harness/context.ts";
 import { GroupHarnessPump, type GroupHarnessDeps } from "../src/group-harness/pump.ts";
-import { HARNESS_MAX_POLL_MS, harnessPollMs, harnessWiring } from "../src/group-harness/wiring.ts";
+import { GroupHarnessConfigurationError, HARNESS_MAX_POLL_MS, harnessErrorReporter, harnessPollMs, harnessWiring } from "../src/group-harness/wiring.ts";
+import { DEFAULT_GATE_SETTINGS } from "../src/group-harness/outbound.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
@@ -37,7 +38,7 @@ test("a round with no entry, or only disabled ones, reads the configuration and 
 
 test("main.ts wiring: enabled entries only, the interval, the send gate's mode, and the Turn context", async () => {
   let loads = 0;
-  const wiring = (entries: GroupHarnessEntry[] | undefined) => harnessWiring(async () => { loads++; return entries; });
+  const wiring = (entries: GroupHarnessEntry[] | undefined) => harnessWiring(async () => { loads++; return { groupHarness: entries }; });
   assert.deepEqual(await wiring(undefined).entries(), [], "no groupHarness in the file");
   assert.deepEqual((await wiring([entry({ enabled: false }), entry({ projectId: "10000000-0000-4000-8000-000000000402" })]).entries()).map(e => e.projectId),
     ["10000000-0000-4000-8000-000000000402"]);
@@ -48,6 +49,17 @@ test("main.ts wiring: enabled entries only, the interval, the send gate's mode, 
   assert.equal(await wiring(undefined).sendGate(projectId), "observe");
   assert.equal(await wiring([entry({ sendGate: "enforce", enabled: false })]).sendGate(projectId), "observe");
   assert.equal(await wiring([entry({ sendGate: "enforce" })]).sendGate(projectId), "enforce");
+  const group = "50000000-0000-4000-8000-000000000001";
+  assert.deepEqual(await wiring(undefined).gateSettings(projectId, group), DEFAULT_GATE_SETTINGS);
+  assert.deepEqual(await wiring([entry({ enabled: false, gateRules: { answerSimilarity: 0.5 } })]).gateSettings(projectId, group), DEFAULT_GATE_SETTINGS, "a disabled entry");
+  const tuned = await wiring([entry({ gateRules: { answerSimilarity: 0.5 }, groups: [{ groupId: group, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }] })]).gateSettings(projectId, group);
+  assert.deepEqual([tuned.tuning.answerSimilarity, tuned.owners.map(o => o.label)], [0.5, ["HHH"]]);
+  // A groupHarness section that does not parse: the pump's round fails and reports it. The send gate fails too, never reading it as "observe"
+  // (an enforcing project would let everything through): /outbound answers 5xx and the CLI treats the gate as unavailable.
+  const broken = harnessWiring(async () => ({ groupHarness: undefined, groupHarnessError: "Invalid groupHarness configuration, the harness is off: 0.gateRules.answerSimilarity: Too small" }));
+  await assert.rejects(broken.entries(), (e: Error) => e instanceof GroupHarnessConfigurationError && /0\.gateRules\.answerSimilarity/.test(e.message));
+  await assert.rejects(broken.sendGate(projectId), GroupHarnessConfigurationError);
+  await assert.rejects(broken.gateSettings(projectId, group), GroupHarnessConfigurationError);
 
   const asked: string[] = [];
   const store = (): HarnessContextStore => ({
@@ -67,4 +79,26 @@ test("main.ts wiring: enabled entries only, the interval, the send gate's mode, 
   assert.match(context!, /^角色\n/);
   assert.match(context!, /单 A-1 该换号了/);
   assert.deepEqual(asked.sort(), ["extra", "practices", "sessionGroup", "takeovers"]);
+});
+
+test("the pump's error report says why the configuration is invalid, once per reason, and prints no other error's message", async () => {
+  const lines: string[] = [];
+  const report = harnessErrorReporter(line => lines.push(line));
+  const invalid = (detail: string) => new GroupHarnessConfigurationError(detail);
+  report(invalid("0.gateRules.answerSimilarity: Too small"), "round");
+  report(invalid("0.gateRules.answerSimilarity: Too small"), "round");
+  assert.equal(lines.length, 1, "the same reason every 15 seconds is printed once");
+  assert.match(lines[0]!, /configuration is invalid: 0\.gateRules\.answerSimilarity: Too small/);
+  report(invalid("0: Unrecognized key: \"sendgate\""), "round");
+  assert.equal(lines.length, 2, "a new reason is printed");
+  report(Object.assign(new Error("duplicate key value violates unique constraint: Key (text)=(尾号 4421)"), { code: "23505" }), "observe p-1");
+  assert.equal(lines[2], "Group harness observe p-1 failed (23505); it is tried again next round.");
+  report(new TypeError("x is undefined"), "round");
+  report(invalid("0: Unrecognized key: \"sendgate\""), "round");
+  assert.deepEqual([lines.length, lines[3]], [5, "Group harness round failed (TypeError); it is tried again next round."], "after another failure the reason is printed again");
+  assert.ok(!lines.join("\n").includes("4421"), "no row value is printed");
+  // Through the pump: a broken configuration reaches the report as GroupHarnessConfigurationError.
+  const broken = harnessWiring(async () => ({ groupHarnessError: "0.gateRules.answerSimilarity: Too small" }));
+  await broken.entries().catch(error => report(error, "round"));
+  assert.match(lines.at(-1)!, /Group harness is off until the configuration is fixed: .*answerSimilarity/);
 });
