@@ -43,6 +43,9 @@ export interface FakeService {
   whole: Map<string, WorkspaceEntry>;
   /** A restart: places in a conversation that were given out before are not known any more. */
   epoch: number;
+  /** Direct inputs are written down, and whether the agent got them is not known. Their receipts, to settle one later. */
+  doubt: boolean;
+  inputs: Map<string, any>;
   /** What a direct input would do now; null: only the queue. */
   direct: { mode: "steer" | "start"; expectedTurnId: string | null } | null;
   /** Everything written, in order. */
@@ -109,6 +112,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const steer = body.expectedTurnId !== null, receipt = { projectId, sessionId, inputId: body.inputId, operationId: body.operationId, actorId: "项目所有者", mode: steer ? "steer" : "start", source: { kind: "message", id: body.inputId, processingId: null },
       expectedTurnId: body.expectedTurnId, actualTurnId: body.expectedTurnId ?? "turn-new", nativeItemId: null, state: "accepted", reason: null, version: 2, createdAt: now(), updatedAt: now() };
     inputs.set(body.inputId, receipt);
+    if (service.doubt) { Object.assign(receipt, { state: "unknown", reason: "运行时没有回答" }); return { status: 200, body: receipt }; }
     const chat = chatOf(sessionId!);
     if (steer) chat.native.push({ ...base(`steer-${body.inputId}`, body.expectedTurnId, "userMessage", now()), kind: "notice", label: "未核对的原生输入", body: "", state: "completed", author: { kind: "native", id: null, label: "原生输入" } });
     else { chat.turns.push(turn("turn-new", "running", now())); chat.native.push({ ...said(body.inputId, body.content, now(), { state: "running", turnId: "turn-new" }), nativeItemId: "input-new", nativeKind: "userMessage" }); }
@@ -163,7 +167,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   });
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), head: 40, floor: 0,
-    decisionsOf: new Map(), chats: new Map(), whole: new Map(), epoch: 1, direct: null, written: [], loseAnswer: false, loseRequest: false, refuse: null,
+    decisionsOf: new Map(), chats: new Map(), whole: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },

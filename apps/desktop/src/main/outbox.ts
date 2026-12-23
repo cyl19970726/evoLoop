@@ -24,6 +24,8 @@ export interface OutboxDeps {
 }
 const sessionIdOf = (target: string): string => (JSON.parse(target) as { sessionKey: string }).sessionKey.slice("owned:".length);
 const notSent: Failure = { code: "NOT_SENT", message: "没有发出去。" };
+/** The service has the words and cannot say whether the agent got them (docs/architecture/agent-seats.md uses the same code). Only the person can decide to say them again. */
+const doubtful = "DELIVERY_UNCONFIRMED";
 /** The service answered no before it wrote anything down, because the agent is busy with something else: the message can wait in its queue instead. */
 const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIRECT_GRANT_MISSING", "NATIVE_ADMISSION_MISSING", "NATIVE_UNAVAILABLE", "NATIVE_CAPABILITY_UNKNOWN",
   "DIRECT_RUNTIME_UNAVAILABLE", "PROVIDER_HELD", "SESSION_NOT_READY"]);
@@ -87,14 +89,13 @@ export class Outbox {
     void this.deliver(row);
     return { operationId, messageId };
   }
-  /** The same operation again, or a look at what became of it. */
+  /** The same operation again. What was refused, or may not have reached the agent, goes out as a new message instead. */
   retry(operationId: string): Reply<null> {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "unconfirmed" && row.state !== "refused") return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不需要再发。" } };
     if (!this.deps.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送。" } };
-    if (row.state === "unconfirmed") void this.deliver(this.put({ ...row, state: "sending", error: null }));
+    if (row.state === "unconfirmed" && row.error?.code !== doubtful) void this.deliver(this.put({ ...row, state: "sending", error: null }));
     else {
-      // What was refused is over; the words go out as a new message.
       const target = row.target!, { content, interject } = row.request as ChatRequest;
       this.deps.store.transaction(() => {
         this.remove(row);
@@ -106,7 +107,7 @@ export class Outbox {
   }
   edit(operationId: string, draftKey: string): Reply<{ text: string }> {
     const row = this.find(operationId);
-    if (!row || row.kind !== "chat" || row.state !== "refused") return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
+    if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
     store.transaction(() => { store.setDraft(draftKey, text); this.remove(row); });
     return { ok: true, value: { text } };
@@ -172,6 +173,11 @@ export class Outbox {
     // Refused by the runtime, but saved as an ordinary message under the same ID.
     if (receipt.queuedMessageId) { this.arrived(row); return; }
     if (receipt.state === "rejected") { this.put({ ...row, state: "refused", error: { code: "REJECTED", message: receipt.reason ?? "没有被接受。" } }); return; }
+    // Written down and nothing more for a minute: whoever was handing it over is gone.
+    if (receipt.state === "unknown" || receipt.state !== "accepted" && Date.now() - Date.parse(row.createdAt) > 60_000) {
+      if (row.error?.code !== doubtful) this.put({ ...row, state: "unconfirmed", error: { code: doubtful, message: receipt.reason ?? "插话登记了，没确认它收到。" } });
+      this.lookSoon(); return;
+    }
     if (receipt.state !== "accepted") { this.put({ ...row, state: "unconfirmed", error: null }); this.lookSoon(); return; }
     // It is being read now. The record says so later: at once or a second after for one that began a Turn, when the Turn ends for one said into it.
     if (receipt.actualTurnId && this.deps.isOpen(row.target!)) {
@@ -242,7 +248,7 @@ export class Outbox {
     const { api, projectId } = this.deps, still = () => this.find(row.operationId) === row;
     if (row.kind === "chat" && (row.request as ChatRequest).way === "direct") {
       const receipt = await api.read<DirectInputReceipt>(projectPath(projectId, `/sessions/${sessionIdOf(row.target!)}/direct-inputs/${row.messageId}`));
-      if (still() && (receipt.state === "accepted" || receipt.state === "rejected")) this.received(row, receipt);
+      if (still()) this.received(row, receipt);
       return;
     }
     // Not found does not prove that it is not on its way: it stays unknown, and the person may send the same one again.

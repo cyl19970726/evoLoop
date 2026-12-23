@@ -32,6 +32,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "account.dismissNotice": () => { client.dismissNotice(); return done; },
     "space.select": input => client.select(input.spaceId),
     "link.retry": input => inSpace(input.spaceId, () => { client.retry(input.spaceId); return null; }),
+    "network.back": () => { client.networkBack(); return done; },
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.setDraft(input.key, input.text); return null; }),

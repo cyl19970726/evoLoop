@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
 import type { AppView, Failure, LinkView, Reply, Space as SpaceInfo, Topic } from "../shared/bridge";
-import { serviceOrigin } from "./address";
+import { isLocal, serviceOrigin } from "./address";
 import { Api, failureOf, projectPath, ServiceError, UnreachableError, type Fetch } from "./api";
 import type { Refused } from "./link";
 import { Space, type SpaceDeps } from "./space";
@@ -40,6 +40,7 @@ export interface ClientDeps {
   fetch(url: string, init: RequestInit, lane?: string): Promise<Response>;
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
+  network?(): boolean;
   tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs">>;
 }
 
@@ -92,6 +93,10 @@ export class Client {
     if (!space) return;
     if (this.tokens.get(space.identityId) === "refused") void this.authorize(space.identityId); else if (this.tokens.get(space.identityId) === "had") space.engine.link.retry();
   }
+  /** The network is there again. What seems connected may hang on the network from before. */
+  networkBack(): void {
+    for (const { engine, info, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had" && (engine.link.view.state === "offline" || !isLocal(info.origin))) engine.link.retry();
+  }
   /** Somebody is looking: what is offline is tried again now, not at the end of its wait. */
   lookedAt(origin?: string): void {
     for (const { engine, info } of this.live.values()) if (engine.link.view.state === "offline" && (!origin || info.origin === origin)) engine.link.retry();
@@ -130,7 +135,7 @@ export class Client {
     store.deleteUnused();
     const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
     const mine = () => this.live.get(info.id)?.store === store;
-    const engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible,
+    const engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible, network: () => this.deps.network?.() ?? true,
       onLink: view => {
         if (!mine()) return;
         this.publishLink(info.id, view);

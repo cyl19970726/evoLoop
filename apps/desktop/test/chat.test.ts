@@ -114,7 +114,8 @@ test("much was said while the client was away: no hole is shown as if it were wh
   assert.deepEqual(shown, Array.from({ length: 1000 - first }, (_, n) => `第 ${first + n} 句`));
   assert.equal(chat.last!.data!.older, "more");
   await request("chat.older", { spaceId, target });
-  await chat.until(item => bodies(item).length > shown.length);
+  // They come a page at a time.
+  await chat.until(item => bodies(item).length > shown.length && item.data!.older !== "loading");
   assert.equal(bodies(chat.last)[0], `第 ${first - 200} 句`);
 });
 
@@ -296,4 +297,27 @@ test("the whole of an entry: a cut answer takes its place in the chat and stays,
   await chat.until(item => item.freshness === "checking"); await chat.until(item => item.freshness === "current");
   assert.equal(bodies(chat.last)[3], long, "reading the list again does not cut it");
   assert.ok(!JSON.stringify(chat.last).includes("全部输出"));
+});
+
+test("said into a Turn, and nobody can tell whether it arrived: it says so, is not repeated by itself, and goes again as a new message or back to the draft", async t => {
+  const { from, chat, send, request, spaceId, app } = await open(t, 3), record = from.chats.get(sessionKey)!;
+  record.turns.push(turn("run", "running", minute(1))); record.native.push(step("s1", "run"));
+  from.direct = { mode: "steer", expectedTurnId: "run" }; from.doubt = true;
+  await send("先停一下");
+  await chat.until(() => outgoing(chat)[0]?.error?.code === "DELIVERY_UNCONFIRMED");
+  assert.equal(outgoing(chat)[0]!.state, "unconfirmed"); assert.equal(outgoing(chat)[0]!.error!.message, "运行时没有回答");
+  await new Promise(done => setTimeout(done, 120));
+  assert.equal(from.written.length, 1, "looked up, not sent again");
+  const first = outgoing(chat)[0]!;
+  assert.ok((await request("chat.retry", { spaceId, operationId: first.operationId })).ok);
+  await chat.until(() => outgoing(chat).length === 1 && outgoing(chat)[0]!.messageId !== first.messageId && outgoing(chat)[0]!.error?.code === "DELIVERY_UNCONFIRMED");
+  assert.equal(from.written.length, 2);
+  // The service finds out after all.
+  from.inputs.get(outgoing(chat)[0]!.messageId).state = "accepted";
+  await chat.until(() => !outgoing(chat).length && bodies(chat.last).includes("先停一下"));
+  await send("算了");
+  await chat.until(() => outgoing(chat)[0]?.error?.code === "DELIVERY_UNCONFIRMED");
+  assert.deepEqual(await request("chat.edit", { spaceId, operationId: outgoing(chat)[0]!.operationId }), { ok: true, value: { text: "算了" } });
+  await chat.until(() => !outgoing(chat).length);
+  assert.equal(app.opened(spaceId)!.store.draft(`chat:${sessionKey}`), "算了");
 });

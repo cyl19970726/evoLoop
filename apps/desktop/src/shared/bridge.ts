@@ -101,7 +101,9 @@ export interface OutgoingMessage {
   createdAt: string;
   /**
    * sending      on its way
-   * unconfirmed  the answer was lost; it is being looked up by its operation ID. `chat.retry` sends the same operation again, never twice
+   * unconfirmed  the answer was lost; it is being looked up by its operation ID. `chat.retry` sends the same operation again, never twice.
+   *              With `error.code` DELIVERY_UNCONFIRMED the service has the words but cannot say whether the agent got them, and will not repeat them:
+   *              `chat.retry` then says them again as a new message (the agent may hear them twice), `chat.edit` takes them back into the draft
    * refused      the service said no (`error`); nothing was saved there. Offer to edit and send again
    * waiting      the service has it, the agent has not read it yet (`error` says why, when known)
    */
@@ -181,6 +183,8 @@ export const requestSchemas = {
   "space.select": z.strictObject({ spaceId }),
   /** "Try again now", without waiting for the next attempt. */
   "link.retry": z.strictObject({ spaceId }),
+  /** Only from main.tsx: Chromium tells the page, not the main process, that the network is there again. */
+  "network.back": z.strictObject({}),
   "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
   "chat.older": z.strictObject({ spaceId, target: chatTarget }),
   /**
@@ -191,7 +195,7 @@ export const requestSchemas = {
   /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject") }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
-  /** Takes a refused message off the list and gives its text back as the draft. */
+  /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
   "chat.edit": z.strictObject({ spaceId, operationId: z.uuid() }),
   "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes) }) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
@@ -208,6 +212,7 @@ export interface RequestValues {
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;
+  "network.back": null;
   "resource.refresh": null;
   "chat.older": null;
   "chat.entry": WorkspaceEntry;

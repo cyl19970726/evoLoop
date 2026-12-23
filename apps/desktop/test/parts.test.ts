@@ -8,6 +8,7 @@ import type { ChatView, Snapshot } from "../src/shared/bridge";
 import { applyChat } from "../src/shared/chat";
 import { listNames, objectNames, refKey } from "../src/shared/resources";
 import { externalAddress, parseTopic, requestHandler } from "../src/main/requests";
+import { Link } from "../src/main/link";
 import { affectedBy, sources } from "../src/main/resources";
 import { sseData } from "../src/main/sse";
 import { Store } from "../src/main/store";
@@ -101,4 +102,18 @@ test("a chat grows by patches and unchanged entries keep their identity", () => 
   const after = applyChat(before, { kind: "patches", patches: [{ op: "text", sessionKey: "s", entryId: "b", text: "三" }, { op: "entry", sessionKey: "s", entry: entry("c", "四"), before: null }] })!;
   assert.deepEqual(after.data!.segments[0]!.entries.map(item => (item as { body: string }).body), ["一", "二三", "四"]);
   assert.equal(after.data!.segments[0]!.entries[0], before.data!.segments[0]!.entries[0]);
+});
+
+test("trying again: 1, 2, 4 seconds, then every 5 while somebody looks and every 30 while nobody does", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let tries = 0, looking = true;
+  const link = new Link({ open: async () => { tries += 1; throw new Error("nobody there"); }, position: () => null, heardAt: () => null, onFrame: () => undefined, onView: () => undefined, onRefused: () => undefined,
+    random: () => 0.5, longestWaitMs: () => looking ? 5000 : 30_000 });
+  const settle = () => new Promise(done => setImmediate(done));
+  const waits = async (count: number) => { const found: number[] = []; for (let n = 0; n < count; n += 1) { const before = tries; let waited = 0; for (; tries === before; waited += 500) { t.mock.timers.tick(500); await settle(); } found.push(waited); } return found; };
+  link.start(); await settle();
+  assert.deepEqual(await waits(5), [1000, 2000, 4000, 5000, 5000]);
+  looking = false;
+  assert.deepEqual((await waits(3)).slice(1), [30_000, 30_000]);
+  link.stop();
 });

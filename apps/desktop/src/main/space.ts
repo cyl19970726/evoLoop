@@ -4,6 +4,7 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
+import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
@@ -40,6 +41,8 @@ export interface SpaceDeps {
   inFront: boolean;
   /** Whether the window can be seen. */
   visible(): boolean;
+  /** Whether this computer is on a network at all. */
+  network(): boolean;
   /** Several events about one object within this time are read once. */
   gatherMs?: number;
   /** One resource is not read more often than this, however many events come. */
@@ -85,6 +88,7 @@ export class Space {
       onFrame: frame => this.frame(frame),
       onView: view => { this.linkChanged(view); },
       onRefused: deps.onRefused,
+      longestWaitMs: () => deps.visible() && (isLocal(info.origin) || deps.network()) ? 5000 : 30_000,
       ...deps.link,
     });
     const onUnauthenticated = (code: string) => { if (!this.closed) deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); };
