@@ -8,7 +8,7 @@
  *   慢慢说  a long Turn, to try saying more while it works.
  *   发张图  an answer with two pictures, drawn here by the program.
  *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
- *           `runtime.nativeUserInputRoles` (integrations.json).
+ *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
