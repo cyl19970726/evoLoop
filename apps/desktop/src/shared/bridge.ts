@@ -86,6 +86,9 @@ export type ChatTarget = z.infer<typeof chatTarget>;
 /** The draft key of a chat; `chat.send` with `fromBox` clears the same one. */
 export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ? `chat:seat:${target.seatId}` : `chat:${target.sessionKey}`;
 
+/** `signedOut` false: nothing was done yet. `with`: whom unsent words are to. `others`: further projects of the same sign-in. */
+export interface SignOut { signedOut: boolean; unsent: number; unreadable: boolean; with?: string[]; others?: string[] }
+
 /** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
 export interface ChatSegment {
   /** A stretch of a seat's chat whose Session cannot be read: the older ones follow all the same. */
@@ -239,7 +242,7 @@ export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
 export interface RequestValues {
   "account.login": { spaceId: string };
-  "account.logout": { signedOut: boolean; unsent: number; unreadable: boolean };
+  "account.logout": SignOut;
   "account.dismissNotice": null;
   "space.select": null;
   "link.retry": null;

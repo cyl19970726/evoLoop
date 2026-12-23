@@ -39,6 +39,8 @@ const bridge = `function (given) {
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
     "external.open": () => null,
+    "account.logout": () => window.signOut,
+    "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),
     "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
@@ -537,6 +539,16 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await main.getByRole("figure").first().waitFor({ timeout: 3_000 });
     assert.deepEqual(await main.getByRole("figure").allInnerTexts().then(all => all.map(text => /修改前/.test(text))), [true, false]);
     assert.doesNotMatch(await main.innerHTML(), /\.png/);
+  });
+
+  await t.test("signing out says whom unsent words are to, and which project goes with it", async t => {
+    const { page, sent } = await open(t, dist, {});
+    await page.evaluate(`window.signOut = { signedOut: false, unsent: 1, unreadable: false, with: ["开发甲"], others: ["另一个项目"] }`);
+    await page.getByRole("button", { name: /项目所有者|owner/ }).click();
+    await page.getByRole("menuitem", { name: "退出登录" }).click();
+    await page.getByText("跟开发甲说的话没发出去，或不知道发到没有，一共 1 段。退出后都会删掉。「另一个项目」用的是同一个登录，也会一起退出。").waitFor({ timeout: 3_000 });
+    await page.getByRole("button", { name: "取消" }).click();
+    assert.equal((await sent("account.logout")).length, 1);
   });
 
   await t.test("today: what could not be read is said, and no number is given for it", async t => {

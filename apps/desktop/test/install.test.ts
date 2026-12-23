@@ -221,9 +221,9 @@ test("signing out counts the words of a project that was taken away, and says wh
   await given(from, app, spaceId, true);
   app.stop(); chmodSync(path, 0o000);
   const again = client(t, dir); await again.start();
-  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true } });
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 0, unreadable: true, others: ["示例项目"] } });
   chmodSync(path, 0o600);
-  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } }, "by now it can be read");
+  assert.deepEqual(await other(again), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, others: ["示例项目"] } }, "by now it can be read");
   assert.ok((await again.logout(spaceId, true)).ok); assert.deepEqual(readdirSync(join(dir, "spaces")), []);
 });
 
@@ -385,7 +385,7 @@ test("signing out counts what may not have arrived", async t => {
   from.loseRequest = true;
   assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
-  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false } });
+  assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, with: ["统筹"] } });
 });
 
 // ---- Room ----------------------------------------------------------------------------------------------------------------------------------------

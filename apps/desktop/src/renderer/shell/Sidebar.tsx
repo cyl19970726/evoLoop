@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
-import type { AppView } from "../../shared/bridge";
+import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
@@ -32,8 +32,11 @@ function MemberRow({ member, waiting, here, onOpen }: { member: TeamMember; wait
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
-const unsentWords = ({ unsent, unreadable }: { unsent: number; unreadable: boolean }): string =>
-  [unsent && `还有 ${unsent} 段话没发出去，或不知道发到没有。`, unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", "退出后都会删掉。"].filter(Boolean).join("");
+/** What goes with signing out, said before it is done. */
+const goes = ({ unsent, unreadable, with: names, others }: SignOut): string => [
+  unsent && (names ? `跟${names.join("、")}说的话没发出去，或不知道发到没有，一共 ${unsent} 段。` : `还有 ${unsent} 段话没发出去，或不知道发到没有。`),
+  unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", (unsent || unreadable) && "退出后都会删掉。",
+  others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
 
 export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
@@ -41,10 +44,10 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   const waiting = sessionsWaitingForYou(decisions.data), { stops, readers } = useStops();
   // A stop the person can end waits for them like a question does.
   const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
-  const [unsent, setUnsent] = useState<string | null>(null);
+  const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
-    if (reply.ok && !reply.value.signedOut) setUnsent(unsentWords(reply.value));
+    if (reply.ok && !reply.value.signedOut) setAsked(reply.value);
   };
   return (
     <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
@@ -100,8 +103,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <ConfirmDialog open={unsent !== null} title="退出登录？" description={unsent ?? ""} confirmLabel="退出并删掉" danger
-        onConfirm={() => { setUnsent(null); void logout(true); }} onCancel={() => setUnsent(null)} />
+      <ConfirmDialog open={asked !== null} title="退出登录？" description={asked ? goes(asked) : ""} confirmLabel={asked && (asked.unsent || asked.unreadable) ? "退出并删掉" : "一起退出"} danger
+        onConfirm={() => { setAsked(null); void logout(true); }} onCancel={() => setAsked(null)} />
     </aside>
   );
 }
