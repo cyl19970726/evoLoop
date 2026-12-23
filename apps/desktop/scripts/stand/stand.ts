@@ -80,7 +80,9 @@ async function up(): Promise<void> {
   writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\nexec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
   const integrations = (roles: Map<string, string>) => secret("integrations.json", {
     runtime: { enabled: true, executable: program, protocolVersion: "0.170.0", protocolCheck: "surface", minimumVersion: "0.170.0", codexHome: at("codex"),
-      grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, actorId: leader, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model }] : []) },
+      grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, actorId: leader, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model }] : []),
+      // So the stand-in can ask a question with options. This file is the stand's own; whether a real instance turns it on is its owner's call.
+      nativeUserInput: true, nativeUserInputRoles: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, roleId: roles.get(agent.sessionId) }] : []) },
     sessionMessages: { enabled: true, pollIntervalMs: 500, grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, receiverActorId: leader, receiverRoleId: roles.get(agent.sessionId), cwd: agent.cwd, enabled: true }] : []) },
     residentQueue: { enabled: true, roleActors: agents.flatMap(agent => roles.has(agent.sessionId) ? [{ projectId: agent.projectId, roleId: roles.get(agent.sessionId), actorId: leader }] : []), actionGrants: [] },
     directInputs: { enabled: true, grants: agents.map(agent => ({ projectId: agent.projectId, sessionId: agent.sessionId, senderActorId: owner, canSteer: true, canStart: true })) },

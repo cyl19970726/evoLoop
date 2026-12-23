@@ -1,0 +1,11 @@
+/* The few motions of the agent page. Short, and none where the person asked for less. */
+@keyframes agent-appear { from { opacity: 0; transform: translateY(4px); } }
+@keyframes agent-pulse { 50% { opacity: 0.35; } }
+
+.appear { animation: agent-appear 150ms ease-out; }
+.running-mark { animation: agent-pulse 1.6s ease-in-out infinite; }
+.writing-mark { animation: agent-pulse 1s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .appear, .running-mark, .writing-mark { animation: none; }
+}

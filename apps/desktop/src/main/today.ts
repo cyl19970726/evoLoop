@@ -1,0 +1,66 @@
+/**
+ * The readings of 今天 that no single request answers. Each says how much it reads at most, and says so when there is more: a
+ * page never takes the part it got for the whole.
+ */
+import type { SchedEventsPage } from "@evoloop/contracts/work-board";
+import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
+import type { ScheduleDefinition } from "@evoloop/contracts/scheduling";
+import { dayOf, midnightOf, projectZone, type Zone } from "../shared/day";
+import type { DayClosings, OpenWork } from "../shared/resources";
+import { projectPath, ServiceError, type Api } from "./api";
+
+/** 100 to a page: 1000 open Tasks. */
+export const maxWorkPages = 10;
+/** 500 to a page: 20000 events of Tasks in one day. */
+export const maxEventPages = 40;
+
+/** Open Tasks, the most urgent first, in the service's own order. */
+export async function readOpenWork(api: Api, projectId: string): Promise<OpenWork> {
+  for (let attempt = 1; ; attempt += 1) {
+    const tasks: OpenWork["tasks"] = [];
+    try {
+      let cursor = "";
+      for (let page = 0; page < maxWorkPages; page += 1) {
+        const answer = await api.read<LeaderWorkPage<LeaderWorkTask>>(projectPath(projectId, `/work-management/index?view=tasks&includeClosed=false&limit=100${cursor}`));
+        tasks.push(...answer.items.map(item => ({ id: item.taskId, title: item.title, owner: item.owner ?? null, state: item.taskState })));
+        if (!answer.nextCursor) return { tasks, more: false };
+        cursor = `&cursor=${encodeURIComponent(answer.nextCursor)}`;
+      }
+      return { tasks, more: true };
+    } catch (error) {
+      // Something changed between two pages, and the service will not join them: start over. A list that never holds still is given as far as it got.
+      if (!(error instanceof ServiceError && error.code === "WORK_INDEX_CHANGED")) throw error;
+      if (attempt === 3) return { tasks, more: true };
+    }
+  }
+}
+
+/** The zone every schedule of the project uses, if they agree. A service that will not say leaves this computer's. */
+export async function readZone(api: Api, projectId: string): Promise<string | null> {
+  try { return projectZone(await api.read<ScheduleDefinition[]>(projectPath(projectId, "/schedules"))); }
+  catch (error) {
+    if (error instanceof ServiceError && error.status !== 401) return null;
+    throw error;
+  }
+}
+
+const states = new Set(["todo", "in_progress", "done", "cancelled"]);
+
+/** The Tasks that are done now and became so today. A Task that was done, sent back and done again is one, by where it stands last. */
+export async function readClosings(api: Api, projectId: string, zone: string | null, now = new Date()): Promise<DayClosings> {
+  const at: Zone = zone ?? undefined, from = encodeURIComponent(midnightOf(now, at).toISOString());
+  const last = new Map<string, { state: string; title: string; at: string }>();
+  let after = "", more = false;
+  for (let page = 1; ; page += 1) {
+    const answer = await api.read<SchedEventsPage>(projectPath(projectId, `/work-board/events?category=task&limit=500&from=${from}${after}`));
+    for (const event of answer.items) {
+      if (event.subject.kind === "task" && event.taskId && event.next && states.has(event.next)) last.set(event.taskId, { state: event.next, title: event.subject.title ?? "", at: event.at });
+    }
+    if (!answer.more) break;
+    // Events come oldest first, so what is cut off is the newest: no list made of the rest can be called today's.
+    if (page === maxEventPages) { more = true; break; }
+    after = `&after=${answer.cursor}`;
+  }
+  const tasks = [...last].filter(([, seen]) => seen.state === "done").map(([id, seen]) => ({ id, title: seen.title, at: seen.at }));
+  return { day: dayOf(now, at), tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
+}

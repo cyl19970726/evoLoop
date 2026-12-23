@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { RoleRecord } from "@evoloop/contracts/roles";
+import type { SeatSummary } from "@evoloop/contracts/seats";
+import type { ObservedSession } from "@evoloop/contracts/session-observation";
+import { teamOf } from "../src/main/team";
+
+const role = (id: string, title: string, second: number, templateKey?: string) =>
+  ({ id, state: "active", createdAtUtc: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), proposal: { title, ...(templateKey ? { templateKey } : {}) } }) as unknown as RoleRecord;
+
+test("the team keeps one order however the service lists the roles: the lead first, the rest as they were registered", () => {
+  const roles = [role("a", "后来的", 9), role("b", "先来的", 1), role("c", "统筹", 5, "lead")];
+  for (const listed of [roles, [...roles].reverse()]) assert.deepEqual(teamOf(listed, [], []).members.map(member => member.name), ["统筹", "先来的", "后来的"]);
+});
+
+const session = (id: string, roleId: string, at: number, runtimeState = "idle") => ({ key: `owned:${id}`, target: { kind: "owned", sessionId: id }, runtimeState,
+  roles: [{ id: roleId }], lastProgressAt: new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString() }) as unknown as ObservedSession;
+
+test("two Sessions of one role moving in turn do not move the chat, until the chosen one is closed", () => {
+  const roles = [role("a", "开发", 1)];
+  let team = teamOf(roles, [session("s1", "a", 10), session("s2", "a", 5)], []);
+  assert.deepEqual(team.members[0]!.chat, { sessionKey: "owned:s1" });
+  for (const [first, second] of [[20, 30], [50, 40], [60, 70]] as const) {
+    team = teamOf(roles, [session("s1", "a", first), session("s2", "a", second)], [], [], team);
+    assert.deepEqual(team.members[0]!.chat, { sessionKey: "owned:s1" });
+    assert.equal(team.members[0]!.sessionId, "s1");
+  }
+  team = teamOf(roles, [session("s1", "a", 80, "closed"), session("s2", "a", 75)], [], [], team);
+  assert.deepEqual(team.members[0]!.chat, { sessionKey: "owned:s2" });
+});
+
+test("a role with a seat chats with the seat, whichever Session moved last and after the main Session changed", () => {
+  const roles = [role("a", "开发", 1)], sessions = [session("s1", "a", 10), session("s2", "a", 99)];
+  const seat = (sessionId: string) => [{ seatId: "seat-1", roleId: "a", name: "小开", createdAt: "2026-01-01T00:00:00Z", current: { sessionId } }] as unknown as SeatSummary[];
+  const before = teamOf(roles, sessions, [], seat("s1"));
+  assert.deepEqual(before.members.map(member => [member.id, member.name, member.chat, member.sessionId]), [["seat-1", "小开", { seatId: "seat-1" }, "s1"]]);
+  const after = teamOf(roles, sessions, [], seat("s2"), before);
+  assert.deepEqual(after.members.map(member => [member.id, member.chat, member.sessionId]), [["seat-1", { seatId: "seat-1" }, "s2"]]);
+  // What the Session before still asks stays with the seat.
+  assert.deepEqual(after.members[0]!.sessionIds, ["s2", "s1"]);
+});

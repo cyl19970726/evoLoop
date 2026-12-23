@@ -1,0 +1,83 @@
+/** 正在做 and 今天办完的: who is on what and how far, and what got finished today. */
+import type { ReactNode } from "react";
+import type { TaskDetail } from "@evoloop/contracts";
+import { Check, Circle } from "lucide-react";
+import type { OpenWork } from "../../../shared/resources";
+import type { TeamMember } from "../../../shared/team";
+import { sessionStates } from "../../shell/state";
+import { taskFacts, type TaskStep } from "../task";
+import { toneDot } from "../agent/TaskCard";
+import { since } from "./order";
+
+/** `count`: only when it is the total. */
+export function Section({ name, count, children }: { name: string; count?: number; children: ReactNode }) {
+  return (
+    <section aria-label={name} className="flex flex-col gap-2">
+      <h2 className="flex items-baseline gap-2 font-semibold">{name}{count !== undefined && <span className="text-label font-normal text-muted-foreground">{count} 件</span>}</h2>
+      {children}
+    </section>
+  );
+}
+
+const box = "overflow-hidden rounded-lg border border-border bg-card";
+const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
+const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
+
+export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }: {
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work, or stopped, on no Task listed here. */ others: TeamMember[];
+  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+}) {
+  return (
+    <ul className={box}>
+      {tasks.map(task => {
+        const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
+        const facts = detail ? taskFacts(detail) : null;
+        const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
+        const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
+        return (
+          <li key={task.id} className="border-t border-border first:border-t-0">
+            <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
+              <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
+              <span className="flex min-w-0 flex-1 items-center gap-2 text-label text-text-secondary">
+                {facts && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${toneDot[facts.status.tone]}`} />}
+                <span className="truncate">{[member?.name, facts?.status.words].filter(Boolean).join(" · ")}</span>
+              </span>
+              <span role="img" aria-label={facts ? `走到第 ${reached} 步，共 ${facts.steps.length} 步` : "正在读"} className="flex w-[112px] flex-none gap-1">
+                {facts?.steps.map(step => <span key={step.name} title={step.name} className={`h-[5px] min-w-0 flex-1 rounded-full ${bar[step.state]}`} />)}
+              </span>
+              <span className="w-[64px] flex-none text-right text-caption text-muted-foreground">{changed ? since(changed, now) : ""}</span>
+            </button>
+          </li>
+        );
+      })}
+      {others.map(member => {
+        const state = sessionStates[member.state!];
+        return (
+          <li key={member.id} className="border-t border-border first:border-t-0">
+            <button type="button" onClick={() => onOpenAgent(member.id)} className={line}>
+              <span className="min-w-0 flex-1 truncate font-semibold">{member.name}</span>
+              <span className="flex flex-none items-center gap-2 text-label text-text-secondary">
+                <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${state.dot}`} />{member.state === "blocked" ? "停住了" : state.word}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** `used` null: the Task's record is not read yet, so neither word is said. */
+export function Done({ items }: { items: Array<{ id: string; title: string; used: boolean | null }> }) {
+  return (
+    <ul className={`${box} grid min-[1100px]:grid-cols-2 px-2 py-1.5`}>
+      {items.map(item => (
+        <li key={item.id} className="flex min-h-[34px] items-center gap-2.5 px-2">
+          {item.used ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
+          <span className="min-w-0 flex-1 truncate">{item.title}</span>
+          {item.used !== null && <span className="flex-none text-label text-text-secondary">{item.used ? "用过了" : "完成"}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}

@@ -1,104 +1,222 @@
-import { useCallback, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import type { SessionKey } from "@evoloop/contracts/session-work";
-import { Button, Textarea } from "@evoloop/ui";
+/**
+ * One resident agent (canvas boards Agent, AgentWide, States): the conversation fills the page. What it did folds into a line, what it
+ * waits for is chosen with one press, and the head of the page says what it is doing now.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
+import type { NativeInputView } from "@evoloop/contracts/session-observation";
+import { ArrowDown } from "lucide-react";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../shared/bridge";
-import type { TeamMember } from "../../shared/team";
-import { ask, chatDraftKey, editMessage, useChat, useDraft, useLink, useSpace, useWholeMessage } from "../data/hooks";
+import { sessionsWaitingForYou, stillWaiting, type TeamMember } from "../../shared/team";
+import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../data/hooks";
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
-import { readTime, sessionStates } from "../shell/state";
-import { Unfinished } from "../shell/Unfinished";
+import "./agent/agent.css";
+import { Composer } from "./agent/Composer";
+import { ChatContext, type ChatActions } from "./agent/context";
+import { Header } from "./agent/Header";
+import { goOnWords, useHold, type Stopped } from "./agent/Release";
+import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
+import { Bubble, RowView } from "./agent/RowView";
+import { rowBuilder, type Detail, type Receipt, type Row, type Step, waitReason } from "./agent/rows";
 
-/**
- * A stand-in for package C2 (canvas boards Agent, AgentWide): it reads and sends for real, and looks like nothing. C2 replaces this file and keeps
- * using `useChat`, `useWholeMessage`, `useDraft`, `editMessage`, `LongList` and the `chat.*` requests as they are used here.
- */
-export function AgentPage({ member }: { member: TeamMember }) {
-  const state = member.state && sessionStates[member.state];
+export function AgentPage({ member, onOpenAgent }: { member: TeamMember; onOpenAgent: (memberId: string) => void }) {
   return (
-    <>
-      <PageHead title={member.name}>
-        {state && <><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />{state.word}</>}
-      </PageHead>
-      <Unfinished>这一页的样子还没做，现在能看对话、发消息。</Unfinished>
-      {member.chat ? <Chat target={member.chat} /> : <p className="px-5 py-4">它现在没有打开的会话，还不能跟它说话。</p>}
-    </>
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      {member.chat ? <Chat member={member} target={member.chat} onOpenAgent={onOpenAgent} />
+        : <><PageHead title={member.name} /><Empty words={`${member.name}现在没有会话`} /></>}
+    </div>
   );
 }
 
-const keyOf = (entry: WorkspaceEntry) => entry.id;
-function Line({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceEntry }) {
-  useWholeMessage(sessionKey, entry);
-  if (entry.kind === "tool") return <p className="truncate px-5 py-0.5 text-label text-text-secondary">{entry.state === "running" ? "正在 " : ""}{entry.preview || entry.summary}</p>;
-  if (entry.kind === "message" && entry.role === "input") return <div className="flex justify-end px-5 py-2"><p className="max-w-[80%] whitespace-pre-wrap rounded-lg bg-raised px-3 py-2">{entry.body}</p></div>;
-  if (entry.kind === "message") return <p className="whitespace-pre-wrap px-5 py-2 leading-relaxed">{entry.body}</p>;
-  if (entry.kind === "reasoning") return entry.readable ? <p className="line-clamp-2 px-5 py-1 text-label text-text-secondary">{entry.body}</p> : null;
-  return <p className="px-5 py-1 text-label text-text-secondary">{entry.body || entry.label}</p>;
+const column = "mx-auto w-full max-w-[1192px] px-7";
+function Empty({ words, children }: { words: string; children?: ReactNode }) {
+  return <div className="flex flex-1 flex-col items-center justify-center gap-3 px-7"><p className="text-heading text-text-secondary">{words}</p>{children}</div>;
+}
+
+/** What was opened and answered in each chat, kept while the window lives: coming back shows the same. */
+const memory = new Map<string, { open: Set<string>; details: Map<string, Detail>; receipts: Receipt[] }>();
+function kept(name: string) {
+  let found = memory.get(name);
+  if (!found) memory.set(name, found = { open: new Set(), details: new Map(), receipts: [] });
+  return found;
+}
+
+const keyOf = (row: Row) => row.id;
+
+function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: ChatTarget; onOpenAgent: (memberId: string) => void }) {
+  const team = useResource("team").data;
+  const space = useSpace(), spaceId = space.id;
+  const chat = useChat(target), decisions = useResource("decisions").data, link = useLink();
+  const name = `${spaceId}:${chatDraftKey(target)}`;
+  const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
+  const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
+  const view = chat.data, segments = view?.segments ?? [], last = segments.at(-1);
+
+  // ---- What waits for the person, and what was answered -----------------------------------------------------------------------------------
+  const mine = useMemo(() => new Set(member.sessionIds), [member.sessionIds]);
+  const pending = useMemo<Pending[]>(() => {
+    if (!decisions) return [];
+    const open = stillWaiting(decisions, new Date());
+    return [
+      ...(open.sessionQuestions ?? []).filter(question => mine.has(question.sessionId) && question.questions.length > 0).map(question => ({ kind: "turn" as const, question })),
+      ...open.items.flatMap(item => item.kind === "decision_request" && item.sessionId && mine.has(item.sessionId) ? [{ kind: "decision" as const, item }] : []),
+    ];
+  }, [decisions, mine]);
+  const asks = sessionsWaitingForYou(decisions), waiting = member.sessionIds.some(id => asks.has(id));
+  const memo = kept(name);
+  const current = view?.segments.at(-1)?.sessionKey;
+  const sessionId = current?.startsWith("owned:") ? current.slice("owned:".length) : null;
+  // What a Turn asked and was told is kept by the service: it is there after a restart too.
+  const inputs = useResourceIf("inputs", sessionId).data;
+  const receipts = useMemo(() => {
+    const closed = (decisions?.recentlyAnswered ?? []).filter((item: ClosedDecision) => item.sessionId && mine.has(item.sessionId))
+      .map(item => ({ id: item.id, at: item.at, question: item.title, answer: item.answer ?? "" }));
+    const listed = new Set(closed.map(item => item.id));
+    const saved = [...closed, ...answeredInputs(inputs ?? []).filter(item => !listed.has(item.id))];
+    const known = new Set(saved.map(item => item.id)), still = new Set(pending.map(pendingId));
+    return [...saved, ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
+  }, [decisions, inputs, mine, pending, memo, memo.receipts.length]);
+
+  // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
+  const builder = useRef(rowBuilder());
+  const busy = view?.session === "working";
+  // A Turn that asked waits for the answer: nothing is being done.
+  const blockedOnYou = pending.some(item => item.kind === "turn");
+  const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou, !!view && view.older !== "end");
+  // What reading further up changes, whatever row happens to be on top.
+  const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
+  // Words still waiting to be read do not make an earlier stop old.
+  const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
+  const latestFailure = lastFailure?.kind === "failure" && !busy ? lastFailure.id : null;
+  // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
+  const waitingWords = rows.filter(row => row.kind === "input" && row.entry.state === "pending").length + (view?.outgoing.filter(item => item.state !== "refused").length ?? 0);
+  const hold = useHold(target, sessionId, view?.session === "blocked",
+    stoppedWork(rows, lastFailure?.kind === "failure" ? lastFailure : null), waitingWords);
+  const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />, [latestFailure, hold]);
+
+  const actions = useMemo<ChatActions>(() => ({
+    spaceId, me: space.actorId,
+    toggle: id => {
+      const open = new Set(kept(name).open);
+      if (!open.delete(id)) open.add(id);
+      kept(name).open = open;
+      redraw();
+    },
+    readDetail: (sessionKey, step: Step) => {
+      const set = (detail: Detail) => { kept(name).details = new Map(kept(name).details).set(step.id, detail); redraw(); };
+      const none = { input: null, output: null, error: null };
+      if (!step.turnId || !step.nativeItemId) { set({ state: "failed", ...none, message: "这一步没有可读的内容。" }); return; }
+      set({ state: "loading", ...none, message: null });
+      void ask("chat.entry", { spaceId, sessionKey, turnId: step.turnId, nativeItemId: step.nativeItemId }).then(reply => {
+        const detail = reply.ok && reply.value.kind === "tool" ? reply.value.detail : undefined;
+        set(detail ? { state: "ready", input: detail.input, output: detail.output, error: detail.error, message: null }
+          : { state: "failed", ...none, message: reply.ok ? "服务没有给出这一步的内容。" : reply.error.message });
+      });
+    },
+    say: content => void ask("chat.send", { spaceId, target, content }),
+    memberOfRole: roleId => team?.members.find(item => item.roleId === roleId) ?? null,
+    openMember: onOpenAgent,
+    withdraw: messageId => void withdraw(spaceId, messageId),
+  }), [spaceId, space.actorId, name, target, redraw, team, onOpenAgent]);
+
+  // A new question at the end is brought into sight only when the end was already in sight.
+  const answered = (item: Pending, question: string, answer: string) => {
+    kept(name).receipts = [...kept(name).receipts, { id: pendingId(item), at: new Date().toISOString(), question, answer }];
+    redraw();
+  };
+
+  const outgoing = view?.outgoing ?? [];
+  const nothing = view && !rows.length && !pending.length && !outgoing.length;
+  return (
+    <ChatContext.Provider value={actions}>
+      <Header name={member.name} state={view?.session ?? member.state} asks={waiting} asked={pending[0] ? askedAbout(pending[0]) : ""} stopped={blockedOnYou} entries={last?.entries ?? []} turns={last?.turns ?? []} />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <Trouble chat={chat} />
+        {!view ? <Placeholder chat={chat} />
+          : nothing ? <Empty words={`跟${member.name}说第一句话`} />
+          : <LongList ref={list} key={name} name={name} label="对话" items={rows} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
+              startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined} onFollowing={setFollowing}
+              before={<>
+                <div aria-hidden="true" className="grow" />
+                {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
+                {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
+                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
+              </>}
+              after={(pending.length || outgoing.length) ? <div className={column}>
+                {pending.map((item, index) => <Question key={pendingId(item)} pending={item} keys={index === 0} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
+                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)}
+              </div> : null} />}
+        {!following && <button type="button" onClick={() => list.current?.toEnd()}
+          className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
+          <ArrowDown size={13} aria-hidden="true" />回到最新
+        </button>}
+      </div>
+      <Composer target={target} name={member.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
+    </ChatContext.Provider>
+  );
+}
+
+/** The questions of its Turns that have an answer. One released without an answer chose nothing, and leaves no line. */
+function answeredInputs(inputs: readonly NativeInputView[]): Receipt[] {
+  return inputs.flatMap(input => {
+    const said = input.response && !input.response.by ? input.questions.flatMap(question => input.response!.answers[question.id] ?? []) : [];
+    return said.length ? [{ id: input.id, at: input.response!.savedAt, question: input.questions.map(question => question.question).join(" / "), answer: said.map(withoutAdvice).join("、") }] : [];
+  });
+}
+
+/** What a release would take up again: the words that started the stopped Turn, not the client's own "go on". */
+function stoppedWork(rows: readonly Row[], failure: Extract<Row, { kind: "failure" }> | null): Stopped | null {
+  if (!failure) return null;
+  const asked = rows.slice(0, rows.indexOf(failure)).findLast(row => row.kind === "input" && row.entry.state !== "pending" && row.entry.body.trim() !== goOnWords);
+  const step = failure.last?.kind === "tool" ? failure.last.state : null;
+  return { turnId: failure.turn.id, words: asked?.kind === "input" ? asked.entry.body : null,
+    halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
+}
+
+/** Taking back a message the agent has not read. The service says when somebody changed it first; then once more at that version. */
+async function withdraw(spaceId: string, messageId: string): Promise<void> {
+  const run = (expectedVersion: number) => ask("command.run", { spaceId, command: { type: "session.message.cancel", messageId, expectedVersion, reason: "使用者撤回" } });
+  const first = await run(1);
+  if (first.ok && first.value.status === "rejected" && first.value.currentVersion !== null) await run(first.value.currentVersion);
+}
+
+function Trouble({ chat }: { chat: Snapshot<ChatView> }) {
+  const words = chat.freshness === "failed" ? chat.error?.message : null;
+  return words ? <p role="alert" className={`${column} py-2 text-label text-warning`}>{words}</p> : null;
+}
+
+function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
+  if (chat.freshness === "saved") return <Empty words="离线，这一页还没读过" />;
+  if (chat.freshness === "failed") return <Empty words="这段对话读不到" />;
+  return (
+    <div role="status" aria-label="正在读对话" className={`${column} flex flex-1 flex-col justify-end gap-4 pb-5`}>
+      {[["ml-auto w-[320px]", "h-10"], ["w-3/4", "h-4"], ["w-2/3", "h-4"], ["ml-auto w-[240px]", "h-10"], ["w-4/5", "h-4"]].map(([width, height], index) =>
+        <div key={index} className={`${width} ${height} rounded-md bg-selected`} />)}
+    </div>
+  );
 }
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发送", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
 function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatTarget }) {
-  const { id: spaceId } = useSpace(), { operationId, state, error } = message;
-  // Said into a Turn, and nobody can tell whether it arrived: saying it again is a new message.
-  const doubtful = error?.code === "DELIVERY_UNCONFIRMED";
+  const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
+  // "Sending" is said only when it takes a moment.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setSlow(true), 1200); return () => clearTimeout(timer); }, []);
+  const action = "rounded-sm px-1 text-foreground hover:underline";
+  // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
+  const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
+  // A saved reason reads "CODE: words": the words are for the person.
+  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message) : state === "refused" ? message.error.message : "";
   return (
-    <div className="flex flex-col items-end gap-1 px-5 py-2">
-      <p className="max-w-[80%] whitespace-pre-wrap rounded-lg bg-raised px-3 py-2">{message.content}</p>
-      <p className="flex items-center gap-2 text-label text-text-secondary">
-        <span>{sendStates[state]}{(state === "refused" || doubtful) && error ? `：${error.message}` : ""}</span>
-        {(state === "refused" || state === "unconfirmed") && <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.retry", { spaceId, operationId })}>{doubtful ? "再说一遍" : "再发一次"}</button>}
-        {(state === "refused" || doubtful) && <button type="button" className="text-foreground hover:underline" onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
-      </p>
-    </div>
-  );
-}
-
-function Chat({ target }: { target: ChatTarget }) {
-  const { id: spaceId } = useSpace(), chat = useChat(target), list = useRef<LongList<WorkspaceEntry>>(null), [following, setFollowing] = useState(true);
-  const name = `${spaceId}:${chatDraftKey(target)}`, segment = chat.data?.segments[0], sessionKey = segment?.sessionKey;
-  const line = useCallback((entry: WorkspaceEntry) => sessionKey && <Line sessionKey={sessionKey} entry={entry} />, [sessionKey]);
-  return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <Trouble chat={chat} />
-      {chat.data ? (
-        <LongList ref={list} key={name} name={name} label="对话" items={segment?.entries ?? []} keyOf={keyOf} render={line} guess={56} className="select-text py-2"
-          onNearStart={() => void ask("chat.older", { spaceId, target })} onFollowing={setFollowing}
-          before={chat.data.older === "failed" && <p className="px-5 py-2 text-center text-label text-text-secondary">更早的没有读到。
-            <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
-          after={chat.data.outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)} />
-      ) : <p role="status" className="flex-1 px-5 py-4">{chat.freshness === "failed" || chat.freshness === "saved" ? "" : "正在读对话"}</p>}
-      {!following && <Button className="absolute bottom-24 left-1/2 -translate-x-1/2" onClick={() => list.current?.toEnd()}>回到最新</Button>}
-      <Composer target={target} onSent={() => list.current?.toEnd()} />
-    </div>
-  );
-}
-function Trouble({ chat }: { chat: Snapshot<ChatView> }) {
-  const words = chat.freshness === "failed" ? chat.error?.message : chat.freshness === "saved" ? chat.readAt ? `内容截至 ${readTime(chat.readAt)}` : "离线，这台电脑上还没有这段对话" : null;
-  return words ? <p role="status" className="px-5 py-1.5 text-label text-text-secondary">{words}</p> : null;
-}
-
-function Composer({ target, onSent }: { target: ChatTarget; onSent: () => void }) {
-  const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target)), [trouble, setTrouble] = useState<string | null>(null), busy = useRef(false);
-  const send = async (event?: FormEvent) => {
-    event?.preventDefault();
-    const content = text.trim();
-    if (!content || busy.current) return;
-    busy.current = true;
-    // Answered as soon as the words are written down on this computer; whether the service took them shows in the conversation.
-    const reply = await ask("chat.send", { spaceId, target, content });
-    busy.current = false;
-    setTrouble(reply.ok ? null : reply.error.message);
-    if (reply.ok) { setText(""); onSent(); }
-  };
-  const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
-  return (
-    <form onSubmit={event => void send(event)} className="flex flex-none flex-col gap-1.5 border-t border-border px-5 py-3">
-      {trouble && <p role="alert" className="text-label text-text-secondary">{trouble}</p>}
-      <div className="flex items-end gap-2">
-        <Textarea aria-label="消息" rows={2} value={text} onChange={event => setText(event.target.value)} onKeyDown={onKeyDown} className="flex-1 resize-none" />
-        <Button type="submit" disabled={!text.trim() || link.state === "offline"}>发送</Button>
-      </div>
-    </form>
+    <Bubble {...(state === "refused" ? { tone: "failed" as const } : state === "waiting" || state === "unconfirmed" ? { tone: "queued" as const } : {})}
+      below={(state !== "sending" || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-warning"}`}>
+        <span>{unsure ? message.error!.message : `${sendStates[state]}${why ? `：${why}` : ""}`}</span>
+        {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
+        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
+        {state === "waiting" && !("seatId" in target && message.error) && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
+      </p>}>
+      {message.content}
+    </Bubble>
   );
 }

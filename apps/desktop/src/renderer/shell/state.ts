@@ -10,10 +10,3 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
-
-/** 14:02 today, 12月23日 14:02 otherwise; Beijing time, as everywhere in evoLoop. */
-export function readTime(iso: string, now = new Date()): string {
-  const day = (date: Date) => date.toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai", month: "long", day: "numeric" });
-  const at = new Date(iso), time = at.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false });
-  return day(at) === day(now) ? time : `${day(at)} ${time}`;
-}
