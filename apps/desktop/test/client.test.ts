@@ -153,11 +153,30 @@ test("the keychain refuses for now: the copy is shown, nothing is deleted, and t
   const again = client(t, dir, { ...testCipher, decrypt: async data => { if (!open) throw new Error("refused"); return testCipher.decrypt(data); } });
   await again.start();
   const link = seeLink(again, spaceId), team = see<TeamView>(again, spaceId, { name: "team" });
-  assert.equal(link.last!.state, "stopped");
+  await link.until(item => item.state === "stopped");
   assert.equal(team.last!.freshness, "saved");
   assert.equal(team.last!.data!.members.length, 5);
   open = true; again.retry();
   await link.until(item => item.state === "online");
+});
+
+test("the keychain waits for the person: the copy is on screen, the service is asked nothing, and signing out still works", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  first.stop(); from.requests.length = 0;
+  let answer: () => void = () => undefined;
+  const asked = new Promise<void>(done => { answer = done; });
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { await asked; return testCipher.decrypt(data); } });
+  const team = see<TeamView>(again, spaceId, { name: "team" });
+  await again.start();
+  assert.equal(team.last!.data!.members.length, 5);
+  again.woke(); again.retry();
+  await new Promise(done => setTimeout(done, 50));
+  assert.deepEqual(from.requests, []);
+  assert.ok((await again.logout(spaceId)).ok);
+  answer(); await new Promise(done => setTimeout(done, 50));
+  assert.deepEqual(from.requests, [], "a token that comes after signing out is not used");
+  assert.equal(again.hasCopy(spaceId), false);
 });
 
 test("an identity that may see less loses what is stored; its drafts stay", async t => {

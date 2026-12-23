@@ -1,5 +1,6 @@
 /**
  * Runs the built client against the stand-in service and takes pictures: sign-in, a refused token, the shell, offline, opened again.
+ * Also closes the window and opens it again, and ends the page's process, and says how long the content took to be back.
  *   npm run build --workspace @evoloop/desktop && npm run look --workspace @evoloop/desktop -- <directory for the pictures>
  * Its own data directory and a pretend keychain: nothing of an installed client is touched. The window is shown for a few seconds.
  */
@@ -20,7 +21,7 @@ class Page {
   private next = 0;
   private readonly answers = new Map<number, (message: { result?: any; error?: { message: string } }) => void>();
   readonly problems: string[] = [];
-  private constructor(private readonly socket: WebSocket, readonly process: ChildProcess) {
+  private constructor(private readonly socket: WebSocket, readonly process: ChildProcess, readonly port: string, readonly main: string) {
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(String(data));
       if (message.id) this.answers.get(message.id)?.(message);
@@ -29,25 +30,40 @@ class Page {
     };
   }
   static async open(data: string): Promise<Page> {
-    const child = spawn(electron, [app, `--user-data-dir=${data}`, "--use-mock-keychain", "--remote-debugging-port=0"], { stdio: ["ignore", "ignore", "pipe"] });
-    const port = await new Promise<string>((done, failed) => {
+    const child = spawn(electron, [app, `--user-data-dir=${data}`, "--use-mock-keychain", "--remote-debugging-port=0", "--inspect=0"], { stdio: ["ignore", "ignore", "pipe"] });
+    const { port, main } = await new Promise<{ port: string; main: string }>((done, failed) => {
       let text = "";
-      child.stderr!.on("data", chunk => { text += chunk; const found = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(text); if (found) done(found[1]!); });
+      child.stderr!.on("data", chunk => {
+        text += chunk;
+        const page = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(text), main = /Debugger listening on (ws:\S+)\s/.exec(text);
+        if (page && main) done({ port: page[1]!, main: main[1]! });
+      });
       child.once("exit", code => failed(new Error(`the client ended (${code}): ${text}`)));
     });
+    return Page.attach(child, port, main);
+  }
+  static async attach(child: ChildProcess, port: string, main: string): Promise<Page> {
     for (let tries = 0; ; tries += 1) {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json() as Array<{ type: string; url: string; webSocketDebuggerUrl: string }>;
       const found = pages.find(item => item.type === "page" && item.url.startsWith("evoloop-desktop:"));
       if (found) {
         const socket = new WebSocket(found.webSocketDebuggerUrl);
         await new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; });
-        const page = new Page(socket, child);
-        await page.call("Runtime.enable"); await page.call("Log.enable");
+        const page = new Page(socket, child, port, main);
+        for (const domain of ["Runtime", "Log"]) void page.call(`${domain}.enable`).catch(() => undefined);
         return page;
       }
       if (tries > 100) throw new Error("no page appeared");
       await wait(50);
     }
+  }
+  /** Closes the window as the red button does. The page's own `window.close()` is something else: it ends the page. */
+  async closeWindow(): Promise<void> {
+    const socket = new WebSocket(this.main);
+    await new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; });
+    const answered = new Promise(done => { socket.onmessage = done; });
+    socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `process.mainModule.require("electron").BrowserWindow.getAllWindows()[0].close()` } }));
+    await answered; socket.close();
   }
   call(method: string, params: object = {}): Promise<any> {
     const id = this.next += 1;
@@ -97,8 +113,31 @@ try {
   await wait(200);
   await page.press("统筹");
   await page.picture(join(out, "4-智能体.png"));
+
+  await page.closeWindow();
+  await wait(500);
+  const hidden = await page.read<string>("document.visibilityState");
+  await page.read(`window.shownAt = null, document.addEventListener("visibilitychange", () => { if (!document.hidden) requestAnimationFrame(() => { window.shownAt = 1; }); })`);
+  const second = spawn(electron, [app, `--user-data-dir=${data}`, "--use-mock-keychain"], { stdio: "ignore" });
+  await new Promise(done => second.once("exit", done));
+  for (let tries = 0; !await page.read("window.shownAt") && tries < 100; tries += 1) await wait(50);
+  console.log(`closed: the page is ${hidden}; opened again: ${await page.read("document.visibilityState")}, still at ${JSON.stringify(await page.read<string>("document.querySelector('main').innerText.split('\\n')[0]"))}`);
   problems.push(...page.problems);
   console.log("what the page can reach:", await page.read(`(async () => JSON.stringify({ bridge: Object.keys(window.evoloop), require: typeof require, process: typeof process, fetch: await fetch(${JSON.stringify(`${service.origin}/api/session`)}).then(() => "allowed", () => "refused") }))()`));
+
+  const { process: client, port, main } = page;
+  await page.read("window.fromBefore = true");
+  const lost = Date.now();
+  void page.call("Page.crash").catch(() => undefined);
+  for (;;) {
+    // The old page still answers for a moment, and a page being replaced may not answer at all.
+    page = await Page.attach(client, port, main);
+    const fresh = await Promise.race([page.read<boolean>(`!window.fromBefore && document.body.innerText.includes("群助手")`).catch(() => false), wait(200).then(() => false)]);
+    if (fresh) break;
+    if (Date.now() - lost > 15_000) throw new Error("no new page after the old one's process ended");
+    await wait(20);
+  }
+  console.log(`the page's process ended: a new page had the content after ${Date.now() - lost} ms`);
   await page.close();
 
   await service.close();

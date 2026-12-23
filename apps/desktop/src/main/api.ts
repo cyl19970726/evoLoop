@@ -28,9 +28,13 @@ export async function refusal(response: Response): Promise<ServiceError> {
  * the token to another address.
  */
 export class Api {
-  constructor(private readonly deps: { fetch: Fetch; origin: string; token: string; timeoutMs?: number }) {}
+  constructor(private readonly deps: { fetch: Fetch; origin: string; token: string | null; timeoutMs?: number }) {}
+
+  authorize(token: string): void { this.deps.token = token; }
 
   request(path: string, init: RequestInit = {}): Promise<Response> {
+    // Without a token the service would answer 401, which means "sign out and delete": never ask it that way.
+    if (this.deps.token === null) return Promise.reject(new Error("no token yet"));
     return this.deps.fetch(this.deps.origin + path, { ...init, redirect: "error", credentials: "omit", cache: "no-store",
       headers: { Accept: "application/json", ...init.headers, Authorization: `Bearer ${this.deps.token}` } });
   }

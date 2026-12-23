@@ -25,8 +25,6 @@ export interface SpaceDeps {
   info: SpaceInfo;
   api: Api;
   store: Store;
-  /** No token could be had: show the copy, ask the service nothing. */
-  locked?: Failure;
   onLink(view: LinkView): void;
   /** The credential is no longer good for this project, or for anything. */
   onRefused(what: Refused, error: Failure): void;
@@ -44,6 +42,8 @@ export class Space {
   readonly link: Link;
   private readonly open = new Map<string, Open>();
   private closed = false;
+  /** Until there is a token the copy is shown and the service is asked nothing. */
+  private authorized = false;
 
   constructor(private readonly deps: SpaceDeps) {
     const { api, store, info } = deps;
@@ -57,7 +57,9 @@ export class Space {
       ...deps.link,
     });
   }
-  start(): void { if (this.deps.locked) this.link.halt(this.deps.locked); else this.link.start(); }
+  start(token: string): void { this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
+  /** No token could be had. */
+  halt(error: Failure): void { this.link.halt(error); }
   close(): void {
     this.closed = true;
     this.link.stop();
@@ -114,7 +116,7 @@ export class Space {
     }
   }
   /** Reading before the stream is ready could miss a change made in between, so reads wait for it. A service without a stream can still be read. */
-  private mayRead(): boolean { return !this.deps.locked && (this.link.view.state === "online" || this.link.view.state === "stopped"); }
+  private mayRead(): boolean { return this.authorized && (this.link.view.state === "online" || this.link.view.state === "stopped"); }
 
   // ---- What the pages look at ---------------------------------------------------------------------------------------------------
 

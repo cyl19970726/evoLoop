@@ -39,7 +39,7 @@ export interface ClientDeps {
 export class Client {
   private saved: Saved;
   private notice: AppView["notice"] = null;
-  private space: { info: SpaceInfo; engine: Space; store: Store; locked: boolean } | null = null;
+  private space: { info: SpaceInfo; engine: Space; store: Store; token: "asked" | "had" | "refused" } | null = null;
   private readonly watchers = new Map<symbol, { topic: Topic; send: (message: unknown) => void; leave: (() => void) | null }>();
   /** Opening and closing happen one after the other. */
   private turn: Promise<unknown> = Promise.resolve();
@@ -73,9 +73,9 @@ export class Client {
   start(): Promise<void> { return this.inTurn(() => this.openCurrent()); }
   stop(): void { this.closeSpace(); }
   /** The computer woke up. */
-  woke(): void { if (this.space && !this.space.locked) this.space.engine.link.retry(); }
+  woke(): void { if (this.space?.token === "had") this.space.engine.link.retry(); }
   /** "Try again" by the person: with a locked keychain that means asking the keychain again. */
-  retry(): void { if (this.space?.locked) void this.inTurn(() => this.openCurrent()); else this.woke(); }
+  retry(): void { if (this.space?.token === "refused") void this.inTurn(() => this.openCurrent()); else this.woke(); }
 
   private closeSpace(): void {
     const { space } = this;
@@ -90,8 +90,7 @@ export class Client {
     if ((info?.id ?? null) !== this.saved.currentId) { this.saved.currentId = info?.id ?? null; this.writeSaved(); }
     if (info) {
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-      const found = await this.deps.vault.load(identity.id), locked = found === "locked";
-      if (found === "none") {
+      if (!this.deps.vault.has(identity.id)) {
         this.forget(identity, { code: "KEYCHAIN_UNAVAILABLE", message: "这台电脑上没有登录信息了，请重新登录。" });
         return this.openCurrent();
       }
@@ -100,16 +99,28 @@ export class Client {
       if (before && narrower(before, identity.permissions)) store.deleteContent();
       store.setPermissions(identity.permissions);
       const mine = () => this.space?.info.id === info.id;
-      const engine = new Space({ info, store, api: new Api({ fetch: this.deps.fetch, origin: info.origin, token: locked ? "" : found.token }), ...this.deps.tuning,
-        ...(locked ? { locked: { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" } } : {}),
+      const engine = new Space({ info, store, api: new Api({ fetch: this.deps.fetch, origin: info.origin, token: null }), ...this.deps.tuning,
         onLink: view => { if (mine()) this.publish("link", view); },
         onRefused: (what, error) => { if (mine()) void this.inTurn(() => this.refused(identity, info, what, error)); },
         onPermissionsChanged: () => { if (mine()) void this.inTurn(() => this.recheck(identity.id)); } });
-      this.space = { info, engine, store, locked };
+      this.space = { info, engine, store, token: "asked" };
       for (const watcher of this.watchers.values()) this.join(watcher);
-      engine.start();
+      void this.authorize(this.space, identity.id);
     }
     this.publish("app", this.view());
+  }
+
+  /**
+   * The copy is on screen before this: the keychain may be slow, or wait for the person in a dialog of its own. Nothing else waits for it
+   * either, so changing project and signing out still work meanwhile.
+   */
+  private async authorize(space: NonNullable<Client["space"]>, identityId: string): Promise<void> {
+    const found = await this.deps.vault.load(identityId);
+    if (this.space !== space) return;
+    if (typeof found === "string") {
+      space.token = "refused";
+      space.engine.halt({ code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" });
+    } else { space.token = "had"; space.engine.start(found.token); }
   }
 
   // ---- Signing in and out ------------------------------------------------------------------------------------------------------

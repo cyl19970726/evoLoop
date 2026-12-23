@@ -3,7 +3,7 @@ import { Client } from "./client";
 import { serveRequests } from "./ipc";
 import { declareScheme, servePages } from "./page";
 import { Vault, type Cipher } from "./vault";
-import { createWindow, openOutside, preloadPath, rendererPath } from "./window";
+import { createWindow, letWindowsClose, openOutside, preloadPath, rendererPath } from "./window";
 import { join } from "node:path";
 
 // The name is also the data directory and the keychain entry. The older Mac client is "evoLoop" (app.evoloop.mac); this one never shares them.
@@ -19,7 +19,7 @@ const keychain: Cipher = {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  const show = () => { const [window] = BrowserWindow.getAllWindows(); if (window) { if (window.isMinimized()) window.restore(); window.focus(); } };
+  const show = () => { const [window] = BrowserWindow.getAllWindows(); if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } };
   app.on("second-instance", show);
   app.on("window-all-closed", () => { /* A Mac application stays until it is quit. */ });
   void app.whenReady().then(async () => {
@@ -31,7 +31,7 @@ else {
     servePages(pages, rendererPath);
     const client = new Client({ dir, vault: new Vault(join(dir, "keys"), keychain), fetch: (url, init) => service.fetch(url, init) });
     serveRequests(client, openOutside);
-    app.on("before-quit", () => client.stop());
+    app.on("before-quit", () => { letWindowsClose(); client.stop(); });
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length) show(); else createWindow(pages, preloadPath); });
     powerMonitor.on("resume", () => client.woke());
     void client.start();

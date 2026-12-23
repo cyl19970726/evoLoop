@@ -21,9 +21,11 @@ export class Vault {
   private path(identityId: string): string { return join(this.dir, identityId); }
   available(): Promise<boolean> { return this.cipher.available(); }
   async save(identityId: string, token: string): Promise<void> { writePrivate(this.path(identityId), await this.cipher.encrypt(token)); }
+  /** Without asking the keychain, which may put a dialog on screen and wait for the person. */
+  has(identityId: string): boolean { return existsSync(this.path(identityId)); }
   /** `locked`: it is there, but the keychain would not open it now (refused in the system's own dialog, for example). It is not lost. */
   async load(identityId: string): Promise<{ token: string } | "none" | "locked"> {
-    if (!existsSync(this.path(identityId))) return "none";
+    if (!this.has(identityId)) return "none";
     try { return { token: await this.cipher.decrypt(readFileSync(this.path(identityId))) }; } catch { return "locked"; }
   }
   remove(identityId: string): void { rmSync(this.path(identityId), { force: true }); rmSync(`${this.path(identityId)}.next`, { force: true }); }

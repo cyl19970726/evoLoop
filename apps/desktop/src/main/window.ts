@@ -6,6 +6,9 @@ import { externalAddress } from "./requests";
 /** A link that leaves the application opens in the person's own browser, or not at all. */
 export async function openOutside(value: string): Promise<void> { const url = externalAddress(value); if (url) await shell.openExternal(url); }
 
+let quitting = false;
+export const letWindowsClose = (): void => { quitting = true; };
+
 export function createWindow(session: Session, preload: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440, height: 900, minWidth: 760, minHeight: 480, show: false,
@@ -17,6 +20,20 @@ export function createWindow(session: Session, preload: string): BrowserWindow {
   // The page is one document and moves inside itself; anything that would load another one is a link to the outside.
   webContents.on("will-navigate", event => { event.preventDefault(); void openOutside(event.url); });
   webContents.on("will-attach-webview", event => event.preventDefault());
+  // Closing only hides: coming back shows the page as it was. Quitting is what ends it.
+  window.on("close", event => {
+    if (quitting) return;
+    event.preventDefault();
+    if (window.isFullScreen()) { window.once("leave-full-screen", () => window.hide()); window.setFullScreen(false); } else window.hide();
+  });
+  // The system may end a page's process, for memory for example. A new one draws from the copy on this computer; not in a tight circle, though.
+  let lastLoss = 0;
+  webContents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || window.isDestroyed()) return;
+    const wait = Date.now() - lastLoss < 10_000 ? 5000 : 0;
+    lastLoss = Date.now();
+    setTimeout(() => { if (!window.isDestroyed()) webContents.reload(); }, wait);
+  });
   window.once("ready-to-show", () => window.show());
   void window.loadURL(pageAddress);
   return window;
