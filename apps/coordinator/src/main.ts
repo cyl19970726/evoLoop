@@ -112,7 +112,7 @@ import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
-import { harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
+import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { staticRunSessionAvailable } from "./references/source-run.js";
 import { BrowserReadBridge, createPlaywrightBrowserBackend, matchesBrowserRun, readerTokenForScope } from "./runtime/browser-read.js";
@@ -1038,7 +1038,7 @@ const ordinaryRoleContextOf = async (message: SessionMessageRecord): Promise<str
   };
 const refusalSink = createRefusalSink();
 // The private groupHarness entries, read again at each use: with none, or only disabled ones, the harness changes no Turn and writes nothing.
-const groupHarnessWiring = harnessWiring(async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness);
+const groupHarnessWiring = harnessWiring(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE));
 const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(),
   lock: sessionSteerLock,
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
@@ -1219,7 +1219,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
     const items: unknown[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const read = await native.listItems(binding, turnId, cursor);
+      const read = await native.listItems(binding, turnId, cursor, { commandTimes: true });
       items.push(...read.data);
       if (!read.nextCursor) break;
       cursor = read.nextCursor;
@@ -1234,7 +1234,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   teamVersion: async (principal, projectId) => (await service.getTeam(principal, projectId))?.version ?? null,
   execute: (principal, command) => service.execute(principal, command as never),
   now: clock.now,
-  onError: (_error, context) => console.error(`Group harness ${context} needs another round; inspect group_turn_observation and group_problem_card.`) },
+  onError: harnessErrorReporter(line => console.error(line)) },
   harnessPollMs(integrations.groupHarness)) : null;
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
@@ -1439,6 +1439,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   taskAttentionPool: pool,
   groupHarnessPool: pool,
   groupHarnessSendGate: groupHarnessWiring.sendGate,
+  groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
