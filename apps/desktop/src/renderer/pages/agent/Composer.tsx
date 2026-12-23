@@ -29,7 +29,7 @@ export function Composer({ target, name, busy, hold, onSent }: { target: ChatTar
     const content = text.trim();
     if (!content || sending.current || offline) return;
     sending.current = true;
-    const reply = await ask("chat.send", { spaceId, target, content, whenBusy: held ? "queue" : busy ? mode : "interject" });
+    const reply = await ask("chat.send", { spaceId, target, content, whenBusy: held ? "queue" : busy ? mode : "interject", fromBox: true });
     sending.current = false;
     setTrouble(reply.ok ? null : reply.error.message);
     if (reply.ok) { setText(""); onSent(); }

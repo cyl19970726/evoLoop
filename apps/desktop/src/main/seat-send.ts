@@ -19,8 +19,8 @@ export const readSeatMessage = (api: Api, projectId: string, seatId: string, mes
   api.read<SeatMessage>(path(projectId, seatId, `/${messageId}`));
 
 export interface SeatOutcome {
-  /** `gone`: withdrawn, nothing left to show. */
-  state: OutgoingMessage["state"] | "gone";
+  /** `gone`: withdrawn, nothing left to show. `read`: said into a running Turn and taken. */
+  state: OutgoingMessage["state"] | "gone" | "read";
   error: Failure | null;
   /** The ID it has in the Session: the conversation shows it under this one. */
   as: string | null;
@@ -30,5 +30,6 @@ export function seatOutcome(message: SeatMessage): SeatOutcome {
   if (message.state === "cancelled") return { state: "gone", error: null, as };
   if (message.unconfirmed) return { state: "unconfirmed", error: { code: message.unconfirmed.code, message: message.unconfirmed.reason }, as };
   if (message.sending) return { state: "sending", error: null, as };
+  if (message.state === "sent" && message.delivery === "interjected") return { state: "read", error: null, as };
   return { state: "waiting", error: message.held ? { code: message.held.code, message: message.held.reason } : null, as };
 }

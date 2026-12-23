@@ -83,7 +83,9 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const busy = view?.session === "working";
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
-  const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou);
+  const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou, !!view && view.older !== "end");
+  // What reading further up changes, whatever row happens to be on top.
+  const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   // Words still waiting to be read do not make an earlier stop old.
   const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
   const latestFailure = lastFailure?.kind === "failure" && !busy ? lastFailure.id : null;
@@ -134,7 +136,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
         {!view ? <Placeholder chat={chat} />
           : nothing ? <Empty words={`跟${member.name}说第一句话`} />
           : <LongList ref={list} key={name} name={name} label="对话" items={rows} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
-              onNearStart={() => void ask("chat.older", { spaceId, target })} onFollowing={setFollowing}
+              startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined} onFollowing={setFollowing}
               before={<>
                 <div aria-hidden="true" className="grow" />
                 {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
@@ -142,7 +144,7 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
-                {pending.map((item, index) => <Question key={pendingId(item)} pending={item} keys={index === 0} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
+                {pending.map((item, index) => <Question key={pendingId(item)} pending={item} keys={index === 0} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} />)}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}

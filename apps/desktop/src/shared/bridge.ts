@@ -83,7 +83,7 @@ export const chatTarget = z.union([
   z.strictObject({ sessionKey: z.string().regex(/^(?:owned|external):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i) }),
 ]);
 export type ChatTarget = z.infer<typeof chatTarget>;
-/** The draft key of a chat; `chat.send` clears the same one. */
+/** The draft key of a chat; `chat.send` with `fromBox` clears the same one. */
 export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ? `chat:seat:${target.seatId}` : `chat:${target.sessionKey}`;
 
 /** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
@@ -201,7 +201,9 @@ export const requestSchemas = {
    */
   "chat.media": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), mediaId: z.uuid(), variant: z.enum(["thumb", "original"]) }),
   /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
-  "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject") }),
+  "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
+    /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
+    fromBox: z.boolean().default(false) }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
   /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
   "chat.edit": z.strictObject({ spaceId, operationId: z.uuid() }),

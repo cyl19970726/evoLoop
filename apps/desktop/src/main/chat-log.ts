@@ -20,7 +20,8 @@ export function newer(before: WorkspaceEntry, after: WorkspaceEntry): WorkspaceE
     next = { ...after, body: before.body, truncated: before.truncated } as WorkspaceEntry;
   if (next.origin === null && before.origin !== null) next = { ...next, origin: before.origin };
   const plain = (entry: WorkspaceEntry) => JSON.stringify({ ...entry, observedAt: "", freshness: "", order: null });
-  return plain(before) === plain(next) ? before : next;
+  // Read back from the record, it is no longer "being written now": whose stretch of a seat's chat it is goes by that.
+  return plain(before) === plain(next) && !(before.freshness === "live" && next.freshness !== "live") ? before : next;
 }
 function newerTurn(before: WorkspaceTurn, after: WorkspaceTurn): WorkspaceTurn {
   const next: WorkspaceTurn = { ...before, ...after, startedAt: after.startedAt ?? before.startedAt, completedAt: after.completedAt ?? before.completedAt,

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import type { CommandOutcome, Failure, OutgoingMessage, PendingOperation, Reply } from "../shared/bridge";
+import type { ChatTarget, CommandOutcome, Failure, OutgoingMessage, PendingOperation, Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import type { SeatMessage } from "@evoloop/contracts/seats";
 import { readSeatMessage, sayToSeat, seatIdOf, seatOutcome } from "./seat-send";
@@ -121,16 +121,23 @@ export class Outbox {
     if (!now) return;
     const { state, error, as } = seatOutcome(message);
     if (state === "gone") { this.remove(now); return; }
+    // Taken by the running Turn: in the conversation now, as for a Session's own chat (`received`).
+    if (state === "read" && message.sessionKey && this.deps.isOpen(row.target!)) {
+      this.inChat(JSON.stringify({ sessionKey: message.sessionKey } satisfies ChatTarget), as ?? message.messageId, (now.request as ChatRequest).content, { steer: true, turnId: null, at: message.updatedAt, seenAt: message.updatedAt });
+      this.remove(now);
+      this.deps.onArrived(row.target!);
+      return;
+    }
     // Kept by the service: it has it, whatever it is still doing with it.
     this.put({ ...now, request: { ...now.request as ChatRequest, ...as === null ? {} : { as } }, state: state === "unconfirmed" ? "unconfirmed" : "waiting", error });
     if (state === "unconfirmed") this.lookSoon(); else if (this.deps.isOpen(row.target!)) this.deps.onArrived(row.target!);
   }
-  /** `draftKey`: the draft these words come from. It goes in the same moment as they are written down here. */
-  send(target: string, content: string, interject: boolean, draftKey: string): { operationId: string; messageId: string } {
+  /** `draftKey`: the draft these words come from, when they were typed in the box. It goes in the same moment as they are written down here. */
+  send(target: string, content: string, interject: boolean, draftKey: string | null): { operationId: string; messageId: string } {
     const operationId = randomUUID(), messageId = randomUUID();
     const request: ChatRequest = { content, way: null, interject, expectedTurnId: null };
     const row: StoredOutgoing = { operationId, kind: "chat", target, messageId, request, state: "sending", error: null, createdAt: new Date().toISOString() };
-    this.deps.store.together(() => { this.put(row); this.deps.store.setDraft(draftKey, ""); });
+    this.deps.store.together(() => { this.put(row); if (draftKey) this.deps.store.setDraft(draftKey, ""); });
     void this.deliver(row);
     return { operationId, messageId };
   }
@@ -234,13 +241,17 @@ export class Outbox {
     if (receipt.state !== "accepted") { this.put({ ...row, state: "unconfirmed", error: null }); this.lookSoon(); return; }
     // It is being read now. The record says so later: at once or a second after for one that began a Turn, when the Turn ends for one said into it.
     if (receipt.actualTurnId && this.deps.isOpen(row.target!)) {
-      this.deps.showInput(row.target!, { id: `message:${receipt.inputId}`, kind: "message", role: "input", phase: "unknown", body: (row.request as ChatRequest).content, clientId: receipt.mode === "steer" ? receipt.inputId : null, state: "completed",
-        turnId: receipt.actualTurnId, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: this.deps.actorId, label: this.deps.actorId },
-        origin: { kind: "message", id: receipt.inputId, taskId: null, taskRevisionId: null, initiatingActorId: this.deps.actorId },
-        occurredAt: receipt.mode === "steer" ? receipt.updatedAt : receipt.createdAt, observedAt: receipt.updatedAt, freshness: "live", truncated: false });
+      this.inChat(row.target!, receipt.inputId, (row.request as ChatRequest).content, { steer: receipt.mode === "steer", turnId: receipt.actualTurnId, at: receipt.mode === "steer" ? receipt.updatedAt : receipt.createdAt, seenAt: receipt.updatedAt });
       this.remove(row);
       this.deps.onArrived(row.target!);
     } else this.arrived(row);
+  }
+  /** Words the runtime took, put into their Session's chat before its record says whose they are. */
+  private inChat(target: string, inputId: string, content: string, said: { steer: boolean; turnId: string | null; at: string; seenAt: string }): void {
+    this.deps.showInput(target, { id: `message:${inputId}`, kind: "message", role: "input", phase: "unknown", body: content, clientId: said.steer ? inputId : null, state: "completed",
+      turnId: said.turnId, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: this.deps.actorId, label: this.deps.actorId },
+      origin: { kind: "message", id: inputId, taskId: null, taskRevisionId: null, initiatingActorId: this.deps.actorId },
+      occurredAt: said.at, observedAt: said.seenAt, freshness: "live", truncated: false });
   }
   /** The timeline of a chat was read. */
   onRead(target: string, log: ChatLog): void {

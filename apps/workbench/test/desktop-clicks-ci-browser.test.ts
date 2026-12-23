@@ -1,0 +1,168 @@
+// The desktop client's pages, clicked in a real browser. The pages reach the main process only through `window.evoloop`, so a stand-in
+// for it is all they need: what they ask is written down, and what they see is made up here. It lives with the workbench's tests because
+// that is where CI's browser job looks. Needs EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const skip = !modulePath && !required && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE";
+const repo = resolve(import.meta.dirname, "../../..");
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const sessionId = uuid(200), sessionKey = `owned:${sessionId}`, taskId = uuid(300);
+const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 8, minute)).toISOString();
+const read = (data: unknown) => ({ data, readAt: at(59), freshness: "current", error: null });
+const step = (n: number, turnId = "t1") => ({ id: `s${n}`, turnId, nativeItemId: `n${n}`, kind: "tool", name: "Command", summary: "Command", preview: `step ${n}`, state: "completed", exitCode: 0, durationMs: 1000, occurredAt: at(1), origin: null });
+const words = (id: string, body: string, turnId = "t1") => ({ id, turnId, nativeItemId: id, kind: "message", role: "input", phase: "unknown", state: "completed", body, occurredAt: at(0), origin: null, clientId: null, author: { kind: "actor", id: "owner", label: "owner" }, freshness: "persisted", truncated: false });
+const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "completed", failure: null, startedAt: at(0), completedAt: at(2), origin: null, ...more });
+const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) =>
+  ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
+
+interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown }
+
+/** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
+const bridge = `function (given) {
+  const listeners = new Map(), sent = [];
+  const keyOf = topic => topic.kind === "resource" ? "resource:" + topic.ref.name + (topic.ref.id ? ":" + topic.ref.id : "") : topic.kind;
+  const answers = {
+    "draft.read": () => ({ text: "" }),
+    "chat.send": () => ({ operationId: crypto.randomUUID(), messageId: crypto.randomUUID() }),
+    "command.run": () => ({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }),
+  };
+  window.sent = sent;
+  window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
+  window.evoloop = {
+    request: async (name, input) => { sent.push([name, input]); return { ok: true, value: answers[name] ? answers[name](input) : null }; },
+    subscribe: (topic, listener) => {
+      const key = keyOf(topic);
+      if (!listeners.has(key)) listeners.set(key, new Set());
+      listeners.get(key).add(listener);
+      queueMicrotask(() => listener(given.topics[key] === undefined ? given.nothing : given.topics[key]));
+      return () => { listeners.get(key).delete(listener); };
+    },
+  };
+}`;
+
+/** The built pages in a browser, signed in to one project with one agent, on that agent's page. */
+async function open(t: TestContext, dist: string, scene: Scene) {
+  const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+  const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url!, "http://127.0.0.1").pathname;
+    try {
+      const body = await readFile(join(dist, path === "/" ? "index.html" : path));
+      response.writeHead(200, { "content-type": types[extname(path === "/" ? "index.html" : path)] ?? "application/octet-stream" }); response.end(body);
+    } catch { response.writeHead(404); response.end(); }
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const problems: string[] = [];
+  page.on("pageerror", (error: Error) => problems.push(error.message));
+  t.after(() => assert.deepEqual(problems, []));
+  const spaceId = "a".repeat(32);
+  const topics: Record<string, unknown> = {
+    app: { spaces: [{ id: spaceId, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: spaceId, waiting: {}, notice: null, storage: null },
+    link: { state: "online", chat: true },
+    operations: [],
+    chat: { kind: "snapshot", snapshot: read(scene.chat) },
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
+    "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
+    "resource:me": read({ mayRelease: true }),
+    "resource:zone": read({ timeZone: "Asia/Shanghai" }),
+    [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
+    [`resource:inputs:${sessionId}`]: read([]),
+  };
+  const nothing = { data: null, readAt: null, freshness: "checking", error: null };
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing })})`);
+  await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+  await new Promise(done => setTimeout(done, 2000)); console.log("DEBUG", JSON.stringify((await page.locator("body").innerText()).slice(0, 300)), JSON.stringify(problems), (await page.content()).slice(0, 600));
+  await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+  await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
+  const sent = (name: string): Promise<any[]> => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).map((item: any) => item[1]), name);
+  return { page, sent };
+}
+
+test("the desktop pages answer clicks and keys as they should", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await mkdtemp(join(tmpdir(), "evoloop-desktop-pages-"));
+  t.after(() => rm(dist, { recursive: true, force: true }));
+  const { build } = await import("vite");
+  await build({ configFile: join(repo, "apps/desktop/vite.config.mjs"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } });
+
+  await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
+    const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" };
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure })], { session: "blocked" }),
+      recovery: { gate: { phase: "blocked", causeId: uuid(9), causeState: "failed", version: 3, resumeMessageId: null }, hold: null } });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await box.fill("打了一半的话");
+    await page.getByRole("button", { name: "让它接着做" }).first().click();
+    await page.getByText("已放行").waitFor();
+    const [command] = await sent("command.run"), [said] = await sent("chat.send");
+    assert.deepEqual([command.command.type, command.command.expectedVersion, command.command.expectedCauseId], ["runtime.session.recovery.resume", 3, uuid(9)]);
+    assert.equal(said.content, "接着刚才停下的地方做完。");
+    assert.notEqual(said.fromBox, true);
+    assert.equal(await box.inputValue(), "打了一半的话");
+  });
+
+  const request = (options: string[]) => ({ kind: "decision_request", id: uuid(400), title: "搜索框放哪里", detail: "搜索框放哪里", proposedBy: "开发甲", at: at(3), taskId: null, options, version: 1, sessionId });
+
+  await t.test("a request with options takes a press or a number outside a box, and nothing typed into it", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await card.waitFor();
+    assert.equal(await card.getByRole("textbox").count(), 0, "no answer of one's own where the service takes only the options");
+    await box.focus();
+    await page.keyboard.press("1");
+    await box.fill("");
+    await page.keyboard.press("2");
+    assert.equal((await sent("command.run")).length, 0, "a number typed into the box chooses nothing");
+
+    await card.getByRole("button", { name: "都不合适，跟它说一句" }).click();
+    await card.getByRole("textbox").fill("放到侧栏里");
+    await page.keyboard.press("1");
+    await card.getByRole("button", { name: "发给它" }).click();
+    await card.getByText("说给它了").waitFor();
+    const [said] = await sent("chat.send");
+    assert.deepEqual([said.target, said.content], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1"]);
+    assert.equal((await sent("command.run")).length, 0, "the request stays open");
+
+    await page.locator("body").evaluate((body: HTMLElement) => { (document.activeElement as HTMLElement | null)?.blur(); body.dispatchEvent(new KeyboardEvent("keydown", { key: "2", isComposing: true, bubbles: true })); });
+    assert.equal((await sent("command.run")).length, 0, "a word being chosen is not a number key");
+    await page.keyboard.press("2");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"));
+    const [command] = await sent("command.run");
+    assert.deepEqual([command.command.type, command.command.answer], ["decision.request.answer", "页头右侧"]);
+  });
+
+  await t.test("a request without options is answered in words", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request([])] });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.getByRole("textbox").fill("先放顶部");
+    await card.getByRole("button", { name: "回答" }).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"));
+    assert.equal((await sent("command.run"))[0].command.answer, "先放顶部");
+  });
+
+  await t.test("reading further up goes on although the same card stays on top", async t => {
+    const origin = { kind: "message", id: "m", taskId, taskRevisionId: "rev" }, steps = (from: number) => Array.from({ length: 40 }, (_, n) => step(from + n));
+    const { page, sent } = await open(t, dist, { chat: chatOf(steps(200), [turn({ origin })], { older: "more" }) });
+    const asked = (times: number) => page.waitForFunction((count: number) => (window as any).sent.filter(([name]: [string]) => name === "chat.older").length >= count, times, { timeout: 5_000 });
+    await asked(1);
+    for (const from of [160, 120]) {
+      await page.evaluate((patch: unknown) => (window as any).push("chat", patch), { kind: "patches", patches: [{ op: "view", set: { older: "loading" } }] });
+      await page.getByText("正在读更早的").waitFor();
+      await page.evaluate((patch: unknown) => (window as any).push("chat", patch), { kind: "patches", patches: [{ op: "older", sessionKey, entries: steps(from) }, { op: "view", set: { older: "more" } }] });
+      await asked(from === 160 ? 2 : 3);
+    }
+    assert.equal((await sent("chat.older")).length, 3, "once for each time there is more");
+  });
+});

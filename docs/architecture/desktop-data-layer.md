@@ -89,9 +89,11 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 
 ```tsx
 const [text, setText] = useDraft(chatDraftKey(target));       // 边写边存，重开还在，断网也在
-const reply = await ask("chat.send", { spaceId, target, content: text });
+const reply = await ask("chat.send", { spaceId, target, content: text, fromBox: true });
 if (!reply.ok) show(reply.error.message);                      // 断网是 OFFLINE：没发，草稿还在
 ```
+
+`fromBox` 只有输入框发话时给：这时才清掉草稿。按钮替人说的话（放行后的“接着做”、对提问方说的一句）不带它，写了一半的草稿还在。
 
 返回成功只表示已记在本机并开始发。之后看 `chat.outgoing`，它的条目出现在聊天里就从这里消失：
 
@@ -105,7 +107,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
 
-目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因，页面暂时不给“撤回”。
+目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因，页面暂时不给“撤回”。席位接受了插话（`delivery` 是 `interjected`）时，这句话直接进对话，不再留在下面排队。
 
 ## 5. 其他操作
 

@@ -1,11 +1,15 @@
 /**
- * Something the agent waits for the person to choose. One press answers it; a number key does the same; an answer of one's own can be
- * typed. A question from a running Turn may have several parts: it is sent when each has an answer.
+ * Something the agent waits for the person to choose. One press answers it; a number key does the same while the person is not in a box.
+ * An answer of one's own can be typed where the asker takes one. A request with options takes only those (the service refuses anything
+ * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
+ * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
+import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useSpace } from "../../data/hooks";
+import { digitKey } from "./keys";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -24,7 +28,7 @@ function partsOf(pending: Pending): Part[] {
   if (pending.kind === "decision") {
     const { item } = pending;
     // A request may carry a short wording for its reader: the question in a line and what to look at. The full text stays behind 看详情.
-    return [{ id: item.id, title: item.readerBrief?.question ?? item.title, detail: item.detail === item.title ? "" : item.detail, ...(item.readerBrief ? { facts: item.readerBrief.facts } : {}), other: true,
+    return [{ id: item.id, title: item.readerBrief?.question ?? item.title, detail: item.detail === item.title ? "" : item.detail, ...(item.readerBrief ? { facts: item.readerBrief.facts } : {}), other: !item.options.length,
       options: item.options.map(label => ({ label, shown: label.replace(advice, ""), note: "", advised: advice.test(label) || label === item.defaultAnswer })) }];
   }
   return pending.question.questions.map(part => ({ id: part.id, title: part.question, detail: "", other: part.isOther || !part.options?.length,
@@ -32,9 +36,10 @@ function partsOf(pending: Pending): Part[] {
 }
 
 /** `keys`: this card takes the number keys. `onAnswered` gets what was said, for the line that stays behind. */
-export function Question({ pending, keys, online, onAnswered, head, foot, className = "my-2.5" }: {
+/** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
+export function Question({ pending, keys, online, onAnswered, talkTo, head, foot, className = "my-2.5" }: {
   pending: Pending; keys: boolean; online: boolean; onAnswered: (question: string, answer: string) => void;
-  head?: ReactNode; foot?: ReactNode; className?: string;
+  talkTo?: ChatTarget | undefined; head?: ReactNode; foot?: ReactNode; className?: string;
 }) {
   const { id: spaceId } = useSpace();
   const parts = partsOf(pending);
@@ -75,11 +80,10 @@ export function Question({ pending, keys, online, onAnswered, head, foot, classN
   useEffect(() => {
     if (!keys) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || !/^[1-9]$/.test(event.key)) return;
-      const at = event.target as HTMLElement | null;
-      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && (at as HTMLInputElement).value !== "")) return;
+      const digit = digitKey(event);
+      if (digit === null) return;
       event.preventDefault();
-      current.current(Number(event.key));
+      current.current(digit);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -93,8 +97,40 @@ export function Question({ pending, keys, online, onAnswered, head, foot, classN
       {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
       {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
       {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+      {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
+        <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} />}
       {foot}
     </section>
+  );
+}
+
+/** None of the options: words to the Session that asked. It does not answer the request, which stays until the asker changes it. */
+function Instead({ title, to, online }: { title: string; to: ChatTarget; online: boolean }) {
+  const { id: spaceId } = useSpace();
+  const [open, setOpen] = useState(false), [words, setWords] = useState("");
+  const [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+  const busy = useRef(false);
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!words.trim() || busy.current || !online) return;
+    busy.current = true; setTrouble(null);
+    const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject" });
+    busy.current = false;
+    if (reply.ok) { setSaid(true); setOpen(false); setWords(""); } else setTrouble(reply.error.message);
+  };
+  return (
+    <div className="border-t border-border px-3 py-1.5">
+      {open ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
+        <input autoFocus aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
+          onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
+          className="h-[30px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
+        {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
+      </form> : <div className="flex items-center gap-3">
+        <button type="button" onClick={() => { setOpen(true); setSaid(false); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
+        {said && <p role="status" className="text-label text-text-secondary">说给它了</p>}
+      </div>}
+      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+    </div>
   );
 }
 

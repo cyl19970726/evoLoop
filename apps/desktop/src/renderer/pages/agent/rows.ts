@@ -158,8 +158,11 @@ const same = (a: Row, b: Row): boolean => {
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
-  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean): Row[] => {
+  /** `more`: there is more above than what is in `segments`. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
+    // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
+    const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
     const push = (row: Row, at: string | null) => { rows.push(row); times.push(at ? Date.parse(at) : null); };
     // One card for each Task, where the chat first turns to it.
     const carded = new Set<string>(), changes = new Map<string, { files: number; added: number; removed: number; turns: number }>();
@@ -185,7 +188,8 @@ export function rowBuilder() {
       const flush = () => {
         const first = group[0];
         if (!first) return;
-        const id = `steps:${first.id}`, open = opened.open.has(id);
+        const id = group.map(step => named.get(step.id)).find(name => name !== undefined && !taken.has(name)) ?? `steps:${first.id}`, open = opened.open.has(id);
+        taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
         const running = group.some(step => step.state === "running") && turn?.state !== "interrupted";
         push({ kind: "group", id, steps: group, open, running }, first.occurredAt);
@@ -222,9 +226,11 @@ export function rowBuilder() {
       });
       flush();
     }
-    // Each receipt where it happened: before the first row that is later.
+    // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
+    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
     for (const receipt of receipts) {
       const at = Date.parse(receipt.at);
+      if (since !== null && at < Date.parse(since)) continue;
       let place = rows.length;
       for (let index = rows.length - 1; index >= 0; index -= 1) {
         const time = times[index];

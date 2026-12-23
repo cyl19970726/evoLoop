@@ -24,8 +24,10 @@ function world() {
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
   const outgoing: OutgoingMessage[] = [], shown: string[] = [];
   let seat: ResourceTypes["seat"] | null = null;
+  /** What a reading of older stretches answers; thrown when it is an error. */
+  let earlier: unknown = new Error("nothing older");
   const chats = new SeatChats({
-    api: { read: async () => { throw new Error("nothing older"); } } as never, projectId: "p",
+    api: { read: async () => { if (earlier instanceof Error) throw earlier; return earlier; } } as never, projectId: "p",
     chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: read(found.view) }); return () => { found.listeners.delete(listener); }; }, older: () => undefined },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
     outgoing: () => outgoing,
@@ -43,6 +45,11 @@ function world() {
       for (const listener of seatListeners) listener(read(seat));
     },
     segment,
+    /** The Session has more above than what was read of it. */
+    cut: (key: SessionKey) => { room(key).view = { ...room(key).view, older: "more" }; },
+    earlier: (answer: unknown) => { earlier = answer; },
+    olderSeq: (olderSeq: number) => { seat = { ...seat!, detail: { ...seat!.detail, olderSeq } }; for (const listener of seatListeners) listener(read(seat)); },
+    turns: (key: SessionKey, turns: unknown[]) => { const found = room(key); found.view = { ...found.view, segments: [{ ...found.view.segments[0]!, turns: turns as never }] }; },
     stream: (key: SessionKey, entry: never) => {
       const found = room(key);
       found.view = { ...found.view, segments: [{ ...found.view.segments[0]!, entries: [...found.view.segments[0]!.entries, entry] }] };
@@ -112,6 +119,39 @@ test("words moved to the next Session under another ID are not shown in the one 
   assert.deepEqual(lines(w.pushed()).map(item => item.words), [[], ["排着的话"]]);
 });
 
+test("the line where a Session took over is not drawn before what comes right after it has been read", () => {
+  const w = world();
+  w.cut("owned:new");
+  // The entry is older than the change, its Turn began after it: the stretch goes further up than what is here.
+  w.say("owned:new", [{ ...(said("late", 9, "读到的最早一句") as object), turnId: "t" } as never]);
+  w.say("owned:new", [said("m2", 20, "后面的话")]);
+  w.turns("owned:new", [{ id: "t", startedAt: at(11) }]);
+  w.hold(true);
+  w.watch();
+  assert.deepEqual(lines(w.pushed()).map(item => [item.session, item.line]), [["owned:new", null]]);
+  assert.equal(w.pushed().older, "more");
+  w.say("owned:new", [said("m0", 8, "换之前的")]);
+  assert.equal(w.pushed().segments.at(-1)!.handover?.reason, "换一个会话接着做");
+});
+
+test("older stretches that cannot be read are said to have failed, and can be asked for again", async () => {
+  const w = world();
+  w.say("owned:new", [said("m2", 20, "现在的话")]);
+  w.say("owned:old", [said("m1", 5, "早先的话")]);
+  w.held([w.segment(2, "owned:new", at(10), null, "owned:old")]);
+  w.olderSeq(2);
+  w.watch();
+  assert.equal(w.pushed().older, "more");
+  w.chats.older("seat-1");
+  await new Promise(done => setImmediate(done));
+  assert.equal(w.pushed().older, "failed");
+  w.earlier({ segments: [w.segment(1, "owned:old", null, at(10), null)], olderSeq: null });
+  w.chats.older("seat-1");
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(lines(w.pushed()).map(item => item.words), [["早先的话"], ["现在的话"]]);
+  assert.equal(w.pushed().older, "end");
+});
+
 /** The stand-in service with one seat: said words are written down and put into whichever Session holds it. */
 function seated(from: FakeService) {
   const seatId = uuid(500), first = uuid(201), second = uuid(206);
@@ -126,10 +166,11 @@ function seated(from: FakeService) {
     if (path === `/seats/${seatId}`) return { status: 200, body: { seat: summary(), segments: [...segments].reverse(), olderSeq: null } };
     if (path === `/seats/${seatId}/messages` && method === "GET") return { status: 200, body: [] };
     if (path === `/seats/${seatId}/messages` && method === "POST") {
-      const saved = { seatId, messageId: body!.messageId, content: body!.content, state: "sent", delivery: "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
-        held: null, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), version: 1 };
+      const taken = state.takes && body!.whenBusy === "interject";
+      const saved = { seatId, messageId: body!.messageId, content: body!.content, state: "sent", delivery: taken ? "interjected" : "posted", sessionId: current, sessionKey: `owned:${current}`, sessionMessageId: body!.messageId,
+        held: null, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
       messages.set(body!.messageId, saved);
-      chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
+      if (!taken) chatOf(current).pending.push({ ...(said(body!.messageId, 30, body!.content) as object), turnId: null, occurredAt: minute(30), state: "pending" } as never);
       return { status: 200, body: saved };
     }
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
@@ -137,7 +178,10 @@ function seated(from: FakeService) {
   };
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
+  const state = { takes: false };
   return { seatId, first, second,
+    /** A Turn is running and takes what is said into it. */
+    takes() { state.takes = true; },
     move() {
       current = second;
       segments = [made(1, first, null, minute(10), null), made(2, second, minute(10), null, `owned:${first}`)];
@@ -163,6 +207,16 @@ test("the seat changes its main Session: the draft stays with the seat, and what
   await chat.until(item => item.data?.outgoing.length === 0 && item.data.segments[1]!.entries.some(entry => "body" in entry && entry.body === "换了以后说的"), "said once, in the new Session");
   assert.deepEqual(from.written.map(item => item.path.replace(/^.*\/projects\/[^/]+/, "")), [`/seats/${seat.seatId}/messages`]);
   assert.ok(from.chats.get(`owned:${seat.second}`)!.pending.length === 1 && from.chats.get(`owned:${seat.first}`)!.pending.length === 0);
+});
+
+test("words said into a running Turn of a seat stand in the conversation at once: no waiting row and nothing to take back", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.takes();
+  await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "插进去的话", whenBusy: "interject" });
+  await chat.until(item => item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "插进去的话").length === 1, "in the conversation, once");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
 });
 
 const saidToSeat = (from: FakeService) => from.written.filter(item => /\/seats\/[^/]+\/messages$/.test(item.path)).length;

@@ -345,10 +345,10 @@ export class Space {
       return { ok: true, value: entry };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
-  send(target: ChatTarget, content: string, whenBusy: "interject" | "queue"): Reply<{ operationId: string; messageId: string }> {
+  send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean): Reply<{ operationId: string; messageId: string }> {
     if ("sessionKey" in target && !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
-    return { ok: true, value: this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", chatDraftKey(target)) };
+    return { ok: true, value: this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null) };
   }
   retry(operationId: string): Reply<null> { return this.outbox.retry(operationId); }
   edit(operationId: string): Reply<{ text: string }> {

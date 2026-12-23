@@ -3,6 +3,7 @@ import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
 import { duration, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
+import { digitKey } from "../src/renderer/pages/agent/keys";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -81,4 +82,26 @@ test("a task the chat turns to gets one card, under the words that handed it ove
     [turn("t1", { origin, changes: { files: 3, added: 24, removed: 9 } } as never), turn("t2", { origin } as never)])], closed, [], false);
   assert.deepEqual(ids(rows), ["i", "task:task", "steps:a", "r", "i2"]);
   assert.deepEqual(rows[1], { kind: "task", id: "task:task", taskId: "task", files: 3, added: 24, removed: 9 });
+});
+
+test("older steps of the same turn read in above keep the fold's name, so the place and what was opened stay", () => {
+  const build = rowBuilder(), open = { ...closed, open: new Set(["steps:b"]) };
+  assert.deepEqual(ids(build([segment([ran("b", 2), ran("c", 3)])], open, [], false, true)), ["steps:b", "step:b", "step:c"]);
+  assert.deepEqual(ids(build([segment([ran("a", 1), ran("b", 2), ran("c", 3)])], open, [], false, true)), ["steps:b", "step:a", "step:b", "step:c"]);
+});
+
+test("a receipt from before what has been read is not put on top until that is read", () => {
+  const receipts = [{ id: "r", at: at(1), question: "放哪里", answer: "上面" }], entries = [said("q", 5, "input", "接着做")];
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, receipts, false, true)), ["q"]);
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, receipts, false, false)), ["receipt:r", "q"]);
+});
+
+test("a number chooses only while the person is in no box and no word is being chosen", () => {
+  const press = (more: Record<string, unknown> = {}) => digitKey({ key: "2", repeat: false, metaKey: false, ctrlKey: false, altKey: false, target: { tagName: "BODY" }, ...more });
+  assert.equal(press(), 2);
+  assert.equal(press({ target: { tagName: "TEXTAREA", value: "" } }), null);
+  assert.equal(press({ target: { tagName: "INPUT", value: "" } }), null);
+  assert.equal(press({ target: { tagName: "DIV", isContentEditable: true } }), null);
+  assert.equal(press({ isComposing: true }), null);
+  assert.equal(press({ keyCode: 229 }), null);
 });
