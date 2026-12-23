@@ -31,7 +31,7 @@ export function seatBlock(code: SeatHoldCode): SeatBlock {
 }
 
 /** A stopped or recovering Session, in the words that fit why. */
-export const recoveryBlock = (held: RecoveryHold): SeatBlock => ({ code: held.code, reason: held.reason,
+export const recoveryBlock = (held: RecoveryHold): SeatBlock => ({ code: held.code, reason: held.reason, canRelease: held.canRelease,
   actions: held.code === "RECOVERY_IN_PROGRESS" ? [held.action] : [held.action, "或者给席位换一个主会话。"] });
 
 /** The same seat without a main Session, for a sender who may only enter some Sessions. */

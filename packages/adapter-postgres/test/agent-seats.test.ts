@@ -1,4 +1,5 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import { SessionSteerLock } from "../../../apps/coordinator/src/runtime/session-steer-lock.js";
 import { RuntimeServerError } from "@evoloop/contracts/runtime";
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
@@ -609,7 +610,7 @@ test("a command refused although the read-only check passed is tried again under
 });
 
 /** The real direct input service over a runtime whose steer does whatever the test says. */
-function steering(sessionId: string, primary: string, steerTurn: () => Promise<{ turnId: string; itemId: string | null }>) {
+function steering(sessionId: string, primary: string, steerTurn: () => Promise<{ turnId: string; itemId: string | null }>, lock?: SessionSteerLock) {
   const turn = { id: `turn-${primary}`, status: "inProgress" as const, completedAtUtc: null };
   const binding = { projectId, sessionId, roleId, cwd: "/tmp/seat-test", authorizationScope: "project", nativeThreadId: `thread-${sessionId}`,
     nativeSessionId: `native-${sessionId}`, owner: "evoloop-codex-app-server" as const,
@@ -617,7 +618,7 @@ function steering(sessionId: string, primary: string, steerTurn: () => Promise<{
   const runtime = { isReady: () => true, registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
     capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) as never, startConversationTurn: async () => turn,
     steerTurn, listTurns: async () => ({ data: [turn], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }) };
-  return new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding,
+  return new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding, ...(lock ? { lock } : {}),
     admission: async () => ({ binding, grant: { projectId, sessionId, senderActorId: "owner", receiverRoleId: roleId, receiverActorId: "agent",
       cwd: "/tmp/seat-test", maxTurns: 5, enabled: true, canSteer: true, canStart: true } }) });
 }
@@ -1033,7 +1034,7 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   const limited = await session(), limitedSeat = await register("rate limited", limited);
   await failed(limited, "rate_limited");
   const soon = await send(limitedSeat, "whenever it can");
-  assert.equal(soon.held?.code, "RECOVERY_BLOCKED");
+  assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
   assert.match(soon.held!.reason, /会自动恢复/);
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
@@ -1044,13 +1045,13 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
     VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, holdId, spent]);
   try {
     const kept = await send(spentSeat, "after the quota");
-    assert.equal(kept.held?.code, "PROVIDER_HELD");
+    assert.deepEqual([kept.held?.code, kept.held?.canRelease], ["PROVIDER_HELD", false]);
     assert.match(kept.held!.reason, /额度用完/);
     assert.doesNotMatch([kept.held!.reason, ...kept.held!.actions].join(""), /放行/);
     assert.match(kept.held!.reason, PLAIN);
     const direct = steering(spent, randomUUID(), async () => ({ turnId: "t", itemId: null }));
     const capability = await direct.capability(owner, projectId, spent);
-    assert.deepEqual([capability.available, capability.reasonCode], [false, "PROVIDER_HELD"]);
+    assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "PROVIDER_HELD", false]);
     assert.match(capability.detail!, /额度用完/);
   } finally {
     await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
@@ -1058,7 +1059,7 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   // The hold is gone and this Session is still shut: now releasing is what helps, and the words say why it stopped.
   await seats.deliverHeld(projectId);
   const after = (await seats.detail(owner, projectId, spentSeat, { limit: 5 })).seat;
-  assert.equal(after.blocked?.code, "RECOVERY_BLOCKED");
+  assert.deepEqual([after.blocked?.code, after.blocked?.canRelease], ["RECOVERY_BLOCKED", true]);
   assert.match(after.blocked!.reason, /额度.*要放行/);
 });
 
@@ -1077,4 +1078,71 @@ test("a Turn whose outcome is unknown leaves the seat stopped, asking for a chec
     assert.doesNotMatch([words.reason, words.actions[0]].join(""), /放行/);
     assert.match(words.reason, PLAIN);
   }
+});
+
+test("a stopped Session whose model settings are not confirmed offers no release", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("unconfirmed model", a);
+  const primary = await running(a, "will fail");
+  await fail(primary);
+  await pool.query("UPDATE session_execution_profile SET activation_state='pending' WHERE project_id=$1 AND session_id=$2", [projectId, a]);
+  const kept = await send(seatId, "while the settings wait");
+  assert.deepEqual([kept.held?.code, kept.held?.canRelease], ["RECOVERY_BLOCKED", false]);
+  assert.match(kept.held!.reason, /模型设置还没确认/);
+  assert.match(kept.held!.reason, PLAIN);
+});
+
+test("a reason that is not about a stopped Session carries no canRelease", async () => {
+  noGrant.clear();
+  const seatId = await register("nobody yet");
+  const kept = await send(seatId, "for later");
+  assert.equal(kept.held?.code, "SEAT_NO_SESSION");
+  assert.equal("canRelease" in kept.held!, false);
+});
+
+/** Real direct input into a running Turn, with a slow runtime and a lock the test can hold. */
+function slowSteering(sessionId: string, primary: string, ms: number, lock = new SessionSteerLock()) {
+  return { lock, direct: steering(sessionId, primary, async () => {
+    await new Promise(resolve => setTimeout(resolve, ms));
+    return { turnId: `turn-${primary}`, itemId: null };
+  }, lock) };
+}
+
+test("words said while the sentence before them is still on its way are spoken into the Turn too", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("quick talker", a);
+  const service = new SeatService({ ...deps, directInput: slowSteering(a, await running(a, "long work"), 250).direct });
+  const results = await Promise.all([say(service, seatId, "first"), later(() => say(service, seatId, "second"))]);
+  assert.deepEqual(results.map(result => [result.state, result.delivery]), [["sent", "interjected"], ["sent", "interjected"]]);
+  assert.deepEqual(await inSession(a), ["long work:processing"]);
+});
+
+test("someone else's input holding the Session for a moment does not turn an interjection into a queued message", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("shared input", a);
+  const { direct, lock } = slowSteering(a, await running(a, "long work"), 0);
+  const release = lock.acquire(projectId, a);
+  setTimeout(release, 250);
+  const said = await say(new SeatService({ ...deps, directInput: direct }), seatId, "after you");
+  assert.deepEqual([said.state, said.delivery], ["sent", "interjected"]);
+  assert.deepEqual(await inSession(a), ["long work:processing"]);
+});
+
+test("the explanation for a limited identity is not replaced by the plain one when the pump gets there first", async () => {
+  noGrant.clear();
+  const seatId = await register("pump first");
+  const elsewhere = await session();
+  const limited: Principal = { ...owner, actorId: "fenced", sessionIds: [elsewhere] };
+  identities.push({ token: "f".repeat(40), actorId: "fenced", projectIds: [projectId], sessionIds: [elsewhere], permissions: ["session"], identityKind: "human" });
+  try {
+    let first = true;
+    const slow = new SeatService({ ...deps, grants: async project => {
+      if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 250)); }
+      return deps.grants(project);
+    } });
+    const request = { operationId: randomUUID(), messageId: randomUUID(), content: "to whoever comes", whenBusy: "queue" as const };
+    const [sent] = await Promise.all([slow.send(limited, projectId, seatId, request), later(() => seats.deliverHeld(projectId))]);
+    assert.match(sent.held!.reason, /会送不出去/);
+    assert.match((await seats.message(limited, projectId, seatId, request.messageId)).held!.reason, /会送不出去/);
+  } finally { identities.pop(); }
 });
