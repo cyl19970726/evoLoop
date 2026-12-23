@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { ImageType } from "@evoloop/contracts/session-media";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
@@ -192,6 +193,11 @@ export const requestSchemas = {
    * whole text of an answer also takes its place in the chat; what a step read and wrote is only in this answer and is not kept on this computer.
    */
   "chat.entry": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), turnId: z.string().min(1).max(256), nativeItemId: z.string().min(1).max(256) }),
+  /**
+   * The bytes of one picture of the chat (`entry.media`, kind "image"). Only PNG, JPEG, GIF and WebP up to the service's own limit; anything else fails.
+   * Asked of the service each time and never stored on this computer: keep it while it is shown.
+   */
+  "chat.media": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), mediaId: z.uuid(), variant: z.enum(["thumb", "original"]) }),
   /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject") }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
@@ -216,6 +222,7 @@ export interface RequestValues {
   "resource.refresh": null;
   "chat.older": null;
   "chat.entry": WorkspaceEntry;
+  "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "chat.send": { operationId: string; messageId: string };
   "chat.retry": null;
   "chat.edit": { text: string };
