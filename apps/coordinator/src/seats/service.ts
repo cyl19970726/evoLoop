@@ -118,15 +118,18 @@ export class SeatService {
    */
   private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
     const held = await seats(reader).recoveryHold(sessionId);
-    return held ? recoveryBlock(held) : null;
+    return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
     const role = await reader.getRole(seat.roleId);
     const block = await this.sessionBlock(reader, seat, messagesEnabled);
-    // While a Turn runs, words can join it: the seat is not blocked yet. One whose outcome is unknown runs nothing.
-    const stopped = !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
-      ? await this.stopped(reader, seat.currentSessionId) : null;
+    // While a Turn runs, words can join it: the seat is not blocked yet. One whose outcome is unknown runs nothing, and one
+    // that ended without a completion time only looks as if it were running.
+    const unsettled = !block && seat.currentSessionId ? await seats(reader).unsettled(seat.currentSessionId) : null;
+    const stopped = unsettled ? recoveryBlock(unsettled)
+      : !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
+        ? await this.stopped(reader, seat.currentSessionId) : null;
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
       sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : stopped,
@@ -266,12 +269,14 @@ export class SeatService {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
-        const stopped = await seats(reader).recoveryHold(row.sessionId);
+        const unsettled = await seats(reader).unsettled(row.sessionId);
+        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId);
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
-            await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" : null);
-        if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，恢复后按先后顺序读。`, canRelease: stopped.canRelease }
-          : { code, reason: WAITING[code] };
+            await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
+              await seats(reader).retrying(row.sessionId) ? "RATE_LIMITED" : null);
+        if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
+          canRelease: stopped.canRelease } : { code, reason: WAITING[code], ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
@@ -365,7 +370,8 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease &&
+      row.held.actions.join() === block.actions.join()
       ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });
   }
@@ -598,14 +604,19 @@ export class SeatService {
     if (!this.deps.canWrite()) return;
     await this.settleRefused(projectId);
     const held = await this.deps.uow.read(projectId, reader => seats(reader).heldMessages(null));
-    const stopped = new Set<string>();
+    const stopped = new Set<string>(), queued = new Set<string>();
     for (const row of held) {
       const lane = `${row.seatId}\u0000${row.senderActorId}`;
       // One that cannot be delivered holds up its own lane and nothing else.
       try {
         if (stopped.has(lane)) {
           if (!row.held) await this.hold(row, "EARLIER_MESSAGE_HELD");
-        } else if ((await this.deliver(row, null, "queue")).state === "held") stopped.add(lane);
+        } else {
+          // As it was said: an interjection still joins the Turn now running, unless an earlier sentence of this lane had to queue.
+          const sent = await this.deliver(row, null, queued.has(lane) ? "queue" : row.whenBusy);
+          if (sent.state === "held") stopped.add(lane);
+          else if (sent.delivery === "posted") queued.add(lane);
+        }
       } catch (error) {
         stopped.add(lane);
         this.complain(row, error);

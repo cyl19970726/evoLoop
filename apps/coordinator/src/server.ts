@@ -321,6 +321,10 @@ export async function buildServer(options: {
   });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
+      // Routes whose input errors reach people mark the error: their messages are complete sentences already.
+      if ((error as { plain?: boolean }).plain) return reply.code(400).send({ code: "INVALID_INPUT",
+        message: `${[...new Set(error.issues.map(x => x.message))].slice(0, 10).join("；")}。`,
+        issues: error.issues.map(x => ({ path: x.path, code: x.code, message: x.message })) });
       // The field's own message carries the accepted form and an example (e.g. executeAtUtc); without it the caller cannot fix the input.
       const first = error.issues.slice(0, 10).map(x => `${x.path.join(".") || "(根)"}：${x.message}`).join("；");
       return reply.code(400).send({ code: "INVALID_INPUT", message: `输入不符合当前接口合同。${first}`,

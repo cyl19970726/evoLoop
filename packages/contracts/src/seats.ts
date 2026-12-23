@@ -46,7 +46,7 @@ export interface SeatTenure {
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
   "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
-  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD";
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "PROVIDER_HELD" | "TURN_UNSETTLED";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** Only on a block that comes from a stopped or recovering Session: offer the release exactly when true. */
@@ -57,7 +57,8 @@ export interface SeatBlock {
   actions: string[];
 }
 /** Why words already in the Session's queue are not being read yet. */
-export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS";
+export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" |
+  "TURN_UNSETTLED" | "RATE_LIMITED";
 
 export interface Seat {
   projectId: string; seatId: string; roleId: string; name: string;
@@ -186,6 +187,12 @@ export interface SeatReader {
   running(sessionId: string): Promise<boolean>;
   /** Why the Session starts no new Turn now; null when nothing stops it. */
   recoveryHold(sessionId: string): Promise<RecoveryHold | null>;
+  /** A Turn that ended without a completion time and is still being checked; null otherwise. */
+  unsettled(sessionId: string): Promise<RecoveryHold | null>;
+  /** A message of this Session waits to be sent again because the model service had no room. */
+  retrying(sessionId: string): Promise<boolean>;
+  /** The seat's Role has a ready, unused Session on another model service that nothing stops. */
+  otherProvider(sessionId: string): Promise<boolean>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
   unconfirmedInterjections(seatId: string | null): Promise<SeatMessageRecord[]>;
   /** Work of a Task done in this Session between the two times, newest first. */
