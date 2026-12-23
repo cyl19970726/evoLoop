@@ -34,6 +34,10 @@ export async function startFixtureServer(dist) {
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   });
+  // Never close an idle connection on a timer (Node's default: 5 s, plus 1 s on Node 24). Playwright's route.fetch keeps its connection to
+  // this server alive and reuses it; a request it sends just as the server closes that connection fails with ECONNRESET (CI run 51396090853,
+  // task-page-ci-browser). Every connection is closed when the test closes the server.
+  server.keepAliveTimeout = 0;
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   return {
     base: `http://127.0.0.1:${server.address().port}`, misses,
