@@ -5,7 +5,7 @@
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, useSyncExternalStore } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
@@ -40,6 +40,19 @@ function partsOf(pending: Pending): Part[] {
     options: (part.options ?? []).map(option => ({ label: option.label, shown: option.label.replace(advice, ""), note: option.description, advised: advice.test(option.label) })) }));
 }
 
+/**
+ * What is on its way from a card, kept outside it: a card put into the row and brought back is a new one, and still says it is being checked.
+ * `unsure`: the operation nobody can confirm yet.
+ */
+interface Flight { said: string; chosen: Record<string, string>; unsure: string | null }
+const flights = new Map<string, Flight>(), flying = new Set<() => void>();
+function setFlight(key: string, flight: Flight | null): void {
+  if (flight) flights.set(key, flight); else flights.delete(key);
+  for (const tell of flying) tell();
+}
+const watchFlights = (tell: () => void) => { flying.add(tell); return () => { flying.delete(tell); }; };
+const checking = "还没确认收到，正在核对。";
+
 /** `onAnswered` gets what was said, for the line that stays behind. */
 /** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
 export function Question({ pending, online, onAnswered, onPress, onFailed, talkTo, head, foot, className = "my-2.5" }: {
@@ -50,22 +63,23 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
 }) {
   const { id: spaceId } = useSpace();
   const parts = partsOf(pending);
-  const [chosen, setChosen] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState<string | null>(null);
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const key = `${spaceId}:${pendingId(pending)}`, flight = useSyncExternalStore(watchFlights, () => flights.get(key));
+  const [picked, setChosen] = useState<Record<string, string>>({});
+  const [own, setTrouble] = useState<string | null>(null);
+  const chosen = flight?.chosen ?? picked, sending = flight?.said ?? null, unsure = flight?.unsure ?? null;
+  const trouble = own ?? (unsure ? checking : null);
   // A choice marked by its number and not yet taken, and the numbers typed to get there.
   const [marked, setMarked] = useState<{ part: string; label: string } | null>(null), typed = useRef("");
   const unmark = () => { typed.current = ""; setMarked(null); };
-  const busy = useRef(false), settles = useSettles();
+  const settles = useSettles();
   // Turned down, it may be that somebody else answered first.
   const tooLate = () => lookElsewhere(spaceId, pendingId(pending), parts.map(part => part.title).join(" / "), pending.kind === "turn" ? pending.question.sessionId : null);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
-  const [unsure, setUnsure] = useState<string | null>(null);
   const asked = useOperations().find(operation => operation.operationId === unsure);
   const asking = asked?.state === "sending" || asked?.state === "unconfirmed", refused = asked?.state === "refused" ? asked.error : null;
   useEffect(() => {
     if (!unsure || asking) return;
-    const open = (words: string) => { setUnsure(null); setSending(null); setChosen({}); setTrouble(words); };
+    const open = (words: string) => { setFlight(key, null); setChosen({}); setTrouble(words); };
     // Looked up later and turned down: the card says so, so it is not said a second time below the page.
     if (refused) { tooLate(); open(refusalWords(refused)); onFailed?.(true); void ask("operation.dismiss", { spaceId, operationId: unsure }); return; }
     // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
@@ -73,24 +87,23 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
     const timer = setTimeout(() => { open("还没确认收到，可以再选一次。"); onFailed?.(false); }, 6000);
     return () => clearTimeout(timer);
-  }, [unsure, asking, refused, spaceId]);
+  }, [unsure, asking, refused, spaceId, key]);
 
   useEffect(() => { if (online) setTrouble(said => said === unsent ? null : said); }, [online]);
   const submit = async (answers: Record<string, string>) => {
-    if (busy.current || !online) return;
-    busy.current = true; setTrouble(null);
+    if (flights.has(key) || !online) return;
+    setTrouble(null);
     const said = parts.map(part => answers[part.id]!.replace(advice, "")).join("、");
-    setSending(said);
+    setFlight(key, { said, chosen: answers, unsure: null });
     const command = pending.kind === "decision"
       ? { type: "decision.request.answer" as const, requestId: pending.item.id, expectedVersion: pending.item.version, answer: answers[parts[0]!.id]! }
       : { type: "session.input.reply" as const, inputRequestId: pending.question.id, expectedVersion: pending.question.version,
         answers: Object.fromEntries(parts.map(part => [part.id, [answers[part.id]!]])) };
     onPress?.(parts.map(part => part.title).join(" / "), said);
     const reply = await ask("command.run", { spaceId, command });
-    busy.current = false;
     if (reply.ok && reply.value.status === "applied") { onAnswered(parts.map(part => part.title).join(" / "), said); return; }
-    if (reply.ok && reply.value.status === "unconfirmed") { setUnsure(reply.value.operationId); setTrouble("还没确认收到，正在核对。"); return; }
-    setSending(null);
+    if (reply.ok && reply.value.status === "unconfirmed") { setFlight(key, { said, chosen: answers, unsure: reply.value.operationId }); return; }
+    setFlight(key, null);
     if (reply.ok && reply.value.status === "rejected") tooLate();
     onFailed?.(reply.ok && reply.value.status === "rejected");
     // Nothing was taken: each part is open to be chosen again, by the number keys as well.

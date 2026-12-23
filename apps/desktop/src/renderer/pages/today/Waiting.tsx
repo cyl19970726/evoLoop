@@ -3,7 +3,7 @@
  * among them nothing moves: what is done or gone leaves a line in its place, and what arrives comes after everything.
  */
 import { useRef, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Minus } from "lucide-react";
 import { useLink } from "../../data/hooks";
 import { topicValue, watchTopic } from "../../data/store";
 import type { AppView } from "../../../shared/bridge";
@@ -17,6 +17,8 @@ export interface Answered { id: string; question: string; answer: string; at: nu
 /** What was answered here while the window lives, by project: the line that stays behind for the rest of that day. */
 const answered = new Map<string, Answered[]>();
 export const answeredHere = (spaceId: string): Answered[] => answered.get(spaceId) ?? [];
+/** It was not so after all. */
+export function forget(spaceId: string, id: string): void { answered.set(spaceId, answeredHere(spaceId).filter(item => item.id !== id)); }
 
 const app = { kind: "app" } as const;
 let watching = false;
@@ -126,17 +128,22 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
     );
     const id = waitingId(item);
     return <Question key={id} pending={item} online={online} className="flex flex-1 flex-col" head={head} foot={foot}
-      onPress={(question, answer) => slotsOf(id).press(id, `定了：${answer}`, { question, answer })}
+      onPress={(question, answer) => slotsOf(id).press(id, answer, { question, answer })}
       onAnswered={() => slotsOf(id).done(id)} onFailed={refused => slotsOf(id).failed(id, refused)} />;
   };
   // A pressed one that is done, or gone, is a line in its own place.
   const content = (id: string): ReactNode => {
-    const pins = slotsOf(id), pin = pins.pin(id), elsewhere = said.get(id);
-    if (pin?.doneAt) return <Kept line={elsewhere ? `已经定了：${elsewhere}` : pins.line(id)} height={pin.height} doneAt={pin.doneAt} held={held}
-      onLeave={() => { pins.leave(id); cards.put(id); }} />;
+    const pins = slotsOf(id), pin = pins.pin(id), elsewhere = said.get(id), name = titles.get(id) ?? "";
+    // Which thing a line was about; a release's own words begin with the name.
+    const about = (line: string): string | undefined => isStop(id) && line.startsWith(name) ? undefined : name;
+    if (pin?.doneAt) {
+      const line = elsewhere ? `已经定了：${elsewhere}` : pins.line(id);
+      return <Kept about={about(line)} line={line} height={pin.height} doneAt={pin.doneAt} held={held} onLeave={() => { pins.leave(id); cards.put(id); }} />;
+    }
     const stop = everyStop.find(item => item.id === id), item = byId.get(id);
     if (isStop(id) ? stop : item) return isStop(id) ? renderStop(stop!) : card(item!);
-    return <Line>{gone(id, titles.get(id) ?? "")}</Line>;
+    const line = gone(id, name);
+    return <Line about={about(line)}>{line}</Line>;
   };
   const place = (id: string): ReactNode => <Place key={id} held={held} register={slotsOf(id).slot(id)}>{content(id)}</Place>;
   const shown = layout.stops.length + layout.large.length + layout.small.length + layout.after.length > 0;
@@ -154,7 +161,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
           return (
             <li key={id} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
               <button type="button" disabled={!item} onClick={() => cards.bring(id)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
-                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Check size={14} aria-label="不用再等了" className="flex-none text-(--role-green)" />}
+                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={14} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
                 <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
                 {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
               </button>
