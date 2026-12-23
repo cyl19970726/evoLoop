@@ -7,7 +7,7 @@ import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
-  currentSeq: r.current_seq, currentSessionId: r.current_session_id, operationId: r.operation_id, createdBy: r.created_by,
+  currentSeq: r.current_seq, currentSessionId: r.current_session_id, operationId: r.operation_id, createdReason: r.create_reason, createdBy: r.created_by,
   createdAt: iso(r.created_at) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
@@ -16,7 +16,7 @@ const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.projec
   operationId: r.operation_id, senderActorId: r.sender_actor_id, senderOrigin: r.sender_origin, content: r.content,
   context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
   state: r.state, delivery: r.delivery, sessionId: r.session_id, sessionMessageId: r.session_message_id, held: r.held,
-  waitCode: r.wait_code, orderedAt: iso(r.ordered_at), version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
+  waitCode: r.wait_code, whenBusy: r.when_busy, orderedAt: iso(r.ordered_at), version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
 
 /** Records that point at one exact message; such a message stays where it is when a seat changes its main Session. */
 const SYSTEM_TRACKED = ["connector_message_link", "decision_request_delivery", "delivery_acceptance_queue",
@@ -107,8 +107,8 @@ export class PgSeats implements SeatTransaction {
   private scope(projectId: string) { if (projectId !== this.projectId) throw new DomainError("PROJECT_SCOPE", "seat belongs to another project"); }
   async insert(v: SeatRecord) {
     this.scope(v.projectId);
-    await this.client.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,created_by,created_at)
-      VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7)`, [v.projectId, v.seatId, v.roleId, v.name, v.operationId, v.createdBy, v.createdAt]);
+    await this.client.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at)
+      VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7,$8)`, [v.projectId, v.seatId, v.roleId, v.name, v.operationId, v.createdReason, v.createdBy, v.createdAt]);
   }
   async changeSession(change: SeatSessionChange): Promise<SeatTransfer[]> {
     const current = await this.get(change.seatId);
@@ -146,10 +146,10 @@ export class PgSeats implements SeatTransaction {
     // The same words keep one row however often they move.
     const updated = await this.client.query(`UPDATE agent_seat_message SET state='held',delivery=NULL,session_id=NULL,session_message_id=$3,
         held=NULL,held_code=NULL,wait_code=NULL,version=version+1,updated_at=GREATEST(updated_at,$4)
-      WHERE project_id=$1 AND session_message_id=$2 AND seat_id=$5`, [this.projectId, messageId, next, change.at, change.seatId]);
+      WHERE project_id=$1 AND (session_message_id=$2 OR message_id=$2) AND seat_id=$5`, [this.projectId, messageId, next, change.at, change.seatId]);
     if (!updated.rowCount) await this.client.query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,
-        sender_origin,content,context_task_id,context_task_revision_id,state,session_message_id,ordered_at,version,created_at,updated_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'held',$10,$11,1,$11,$12)`,
+        sender_origin,content,context_task_id,context_task_revision_id,when_busy,state,session_message_id,ordered_at,version,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queue','held',$10,$11,1,$11,$12)`,
       [this.projectId, change.seatId, messageId, randomUUID(), old.sender_actor_id, old.sender_origin, old.content, old.context_task_id,
         old.context_task_revision_id, next, old.created_at, change.at]);
     return next;
@@ -158,10 +158,10 @@ export class PgSeats implements SeatTransaction {
     this.scope(v.projectId);
     await this.client.query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,sender_origin,content,
         context_task_id,context_task_revision_id,state,delivery,session_id,session_message_id,held_code,held,wait_code,ordered_at,version,
-        created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20)`,
+        created_at,updated_at,when_busy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20,$21)`,
       [v.projectId, v.seatId, v.messageId, v.operationId, v.senderActorId, v.senderOrigin, v.content, v.context?.taskId ?? null,
         v.context?.taskRevisionId ?? null, v.state, v.delivery, v.sessionId, v.sessionMessageId, v.held?.code ?? null,
-        v.held ? JSON.stringify(v.held) : null, v.waitCode, v.orderedAt, v.version, v.createdAt, v.updatedAt]);
+        v.held ? JSON.stringify(v.held) : null, v.waitCode, v.orderedAt, v.version, v.createdAt, v.updatedAt, v.whenBusy]);
   }
   async updateMessage(v: SeatMessageRecord, expectedVersion: number) {
     this.scope(v.projectId);
@@ -183,23 +183,42 @@ export class PgSeats implements SeatTransaction {
       }
       return [{ seat: found, sessionId: member.sessionId }];
     });
-    // A Session may only be taken from a seat that is itself changing.
+    // One seat that cannot follow is left as it was; everything is redone without it, so the others still do.
     for (;;) {
-      const changing = new Set(changes.map(value => value.seat.seatId));
-      const blocked = changes.find(change => seats.some(other => other.currentSessionId === change.sessionId && !changing.has(other.seatId)));
-      if (!blocked) break;
-      notices.push(`席位 ${blocked.seat.name} 没有跟着换会话：目标会话仍是另一个席位的主会话。`);
-      changes = changes.filter(value => value !== blocked);
+      // A Session may only be taken from a seat that is itself changing.
+      for (;;) {
+        const changing = new Set(changes.map(value => value.seat.seatId));
+        const blocked = changes.find(change => seats.some(other => other.currentSessionId === change.sessionId && !changing.has(other.seatId)));
+        if (!blocked) break;
+        notices.push(`席位 ${blocked.seat.name} 没有跟着换会话：目标会话仍是另一个席位的主会话。`);
+        changes = changes.filter(value => value !== blocked);
+      }
+      const moved: string[] = [];
+      let failed: typeof changes[number] | undefined;
+      await this.client.query("SAVEPOINT seat_follow");
+      try {
+        for (const change of changes) await this.client.query("UPDATE agent_seat SET current_session_id=NULL WHERE project_id=$1 AND seat_id=$2",
+          [this.projectId, change.seat.seatId]);
+        for (const change of changes) {
+          failed = change;
+          const transfers = await this.changeSession({ seatId: change.seat.seatId, sessionId: change.sessionId, at: input.at, actorId: input.actorId,
+            reason: input.reason, source: "team", teamVersion: input.version, operationId: input.operationId, missingGrants: [] });
+          const left = transfers.filter(value => value.leftReason).length;
+          if (left) moved.push(`席位 ${change.seat.name} 换了会话；有 ${left} 条消息留在原会话。`);
+        }
+        await this.client.query("RELEASE SAVEPOINT seat_follow");
+        return [...notices, ...moved];
+      } catch (error) {
+        await this.client.query("ROLLBACK TO SAVEPOINT seat_follow");
+        await this.client.query("RELEASE SAVEPOINT seat_follow");
+        if (!failed) throw error;
+        const why = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+        console.warn(`Seat ${failed.seat.seatId} did not follow the team: ${why}`);
+        notices.push(`席位 ${failed.seat.name} 没有跟着换会话：${why}`);
+        const dropped = failed;
+        changes = changes.filter(value => value !== dropped);
+      }
     }
-    for (const change of changes) await this.client.query("UPDATE agent_seat SET current_session_id=NULL WHERE project_id=$1 AND seat_id=$2",
-      [this.projectId, change.seat.seatId]);
-    for (const change of changes) {
-      const transfers = await this.changeSession({ seatId: change.seat.seatId, sessionId: change.sessionId, at: input.at, actorId: input.actorId,
-        reason: input.reason, source: "team", teamVersion: input.version, operationId: input.operationId, missingGrants: [] });
-      const left = transfers.filter(value => value.leftReason).length;
-      if (left) notices.push(`席位 ${change.seat.name} 换了会话；有 ${left} 条消息留在原会话。`);
-    }
-    return notices;
   }
 }
 

@@ -38,18 +38,24 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   },
   memberRegistered: async () => true,
   sessionLineBusinessActor: async (_project, sessionId) => signs.get(sessionId) ?? null });
-const deps: SeatServiceDeps = { uow, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
+type Guard = Parameters<typeof workflow.execute>[4];
+const post = (principal: Principal, command: unknown, guard?: Guard) =>
+  workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, guard, true);
+const deps = { uow, execute: post,
+  authority: async (_principal: Principal, _project: string, sessionId: string) =>
+    noGrant.has(sessionId) ? { code: "MESSAGE_GRANT_MISSING", message: "no grant" } : null,
+  revision: async () => JSON.stringify([[...noGrant], [...signs]]),
   directInput: {
     capability: async () => capability,
     submit: async (_principal, _project, sessionId, command) => {
       interjected.push({ sessionId, content: command.content });
-      return { inputId: command.inputId, state: "accepted" } as unknown as DirectInputReceipt;
+      return { inputId: command.inputId, sessionId, state: "accepted" } as unknown as DirectInputReceipt;
     },
     get: async () => { throw new DomainError("NOT_FOUND", "none"); },
   },
   grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false, sessionMessages: { grants } }),
   identities: async () => identities, posted: () => {}, canWrite: () => true, now,
-  signer: async (_project, sessionId) => signs.get(sessionId) ?? null };
+  signer: async (_project: string, sessionId: string) => signs.get(sessionId) ?? null } as unknown as SeatServiceDeps;
 const seats = new SeatService(deps);
 
 async function session(actorId = "agent") {
@@ -302,4 +308,215 @@ test("seats are previewed from team history and written only for the previewed h
   const detail = await seats.detail(owner, projectId, reviewer.seatId, { limit: 5 });
   assert.deepEqual(detail.segments.map(segment => [segment.seq, segment.sessionKey]), [[2, `owned:${b}`], [1, `owned:${a}`]]);
   assert.deepEqual((await seats.work(owner, projectId, reviewer.seatId, { limit: 10 })).items, []);
+});
+
+/** A change of main Session that lands between the service reading the seat and delivering to it. */
+const moveSeat = (seatId: string, sessionId: string) => uow.transaction(projectId, tx => tx.seats!.changeSession({ seatId, sessionId, at: now(),
+  actorId: "owner", reason: "meanwhile", source: "assign", teamVersion: null, operationId: randomUUID(), missingGrants: [] }));
+/** The real direct input service over a runtime that is running `turnOf` and takes whatever is steered into it. */
+function realDirect(sessionId: string, primary: string, steered: string[]) {
+  const turn = { id: `turn-${primary}`, status: "inProgress" as const, completedAtUtc: null };
+  const binding = { projectId, sessionId, roleId, cwd: "/tmp/seat-test", authorizationScope: "project", nativeThreadId: `thread-${sessionId}`,
+    nativeSessionId: `native-${sessionId}`, owner: "evoloop-codex-app-server" as const,
+    resumeProfile: { actorId: "agent", model: null, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const } };
+  const runtime = { isReady: () => true, registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    capabilities: () => ({ delivery: { midTurnInput: true, idleTurnStart: true } }) as never, startConversationTurn: async () => turn,
+    steerTurn: async (_binding: unknown, _turnId: string, content: string) => { steered.push(content); return { turnId: turn.id, itemId: null }; },
+    listTurns: async () => ({ data: [turn], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }) };
+  return new DirectInputService({ store: new PgDirectInputs(pool), runtime: () => runtime, canWrite: () => true, bindingFor: async () => binding,
+    admission: async () => ({ binding, grant: { projectId, sessionId, senderActorId: "owner", receiverRoleId: roleId, receiverActorId: "agent",
+      cwd: "/tmp/seat-test", maxTurns: 5, enabled: true, canSteer: true, canStart: true } }) });
+}
+const say = (service: SeatService, seatId: string, content: string) =>
+  service.send(owner, projectId, seatId, { operationId: randomUUID(), messageId: randomUUID(), content, whenBusy: "interject" });
+
+test("race: a change of main Session while words are on their way sends them to the new Session", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("racing", a);
+  let once = true;
+  const service = new SeatService({ ...deps, execute: async (principal: Principal, command: unknown, guard?: Guard) => {
+    if (once) { once = false; await moveSeat(seatId, b); }
+    return post(principal, command, guard);
+  } } as unknown as SeatServiceDeps);
+  const message = await say(service, seatId, "where do you go");
+  assert.equal(message.sessionKey, `owned:${b}`);
+  assert.deepEqual([await inSession(a), await inSession(b)], [[], ["where do you go:queued"]]);
+});
+
+test("race: a change of main Session while words are being interjected does not leave them in the old one", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("racing-steer", a);
+  const primary = await running(a, "long"), steered: string[] = [];
+  const direct = realDirect(a, primary, steered);
+  let once = true;
+  const service = new SeatService({ ...deps, directInput: { capability: direct.capability.bind(direct), get: direct.get.bind(direct),
+    submit: async (...args: Parameters<typeof direct.submit>) => {
+      if (once) { once = false; await moveSeat(seatId, b); }
+      return direct.submit(...args);
+    } } } as unknown as SeatServiceDeps);
+  const message = await say(service, seatId, "steer where");
+  assert.equal(message.sessionKey, `owned:${b}`);
+  assert.deepEqual(steered, []);
+  assert.deepEqual(await inSession(b), ["steer where:queued"]);
+});
+
+test("race: words withdrawn while on their way are not sent", async () => {
+  const a = await session();
+  const seatId = await register("withdrawn", a);
+  let once = true;
+  const messageId = randomUUID();
+  const service = new SeatService({ ...deps, execute: async (principal: Principal, command: unknown, guard?: Guard) => {
+    if (once) {
+      once = false;
+      await uow.transaction(projectId, async tx => {
+        const row = (await tx.seats!.message(messageId))!;
+        await tx.seats!.updateMessage({ ...row, state: "cancelled", version: row.version + 1 }, row.version);
+      });
+    }
+    return post(principal, command, guard);
+  } } as unknown as SeatServiceDeps);
+  const message = await service.send(owner, projectId, seatId, { operationId: randomUUID(), messageId, content: "never mind", whenBusy: "queue" });
+  assert.equal(message.state, "cancelled");
+  assert.deepEqual(await inSession(a), []);
+});
+
+test("words that stay held add nothing to the append-only operation journal", async () => {
+  const a = await session();
+  const seatId = await register("quiet", a);
+  noGrant.add(a);
+  const message = await say(seats, seatId, "waiting");
+  const journal = async () => Number((await pool.query("SELECT count(*) FROM operation_journal WHERE project_id=$1", [projectId])).rows[0].count);
+  const before = await journal();
+  for (let pass = 0; pass < 5; pass++) await seats.deliverHeld(projectId);
+  assert.equal(await journal() - before, 0);
+  noGrant.delete(a);
+  await seats.deliverHeld(projectId);
+  assert.equal((await seats.message(owner, projectId, seatId, message.messageId)).state, "sent");
+});
+
+test("one seat's delivery failure stops neither the others nor a change that already happened", async () => {
+  const a = await session(), b = await session(), c = await session(), d = await session();
+  const broken = await register("broken", a), fine = await register("fine", c);
+  await close(a); await close(c);
+  await say(seats, broken, "boom"); const kept = await say(seats, fine, "arrive");
+  const service = new SeatService({ ...deps, execute: async (principal: Principal, command: unknown, guard?: Guard) => {
+    if ((command as { content: string }).content === "boom") throw new Error("storage hiccup");
+    return post(principal, command, guard);
+  } } as unknown as SeatServiceDeps);
+  await service.assign(owner, projectId, broken, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replace" });
+  await service.assign(owner, projectId, fine, { operationId: randomUUID(), sessionId: d, expectedSeq: 1, reason: "replace" });
+  await service.deliverHeld(projectId);
+  assert.equal((await service.message(owner, projectId, fine, kept.messageId)).state, "sent");
+  assert.deepEqual(await inSession(d), ["arrive:queued"]);
+  assert.equal((await service.held(owner, projectId, broken)).length, 1);
+  await close(b);
+});
+
+test("crash: a change of main Session after words were posted but before anything else was recorded", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("crashed", a);
+  const service = new SeatService({ ...deps, execute: async (principal: Principal, command: unknown, guard?: Guard) => {
+    await post(principal, command, guard);
+    throw new Error("the process stopped here");
+  } } as unknown as SeatServiceDeps);
+  await say(service, seatId, "half way").catch(() => undefined);
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replace" });
+  assert.deepEqual(await inSession(b), ["half way:queued"]);
+  assert.deepEqual(await seats.held(owner, projectId, seatId), []);
+});
+
+test("crash: an unrecorded post left by an earlier run moves instead of colliding with its own seat row", async () => {
+  const a = await session(), b = await session();
+  const seatId = await register("leftover", a);
+  noGrant.add(a);
+  const message = await say(seats, seatId, "left over");
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'owner','left over','queued',1,now(),now())`, [projectId, message.messageId, randomUUID(), a]);
+  await seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replace" });
+  assert.deepEqual(await inSession(b), ["left over:queued"]);
+  noGrant.delete(a);
+});
+
+test("one seat that cannot follow the team does not hold the others back", async () => {
+  const [a, b, c, d] = [await session("m-one"), await session("m-two"), await session("m-one"), await session("m-two")];
+  const current = (await pool.query("SELECT version,spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0];
+  const member = (name: string, actorId: string, sessionId: string) => ({ name, roleId, actorId, sessionId });
+  const configure = (expectedVersion: number, members: ReturnType<typeof member>[]) => workflow.execute(owner, { type: "team.configure",
+    projectId, operationId: randomUUID(), expectedVersion, reason: "swap", spec: { members, routes: [] } });
+  assert.equal((await configure(current.version, [member("stuck", "m-one", a), member("moves", "m-two", b)])).status, "applied");
+  const stuck = await register("stuck", a), moves = await register("moves", b);
+  await pool.query(`CREATE FUNCTION refuse_stuck() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN
+    IF NEW.seat_id='${stuck}' THEN RAISE EXCEPTION 'cannot record this tenure'; END IF; RETURN NEW; END $f$`);
+  await pool.query("CREATE TRIGGER refuse_stuck BEFORE INSERT ON agent_seat_tenure FOR EACH ROW EXECUTE FUNCTION refuse_stuck()");
+  try {
+    const applied = await configure(current.version + 1, [member("stuck", "m-one", c), member("moves", "m-two", d)]);
+    assert.equal(applied.status, "applied");
+    const list = await seats.list(owner, projectId);
+    assert.equal(list.find(seat => seat.seatId === moves)!.sessionKey, `owned:${d}`);
+    assert.equal(list.find(seat => seat.seatId === stuck)!.sessionKey, `owned:${a}`);
+    assert.ok(applied.status === "applied" && applied.notices?.some(notice => notice.includes("stuck") && notice.includes("cannot record")));
+  } finally { await pool.query("DROP TRIGGER refuse_stuck ON agent_seat_tenure"); await pool.query("DROP FUNCTION refuse_stuck()"); }
+});
+
+test("a repeat of a saved request is the same request, down to its context, choice, Session and reason", async () => {
+  const a = await session(), b = await session();
+  const registration = { operationId: randomUUID(), seatId: randomUUID(), roleId, name: "repeated", sessionId: a, reason: "start" };
+  await seats.register(owner, projectId, registration);
+  await seats.register(owner, projectId, registration);
+  for (const changed of [{ reason: "other" }, { sessionId: b }]) await assert.rejects(
+    seats.register(owner, projectId, { ...registration, ...changed }), { code: "OPERATION_REUSED" });
+  const change = { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "replace" };
+  await seats.assign(owner, projectId, registration.seatId, change);
+  await assert.rejects(seats.assign(owner, projectId, registration.seatId, { ...change, reason: "other" }), { code: "OPERATION_REUSED" });
+  const words = { operationId: randomUUID(), messageId: randomUUID(), content: "again", whenBusy: "queue" as const };
+  await seats.send(owner, projectId, registration.seatId, words);
+  await seats.send(owner, projectId, registration.seatId, words);
+  await assert.rejects(seats.send(owner, projectId, registration.seatId, { ...words, whenBusy: "interject" }), { code: "SEAT_MESSAGE_CONFLICT" });
+  await assert.rejects(seats.send(owner, projectId, registration.seatId,
+    { ...words, context: { taskId: randomUUID(), taskRevisionId: randomUUID() } }), { code: "SEAT_MESSAGE_CONFLICT" });
+});
+
+test("each refusal is kept with its own reason, and an unchanged one is not tried again by the pump", async () => {
+  const a = await session();
+  const seatId = await register("refused", a);
+  let code = "COMMUNICATION_TASK_REQUIRED", asked = 0, revision = 0;
+  const service = new SeatService({ ...deps, revision: async () => String(revision),
+    authority: async () => { asked++; return { code, message: "" }; } } as unknown as SeatServiceDeps);
+  const message = await say(service, seatId, "not allowed");
+  assert.equal(message.held?.code, "MESSAGE_ROUTE_DENIED");
+  await service.deliverHeld(projectId);
+  await service.deliverHeld(projectId);
+  assert.equal(asked, 1);
+  for (const [refusal, held] of [["TASK_REVISION_MISMATCH", "TASK_MISMATCH"], ["SOMETHING_NEW", "DELIVERY_REFUSED"]] as const) {
+    code = refusal; revision++;
+    await service.deliverHeld(projectId);
+    assert.equal((await service.message(owner, projectId, seatId, message.messageId)).held?.code, held);
+  }
+});
+
+test("an interjection refused after it was reserved is queued under another ID, and a busy one is tried once more", async () => {
+  const a = await session();
+  const seatId = await register("reserved", a);
+  await running(a, "long");
+  /** Reserves like the real service (the claim commits), then answers each try in turn. */
+  const service = (answers: Array<"busy" | "refused" | "accepted">) => {
+    let reserved = false;
+    return new SeatService({ ...deps, directInput: {
+      capability: async () => ({ available: true, mode: "steer", expectedTurnId: "turn", reasonCode: "READY_TO_STEER", observedAt: now() }),
+      submit: async (_principal: Principal, _project: string, sessionId: string, command: { inputId: string }, claim: (tx: unknown) => Promise<void>) => {
+        if (!reserved) await uow.transaction(projectId, tx => claim(tx));
+        reserved = true;
+        const answer = answers.shift()!;
+        if (answer === "busy") throw new DomainError("SESSION_INPUT_BUSY", "busy");
+        return { inputId: command.inputId, sessionId, state: answer === "refused" ? "rejected" : "accepted" };
+      }, get: async () => { throw new DomainError("NOT_FOUND", "none"); } } } as unknown as SeatServiceDeps);
+  };
+  const retried = await say(service(["busy", "accepted"]), seatId, "second try");
+  assert.deepEqual([retried.state, retried.delivery, retried.sessionMessageId], ["sent", "interjected", retried.messageId]);
+  for (const [answers, content] of [[["busy", "busy"], "still busy"], [["refused"], "refused outright"]] as const) {
+    const queued = await say(service([...answers]), seatId, content);
+    assert.deepEqual([queued.state, queued.delivery], ["sent", "posted"]);
+    assert.notEqual(queued.sessionMessageId, queued.messageId);
+  }
+  assert.deepEqual(await inSession(a), ["long:processing", "still busy:queued", "refused outright:queued"]);
 });

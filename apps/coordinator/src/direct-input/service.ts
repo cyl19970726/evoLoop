@@ -139,7 +139,9 @@ export class DirectInputService {
       hasDecisionAuthority(principal,projectId,"session")?undefined:principal.actorId);
     return {...page,items:page.items.map(publicDirectInput)};
   }
-  async submit(principal:Principal,projectId:string,sessionId:string,command:DirectInputCommand):Promise<DirectInputReceipt>{
+  /** `claim` runs inside the reservation of a new input, before anything is sent; see the seat service. */
+  async submit(principal:Principal,projectId:string,sessionId:string,command:DirectInputCommand,
+    claim?:Parameters<PgDirectInputs["reserve"]>[7]):Promise<DirectInputReceipt>{
     if(!hasPermission(principal,projectId,"session")||!mayAccessSession(principal,projectId,sessionId)||!this.deps.canWrite())
       throw new DomainError("FORBIDDEN","Current Session writer is unavailable");
     const key=`${projectId}\u0000${command.inputId}`;
@@ -173,7 +175,7 @@ export class DirectInputService {
         throw new DomainError("NATIVE_ADMISSION_MISSING",qualification.reason);
       fingerprint=qualification.fingerprint;
     }
-    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin);
+    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,claim);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
     if(reserved.created)await this.deps.attachments?.record(projectId,record.inputId,checked.ids);

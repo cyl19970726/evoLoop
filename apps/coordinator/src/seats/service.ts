@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, principalFromAuthEntry, type AuthConfig,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
-import { DomainError, type Reader, type UnitOfWork } from "@evoloop/contracts/ports";
+import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
@@ -10,14 +10,27 @@ import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMess
 import { seatBlock, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
+/** Records, in the same transaction as the delivery, that the words went into this Session; it refuses when the seat moved
+ * or the words changed since they were read. */
+type Claim = (tx: Pick<Transaction, "seats">) => Promise<void>;
+/** Not a DomainError: the whole transaction rolls back and nothing reaches the operation journal. */
+class SeatStale extends Error {}
+/** The longest a refused delivery waits before the pump asks again when nothing it can see has changed. */
+const MAX_BACKOFF_MS = 60_000;
+
 export interface SeatServiceDeps {
   uow: UnitOfWork;
-  /** The same command entry the workbench uses, so a seat message is checked like any other. */
-  execute(principal: Principal, command: unknown): Promise<CommandResult>;
+  /** The same command entry the workbench uses, so a seat message is checked like any other. `claim` runs inside the
+   * transaction that posts the message. */
+  execute(principal: Principal, command: unknown, claim: Claim): Promise<CommandResult>;
+  /** The read-only check the web entry makes before a message command: a refusal here journals nothing. */
+  authority(principal: Principal, projectId: string, sessionId: string, taskId?: string): Promise<{ code: string; message: string } | null>;
+  /** Changes whenever configuration or identities do, so that held words are tried again at once. */
+  revision(projectId: string): Promise<string>;
   /** Absent when this instance runs no runtime: nothing can be interjected. */
   directInput?: {
     capability(principal: Principal, projectId: string, sessionId: string, context?: MessageTaskContext): Promise<DirectInputCapability>;
-    submit(principal: Principal, projectId: string, sessionId: string, command: DirectInputCommand): Promise<DirectInputReceipt>;
+    submit(principal: Principal, projectId: string, sessionId: string, command: DirectInputCommand, claim: Claim): Promise<DirectInputReceipt>;
     get(principal: Principal, projectId: string, inputId: string): Promise<DirectInputReceipt>;
   } | undefined;
   /** Read on every use: private configuration with the applied team.yml composed in. */
@@ -37,10 +50,19 @@ const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _tran
 const seats = (reader: Reader): SeatReader => reader.seats ?? unavailable();
 function unavailable(): never { throw new DomainError("CAPABILITY_UNAVAILABLE", "Seat storage is unavailable"); }
 const notFound = (label: string): never => { throw new DomainError("NOT_FOUND", `${label} not found`); };
+/** The same words to the same Session, with nothing changed, are the same operation: a repeat adds no journal row. */
+function operationFor(...parts: string[]) {
+  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class SeatService {
   /** Words being delivered right now; one coordinator owns the database, so this is enough to keep two senders apart. */
   private readonly inFlight = new Map<string, Promise<SeatMessageRecord>>();
+  /** Refused deliveries, by message: the pump waits longer each time while what it was refused over stays the same. */
+  private readonly refusals = new Map<string, { fingerprint: string; tries: number; notBefore: number }>();
+  private readonly complaints = new Map<string, string>();
   constructor(private readonly deps: SeatServiceDeps) {}
 
   private requireMember(principal: Principal, projectId: string) {
@@ -141,7 +163,8 @@ export class SeatService {
     await this.transaction(projectId, async (tx, store) => {
       const prior = await store.byOperation(request.operationId);
       if (prior) {
-        if (prior.seatId !== request.seatId || prior.name !== request.name || prior.roleId !== request.roleId)
+        if (prior.seatId !== request.seatId || prior.name !== request.name || prior.roleId !== request.roleId ||
+          prior.createdReason !== request.reason || (await store.tenureByOperation(request.operationId))?.sessionId !== request.sessionId)
           throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different seat");
         return;
       }
@@ -155,11 +178,11 @@ export class SeatService {
       if (request.sessionId) await this.usableSession(tx, store, request.roleId, request.sessionId, request.seatId);
       const at = this.deps.now();
       await store.insert({ projectId, seatId: request.seatId, roleId: request.roleId, name: request.name, currentSeq: 0,
-        currentSessionId: null, operationId: request.operationId, createdBy: principal.actorId, createdAt: at });
+        currentSessionId: null, operationId: request.operationId, createdReason: request.reason, createdBy: principal.actorId, createdAt: at });
       if (request.sessionId) await store.changeSession({ seatId: request.seatId, sessionId: request.sessionId, at, actorId: principal.actorId,
         reason: request.reason, source: "register", teamVersion: null, operationId: request.operationId, missingGrants: [] });
     });
-    await this.deliverHeld(projectId);
+    await this.deliverAfter(projectId);
     return this.detail(principal, projectId, request.seatId, { limit: 5 });
   }
 
@@ -185,7 +208,7 @@ export class SeatService {
     await this.transaction(projectId, async (tx, store) => {
       const prior = await store.tenureByOperation(request.operationId);
       if (prior) {
-        if (prior.seatId !== seatId || prior.sessionId !== request.sessionId)
+        if (prior.seatId !== seatId || prior.sessionId !== request.sessionId || prior.reason !== request.reason)
           throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different change");
         return;
       }
@@ -198,7 +221,7 @@ export class SeatService {
         reason: request.reason, source: "assign", teamVersion: null, operationId: request.operationId,
         missingGrants: seat.currentSessionId ? await this.gaps(config, identities, projectId, seat.currentSessionId, request.sessionId) : [] });
     });
-    await this.deliverHeld(projectId);
+    await this.deliverAfter(projectId);
     return this.detail(principal, projectId, seatId, { limit: 5 });
   }
 
@@ -233,7 +256,8 @@ export class SeatService {
       const prior = await store.message(request.messageId) ?? await store.messageByOperation(request.operationId);
       if (prior) {
         if (prior.seatId !== seatId || prior.messageId !== request.messageId || prior.operationId !== request.operationId ||
-          prior.senderActorId !== principal.actorId || prior.content !== request.content) conflict();
+          prior.senderActorId !== principal.actorId || prior.content !== request.content || prior.whenBusy !== request.whenBusy ||
+          prior.context?.taskId !== request.context?.taskId || prior.context?.taskRevisionId !== request.context?.taskRevisionId) conflict();
         return { row: prior, fresh: false };
       }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
@@ -241,13 +265,18 @@ export class SeatService {
       const at = this.deps.now();
       const row: SeatMessageRecord = { projectId, seatId, messageId: request.messageId, operationId: request.operationId,
         senderActorId: principal.actorId, senderOrigin: principal.origin ?? null, content: request.content,
-        context: request.context ?? null, state: "held", delivery: null, sessionId: null, sessionMessageId: null, held: null,
+        context: request.context ?? null, whenBusy: request.whenBusy, state: "held", delivery: null, sessionId: null, sessionMessageId: null, held: null,
         waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at };
       await store.insertMessage(row);
       return { row, fresh: true };
     });
     // The words are saved. A repeat of a saved request only reports where they are.
-    return this.read(projectId, saved.fresh ? await this.deliver(saved.row, principal, request.whenBusy) : saved.row);
+    if (!saved.fresh) return this.read(projectId, saved.row);
+    // A failure from here on is not a failure to send the request: the words are kept and the pump tries again.
+    return this.read(projectId, await this.deliver(saved.row, principal, request.whenBusy).catch(error => {
+      this.complain(saved.row, error);
+      return this.stored(saved.row);
+    }));
   }
 
   private deliver(row: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
@@ -273,7 +302,60 @@ export class SeatService {
     return row.held?.code === code ? Promise.resolve(row) : this.save(row, { held: seatBlock(code), waitCode: null });
   }
 
+  private async stored(row: SeatMessageRecord): Promise<SeatMessageRecord> {
+    return this.deps.uow.read(row.projectId, async reader => await seats(reader).message(row.messageId) ?? notFound("Seat message"));
+  }
+  private complain(row: SeatMessageRecord, error: unknown) {
+    const text = message(error);
+    // Once per message and cause: the pump comes back every few seconds.
+    if (this.complaints.get(row.messageId) === text) return;
+    this.complaints.set(row.messageId, text);
+    console.warn(`Seat message ${row.messageId} was not delivered: ${text}`);
+  }
+
+  private claim(row: SeatMessageRecord, sessionId: string, sessionMessageId: string, delivery: "posted" | "interjected",
+    waitCode: SeatWaitCode | null): Claim {
+    return async tx => {
+      const store = tx.seats ?? unavailable();
+      const current = await store.message(row.messageId), seat = await store.get(row.seatId);
+      if (!current || current.state !== "held" || current.version !== row.version || seat?.currentSessionId !== sessionId) throw new SeatStale();
+      await store.updateMessage({ ...current, state: "sent", delivery, sessionId, sessionMessageId, held: null, waitCode,
+        version: current.version + 1, updatedAt: this.deps.now() }, current.version);
+    };
+  }
+
+  /** Writes down what an interjection record says, in the Session it names. */
+  private async settle(row: SeatMessageRecord, targetId: string,
+    receipt: Pick<DirectInputReceipt, "state" | "sessionId" | "queuedMessageId">): Promise<SeatMessageRecord> {
+    const refused = receipt.state === "rejected" && !receipt.queuedMessageId;
+    const next = await this.transaction(row.projectId, async (_tx, store) => {
+      const current = await store.message(row.messageId) ?? notFound("Seat message");
+      // Moved to a successor or withdrawn meanwhile: what happened then stands.
+      if (current.state === "cancelled" || (current.sessionMessageId ?? current.messageId) !== targetId) return current;
+      // Accepted, or its outcome is not known yet: either way it must not be sent a second time.
+      const change: Partial<SeatMessageRecord> = refused
+        // Refused before anything ran. That ID is used up, so the words wait under another one.
+        ? { state: "held", delivery: null, sessionId: null, sessionMessageId: randomUUID(), held: null, waitCode: null }
+        : { state: "sent", delivery: receipt.queuedMessageId ? "posted" : "interjected", sessionId: receipt.sessionId,
+            sessionMessageId: receipt.queuedMessageId ?? targetId, held: null, waitCode: receipt.queuedMessageId ? "SESSION_BUSY" : null };
+      const saved = { ...current, ...change, version: current.version + 1, updatedAt: this.deps.now() };
+      await store.updateMessage(saved, current.version);
+      return saved;
+    });
+    if (refused && next.state === "held") throw new SeatStale();
+    return next;
+  }
+
   private async attempt(input: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
+    // The seat or the words changed between reading and delivering: read again. A third change waits for the pump.
+    for (let tries = 0; tries < 3; tries++) {
+      try { return await this.once(input, principal, whenBusy); }
+      catch (error) { if (!(error instanceof SeatStale)) throw error; }
+    }
+    return this.stored(input);
+  }
+
+  private async once(input: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
     const { projectId } = input;
     const config = await this.deps.grants(projectId);
     const facts = await this.deps.uow.read(projectId, async reader => {
@@ -286,40 +368,57 @@ export class SeatService {
       const block = await this.sessionBlock(reader, seat, config.messagesEnabled);
       const sessionId = seat.currentSessionId;
       const targetId = row.sessionMessageId ?? row.messageId;
-      const posted = sessionId ? await reader.sessionMessages?.getSessionMessage(targetId) : null;
+      const posted = await reader.sessionMessages?.getSessionMessage(targetId);
+      const session = sessionId ? await reader.getRuntimeSession(sessionId) : null;
       return { row, sessionId, targetId, block, earlier, busy: sessionId ? await store.busy(sessionId) : false,
-        posted: !!posted && posted.target.kind === "owned" && posted.target.sessionId === sessionId };
+        postedTo: posted?.target.kind === "owned" && posted.senderActorId === row.senderActorId && posted.content === row.content
+          ? posted.target.sessionId : null,
+        changes: [(await reader.team?.current())?.version ?? null, session?.state ?? null, session?.version ?? null,
+          session ? await reader.countLiveSessionsForRole?.(session.roleId) ?? null : null] };
     });
     const { row, sessionId, targetId } = facts;
     if (row.state !== "held") return row;
-    const sent = (delivery: "posted" | "interjected", waitCode: SeatWaitCode | null) =>
-      this.save(row, { state: "sent", delivery, sessionId: sessionId!, sessionMessageId: targetId, held: null, waitCode });
     // Posted before the service could record it.
-    if (facts.posted) return sent("posted", null);
+    if (facts.postedTo) return this.save(row, { state: "sent", delivery: "posted", sessionId: facts.postedTo,
+      sessionMessageId: targetId, held: null, waitCode: null });
     if (facts.earlier) return this.hold(row, "EARLIER_MESSAGE_HELD");
     if (facts.block || !sessionId) return this.hold(row, facts.block ?? "SEAT_NO_SESSION");
     const sender = principal ?? await this.senderPrincipal(row, sessionId, config.hubGrant);
     if (!sender || !mayAccessSession(sender, projectId, sessionId)) return this.hold(row, "SENDER_UNAVAILABLE");
 
+    const fingerprint = createHash("sha256").update(JSON.stringify([await this.deps.revision(projectId), sessionId,
+      sender.actorId, sender.origin ?? null, ...facts.changes])).digest("hex");
+    const before = this.refusals.get(row.messageId);
+    // The pump only; a person sending, or a change it can see, asks again at once.
+    if (!principal && before?.fingerprint === fingerprint && Date.now() < before.notBefore) return row;
+    const refuse = async (code: string) => {
+      const tries = before?.fingerprint === fingerprint ? before.tries + 1 : 1;
+      this.refusals.set(row.messageId, { fingerprint, tries, notBefore: Date.now() + Math.min(3000 * 2 ** (tries - 1), MAX_BACKOFF_MS) });
+      return this.hold(row, await this.holdCode(row, projectId, sessionId, code));
+    };
+    const problem = await this.deps.authority(sender, projectId, sessionId, row.context?.taskId);
+    if (problem) return refuse(problem.code);
+
     let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
     const direct = this.deps.directInput;
-    const interject = async (expectedTurnId: string | null) => {
-      const receipt = await direct!.submit(sender, projectId, sessionId, { inputId: targetId, operationId: row.operationId,
-        content: row.content, ...(row.context ? { context: row.context } : {}), expectedTurnId });
-      if (receipt.state === "rejected") return receipt.queuedMessageId ? sent("posted", "SESSION_BUSY") : null;
-      // Accepted, or its outcome is not known yet: either way it must not be sent a second time.
-      return sent("interjected", null);
-    };
     // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
     if (facts.busy && direct && whenBusy === "interject" && targetId === row.messageId) {
       const capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
       if (capability.available && capability.mode === "steer") {
-        try {
-          const done = await interject(capability.expectedTurnId);
-          if (done) return done;
-        } catch (error) {
-          // Nothing proves it was sent: queue it below. A reserved interjection with this ID is picked up there.
-          if (!(error instanceof DomainError)) throw error;
+        const command = { inputId: targetId, operationId: row.operationId, content: row.content,
+          ...(row.context ? { context: row.context } : {}), expectedTurnId: capability.expectedTurnId };
+        const claim = this.claim(row, sessionId, targetId, "interjected", null);
+        // A second try only for an input that was reserved and then proved unsent.
+        for (let tries = 0; ; tries++) {
+          try { return await this.settle(row, targetId, await direct.submit(sender, projectId, sessionId, command, claim)); }
+          catch (error) {
+            if (!(error instanceof DomainError)) throw error;
+            // Nothing was reserved, so nothing was sent: queue it below.
+            if ((await this.stored(row)).state !== "sent") break;
+            // Reserved: it counts as sent, unless the refusal proves it never left.
+            if (error.code !== "SESSION_INPUT_BUSY") return this.stored(row);
+            if (tries) return this.settle(row, targetId, { state: "rejected", sessionId });
+          }
         }
       } else if (capability.reasonCode === "NATIVE_STEER_UNAVAILABLE" || capability.reasonCode === "NATIVE_UNAVAILABLE") waitCode = "STEER_UNSUPPORTED";
       else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
@@ -327,25 +426,37 @@ export class SeatService {
     }
     let result: CommandResult;
     try {
-      result = await this.deps.execute(sender, { type: "session.message.post", projectId, operationId: randomUUID(), messageId: targetId,
-        target: { kind: "owned", sessionId }, content: row.content, ...(row.context ? { context: row.context } : {}) });
+      result = await this.deps.execute(sender, { type: "session.message.post", projectId,
+        operationId: operationFor(projectId, targetId, sessionId, fingerprint), messageId: targetId,
+        target: { kind: "owned", sessionId }, content: row.content, ...(row.context ? { context: row.context } : {}) },
+      this.claim(row, sessionId, targetId, "posted", waitCode));
     } catch (error) {
-      if (error instanceof DomainError && error.code === "FORBIDDEN") return this.hold(row, "SENDER_UNAVAILABLE");
+      if (error instanceof DomainError && error.code === "FORBIDDEN") return refuse(error.code);
       throw error;
     }
     if (result.status === "applied") {
-      const done = await sent("posted", waitCode);
+      this.refusals.delete(row.messageId);
       this.deps.posted();
-      return done;
+      return this.stored(row);
     }
-    if (result.code === "INPUT_ID_IS_DIRECT_INPUT" && direct) {
-      const receipt = await direct.get(sender, projectId, targetId);
-      return await interject(receipt.expectedTurnId) ?? this.hold(row, "SESSION_STATE_UNKNOWN");
-    }
-    if (result.code === "SESSION_NOT_READY") return this.hold(row, "SESSION_STATE_UNKNOWN");
-    if (result.code === "MESSAGE_GRANT_MISSING" || result.code === "SESSION_BINDING_CHANGED")
-      return this.hold(row, await this.deps.signer(projectId, sessionId) ? "MESSAGE_GRANT_MISSING" : "RECIPIENT_UNIDENTIFIED");
-    return this.hold(row, "MESSAGE_ROUTE_DENIED");
+    // An interjection with this ID is already on record, wherever it went: the record says what happened to the words.
+    if (result.code === "INPUT_ID_IS_DIRECT_INPUT" && direct)
+      return this.settle(row, targetId, await direct.get(sender, projectId, targetId));
+    return refuse(result.code);
+  }
+
+  /** Says what the refusal was about; one that fits none of these says so instead of blaming the team's rules. */
+  private async holdCode(row: SeatMessageRecord, projectId: string, sessionId: string, code: string): Promise<SeatHoldCode> {
+    if (code === "COMMUNICATION_TASK_REQUIRED") return "MESSAGE_ROUTE_DENIED";
+    if (code === "TASK_REVISION_MISMATCH" || code === "CONTEXT_NOT_FOUND") return "TASK_MISMATCH";
+    if (code === "INVALID_REVIEW_NOMINATION") return "REVIEW_NOMINATION_INVALID";
+    if (code === "ALREADY_EXISTS") return "MESSAGE_ID_TAKEN";
+    if (code === "FORBIDDEN") return "SENDER_UNAVAILABLE";
+    if (code === "SESSION_NOT_READY") return "SESSION_STATE_UNKNOWN";
+    if (code === "MESSAGE_GRANT_MISSING" || code === "SESSION_BINDING_CHANGED")
+      return await this.deps.signer(projectId, sessionId) ? "MESSAGE_GRANT_MISSING" : "RECIPIENT_UNIDENTIFIED";
+    this.complain(row, new Error(`refused with ${code}`));
+    return "DELIVERY_REFUSED";
   }
 
   /** Who held words are sent as later: the sender's identity as it is configured now, never a copy of an old right. */
@@ -364,12 +475,20 @@ export class SeatService {
     const stopped = new Set<string>();
     for (const row of held) {
       const lane = `${row.seatId}\u0000${row.senderActorId}`;
-      if (stopped.has(lane)) {
-        if (!row.held) await this.hold(row, "EARLIER_MESSAGE_HELD");
-        continue;
+      // One that cannot be delivered holds up its own lane and nothing else.
+      try {
+        if (stopped.has(lane)) {
+          if (!row.held) await this.hold(row, "EARLIER_MESSAGE_HELD");
+        } else if ((await this.deliver(row, null, "queue")).state === "held") stopped.add(lane);
+      } catch (error) {
+        stopped.add(lane);
+        this.complain(row, error);
       }
-      if ((await this.deliver(row, null, "queue")).state === "held") stopped.add(lane);
     }
+  }
+  /** Delivery after a change that is already saved: its failure must not read as the change's. */
+  private async deliverAfter(projectId: string): Promise<void> {
+    await this.deliverHeld(projectId).catch(error => console.warn(`Held seat messages were not delivered: ${message(error)}`));
   }
 
   async held(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
@@ -398,14 +517,15 @@ export class SeatService {
       if (current.senderActorId !== principal.actorId || !hasPermission(principal, projectId, "session"))
         throw new DomainError("FORBIDDEN", "只有发话人可以撤回还没送出的话。");
       if (current.state === "cancelled") return current;
-      if (current.state !== "held" || this.inFlight.has(`${projectId}\u0000${messageId}`))
+      // A delivery under way claims the row in its own transaction, so whichever commits first stands.
+      if (current.state !== "held")
         throw new DomainError("SEAT_MESSAGE_NOT_HELD", "这句话已经送进会话，不能在席位这里撤回。");
       if (current.version !== request.expectedVersion) throw new DomainError("VERSION_CONFLICT", "message changed", current.version);
       const next: SeatMessageRecord = { ...current, state: "cancelled", held: null, version: current.version + 1, updatedAt: this.deps.now() };
       await store.updateMessage(next, current.version);
       return next;
     });
-    await this.deliverHeld(projectId);
+    await this.deliverAfter(projectId);
     return this.read(projectId, row);
   }
 
@@ -471,7 +591,8 @@ export class SeatService {
         const seatId = randomUUID(), operationId = first ? request.operationId : randomUUID();
         first = false;
         await store.insert({ projectId, seatId, roleId: entry.roleId, name: entry.name, currentSeq: 0, currentSessionId: null,
-          operationId, createdBy: principal.actorId, createdAt: this.deps.now() });
+          operationId, createdReason: null, createdBy: principal.actorId,
+          createdAt: this.deps.now() });
         for (const [index, tenure] of entry.tenures.entries()) await store.appendHistory({ seatId, sessionId: tenure.sessionId,
           at: tenure.startedAt, actorId: tenure.by, reason: tenure.reason, source: "history", teamVersion: tenure.teamVersion,
           operationId, missingGrants: [] }, index === entry.tenures.length - 1);

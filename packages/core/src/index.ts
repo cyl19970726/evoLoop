@@ -225,7 +225,7 @@ function pageLimit(limit = 50): number {
 
 const STAGE_CHOICE_MESSAGE = "Choose one: (a) stageId, the id of an active stage (a stage Task also needs consumer, evidence and stopCondition); or (b) noStageReason, why this Task is not part of any stage (leave stageId out or write null).";
 const STAGE_SET_MESSAGE = "Choose one: stageId (an active stage), or stageId: null plus noStageReason.";
-type SessionMessagePostGuard = (reader: Reader, command: Extract<Command, { type: "session.message.post" }>) => Promise<void>;
+type SessionMessagePostGuard = (tx: Transaction, command: Extract<Command, { type: "session.message.post" }>) => Promise<void>;
 
 function checkAcceptanceSequence(boundary: string | null | undefined, precondition: string | null | undefined) {
   if (boundary === "merged" && precondition === "release")

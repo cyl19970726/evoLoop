@@ -10,6 +10,8 @@ CREATE TABLE agent_seat (
   -- Null for a seat that never had a Session, and briefly inside one transaction while two seats exchange Sessions.
   current_session_id uuid,
   operation_id uuid NOT NULL,
+  -- Why it was registered, to tell a repeat of the request from another one; null for a seat imported from team history.
+  create_reason text,
   created_by text NOT NULL CHECK(length(btrim(created_by)) > 0),
   created_at timestamptz NOT NULL,
   PRIMARY KEY(project_id, seat_id),
@@ -55,6 +57,7 @@ CREATE TABLE agent_seat_message (
   content text NOT NULL CHECK(length(btrim(content)) BETWEEN 1 AND 16000),
   context_task_id uuid,
   context_task_revision_id uuid,
+  when_busy text NOT NULL CHECK(when_busy IN ('interject','queue')),
   state text NOT NULL CHECK(state IN ('held','sent','cancelled')),
   delivery text CHECK(delivery IN ('interjected','posted')),
   -- The Session that has the words; null while they are held.

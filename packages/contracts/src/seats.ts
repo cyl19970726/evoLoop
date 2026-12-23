@@ -43,7 +43,8 @@ export interface SeatTenure {
 
 /** Why words for a seat are kept by the service and not yet in any Session. */
 export type SeatHoldCode = SessionSendBlockCode | "SEAT_NO_SESSION" | "SESSION_MESSAGES_UNAVAILABLE" |
-  "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED";
+  "MESSAGE_GRANT_MISSING" | "MESSAGE_ROUTE_DENIED" | "SENDER_UNAVAILABLE" | "EARLIER_MESSAGE_HELD" | "RECIPIENT_UNIDENTIFIED" |
+  "TASK_MISMATCH" | "REVIEW_NOMINATION_INVALID" | "MESSAGE_ID_TAKEN" | "DELIVERY_REFUSED";
 export interface SeatBlock {
   code: SeatHoldCode;
   /** In plain words. */
@@ -124,12 +125,13 @@ export interface SeatSuccessionPreview {
 /** Stored rows and the store a transaction offers (adapter-postgres). */
 export interface SeatRecord {
   projectId: string; seatId: string; roleId: string; name: string; currentSeq: number; currentSessionId: string | null;
-  operationId: string; createdBy: string; createdAt: string;
+  operationId: string; createdReason: string | null; createdBy: string; createdAt: string;
 }
 export interface SeatTenureRecord extends SeatTenure { seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[] }
 export interface SeatMessageRecord {
   projectId: string; seatId: string; messageId: string; operationId: string; senderActorId: string; senderOrigin: "hub" | null;
-  content: string; context: MessageTaskContext | null; state: SeatMessage["state"]; delivery: SeatMessage["delivery"];
+  content: string; context: MessageTaskContext | null; whenBusy: "interject" | "queue";
+  state: SeatMessage["state"]; delivery: SeatMessage["delivery"];
   sessionId: string | null; sessionMessageId: string | null; held: SeatBlock | null; waitCode: SeatWaitCode | null;
   orderedAt: string; version: number; createdAt: string; updatedAt: string;
 }

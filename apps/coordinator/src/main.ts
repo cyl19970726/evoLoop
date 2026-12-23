@@ -1353,9 +1353,24 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
     catch { return false; }
   },
 }) : undefined;
+// The web entry and seat delivery refuse a message with the same read-only check, before anything is journalled.
+const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string) => {
+  if (!mayAccessSession(principal, projectId, sessionId))
+    return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
+  try {
+    await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
+      origin:principal.origin, action:"message", taskId}));
+    return null;
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    return {code:error.code, message:error.message};
+  }
+};
 // Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
 const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
-  execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true),
+  authority: messageSendAuthority,
+  revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
   identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
   grants: async projectId => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1539,18 +1554,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
     skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
     claudeContextMode: runtimeConfig?.claude?.contextMode ?? null }, principal, projectId, roleId),
-  messageSendAuthority: async (principal, projectId, sessionId, taskId) => {
-    if (!mayAccessSession(principal, projectId, sessionId))
-      return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
-    try {
-      await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
-        origin:principal.origin, action:"message", taskId}));
-      return null;
-    } catch (error) {
-      if (!(error instanceof DomainError)) throw error;
-      return {code:error.code, message:error.message};
-    }
-  },
+  messageSendAuthority,
   sessionPreparation: async input => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const cli=current.runtime?.enabled ? await prepareMaterialCli(current.runtime.materialCli,input,

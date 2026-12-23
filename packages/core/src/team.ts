@@ -33,15 +33,19 @@ export async function requireNoHumanHandoff(reader: Reader, taskId: string) {
     fail("TASK_HANDED_OFF", "Release the existing personal handoff before dispatching again");
 }
 
-/** Route identity comes from the authenticated sender and the target's business binding. */
 /** Seats follow their member's new Session in the same transaction. What cannot follow is reported; the team is still applied. */
 async function followSeats(tx: Transaction, input: Parameters<NonNullable<Transaction["seats"]>["followTeam"]>[0]): Promise<string[]> {
   const seats = tx.seats;
   if (!seats) return [];
   try { return await tx.savepoint(() => seats.followTeam(input)); }
-  catch { return ["席位没有跟着换会话：这一步出错，团队设置已照常生效。请核对各席位的主会话。"]; }
+  catch (error) {
+    const why = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+    console.warn(`Seats did not follow the team: ${why}`);
+    return [`席位没有跟着换会话，团队设置已照常生效。请核对各席位的主会话。原因：${why}`];
+  }
 }
 
+/** Route identity comes from the authenticated sender and the target's business binding. */
 export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
   deps: WorkflowDependencies, confirmationEntry?: string) {
   const check = (sessionId: string | undefined, action: "message" | "dispatch" | "manual", taskId?: string | null, receiver?: string | null) =>
