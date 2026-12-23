@@ -2,6 +2,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
+import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
 import { ask, topicValue, watchTopic } from "./store";
@@ -49,6 +51,21 @@ export function useResource(name: ResourceName, id?: string): Snapshot<unknown> 
 export function useChat(target: ChatTarget): Snapshot<ChatView> {
   const { id: spaceId } = useSpace();
   return useTopic<{ kind: "chat"; spaceId: string; target: ChatTarget }, Snapshot<ChatView>>({ kind: "chat", spaceId, target }, applyChat) ?? nothing;
+}
+const asking = new Set<string>();
+/**
+ * For the row that draws a message: the service cuts long ones in its list (`truncated`, after 4096 bytes: some 1300 Chinese characters), so a cut one
+ * that is drawn is read whole, and grows in place. Offline, or when it fails, it stays cut; it is tried again when the row is next drawn or the link is back.
+ */
+export function useWholeMessage(sessionKey: SessionKey, entry: WorkspaceEntry): void {
+  const { id: spaceId } = useSpace(), online = useLink().state === "online", { turnId, nativeItemId } = entry;
+  const cut = entry.kind === "message" && entry.truncated && entry.state !== "running";
+  useEffect(() => {
+    const name = `${spaceId}:${sessionKey}:${turnId}:${nativeItemId}`;
+    if (!cut || !online || !turnId || !nativeItemId || asking.has(name)) return;
+    asking.add(name);
+    void ask("chat.entry", { spaceId, sessionKey, turnId, nativeItemId }).finally(() => asking.delete(name));
+  }, [spaceId, sessionKey, turnId, nativeItemId, cut, online]);
 }
 export function useOperations(): PendingOperation[] {
   const { id: spaceId } = useSpace();

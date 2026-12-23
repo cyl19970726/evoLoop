@@ -5195,7 +5195,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="pulse-dot"></div>
         <h1>代码包怎样装配成进程</h1>
       </div>
-      <p class="subtitle">协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台和 CLI 只是客户端</p>
+      <p class="subtitle">协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台、Mac 客户端和 CLI 只是客户端</p>
     </div>
 
 
@@ -5205,7 +5205,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
          data-preset-badge-editorial-plate="ARCHIFY / 图版 04">
       <svg viewBox="0 0 1276 716" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
         <title id="archify-diagram-title">代码包怎样装配成进程</title>
-        <desc id="archify-diagram-description">协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台和 CLI 只是客户端</desc>
+        <desc id="archify-diagram-description">协调服务装配 core 与边界包，独占项目数据；Hub 单独一个进程和一个库；工作台、Mac 客户端和 CLI 只是客户端</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -5256,67 +5256,85 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 385 108 L 385 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="wb" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="0" data-composition-points="385,108;385,230" data-composition-crossover="halo" data-composition-independent="true" d="M 385 108 L 385 230" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 145 108 L 145 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="desk" data-edge-to="api" data-edge-label="查询、命令、事件流" data-edge-key="0" data-composition-points="145,108;145,230" data-composition-crossover="halo" data-composition-independent="true" d="M 145 108 L 145 230" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 625 108 L 625 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="cli" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="1" data-composition-points="625,108;625,230" data-composition-crossover="halo" data-composition-independent="true" d="M 625 108 L 625 230" class="a-emphasis" data-animate="edge" style="--step:1" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 385 108 L 385 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="wb" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="1" data-composition-points="385,108;385,230" data-composition-crossover="halo" data-composition-independent="true" d="M 385 108 L 385 230" class="a-emphasis" data-animate="edge" style="--step:1" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 865 108 L 865 230" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="hub" data-edge-to="api" data-edge-label="转发请求 · 长连接由协调服务发起" data-edge-key="2" data-composition-points="865,108;865,230" data-composition-crossover="halo" data-composition-independent="true" d="M 865 108 L 865 230" class="a-dashed" data-animate="edge" style="--step:2" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 625 108 L 625 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cli" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="2" data-composition-points="625,108;625,230" data-composition-crossover="halo" data-composition-independent="true" d="M 625 108 L 625 230" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 970 74 L 1000 74" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="hub" data-edge-to="hubpg" data-edge-key="3" data-composition-points="970,74;1000,74" data-composition-crossover="halo" data-composition-independent="true" d="M 970 74 L 1000 74" class="a-default" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 865 108 L 865 230" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="hub" data-edge-to="api" data-edge-label="转发请求 · 长连接由协调服务发起" data-edge-key="3" data-composition-points="865,108;865,230" data-composition-crossover="halo" data-composition-independent="true" d="M 865 108 L 865 230" class="a-dashed" data-animate="edge" style="--step:3" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 234 298 L 234 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="pgad" data-edge-key="4" data-composition-points="234,298;234,390" data-composition-crossover="halo" data-composition-independent="true" d="M 234 298 L 234 390" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 970 74 L 1000 74" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="hub" data-edge-to="hubpg" data-edge-key="4" data-composition-points="970,74;1000,74" data-composition-crossover="halo" data-composition-independent="true" d="M 970 74 L 1000 74" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 474 298 L 474 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="blobad" data-edge-key="5" data-composition-points="474,298;474,390" data-composition-crossover="halo" data-composition-independent="true" d="M 474 298 L 474 390" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 234 298 L 234 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="pgad" data-edge-key="5" data-composition-points="234,298;234,390" data-composition-crossover="halo" data-composition-independent="true" d="M 234 298 L 234 390" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 625 298 L 625 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="gitad" data-edge-key="6" data-composition-points="625,298;625,390" data-composition-crossover="halo" data-composition-independent="true" d="M 625 298 L 625 390" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 474 298 L 474 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="blobad" data-edge-key="6" data-composition-points="474,298;474,390" data-composition-crossover="halo" data-composition-independent="true" d="M 474 298 L 474 390" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 776 298 L 776 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="rtad" data-edge-key="7" data-composition-points="776,298;776,390" data-composition-crossover="halo" data-composition-independent="true" d="M 776 298 L 776 390" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 625 298 L 625 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="gitad" data-edge-key="7" data-composition-points="625,298;625,390" data-composition-crossover="halo" data-composition-independent="true" d="M 625 298 L 625 390" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1016 298 L 1016 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api" data-edge-to="wxad" data-edge-key="8" data-composition-points="1016,298;1016,390" data-composition-crossover="halo" data-composition-independent="true" d="M 1016 298 L 1016 390" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 776 298 L 776 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="rtad" data-edge-key="8" data-composition-points="776,298;776,390" data-composition-crossover="halo" data-composition-independent="true" d="M 776 298 L 776 390" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:9">
-          <path data-graph-role="automatic-crossover-underlay" d="M 145 458 L 145 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="pgad" data-edge-to="pg" data-edge-label="同库事务读写" data-edge-key="9" data-composition-points="145,458;145,580" data-composition-crossover="halo" data-composition-independent="true" d="M 145 458 L 145 580" class="a-default" data-animate="edge" style="--step:9" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1016 298 L 1016 390" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="api" data-edge-to="wxad" data-edge-key="9" data-composition-points="1016,298;1016,390" data-composition-crossover="halo" data-composition-independent="true" d="M 1016 298 L 1016 390" class="a-default" data-animate="edge" style="--step:9" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 385 458 L 385 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="blobad" data-edge-to="blob" data-edge-label="临时写 · 核验 · 发布" data-edge-key="10" data-composition-points="385,458;385,580" data-composition-crossover="halo" data-composition-independent="true" d="M 385 458 L 385 580" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 145 458 L 145 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="pgad" data-edge-to="pg" data-edge-label="同库事务读写" data-edge-key="10" data-composition-points="145,458;145,580" data-composition-crossover="halo" data-composition-independent="true" d="M 145 458 L 145 580" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
-          <path data-graph-role="automatic-crossover-underlay" d="M 625 458 L 625 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="gitad" data-edge-to="git" data-edge-label="固定 commit 只读" data-edge-key="11" data-composition-points="625,458;625,580" data-composition-crossover="halo" data-composition-independent="true" d="M 625 458 L 625 580" class="a-dashed" data-animate="edge" style="--step:11" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 385 458 L 385 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="blobad" data-edge-to="blob" data-edge-label="临时写 · 核验 · 发布" data-edge-key="11" data-composition-points="385,458;385,580" data-composition-crossover="halo" data-composition-independent="true" d="M 385 458 L 385 580" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
-          <path data-graph-role="automatic-crossover-underlay" d="M 865 458 L 865 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="rtad" data-edge-to="rt" data-edge-label="启动并驱动" data-edge-key="12" data-composition-points="865,458;865,580" data-composition-crossover="halo" data-composition-independent="true" d="M 865 458 L 865 580" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 625 458 L 625 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="gitad" data-edge-to="git" data-edge-label="固定 commit 只读" data-edge-key="12" data-composition-points="625,458;625,580" data-composition-crossover="halo" data-composition-independent="true" d="M 625 458 L 625 580" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
+          <path data-graph-role="automatic-crossover-underlay" d="M 865 458 L 865 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="rtad" data-edge-to="rt" data-edge-label="启动并驱动" data-edge-key="13" data-composition-points="865,458;865,580" data-composition-crossover="halo" data-composition-independent="true" d="M 865 458 L 865 580" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:14">
           <path data-graph-role="automatic-crossover-underlay" d="M 1105 458 L 1105 580" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="wxad" data-edge-to="gw" data-edge-label="调用固定命令" data-edge-key="13" data-composition-points="1105,458;1105,580" data-composition-crossover="halo" data-composition-independent="true" d="M 1105 458 L 1105 580" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="wxad" data-edge-to="gw" data-edge-label="调用固定命令" data-edge-key="14" data-composition-points="1105,458;1105,580" data-composition-crossover="halo" data-composition-independent="true" d="M 1105 458 L 1105 580" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
+        <g id="node-desk" data-node-id="desk" data-node-label="apps/desktop" tabindex="0" role="button" aria-label="聚焦apps/desktop，Mac 应用 · contracts + ui, 架构组件" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="Mac 应用 · contracts + ui" data-node-context="架构组件">
+          <title>apps/desktop · Mac 应用 · contracts + ui · 架构组件</title>
+          <rect x="40" y="40" width="210" height="68" rx="8" class="c-mask"/>
+          <rect x="40" y="40" width="210" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:0" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(46 46) scale(0.6875)">
+            <rect x="2" y="3" width="12" height="10" rx="2"/>
+            <path d="M2 6.5h12"/>
+            <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+            <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="145" y="72" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">apps/desktop</text>
+        <text data-detail="context" x="145" y="88" class="t-muted" font-size="9" text-anchor="middle">Mac 应用 · contracts + ui</text>
+        </g>
+
         <g id="node-wb" data-node-id="wb" data-node-label="apps/workbench" tabindex="0" role="button" aria-label="聚焦apps/workbench，在浏览器里运行 · contracts + ui, 架构组件" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="在浏览器里运行 · contracts + ui" data-node-context="架构组件">
           <title>apps/workbench · 在浏览器里运行 · contracts + ui · 架构组件</title>
           <rect x="280" y="40" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="280" y="40" width="210" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:0" stroke-width="1.5"/>
+          <rect x="280" y="40" width="210" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(286 46) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
@@ -5330,7 +5348,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-cli" data-node-id="cli" data-node-label="apps/cli" tabindex="0" role="button" aria-label="聚焦apps/cli，每条命令一个进程 · contracts, 架构组件" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="每条命令一个进程 · contracts" data-node-context="架构组件">
           <title>apps/cli · 每条命令一个进程 · contracts · 架构组件</title>
           <rect x="520" y="40" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="520" y="40" width="210" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:1" stroke-width="1.5"/>
+          <rect x="520" y="40" width="210" height="68" rx="8" class="c-frontend" data-animate="node" style="--step:2" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(526 46) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
@@ -5344,7 +5362,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-hub" data-node-id="hub" data-node-label="apps/hub" tabindex="0" role="button" aria-label="聚焦apps/hub，账号 · 成员 · 机器转发, apps/hub 进程" aria-pressed="false" data-node-kind="backend" data-node-sublabel="账号 · 成员 · 机器转发" data-node-context="apps/hub 进程">
           <title>apps/hub · 账号 · 成员 · 机器转发 · apps/hub 进程</title>
           <rect x="760" y="40" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="760" y="40" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:2" stroke-width="1.5"/>
+          <rect x="760" y="40" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(766 46) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5355,7 +5373,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-hubpg" data-node-id="hubpg" data-node-label="Hub PostgreSQL" tabindex="0" role="button" aria-label="聚焦Hub PostgreSQL，独立库，不存项目内容, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel="独立库，不存项目内容" data-node-context="架构组件">
           <title>Hub PostgreSQL · 独立库，不存项目内容 · 架构组件</title>
           <rect x="1000" y="40" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="1000" y="40" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <rect x="1000" y="40" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:5" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(1006 46) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
@@ -5378,7 +5396,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-pgad" data-node-id="pgad" data-node-label="adapter-postgres" tabindex="0" role="button" aria-label="聚焦adapter-postgres，UnitOfWork · 迁移, apps/coordinator 进程 · 单活写者" aria-pressed="false" data-node-kind="backend" data-node-sublabel="UnitOfWork · 迁移" data-node-context="apps/coordinator 进程 · 单活写者">
           <title>adapter-postgres · UnitOfWork · 迁移 · apps/coordinator 进程 · 单活写者</title>
           <rect x="40" y="390" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="40" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:5" stroke-width="1.5"/>
+          <rect x="40" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 396) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5389,7 +5407,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-blobad" data-node-id="blobad" data-node-label="adapter-local-blobs" tabindex="0" role="button" aria-label="聚焦adapter-local-blobs，BlobStore, apps/coordinator 进程 · 单活写者" aria-pressed="false" data-node-kind="backend" data-node-sublabel="BlobStore" data-node-context="apps/coordinator 进程 · 单活写者">
           <title>adapter-local-blobs · BlobStore · apps/coordinator 进程 · 单活写者</title>
           <rect x="280" y="390" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="280" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <rect x="280" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(286 396) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5400,7 +5418,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-gitad" data-node-id="gitad" data-node-label="adapter-git-documents" tabindex="0" role="button" aria-label="聚焦adapter-git-documents，DocumentSource, apps/coordinator 进程 · 单活写者" aria-pressed="false" data-node-kind="backend" data-node-sublabel="DocumentSource" data-node-context="apps/coordinator 进程 · 单活写者">
           <title>adapter-git-documents · DocumentSource · apps/coordinator 进程 · 单活写者</title>
           <rect x="520" y="390" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="520" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
+          <rect x="520" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(526 396) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5411,7 +5429,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-rtad" data-node-id="rtad" data-node-label="两个运行时适配包" tabindex="0" role="button" aria-label="聚焦两个运行时适配包，codex-app-server · claude-agent-sdk, apps/coordinator 进程 · 单活写者" aria-pressed="false" data-node-kind="backend" data-node-sublabel="codex-app-server · claude-agent-sdk" data-node-context="apps/coordinator 进程 · 单活写者">
           <title>两个运行时适配包 · codex-app-server · claude-agent-sdk · apps/coordinator 进程 · 单活写者</title>
           <rect x="760" y="390" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="760" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:8" stroke-width="1.5"/>
+          <rect x="760" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:9" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(766 396) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5422,7 +5440,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-wxad" data-node-id="wxad" data-node-label="connector-wechat" tabindex="0" role="button" aria-label="聚焦connector-wechat，网关命令白名单, apps/coordinator 进程 · 单活写者" aria-pressed="false" data-node-kind="backend" data-node-sublabel="网关命令白名单" data-node-context="apps/coordinator 进程 · 单活写者">
           <title>connector-wechat · 网关命令白名单 · apps/coordinator 进程 · 单活写者</title>
           <rect x="1000" y="390" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="1000" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:9" stroke-width="1.5"/>
+          <rect x="1000" y="390" width="210" height="68" rx="8" class="c-backend" data-animate="node" style="--step:10" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1006 396) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -5433,7 +5451,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-pg" data-node-id="pg" data-node-label="项目 PostgreSQL" tabindex="0" role="button" aria-label="聚焦项目 PostgreSQL，任务 · 文档 · 运行记录, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel="任务 · 文档 · 运行记录" data-node-context="架构组件">
           <title>项目 PostgreSQL · 任务 · 文档 · 运行记录 · 架构组件</title>
           <rect x="40" y="580" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="40" y="580" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:10" stroke-width="1.5"/>
+          <rect x="40" y="580" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:11" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(46 586) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
@@ -5445,7 +5463,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <g id="node-blob" data-node-id="blob" data-node-label="Blob 目录" tabindex="0" role="button" aria-label="聚焦Blob 目录，较大原件，按 hash 存, 架构组件" aria-pressed="false" data-node-kind="database" data-node-sublabel="较大原件，按 hash 存" data-node-context="架构组件">
           <title>Blob 目录 · 较大原件，按 hash 存 · 架构组件</title>
           <rect x="280" y="580" width="210" height="68" rx="8" class="c-mask"/>
-          <rect x="280" y="580" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:11" stroke-width="1.5"/>
+          <rect x="280" y="580" width="210" height="68" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(286 586) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
@@ -5491,15 +5509,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </g>
 
         <!-- Connection labels -->
-        <g data-detail="context" data-edge-from="wb" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="0">
+        <g data-detail="context" data-edge-from="desk" data-edge-to="api" data-edge-label="查询、命令、事件流" data-edge-key="0">
+          <rect x="42.600000000000016" y="162" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="90.80000000000001" y="172" class="t-edge-emphasis" font-size="8" text-anchor="middle">查询、命令、事件流</text>
+        </g>
+        <g data-detail="context" data-edge-from="wb" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="1">
           <rect x="321" y="162" width="58" height="14" rx="3" class="c-mask"/>
           <text x="350" y="172" class="t-edge-emphasis" font-size="8" text-anchor="middle">查询与命令</text>
         </g>
-        <g data-detail="context" data-edge-from="cli" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="1">
+        <g data-detail="context" data-edge-from="cli" data-edge-to="api" data-edge-label="查询与命令" data-edge-key="2">
           <rect x="561" y="162" width="58" height="14" rx="3" class="c-mask"/>
           <text x="590" y="172" class="t-edge-emphasis" font-size="8" text-anchor="middle">查询与命令</text>
         </g>
-        <g data-detail="context" data-edge-from="hub" data-edge-to="api" data-edge-label="转发请求 · 长连接由协调服务发起" data-edge-key="2">
+        <g data-detail="context" data-edge-from="hub" data-edge-to="api" data-edge-label="转发请求 · 长连接由协调服务发起" data-edge-key="3">
           <rect x="700.2" y="162" width="158.79999999999998" height="14" rx="3" class="c-mask"/>
           <text x="779.6" y="172" class="t-edge-dashed" font-size="8" text-anchor="middle">转发请求 · 长连接由协调服务发起</text>
         </g>
@@ -5509,31 +5531,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-        <g data-detail="context" data-edge-from="pgad" data-edge-to="pg" data-edge-label="同库事务读写" data-edge-key="9">
+        <g data-detail="context" data-edge-from="pgad" data-edge-to="pg" data-edge-label="同库事务读写" data-edge-key="10">
           <rect x="71.4" y="512" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="105.2" y="522" class="t-edge-default" font-size="8" text-anchor="middle">同库事务读写</text>
         </g>
-        <g data-detail="context" data-edge-from="blobad" data-edge-to="blob" data-edge-label="临时写 · 核验 · 发布" data-edge-key="10">
+        <g data-detail="context" data-edge-from="blobad" data-edge-to="blob" data-edge-label="临时写 · 核验 · 发布" data-edge-key="11">
           <rect x="273" y="512" width="106" height="14" rx="3" class="c-mask"/>
           <text x="326" y="522" class="t-edge-default" font-size="8" text-anchor="middle">临时写 · 核验 · 发布</text>
         </g>
-        <g data-detail="context" data-edge-from="gitad" data-edge-to="git" data-edge-label="固定 commit 只读" data-edge-key="11">
+        <g data-detail="context" data-edge-from="gitad" data-edge-to="git" data-edge-label="固定 commit 只读" data-edge-key="12">
           <rect x="532.2" y="512" width="86.8" height="14" rx="3" class="c-mask"/>
           <text x="575.6" y="522" class="t-edge-dashed" font-size="8" text-anchor="middle">固定 commit 只读</text>
         </g>
-        <g data-detail="context" data-edge-from="rtad" data-edge-to="rt" data-edge-label="启动并驱动" data-edge-key="12">
+        <g data-detail="context" data-edge-from="rtad" data-edge-to="rt" data-edge-label="启动并驱动" data-edge-key="13">
           <rect x="801" y="512" width="58" height="14" rx="3" class="c-mask"/>
           <text x="830" y="522" class="t-edge-default" font-size="8" text-anchor="middle">启动并驱动</text>
         </g>
-        <g data-detail="context" data-edge-from="wxad" data-edge-to="gw" data-edge-label="调用固定命令" data-edge-key="13">
+        <g data-detail="context" data-edge-from="wxad" data-edge-to="gw" data-edge-label="调用固定命令" data-edge-key="14">
           <rect x="1031.4" y="512" width="67.6" height="14" rx="3" class="c-mask"/>
           <text x="1065.2" y="522" class="t-edge-default" font-size="8" text-anchor="middle">调用固定命令</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
         <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="apps/coordinator 进程 · 单活写者">
-          <rect data-graph-role="structural-frame-label-mask" x="18" y="210" width="182.79999999999998" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="22" y="223" class="t-cloud" font-size="9" font-weight="600">apps/coordinator 进程 · 单活写者</text>
+          <rect data-graph-role="structural-frame-label-mask" x="153" y="210" width="182.79999999999998" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="157" y="223" class="t-cloud" font-size="9" font-weight="600">apps/coordinator 进程 · 单活写者</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="apps/hub 进程">

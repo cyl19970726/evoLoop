@@ -257,3 +257,43 @@ test("the copy keeps no full input or output of a step, and lets go of what is f
   assert.equal(store.turns(sessionKey, ["t0", "t19"]).length, 1);
   assert.equal(store.chat(sessionKey)!.olderCursor, "?");
 });
+
+test("words that begin a Turn stand above what it does, at once; a Turn that was cut off leaves no step running", async t => {
+  const { from, chat, send } = await open(t, 5);
+  from.direct = { mode: "start", expectedTurnId: null };
+  await send("开始吧");
+  await chat.until(() => !outgoing(chat).length && bodies(chat.last).includes("开始吧"));
+  from.send({ kind: "chat.turn", ...frame, turn: turn("turn-new", "running", minute(99)) });
+  from.send({ kind: "chat.item", ...frame, turnId: "turn-new", entry: step("s9", "turn-new", { state: "running" }) as never });
+  await chat.until(item => bodies(item).at(-1) === "[tool]");
+  assert.deepEqual(bodies(chat.last).slice(-2), ["开始吧", "[tool]"]);
+  assert.equal(bodies(chat.last).filter(body => body === "开始吧").length, 1);
+  // The service's own record keeps saying "running" for a step nobody finished.
+  const record = from.chats.get(sessionKey)!;
+  record.native.push(step("s9", "turn-new", { state: "running" })); record.turns.at(-1)!.state = "interrupted";
+  const state = () => (chat.last!.data!.segments[0]!.entries.find(entry => entry.nativeItemId === "s9") as { state: string } | undefined)?.state;
+  for (let round = 1; round <= 2; round += 1) {
+    const reads = from.requests.filter(path => path.includes("/timeline")).length;
+    from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(round), revision: 1, sessionId, seatId: null });
+    await chat.until(item => from.requests.filter(path => path.includes("/timeline")).length > reads && item.freshness === "current");
+    assert.equal(state(), "unknown", `after reading ${round} times`);
+  }
+});
+
+test("the whole of an entry: a cut answer takes its place in the chat and stays, a step's output is only handed over", async t => {
+  const { from, chat, request, spaceId } = await open(t, 3), record = from.chats.get(sessionKey)!;
+  const long = "长".repeat(16_000);
+  record.native.push(answer("long", "t0", long.slice(0, 4096), { truncated: true }), step("s", "t0"));
+  from.whole.set("long", answer("long", "t0", long)).set("s", step("s", "t0", { detail: { input: "npm test", output: "全部输出", error: null, resources: [] } }));
+  from.drop();
+  await chat.until(item => bodies(item).length === 5);
+  const get = (nativeItemId: string) => request("chat.entry", { spaceId, sessionKey, turnId: "t0", nativeItemId });
+  assert.ok((await get("long")).ok);
+  await chat.until(item => bodies(item)[3] === long);
+  const reply = await get("s") as { ok: true; value: { detail: { output: string } } };
+  assert.equal(reply.value.detail.output, "全部输出");
+  from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(1), revision: 1, sessionId, seatId: null });
+  await chat.until(item => item.freshness === "checking"); await chat.until(item => item.freshness === "current");
+  assert.equal(bodies(chat.last)[3], long, "reading the list again does not cut it");
+  assert.ok(!JSON.stringify(chat.last).includes("全部输出"));
+});

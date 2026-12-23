@@ -122,8 +122,8 @@ Accept: text/event-stream
 | 状态 | `code` | 客户端 |
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | `after` 不是整数。改代码 |
-| 401 | `UNAUTHENTICATED` | 令牌不对或已收回。停止重试，回登录页，删掉这个身份的本机内容 |
-| 403 | `FORBIDDEN` | 不是项目成员，或是 worker。停止重试，删掉这个项目的本机内容 |
+| 401 | `UNAUTHENTICATED` | 令牌不对或已收回。停止重试，回登录页，删掉令牌和这个身份读来的本机内容；没发出去的草稿留着，同一个身份再登录就回来，别的身份看不到 |
+| 403 | `FORBIDDEN` | 不是项目成员，或是 worker。停止重试，删掉这个项目读来的本机内容，草稿同样留着 |
 | 404 | `NOT_FOUND` | 没有这个项目。停止重试 |
 | 501 | `STREAM_VIA_HUB_UNSUPPORTED` | 经 Hub 连的。停止重试，说明原因 |
 | 503 | `RESULT_UNCONFIRMED` | 按间隔重试 |

@@ -62,6 +62,11 @@ export class ChatLog {
   }
 
   private indexOf(entry: WorkspaceEntry): number { return this.native.lastIndexOf(entry); }
+  /** The record often never says how a step ended when its Turn was cut off: that is not known, but it is not running. */
+  private honest(entry: WorkspaceEntry): WorkspaceEntry {
+    const turn = entry.kind === "tool" && entry.state === "running" && entry.turnId ? this.turns.get(entry.turnId) : undefined;
+    return turn && ended(turn.state) ? { ...entry, state: "unknown" } as WorkspaceEntry : entry;
+  }
   private replace(at: number, entry: WorkspaceEntry): void {
     const key = entryKey(entry);
     if (this.native[at] === entry) return;
@@ -69,6 +74,7 @@ export class ChatLog {
   }
   private insert(at: number, entries: WorkspaceEntry[]): void {
     if (!entries.length) return;
+    entries = entries.map(entry => this.honest(entry));
     this.native.splice(at, 0, ...entries);
     for (const entry of entries) { const key = entryKey(entry); this.byKey.set(key, entry); this.dirty.add(key); this.removed.delete(key); }
     this.version += 1;
@@ -93,7 +99,7 @@ export class ChatLog {
       if (!known) { if (at < 0) waiting.push(entry); else { this.insert(at, [entry]); at += 1; } continue; }
       let index = this.indexOf(known);
       if (waiting.length) { this.insert(index, waiting); index += waiting.length; waiting = []; }
-      this.replace(index, newer(known, entry));
+      this.replace(index, newer(known, this.honest(entry)));
       at = Math.max(at, index + 1);
     }
     this.insert(place === "above" ? 0 : this.native.length, waiting);
@@ -113,11 +119,10 @@ export class ChatLog {
     for (const turn of turns) {
       const known = this.turns.get(turn.id), next = known ? newerTurn(known, turn) : turn;
       if (next !== known) { this.turns.set(turn.id, next); this.dirtyTurns.add(turn.id); this.version += 1; }
-      // The record often never says how a step ended when its Turn was cut off: that is not known, but it is not running.
       if (!ended(next.state) || known && ended(known.state)) continue;
       for (let index = this.native.length - 1; index >= 0; index -= 1) {
         const entry = this.native[index]!;
-        if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, { ...entry, state: "unknown" });
+        if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, this.honest(entry));
       }
     }
   }
@@ -147,7 +152,7 @@ export class ChatLog {
   /** One entry as it is now. */
   take(entry: WorkspaceEntry): void {
     const known = this.byKey.get(entryKey(entry));
-    if (known) this.replace(this.indexOf(known), newer(known, entry)); else this.insert(this.native.length, [entry]);
+    if (known) this.replace(this.indexOf(known), newer(known, this.honest(entry))); else this.insert(this.native.length, [entry]);
   }
   /** False: a piece is missing, the timeline has to be read. */
   append(frame: ChatDeltaEvent): boolean {

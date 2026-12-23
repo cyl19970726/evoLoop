@@ -1,5 +1,6 @@
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
@@ -69,6 +70,9 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
+  /** Turns the event stream says are running now, by Session. The stored state follows a second later. */
+  private readonly running = new Map<string, string>();
+  private overlaid: { body: unknown; key: string; shown: unknown } | null = null;
 
   constructor(private readonly deps: SpaceDeps) {
     const { api, store, info } = deps;
@@ -97,6 +101,7 @@ export class Space {
   setInFront(inFront: boolean): void {
     if (this.inFront === inFront) return;
     this.inFront = inFront;
+    this.running.clear(); this.reload({ name: "team" });
     if (inFront) this.chats.interrupted();
   }
   /** The window can be seen again. */
@@ -128,11 +133,17 @@ export class Space {
         return;
       }
       case "chat.delta": case "chat.item": case "chat.turn": case "chat.reset":
-        if (this.inFront) this.chats.frame(frame);
+        if (!this.inFront) return;
+        if (frame.kind === "chat.turn" && (frame.turn.state === "running" ? this.running.get(frame.sessionId) !== frame.turn.id : this.running.get(frame.sessionId) === frame.turn.id)) {
+          if (frame.turn.state === "running") this.running.set(frame.sessionId, frame.turn.id); else this.running.delete(frame.sessionId);
+          const team = this.open.get("team:"); if (team) this.emit(team);
+        }
+        this.chats.frame(frame);
         return;
       case "ready":
         store.transaction(() => { if (!frame.chat) store.deleteNativeChats(); store.setPosition(frame.head, frame.at); });
-        // Text is not sent again after a break.
+        // Text is not sent again after a break, nor is the end of a Turn.
+        this.running.clear();
         this.chats.interrupted();
         this.outbox.resumed();
         return;
@@ -164,6 +175,7 @@ export class Space {
 
   private linkChanged(view: LinkView): void {
     if (this.closed) return;
+    if (view.state !== "online") this.running.clear();
     this.deps.onLink(view);
     this.chats.linkChanged();
     for (const item of this.open.values()) {
@@ -208,7 +220,7 @@ export class Space {
   private snapshot(item: Open): Snapshot<unknown> {
     const { held, error } = item;
     const freshness = freshnessOf(this.link.view, { has: held !== null, stale: held?.stale === true, reading: item.reading, waiting: item.timer !== null, error });
-    return { data: held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
+    return { data: item.ref.name === "team" ? this.team() : held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
   }
   private emit(item: Open): void { const snapshot = this.snapshot(item); for (const listener of item.listeners) listener(snapshot); }
 
@@ -258,7 +270,17 @@ export class Space {
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
 
   private held<T>(name: "decisions" | "team"): T | null { return (this.open.get(`${name}:`)?.held?.data ?? null) as T | null; }
-  private sessionState(sessionId: string): ProjectSessionState | null { return this.held<TeamView>("team")?.members.find(member => member.sessionId === sessionId)?.state ?? null; }
+  /** The team, with those working whose Turn just began. The same object while nothing changed. */
+  private team(): TeamView | null {
+    const body = this.held<TeamView>("team"), key = [...this.running.keys()].join();
+    if (!body || !key) return body;
+    if (this.overlaid?.body !== body || this.overlaid.key !== key) {
+      const members = body.members.map(member => member.sessionId && this.running.has(member.sessionId) && (member.state === "idle" || member.state === "starting") ? { ...member, state: "working" as const } : member);
+      this.overlaid = { body, key, shown: { ...body, members } };
+    }
+    return this.overlaid.shown as TeamView;
+  }
+  private sessionState(sessionId: string): ProjectSessionState | null { return this.team()?.members.find(member => member.sessionId === sessionId)?.state ?? null; }
   /** A request with a time limit is over at that time, whatever the connection does. */
   private count(): void {
     const decisions = this.held<DecisionsForMe>("decisions");
@@ -282,6 +304,14 @@ export class Space {
     return () => undefined;
   }
   older(target: ChatTarget): void { if ("sessionKey" in target) this.chats.older(target.sessionKey); }
+  async entry(sessionKey: string, turnId: string, itemId: string): Promise<Reply<WorkspaceEntry>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，全文没有存在这台电脑上。" } };
+    try {
+      const entry = await this.deps.api.read<WorkspaceEntry>(projectPath(this.deps.info.projectId, `/session-work/${encodeURIComponent(sessionKey)}/timeline/items/${encodeURIComponent(itemId)}?${new URLSearchParams({ turnId })}`));
+      if (entry.kind === "message") this.chats.whole(sessionKey, entry);
+      return { ok: true, value: entry };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
   send(target: ChatTarget, content: string, whenBusy: "interject" | "queue"): Reply<{ operationId: string; messageId: string }> {
     if (!("sessionKey" in target) || !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };

@@ -6,7 +6,7 @@
 
 包是代码边界，进程是部署单位，Role 与 Session 是职责与承载关系，三者不逐一对应。下图是代码包怎样装配成进程、每个进程持有哪份数据。
 
-[![代码包装配成进程：工作台在浏览器里运行，CLI 每条命令一个进程，两者都向协调服务发查询与命令；协调服务一个进程里装配 core 和边界包，经 adapter-postgres 读写项目 PostgreSQL，经 adapter-local-blobs 读写 Blob 目录，按固定 commit 只读项目 Git，启动并驱动运行时进程，调用消息平台网关；Hub 是另一个进程，有自己的 PostgreSQL，协调服务主动连上 Hub 接收转发的请求](../assets/packages-processes.png)](../assets/packages-processes.html)
+[![代码包装配成进程：Mac 客户端是一个应用，工作台在浏览器里运行，CLI 每条命令一个进程，三者都向协调服务发查询与命令，客户端另收事件流；协调服务一个进程里装配 core 和边界包，经 adapter-postgres 读写项目 PostgreSQL，经 adapter-local-blobs 读写 Blob 目录，按固定 commit 只读项目 Git，启动并驱动运行时进程，调用消息平台网关；Hub 是另一个进程，有自己的 PostgreSQL，协调服务主动连上 Hub 接收转发的请求](../assets/packages-processes.png)](../assets/packages-processes.html)
 
 [打开交互图](../assets/packages-processes.html) · [Archify 图源](../assets/packages-processes.architecture.json)
 
@@ -78,7 +78,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 
 箭头 A → B 只表示 A 的 `package.json` 声明了 B、源码里可以导入 B；不表示运行时的请求、数据复制或权威转移。
 
-[![源码依赖分三层：最上是四个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
+[![源码依赖分三层：最上是五个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 和 desktop 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
 
 [打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
 

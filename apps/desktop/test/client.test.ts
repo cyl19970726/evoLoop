@@ -225,6 +225,16 @@ test("several projects: each keeps its connection, those not open only count wha
   assert.equal(see<TeamView>(app, second, { name: "team" }).all[0]!.data!.members.length, 5, "its team is there at once");
   assert.equal(from.connections(), before);
   assert.equal(from.requests.filter(path => path.includes("/events/stream")).length, asked, "opening it does not connect again");
+
+  // Back at the window after a break: nobody waits for the next attempt, and both projects are there.
+  await from.close();
+  const link = seeLink(app, second);
+  await link.until(item => item.state === "offline");
+  await new Promise(done => setTimeout(done, 300));
+  await service(t, Number(new URL(from.origin).port)).then(again => { again.tokens.get(token)!.projectIds = [projectId, otherProjectId]; });
+  app.lookedAt();
+  await link.until(item => item.state === "online");
+  await seeLink(app, first).until(item => item.state === "online");
 });
 
 test("a request whose time has passed no longer waits, without the service saying so", async t => {
@@ -267,4 +277,16 @@ test("signing out with unsent words asks once, then removes them too", async t =
   assert.equal(app.view().currentId, spaceId);
   assert.deepEqual(await app.logout(spaceId, true), { ok: true, value: { signedOut: true, unsent: 1 } });
   assert.deepEqual(files(dir).map(file => file.slice(dir.length + 1)), ["identities.json"]);
+});
+
+test("an agent is working from the moment its Turn begins, before the stored state says so", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), spaceId = await signedIn(app, from), team = see<TeamView>(app, spaceId, { name: "team" });
+  await team.until(item => item.freshness === "current");
+  await seeLink(app, spaceId).until(item => item.state === "online");
+  const idle = team.last!.data!.members.find(member => member.state === "idle")!, state = () => team.last!.data!.members.find(member => member.id === idle.id)!.state;
+  const send = (turnState: "running" | "completed") => from.send({ kind: "chat.turn", at: "", sessionId: idle.sessionId!, sessionKey: `owned:${idle.sessionId!}`, seatId: null, turn: { id: "t", state: turnState, startedAt: null, completedAt: null, origin: null } });
+  send("running"); await team.until(() => state() === "working");
+  send("completed"); await team.until(() => state() === "idle");
+  send("running"); await team.until(() => state() === "working");
+  from.drop(); await team.until(() => state() === "idle", "the end may have been missed");
 });

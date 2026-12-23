@@ -1,16 +1,17 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
+import type { SessionKey } from "@evoloop/contracts/session-work";
 import { Button, Textarea } from "@evoloop/ui";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../shared/bridge";
 import type { TeamMember } from "../../shared/team";
-import { ask, chatDraftKey, editMessage, useChat, useDraft, useLink, useSpace } from "../data/hooks";
+import { ask, chatDraftKey, editMessage, useChat, useDraft, useLink, useSpace, useWholeMessage } from "../data/hooks";
 import { LongList } from "../list/LongList";
 import { PageHead } from "../shell/PageHead";
 import { readTime, sessionStates } from "../shell/state";
 
 /**
  * A stand-in for package C2 (canvas boards Agent, AgentWide): it reads and sends for real, and looks like nothing. C2 replaces this file and keeps
- * using `useChat`, `useDraft`, `editMessage`, `LongList` and the `chat.*` requests as they are used here.
+ * using `useChat`, `useWholeMessage`, `useDraft`, `editMessage`, `LongList` and the `chat.*` requests as they are used here.
  */
 export function AgentPage({ member }: { member: TeamMember }) {
   const state = member.state && sessionStates[member.state];
@@ -25,14 +26,14 @@ export function AgentPage({ member }: { member: TeamMember }) {
 }
 
 const keyOf = (entry: WorkspaceEntry) => entry.id;
-function Line({ entry }: { entry: WorkspaceEntry }) {
+function Line({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceEntry }) {
+  useWholeMessage(sessionKey, entry);
   if (entry.kind === "tool") return <p className="truncate px-5 py-0.5 text-label text-text-secondary">{entry.state === "running" ? "正在 " : ""}{entry.preview || entry.summary}</p>;
   if (entry.kind === "message" && entry.role === "input") return <div className="flex justify-end px-5 py-2"><p className="max-w-[80%] whitespace-pre-wrap rounded-lg bg-raised px-3 py-2">{entry.body}</p></div>;
   if (entry.kind === "message") return <p className="whitespace-pre-wrap px-5 py-2 leading-relaxed">{entry.body}</p>;
   if (entry.kind === "reasoning") return entry.readable ? <p className="line-clamp-2 px-5 py-1 text-label text-text-secondary">{entry.body}</p> : null;
   return <p className="px-5 py-1 text-label text-text-secondary">{entry.body || entry.label}</p>;
 }
-const line = (entry: WorkspaceEntry) => <Line entry={entry} />;
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发送", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
 function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatTarget }) {
@@ -51,12 +52,13 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
 
 function Chat({ target }: { target: ChatTarget }) {
   const { id: spaceId } = useSpace(), chat = useChat(target), list = useRef<LongList<WorkspaceEntry>>(null), [following, setFollowing] = useState(true);
-  const name = `${spaceId}:${chatDraftKey(target)}`;
+  const name = `${spaceId}:${chatDraftKey(target)}`, segment = chat.data?.segments[0], sessionKey = segment?.sessionKey;
+  const line = useCallback((entry: WorkspaceEntry) => sessionKey && <Line sessionKey={sessionKey} entry={entry} />, [sessionKey]);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <Trouble chat={chat} />
       {chat.data ? (
-        <LongList ref={list} key={name} name={name} label="对话" items={chat.data.segments[0]?.entries ?? []} keyOf={keyOf} render={line} guess={56} className="select-text py-2"
+        <LongList ref={list} key={name} name={name} label="对话" items={segment?.entries ?? []} keyOf={keyOf} render={line} guess={56} className="select-text py-2"
           onNearStart={() => void ask("chat.older", { spaceId, target })} onFollowing={setFollowing}
           before={chat.data.older === "failed" && <p className="px-5 py-2 text-center text-label text-text-secondary">更早的没有读到。
             <button type="button" className="text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}

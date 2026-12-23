@@ -183,6 +183,11 @@ export const requestSchemas = {
   "link.retry": z.strictObject({ spaceId }),
   "resource.refresh": z.strictObject({ spaceId, ref: resourceRef }),
   "chat.older": z.strictObject({ spaceId, target: chatTarget }),
+  /**
+   * One entry whole: an answer the list has cut (`truncated`), or a step with its input and output (`detail`). Asked of the service each time. The
+   * whole text of an answer also takes its place in the chat; what a step read and wrote is only in this answer and is not kept on this computer.
+   */
+  "chat.entry": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), turnId: z.string().min(1).max(256), nativeItemId: z.string().min(1).max(256) }),
   /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject") }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
@@ -205,6 +210,7 @@ export interface RequestValues {
   "link.retry": null;
   "resource.refresh": null;
   "chat.older": null;
+  "chat.entry": WorkspaceEntry;
   "chat.send": { operationId: string; messageId: string };
   "chat.retry": null;
   "chat.edit": { text: string };

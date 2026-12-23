@@ -279,6 +279,8 @@ class Room {
     if (!this.stale && this.deps.link().state === "online") this.readAt = new Date().toISOString();
     this.changed(); this.saveSoon();
   }
+  /** The whole text of an entry the list had cut. */
+  whole(entry: WorkspaceEntry): void { if (this.log.entry(entryKey(entry))) { this.log.take(entry); this.changed(); this.saveSoon(); } }
   /** A direct input the runtime took: it is in the conversation now, before the record can say whose it is. */
   showInput(message: WorkspaceMessage): void { this.log.mergeSaved([message]); this.changed(); this.saveSoon(); }
 
@@ -388,6 +390,7 @@ export class Chats {
   changed(target?: string): void { for (const room of this.rooms.values()) if (!target || target === targetKey(room.key)) room.changed(); }
   touchTarget(target: string): void { for (const room of this.rooms.values()) if (target === targetKey(room.key)) room.touched(); }
   showInput(target: string, message: WorkspaceMessage): void { for (const room of this.rooms.values()) if (target === targetKey(room.key)) room.showInput(message); }
+  whole(sessionKey: string, entry: WorkspaceEntry): void { this.rooms.get(sessionKey)?.whole(entry); }
   isOpen(target: string): boolean { return [...this.rooms.keys()].some(key => targetKey(key) === target); }
   now(): void { for (const room of this.rooms.values()) room.now(); }
   close(): void { for (const room of this.rooms.values()) room.close(); this.rooms.clear(); }

@@ -173,12 +173,12 @@ export class Outbox {
     if (receipt.queuedMessageId) { this.arrived(row); return; }
     if (receipt.state === "rejected") { this.put({ ...row, state: "refused", error: { code: "REJECTED", message: receipt.reason ?? "没有被接受。" } }); return; }
     if (receipt.state !== "accepted") { this.put({ ...row, state: "unconfirmed", error: null }); this.lookSoon(); return; }
-    // One that began a Turn is a saved message and comes with the timeline. One said into a running Turn has no other record until the Turn ends.
-    if (receipt.mode === "steer" && receipt.actualTurnId && this.deps.isOpen(row.target!)) {
-      this.deps.showInput(row.target!, { id: `message:${receipt.inputId}`, kind: "message", role: "input", phase: "unknown", body: (row.request as ChatRequest).content, clientId: receipt.inputId, state: "completed",
+    // It is being read now. The record says so later: at once or a second after for one that began a Turn, when the Turn ends for one said into it.
+    if (receipt.actualTurnId && this.deps.isOpen(row.target!)) {
+      this.deps.showInput(row.target!, { id: `message:${receipt.inputId}`, kind: "message", role: "input", phase: "unknown", body: (row.request as ChatRequest).content, clientId: receipt.mode === "steer" ? receipt.inputId : null, state: "completed",
         turnId: receipt.actualTurnId, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: this.deps.actorId, label: this.deps.actorId },
         origin: { kind: "message", id: receipt.inputId, taskId: null, taskRevisionId: null, initiatingActorId: this.deps.actorId },
-        occurredAt: receipt.updatedAt, observedAt: receipt.updatedAt, freshness: "live", truncated: false });
+        occurredAt: receipt.mode === "steer" ? receipt.updatedAt : receipt.createdAt, observedAt: receipt.updatedAt, freshness: "live", truncated: false });
       this.remove(row);
       this.deps.onArrived(row.target!);
     } else this.arrived(row);

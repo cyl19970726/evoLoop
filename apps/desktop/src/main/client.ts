@@ -92,8 +92,12 @@ export class Client {
     if (!space) return;
     if (this.tokens.get(space.identityId) === "refused") void this.authorize(space.identityId); else if (this.tokens.get(space.identityId) === "had") space.engine.link.retry();
   }
+  /** Somebody is looking: what is offline is tried again now, not at the end of its wait. */
+  lookedAt(origin?: string): void {
+    for (const { engine, info } of this.live.values()) if (engine.link.view.state === "offline" && (!origin || info.origin === origin)) engine.link.retry();
+  }
   /** Whether anybody can see the window. Hidden: growing text goes to the page once a second. */
-  setVisible(visible: boolean): void { if (this.visible === visible) return; this.visible = visible; if (visible) for (const { engine } of this.live.values()) engine.now(); }
+  setVisible(visible: boolean): void { if (this.visible === visible) return; this.visible = visible; if (visible) { for (const { engine } of this.live.values()) engine.now(); this.lookedAt(); } }
 
   private closeSpace(spaceId: string, deleting = false): void {
     const space = this.live.get(spaceId);
@@ -127,7 +131,12 @@ export class Client {
     const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
     const mine = () => this.live.get(info.id)?.store === store;
     const engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible,
-      onLink: view => { if (mine()) this.publishLink(info.id, view); },
+      onLink: view => {
+        if (!mine()) return;
+        this.publishLink(info.id, view);
+        // The service is back: its other projects need not find out by themselves.
+        if (view.state === "online") this.lookedAt(info.origin);
+      },
       onWaiting: count => { if (count === null) this.waiting.delete(info.id); else this.waiting.set(info.id, count); if (mine()) this.counted(); },
       onRefused: (what, error) => { if (mine()) void this.inTurn(async () => this.refused(identity, info, what, error)); },
       onPermissionsChanged: () => { if (mine()) void this.inTurn(() => this.recheck(identity.id)); } });

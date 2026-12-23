@@ -40,6 +40,7 @@ else {
     const open = () => {
       const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());
       window.on("show", look); window.on("hide", look); window.on("minimize", look); window.on("restore", look);
+      window.on("focus", () => client.lookedAt());
     };
     // A click on the Dock icon.
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length) show(); else open(); });
