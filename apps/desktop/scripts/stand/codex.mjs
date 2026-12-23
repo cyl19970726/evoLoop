@@ -9,6 +9,8 @@
  *   发张图  an answer with two pictures, drawn here by the program.
  *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
+ *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
+ *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -95,10 +97,28 @@ const question = (threadId, turnId) => new Promise(done => {
   send({ id, method: "item/tool/requestUserInput", params: { threadId, turnId, itemId: `ask-${randomUUID()}`, isBlocking: true, questions: [{ id: "where", header: "位置", question: "设置页的搜索框放在哪里", isOther: true,
     options: [{ label: "页面顶部，始终可见 (Recommended)", description: "" }, { label: "页头右侧，点击后展开", description: "" }] }] } });
 });
-/** The Turns a keyword asks for. False when the message has none. */
+const answered = ["问题不在设置页。登录页的容器高度用了 `100vh`，手机地址栏展开时会溢出。", "", "改法：", "", "1. 容器高度改成 `100dvh`", "2. 按钮跟随内容，不固定在底部",
+  "", "| 宽度 | 改之前 | 改之后 |", "| --- | --- | --- |", "| 390 | 按钮超出屏幕 | 正常 |", "| 360 | 按钮超出屏幕 | 正常 |", "", "```css", ".login { min-height: 100dvh; }", "```"].join("\n");
+/** The Turns a keyword asks for. False when the message has none; an object with `error` when the Turn is to fail. */
 async function special(thread, turnId, text, item) {
   const say = (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); };
-  if (text.includes("发张图")) {
+  const step = async (command, commandActions, durationMs, aggregatedOutput = "ok\n", exitCode = 0) => {
+    const value = { type: "commandExecution", id: `run-${randomUUID()}`, command, cwd: thread.cwd, status: "inProgress", commandActions, aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", value); await pause(60);
+    item("item/completed", { ...value, status: exitCode ? "failed" : "completed", aggregatedOutput, exitCode, durationMs });
+  };
+  if (text.includes("读几个文件")) {
+    for (const file of ["login.tsx", "login.css", "shell.tsx", "settings.tsx", "settings.css", "breakpoints.css"]) await step(`cat web/${file}`, [{ type: "read", path: join(thread.cwd, "web", file) }], 800);
+    await step("npm run check:layout", [], 41_000, "390  ok\n360  ok\n");
+    await step("npm test -- layout", [], 26_000, "42 passed\n");
+    say(answered);
+  } else if (text.includes("出错")) {
+    const failing = () => step("npm test -- --only layout", [], 9_000, "1 failed: 按钮超出 360 宽度\n", 1);
+    await failing();
+    say("测试在 360 宽度上没过，我再跑一次。", "commentary");
+    await failing();
+    return { error: { message: "stream disconnected before completion: the model service is unavailable", codexErrorInfo: "other" } };
+  } else if (text.includes("发张图")) {
     writeFileSync(join(thread.cwd, "before.png"), screen(true)); writeFileSync(join(thread.cwd, "after.png"), screen(false));
     say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
   } else if (text.includes("让我选")) {
@@ -117,9 +137,11 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/started", params: { threadId, turn: turn({}) } });
   active.say(input, clientId);
   const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
-  if (await special(thread, turnId, text, item)) {
+  const made = await special(thread, turnId, text, item);
+  if (made) {
     thread.active = null;
-    send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
+    const ended = made.error ? { status: "failed", error: made.error } : { status: active.stop ? "interrupted" : "completed" };
+    send({ method: "turn/completed", params: { threadId, turn: turn({ ...ended, completedAt: now() }) } });
     return;
   }
   for (let n = 0; n < (slow ? 12 : 3) && !active.stop; n += 1) {
