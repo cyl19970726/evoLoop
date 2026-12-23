@@ -30,7 +30,7 @@ function Thumb({ sessionKey, item, onOpen }: { sessionKey: SessionKey; item: Tim
   const frame = "overflow-hidden rounded-lg border border-line-strong bg-field";
   return (
     <figure className="flex flex-col gap-1.5">
-      {picture.failed ? <Lost retry={picture.retry} style={{ width, height }} className={frame} />
+      {picture.failed ? <Lost why={picture.why} retry={picture.retry} style={{ width, height }} className={frame} />
         : <button type="button" onClick={onOpen} aria-label={`放大 ${item.name}`} disabled={!picture.url}
           style={{ width, height }} className={`${frame} transition-[border-color] duration-150 hover:border-figure-rest disabled:cursor-default`}>
           {picture.url ? <img src={picture.url} alt={item.name} className="appear size-full object-contain" />
@@ -42,11 +42,12 @@ function Thumb({ sessionKey, item, onOpen }: { sessionKey: SessionKey; item: Tim
 }
 
 /** Where a picture should be and is not. */
-function Lost({ retry, style, className = "" }: { retry: () => void; style?: CSSProperties; className?: string }) {
+function Lost({ why, retry, style, className = "" }: { why: string | null; retry: () => void; style?: CSSProperties; className?: string }) {
   return (
     <div role="status" style={style} className={`flex flex-col items-center justify-center gap-2.5 text-label text-muted-foreground ${className}`}>
       <span className="flex items-center gap-2"><ImageOff size={14} aria-hidden="true" />图片没读到</span>
-      <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">再试</button>
+      {why ? <span className="px-2 text-center">{why}</span>
+        : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">再试</button>}
     </div>
   );
 }
@@ -81,7 +82,7 @@ function Viewer({ sessionKey, pictures, start, onClose }: { sessionKey: SessionK
     <div role="dialog" aria-modal="true" aria-label={item.name} onClick={onClose} className="appear window-still fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 px-20 py-12">
       <button ref={close} type="button" aria-label="关闭" onClick={onClose} className="absolute right-5 top-5 flex size-9 items-center justify-center rounded-full bg-raised hover:bg-selected"><X size={18} aria-hidden="true" /></button>
       {picture.url ? <img src={picture.url} alt={item.name} onClick={event => event.stopPropagation()} className="max-h-full min-h-0 max-w-full object-contain" />
-        : picture.failed ? <Lost retry={picture.retry} /> : <p role="status" className="text-text-secondary">正在读</p>}
+        : picture.failed ? <Lost why={picture.why} retry={picture.retry} /> : <p role="status" className="text-text-secondary">正在读</p>}
       <p className="pt-3 text-label text-text-secondary">{item.name}{pictures.length > 1 ? `　${at + 1} / ${pictures.length}` : ""}</p>
       {pictures.length > 1 && <>
         <button type="button" aria-label="上一张" onClick={event => { event.stopPropagation(); step(-1); }} className={`${arrow} left-5`}><ChevronLeft size={20} aria-hidden="true" /></button>
