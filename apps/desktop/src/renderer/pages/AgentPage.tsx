@@ -18,6 +18,7 @@ import { Composer } from "./agent/Composer";
 import { ChatContext, type ChatActions } from "./agent/context";
 import { Header } from "./agent/Header";
 import { goOnWords, saidGoOn } from "./agent/goOn";
+import { useTrust } from "./trust";
 import { useHold, type Stopped } from "./agent/Release";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./agent/Question";
 import { Bubble, RowView } from "./agent/RowView";
@@ -50,7 +51,8 @@ const keyOf = (row: Row) => row.id;
 function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: ChatTarget; onOpenAgent: (memberId: string) => void }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id;
-  const chat = useChat(target), decisions = useResource("decisions").data, link = useLink();
+  const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
+  const unread = useTrust(decisionsRead) === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
   const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
   const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
@@ -162,6 +164,8 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
           <ArrowDown size={13} aria-hidden="true" />回到最新
         </button>}
       </div>
+      {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
+      {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>没读到它有没有在问你</p>}
       <Composer target={target} name={member.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
     </ChatContext.Provider>
   );

@@ -273,6 +273,35 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal(counted.includes("在做") || counted.includes("今天办完"), false, counted);
   });
 
+  await t.test("today: an old copy is never taken for \"nothing waits\"", async t => {
+    const none = { items: [], observedAt: at(59), sessionQuestions: [], recentlyExpired: [] };
+    const failed = { data: none, readAt: at(1), freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } };
+    const task = { id: taskId, title: "导出对账单", state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
+      resources: { "resource:decisions": failed, "resource:openWork": { ...failed, data: { tasks: [], more: false } }, "resource:closings": { ...failed, data: { day: "2026-01-01", tasks: [task], more: false } } },
+      clock: "2026-01-01T15:58:00Z" });
+    await page.getByRole("status").filter({ hasText: "没读到它有没有在问你" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "今天" }).click();
+    await page.getByText("没读到现在有没有等你的事").waitFor({ timeout: 5_000 });
+    // Being tried again says nothing new.
+    await push(page, "resource:decisions", { ...failed, freshness: "checking", error: null });
+    await page.waitForTimeout(200);
+    assert.equal(await page.getByText("没有等你的事", { exact: true }).count(), 0);
+    for (const name of ["正在做", "今天办完的"]) await page.getByRole("region", { name }).getByText("没读到最新的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("还有更多").count(), 0);
+
+    // Read at last, by a service that does not say what was answered: the check, and no number it does not have.
+    await push(page, "resource:decisions", read(none));
+    await page.getByText("没有等你的事", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal((await page.locator("dl").innerText()).includes("今天定过"), false);
+
+    // The day turns without a connection: the block of what got done stays and says it was not read.
+    await push(page, "link", { state: "offline" });
+    await push(page, "resource:closings", { data: { day: "2026-01-01", tasks: [task], more: false }, readAt: at(1), freshness: "saved", error: null });
+    await page.clock.fastForward("03:00");
+    await page.getByRole("region", { name: "今天办完的" }).getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("what was answered on the Today page stays there for that day only", async t => {
     // A minute before midnight in the project's zone.
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])], clock: "2026-01-01T15:59:00Z" });
