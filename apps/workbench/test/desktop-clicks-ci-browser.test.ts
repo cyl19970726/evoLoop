@@ -529,6 +529,16 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
   });
 
+  await t.test("a picture is called what its author wrote, never its file name", async t => {
+    const picture = (name: string, n: number) => ({ mediaId: uuid(80 + n), kind: "image", state: "stored", name, width: 100, height: 200, byteSize: 10, reason: null });
+    const said = { ...words("a", "各一张：\n\n![修改前](before.png) ![](shot-2.png)"), role: "assistant", author: { kind: "agent", id: "a", label: "开发甲" }, media: [picture("before.png", 1), picture("shot-2.png", 2)] };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "发图"), said], [turn()]) });
+    const main = page.getByRole("main");
+    await main.getByRole("figure").first().waitFor({ timeout: 3_000 });
+    assert.deepEqual(await main.getByRole("figure").allInnerTexts().then(all => all.map(text => /修改前/.test(text))), [true, false]);
+    assert.doesNotMatch(await main.innerHTML(), /\.png/);
+  });
+
   await t.test("today: what could not be read is said, and no number is given for it", async t => {
     const failed = { data: null, readAt: null, freshness: "failed", error: { code: "FORBIDDEN", message: "不能读。" } };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),

@@ -62,7 +62,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits.
   const pending = entry.state === "pending", queued = pending && (waits || held), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
-  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} align="end" /> : null;
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   if (!mine) return (
@@ -105,7 +105,7 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
       <Markdown source={entry.body} pictures={pictures} />
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
       {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
-      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null}
+      {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
     </article>
   );
 }
@@ -249,7 +249,7 @@ function Plan({ body }: { body: string }) {
 
 function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
   if (entry.kind === "plan") return <Plan body={entry.body} />;
-  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} /> : null;
+  const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
   );

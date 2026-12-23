@@ -20,6 +20,10 @@ const fileName = (src: string): string => { const last = src.split("/").at(-1) ?
 const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): boolean => !!inline?.children?.some(child => child.type === "image") &&
   inline.children.every(child => child.type === "softbreak" || child.type === "text" && !child.content.trim() || child.type === "image" && shown.has(fileName(String(child.attrGet("src") ?? ""))));
 
+/** What the author wrote for each picture the words place. */
+export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "image" && child.content.trim() ? [[fileName(String(child.attrGet("src") ?? "")), child.content.trim()] as const] : []));
+
 /** The source of each top block, in order; those that only place `shown` pictures are left out. */
 export function blocksOf(source: string, shown: ReadonlySet<string> = new Set()): string[] {
   const lines = source.split("\n"), ranges: Array<[number, number]> = [];
