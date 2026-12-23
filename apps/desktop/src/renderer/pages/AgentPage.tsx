@@ -56,7 +56,7 @@ function Chat({ member, target }: { member: TeamMember; target: ChatTarget }) {
     if (!decisions) return [];
     const open = stillWaiting(decisions, new Date());
     return [
-      ...(open.sessionQuestions ?? []).filter(question => mine.has(question.sessionId)).map(question => ({ kind: "turn" as const, question })),
+      ...(open.sessionQuestions ?? []).filter(question => mine.has(question.sessionId) && question.questions.length > 0).map(question => ({ kind: "turn" as const, question })),
       ...open.items.flatMap(item => item.kind === "decision_request" && item.sessionId && mine.has(item.sessionId) ? [{ kind: "decision" as const, item }] : []),
     ];
   }, [decisions, mine]);
