@@ -467,6 +467,8 @@ export interface RuntimeCapabilities {
   cost: boolean;
 }
 
+/** What `listItems` adds to the items, only when asked. */
+export interface ListItemsOptions { commandTimes?: boolean }
 export interface RuntimePort {
   /** Declared adapter capabilities. Optional only for legacy test doubles; real adapters declare them. */
   capabilities?(): RuntimeCapabilities;
@@ -498,7 +500,11 @@ export interface RuntimePort {
    * readback was missed (the history store was not yet attached): null for either value means "could not be read", never a guess. Read only.
    */
   observeTurnEffort?(binding: RuntimeBinding, turnId: string): Promise<{ reasoningEffort: string | null; model: string | null }>;
-  listItems(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimePage<unknown>>;
+  /**
+   * The Turn's items as the runtime gives them. `commandTimes` asks for each command item's start and end where the runtime records them
+   * (`startedAtMs`, `completedAtMs`); without it the items are exactly as stored, so digests over them stay the same across versions.
+   */
+  listItems(binding: RuntimeBinding, turnId: string, cursor?: string, options?: ListItemsOptions): Promise<RuntimePage<unknown>>;
   /** Optional classified trace capability. Absence means unsupported, never an empty complete trace. */
   readWorkPage?(binding: RuntimeBinding, turnId: string, cursor?: string): Promise<RuntimeWorkPage>;
   /** Source-ordered, permission-neutral display facts. Never resumes or starts work. */

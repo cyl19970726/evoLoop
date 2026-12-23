@@ -1,7 +1,8 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { randomUUID } from "node:crypto";
 import type { DirectInputCommand, DirectInputRecord, DirectInputGrant } from "@evoloop/contracts/direct-input";
-import { DomainError } from "@evoloop/contracts/ports";
+import { DomainError, type Transaction } from "@evoloop/contracts/ports";
+import { PgSeats } from "./seats.js";
 
 const iso = (v: string | Date): string => v instanceof Date ? v.toISOString() : v;
 const map = (r: QueryResultRow): DirectInputRecord => ({
@@ -106,7 +107,8 @@ export class PgDirectInputs {
     return {items:await this.withQueued(r.rows.slice(0,limit).map(map)),nextCursor:r.rows.length>limit?r.rows[limit-1]!.input_id:null};
   }
   async reserve(projectId:string,sessionId:string,actorId:string,command:DirectInputCommand,
-    grant:DirectInputGrant,fingerprint:string,origin?:"hub"):Promise<{record:DirectInputRecord;created:boolean}>{
+    grant:DirectInputGrant,fingerprint:string,origin?:"hub",
+    claim?:(tx:Pick<Transaction,"seats">)=>Promise<void>):Promise<{record:DirectInputRecord;created:boolean}>{
     return this.transaction(projectId,async client=>{
       const prior=await client.query(`SELECT * FROM session_direct_input WHERE project_id=$1 AND
         (input_id=$2 OR operation_id=$3) FOR UPDATE`,[projectId,command.inputId,command.operationId]);
@@ -119,6 +121,8 @@ export class PgDirectInputs {
           throw new DomainError("INPUT_ID_CONFLICT","Original input intent differs; read the saved input");
         return {record:(await this.withQueued([old],client))[0]!,created:false};
       }
+      // A caller's own condition and record, committed with the reservation or not at all.
+      await claim?.({seats:new PgSeats(client,projectId)});
       // One ID is one intent, whichever entry saw it first. A message already saved under this input ID (or this operation ID) is that
       // text queued: inserting it as well would send it to the Leader twice (a queue request whose receipt was lost, then an insert
       // with the same ID). The ordinary entry refuses the other order (insertSessionMessage); both run under the project lock.

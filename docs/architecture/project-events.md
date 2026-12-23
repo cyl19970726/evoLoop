@@ -76,7 +76,7 @@ Accept: text/event-stream
 | `message` | `session-messages/:id`。使用者和别的会话发来的话从这里来，不走 `chat.item` |
 | `direct_input` | `sessions/:sessionId/direct-inputs/:id`。插进当前一轮的话 |
 | `run` | `runtime/runs/:id` |
-| `seat` | 席位列表。换了主会话，或留着没送出的话变了。席位登记合入后才会有 |
+| `seat` | 席位列表。登记、换主会话，或发给席位的话变了；开着这个智能体的聊天就按[读聊天](agent-seats.md#读聊天)重读 |
 | `session` | `session-work/owned:<sessionId>`。会话的设置变了；在做还是闲着看 `session.state` |
 
 **按时间过期的决定**没有事件准时到：到了 `expiresAt` 客户端自己把它从“等你”里拿掉，服务随后会发 `decision.changed`。
@@ -145,7 +145,7 @@ Accept: text/event-stream
 
 代码在 `apps/coordinator/src/project-events/`，读库在 `packages/adapter-postgres/src/project-events.ts`，表和触发器在迁移 199。
 
-**一行事件。** `project_event` 每行记一个对象：种类、对象类型和 ID、版本、状态、会话、时间、序号。没有标题和正文。决定请求另存提问人和被问人，只用来过滤，不发给客户端。同一事务里同一对象只留一行；版本取最后的。`seatId` 不进表，席位登记合入后读出来时再补。
+**一行事件。** `project_event` 每行记一个对象：种类、对象类型和 ID、版本、状态、会话、时间、序号。没有标题和正文。决定请求另存提问人和被问人，只用来过滤，不发给客户端。同一事务里同一对象只留一行；版本取最后的。`seatId` 不进表：读事件和发聊天帧时，按当时以那个会话为主会话的席位补上，没有就是空。聊天帧用的对照表每个项目缓存一份，读到 `seat` 事件时刷新，所以换主会话后最多晚一次轮询。
 
 **怎样保证不漏。** 数据库触发器写事件，应用代码不改：
 
@@ -157,14 +157,14 @@ Accept: text/event-stream
 - 要发事件：挂一个名叫 `project_event_change` 的触发器，或写进 `leader_work_change`。
 - 不发：在那个测试的 `silent` 名单里写上表名和原因。
 
-挂触发器用公用函数，四个参数依次是：对象类型、ID 列、版本列、会话列；没有版本或会话就写 `-`。席位表这样挂：
+挂触发器用公用函数，四个参数依次是：对象类型、ID 列、版本列、会话列；没有版本或会话就写 `-`。迁移 201 的席位表这样挂：
 
 ```sql
 CREATE TRIGGER project_event_change AFTER INSERT OR UPDATE ON agent_seat
   FOR EACH ROW EXECUTE FUNCTION project_event_object('seat','seat_id','-','current_session_id');
 ```
 
-- 从属的表（例如席位的历任、留着没送出的话）也报成它所属的对象，版本写 `-`。
+- 从属的表（例如席位的历任、发给席位的话）也报成它所属的对象，版本和会话都写 `-`。
 - 新的对象类型要先加进 `projectObjectTypes` 和 `project_event` 的类型约束；`seat` 已经加好。
 - 普通的 `AFTER` 触发器就行，不要做成延迟触发器：延迟触发器会让以后“先回填、再改表”的迁移报错。
 

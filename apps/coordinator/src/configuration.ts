@@ -71,7 +71,8 @@ export async function runtimeThreadConfigForSession(grants: RuntimeGrant[], spec
 const integrationSchema = z.strictObject({
   sessionStallMinutes: z.number().int().min(1).max(10080).default(10),
   directInputs: directInputConfigurationSchema.optional(),
-  groupHarness: groupHarnessConfigurationSchema.optional(),
+  // Checked on its own below: a mistake in groupHarness turns the harness off and is reported, the rest of the file still loads.
+  groupHarness: z.unknown().optional(),
   repositories: z.array(z.strictObject({ projectId:z.uuid(), repositoryId:z.string().min(1).max(100), root:absolute, allowedPaths:z.array(z.string().min(1).max(1024)).min(1).max(200) })).max(200).default([]),
   feishu: z.strictObject({
     enabled: z.boolean(), appId: z.string().min(1), appSecret: z.string().min(1), appToken: z.string().min(1), tableId: z.string().min(1),
@@ -416,8 +417,13 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
   let parsed: z.infer<typeof integrationSchema>;
   try { parsed = integrationSchema.parse(path ? JSON.parse(await readFile(path, "utf8")) : {}); }
   catch { throw new Error("Invalid integration configuration: check the external file and schema; values are not logged."); }
+  const harness = parsed.groupHarness === undefined ? null : groupHarnessConfigurationSchema.safeParse(parsed.groupHarness);
+  const groupHarness = harness?.success ? harness.data : undefined;
+  /** Where groupHarness is wrong (paths and rules, never values); the harness then runs for no project. */
+  const groupHarnessError = harness && !harness.success
+    ? `Invalid groupHarness configuration, the harness is off: ${harness.error.issues.slice(0, 5).map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`.slice(0, 1000) : null;
   const teams = teamCompositions();
-  const configuration = composeRoles(composeTeams(parsed, teams), roleCompositions(),
+  const configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
     teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
   const runtime = configuration.runtime;
   const grants = runtime?.enabled ? runtime.grants : [];
@@ -454,6 +460,6 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
-    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
+    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
     getDelegationTemplate };
 }
