@@ -19,27 +19,26 @@ export function missingGrants(config: SessionGrants, identities: AuthConfig, pro
   const source = config.fromTeam ? "team" as const : "private" as const;
   const at = <T extends { projectId: string; sessionId: string }>(list: T[] | undefined, sessionId: string) =>
     (list ?? []).filter(value => value.projectId === projectId && value.sessionId === sessionId);
-  const change = (setting: string, actorId: string) => config.fromTeam
-    ? `由实例管理员在 team.yml 里给接手的会话补上 ${actorId} 的这项授权。`
-    : `由实例管理员在私有配置 ${setting} 里为会话 ${next} 增加 ${actorId} 的一项。`;
+  // Read by people: who and what, never a setting name or a Session ID (those are in the fields beside it).
+  const change = (actorId: string) => `请实例管理员在${config.fromTeam ? "团队设置" : "实例的私有设置"}里，给接手的会话补上身份“${actorId}”的这项授权。`;
 
   const messages = at(config.sessionMessages?.grants, next).filter(grant => grant.enabled);
   for (const grant of at(config.sessionMessages?.grants, previous)) if (grant.enabled &&
     !messages.some(value => value.senderActorId === grant.senderActorId && (value.senderKind ?? "local") === (grant.senderKind ?? "local")))
-    gaps.push({ kind: "message", actorId: grant.senderActorId, source, fix: change("sessionMessages.grants", grant.senderActorId) });
+    gaps.push({ kind: "message", actorId: grant.senderActorId, source, fix: change(grant.senderActorId) });
 
   const direct = at(config.directInputs?.grants, next);
   for (const grant of at(config.directInputs?.grants, previous)) for (const [kind, has] of [["steer", "canSteer"], ["start", "canStart"]] as const)
     if (grant[has] && !direct.some(value => value.senderActorId === grant.senderActorId && value[has]))
-      gaps.push({ kind, actorId: grant.senderActorId, source, fix: change("directInputs.grants", grant.senderActorId) });
+      gaps.push({ kind, actorId: grant.senderActorId, source, fix: change(grant.senderActorId) });
 
   const targets = at(config.leaderResultNotices?.targets, next);
   for (const target of at(config.leaderResultNotices?.targets, previous)) if (!targets.length)
-    gaps.push({ kind: "notices", actorId: target.receiverActorId, source, fix: change("leaderResultNotices.targets", target.receiverActorId) });
+    gaps.push({ kind: "notices", actorId: target.receiverActorId, source, fix: change(target.receiverActorId) });
 
   for (const entry of identities) if (entry.projectIds.includes(projectId) && entry.sessionIds?.includes(previous) && !entry.sessionIds.includes(next))
     gaps.push({ kind: "session-access", actorId: entry.actorId, source: "identity",
-      fix: `由实例管理员在身份文件里把会话 ${next} 加进 ${entry.actorId} 的 sessionIds。` });
+      fix: `身份“${entry.actorId}”只能进指定的会话：请实例管理员让它也能进接手的会话。` });
   // Several credentials of one identity are one gap.
   return gaps.filter((gap, index) => gaps.findIndex(other => other.kind === gap.kind && other.actorId === gap.actorId) === index);
 }

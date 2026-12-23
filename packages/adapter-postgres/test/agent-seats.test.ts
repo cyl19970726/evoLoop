@@ -902,3 +902,70 @@ test("a Session that was another seat's starts in the new seat's chat only from 
   assert.deepEqual(Object.keys((await seats.list(owner, projectId)).find(seat => seat.seatId === second)!.current!).sort(),
     ["by", "reason", "seq", "sessionId", "source", "startedAt", "teamVersion"]);
 });
+
+/** A service whose first authority check is slow, as a busy machine's is: the next send arrives while it is still going. */
+function slowFirst() {
+  let first = true;
+  return new SeatService({ ...deps, authority: async (principal, project, sessionId) => {
+    if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 250)); }
+    return deps.authority(principal, project, sessionId);
+  } });
+}
+const later = <T>(action: () => Promise<T>) => new Promise(resolve => setTimeout(resolve, 80)).then(action);
+
+test("words sent together to an idle seat all go at once, in order, and none is reported as kept", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("together", a);
+  const service = slowFirst();
+  const request = (content: string) => ({ operationId: randomUUID(), messageId: randomUUID(), content, whenBusy: "queue" as const });
+  const one = request("one"), two = request("two");
+  const results = await Promise.all([service.send(owner, projectId, seatId, one), later(() => service.send(owner, projectId, seatId, two))]);
+  assert.deepEqual(results.map(result => [result.state, result.held]), [["sent", null], ["sent", null]]);
+  assert.deepEqual(await inSession(a), ["one:queued", "two:queued"]);
+});
+
+test("the same words sent twice at once get the same answer", async () => {
+  noGrant.clear();
+  const a = await session();
+  const seatId = await register("twice at once", a);
+  const service = slowFirst();
+  const request = { operationId: randomUUID(), messageId: randomUUID(), content: "once only", whenBusy: "queue" as const };
+  const results = await Promise.all([service.send(owner, projectId, seatId, request), later(() => service.send(owner, projectId, seatId, request))]);
+  assert.deepEqual(results.map(result => [result.state, result.delivery, result.held]), [["sent", "posted", null], ["sent", "posted", null]]);
+  assert.deepEqual(await inSession(a), ["once only:queued"]);
+});
+
+test("an identity limited to some Sessions is told at once what would keep its words from a seat without one", async () => {
+  noGrant.clear();
+  const seatId = await register("no main yet");
+  const limited = { ...owner, sessionIds: [await session()] };
+  const request = () => ({ operationId: randomUUID(), messageId: randomUUID(), content: "to whoever comes", whenBusy: "queue" as const });
+  const first = await seats.send(limited, projectId, seatId, request()), second = await seats.send(limited, projectId, seatId, request());
+  for (const kept of [first, second]) {
+    assert.equal(kept.held?.code, "SEAT_NO_SESSION");
+    assert.match(kept.held!.reason, /会送不出去/);
+    assert.match(kept.held!.reason, PLAIN);
+  }
+  // The condition stays written after the service has looked again.
+  await seats.deliverHeld(projectId);
+  assert.match((await seats.message(owner, projectId, seatId, first.messageId)).held!.reason, /会送不出去/);
+});
+
+test("what people read about a change of main Session names no setting and no Session ID, and what is missing is said in Chinese", async () => {
+  noGrant.clear();
+  const a = await session(), b = await session();
+  const seatId = await register("plain words", a);
+  signs.delete(b);
+  grants.push({ projectId, sessionId: a, senderActorId: "owner", enabled: true });
+  identities.push({ token: "l".repeat(40), actorId: "limited", projectIds: [projectId], sessionIds: [a], permissions: ["session"], identityKind: "human" });
+  const preview = await seats.preview(owner, projectId, seatId, b);
+  identities.pop();
+  grants.pop();
+  assert.deepEqual(preview.missingGrants.map(gap => gap.kind), ["recipient", "message", "session-access"]);
+  const fixes = preview.missingGrants.map(gap => gap.fix);
+  for (const fix of fixes) assert.doesNotMatch(fix, /[0-9a-f]{8}-[0-9a-f]{4}|team\.yml|runtime\.|materialCli|sessionIds|sessionMessages|私有配置/);
+  await assert.rejects(seats.detail(owner, projectId, randomUUID(), { limit: 5 }), { code: "NOT_FOUND", message: "找不到这个席位。" });
+  await assert.rejects(seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: randomUUID(), expectedSeq: 1, reason: "x" }),
+    { code: "NOT_FOUND", message: "找不到这个会话。" });
+});

@@ -149,7 +149,7 @@ export class PgSeats implements SeatTransaction {
   }
   async changeSession(change: SeatSessionChange): Promise<SeatTransfer[]> {
     const current = await this.get(change.seatId);
-    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    if (!current) throw new DomainError("NOT_FOUND", "找不到这个席位。");
     const previous = (await this.tenures(change.seatId, null, 1))[0];
     const transfers: SeatTransfer[] = [];
     if (previous && previous.sessionId !== change.sessionId) for (const item of await this.unprocessed(previous.sessionId)) {
@@ -161,7 +161,7 @@ export class PgSeats implements SeatTransaction {
   }
   async appendHistory(change: SeatSessionChange, main: boolean) {
     const current = await this.get(change.seatId);
-    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    if (!current) throw new DomainError("NOT_FOUND", "找不到这个席位。");
     await this.appendTenure(change, current.currentSeq + 1, [], main);
   }
   private async appendTenure(change: SeatSessionChange, seq: number, transfers: SeatTransfer[], main: boolean) {

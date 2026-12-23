@@ -75,11 +75,15 @@
 | `DELIVERY_REFUSED` | 不在上面几类的拒收；服务记录里有拒收码 |
 | `RECIPIENT_UNIDENTIFIED` | 认不出接手的会话用哪个身份收话（常见：同一职责还有别的会话没关）；关掉不用的旧会话，或给它单独配身份 |
 | `SENDER_UNAVAILABLE` | 发送者的身份已读不到或已没有写权限，重发 |
-| `EARLIER_MESSAGE_HELD` | 同一发送者前面还有话没送出 |
+| `EARLIER_MESSAGE_HELD` | 排在同一发送者前一句后面，前一句送出或撤回后自己送出 |
+
+**同时发几句。** 同一发送者对同一席位的话按说的先后送：一句请求先把排在它前面、还没送的话送掉，再送自己。所以几句同时发给空闲的席位都回 `sent`；只有前一句真的送不出去时，后面的才是 `held`、`EARLIER_MESSAGE_HELD`。同一个消息号和操作号同时发两次，两次答复一样：后到的等先到的那次送完再答。
+
+**席位还没有主会话。** 话照样收下（`SEAT_NO_SESSION`）。发话身份限定了只能进哪些会话时，`held.reason` 当场写明：指定的主会话不在其中，这句话就送不出去；到时它停在 `SENDER_UNAVAILABLE`。
 
 **正在送与未确认。** 插话一登记就记在那个会话名下，之后才交给运行时。本进程还在送的那条，`sending` 为真、`delivery` 为空，不算未确认。送完仍没结果，或进程在这中间停了，或运行时没给出明确结果时，这句话可能到了也可能没到：`state` 仍是 `sent`，`delivery` 为空，`unconfirmed.code` 是 `DELIVERY_UNCONFIRMED`，带原因和能做什么。时间线不显示没被接受的插话，所以客户端要单独读这一类。服务不自动重发；要不要再发由发话人决定，再发就是一条新消息。之后核对出结果（即时输入的核对接口）时标记随之消失。换主会话不转走它。
 
-给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。`waiting` 只在对方确实还忙、额度暂停，或会话停住（`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS`）时出现；后两种以会话现在的恢复闸为准，不看队列里存着的旧原因。停住以前就已经进了会话队列的话也一样这样写。
+给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。席位接口的错误说明（找不到席位、会话等，和入参校验里每个字段的问题）也是中文；`code` 不变。`waiting` 只在对方确实还忙、额度暂停，或会话停住（`RECOVERY_BLOCKED`、`RECOVERY_IN_PROGRESS`）时出现；后两种以会话现在的恢复闸为准，不看队列里存着的旧原因。停住以前就已经进了会话队列的话也一样这样写。
 
 留着的话按发送者、按先后自动送出（服务每几秒看一次，换主会话和团队设置生效后立即看一次）；发送者可以先撤回。自动送出时重新核发送者现在的权限和授权。一句话出错只挡住同一席位、同一发送者后面的话，别的照送。
 
@@ -108,17 +112,24 @@
 | 停 Run 后等发送者确认、正在被插话带走 | 留下（`SUPERSEDED`、`INTERJECTING`） |
 | 别的机制在按消息号记账（结果通知、决定回送、验收转交、会话队列确认、外部平台） | 留下（`SYSTEM_OWNED`） |
 
-授权不随换会话增加。新会话缺的列在 `missingGrants`，每条写明要改哪里：旧会话有而它没有的发消息、插话、开轮、结果通知收件、限定会话的身份，以及收话身份（`recipient`，`actorId` 为空）。转过去的话如果缺这些，就留在席位名下，补上后自动送出。
+授权不随换会话增加。新会话缺的列在 `missingGrants`，每条用一句中文写明找谁做什么（不写会话编号和配置项名；是哪个身份、哪种授权在 `actorId`、`kind`、`source` 里）：旧会话有而它没有的发消息、插话、开轮、结果通知收件、限定会话的身份，以及收话身份（`recipient`，`actorId` 为空）。转过去的话如果缺这些，就留在席位名下，补上后自动送出。
 
 **团队成员的席位只跟 `team.yml`。** 席位名和某个成员同名时，换主会话只能改成员的 `sessionId` 再 `team apply`，授权自然跟着；`seat assign` 和 `seat preview` 拒绝（`SEAT_FOLLOWS_TEAM`）。`team apply` 的同一个事务里自动记一任（`source: team`）并转消息；转不了的（职责不一致、会话已是别的席位的主会话、有话留在旧会话、这一步出错）写进返回的 `notices` 和服务记录，不会让 `team apply` 失败。某个席位出错只回退它自己，别的席位照跟。没有 `team.yml` 的项目才用 `seat assign`。
 
 ### 读聊天
 
 1. `GET /seats/:seatId` 拿分段，新的在前。
-2. 第一段用现有 `GET …/session-work/{sessionKey}/timeline` 翻页；`entries` 和 `pending`（已保存的消息）按时间合在一起，只显示 `inSeatSegment(段, seatEntryTime(条目, 它的轮次))` 为真的条目。两个函数都在 `@evoloop/contracts/seats`，照用，不要自己比时间。
+2. 第一段用现有 `GET …/session-work/{sessionKey}/timeline` 翻页；`entries` 和 `pending`（已保存的消息）按下面“合并、去重和先后”合成一列，只显示 `inSeatSegment(段, seatEntryTime(条目, 它的轮次))` 为真的条目。两个函数都在 `@evoloop/contracts/seats`，照用，不要自己比时间。
 3. 翻到头，或条目已早于 `from`，接着翻下一段。
-4. `handover` 不为空的段，在它最早一条下面画一行交接标记；`transfers` 里的 `fromMessageId` 在旧段里不显示（新段里有它的新消息）。
+4. `handover` 不为空的段，在它最早一条下面画一行交接标记；`transfers` 里 `toMessageId` 不为空的，它的 `fromMessageId` 在旧段里不显示（新段里有它的新消息）。
 5. `held` 和未确认的话单独读，显示在最下面。
+
+**合并、去重和先后。**
+
+- **编号怎么比。** `transfers` 的 `fromMessageId`、`toMessageId` 是裸的消息号；时间线里这句话的条目 `id` 是 `message:<消息号>`，`origin.id` 是裸的消息号。拿 `id === "message:" + fromMessageId` 比。
+- **按 `id` 去重。** 同一句话可能既在 `entries` 又在 `pending`（翻页的两页之间、实时帧和重读之间）。留 `entries` 里的那条，它带着原生顺序。
+- **同一轮里的先后。** `entries` 给的顺序就是先后（原生记录的顺序），不要按时间重排：同一轮里多数条目没有自己的时间。只在 `pending` 里、带 `turnId` 的那句是引出这一轮的话，放在该轮第一个条目之前。插进这一轮的话按它在 `entries` 里的位置。
+- **轮与轮之间。** 按 `entries` 的顺序。`pending` 里 `turnId` 在本页找不到、或还没有轮次（排着队）的话，按 `seatEntryTime` 放进去；`pending` 自己不保证顺序。
 
 **一条算在哪一任。**
 
