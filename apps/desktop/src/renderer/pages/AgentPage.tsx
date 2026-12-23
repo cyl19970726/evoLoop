@@ -169,12 +169,14 @@ function Outgoing({ message, target }: { message: OutgoingMessage; target: ChatT
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 1200); return () => clearTimeout(timer); }, []);
   const action = "rounded-sm px-1 text-foreground hover:underline";
+  // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
+  const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : state === "waiting" || state === "unconfirmed" ? { tone: "queued" as const } : {})}
       below={(state !== "sending" || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-warning"}`}>
-        <span>{sendStates[state]}{(state === "refused" || state === "waiting") && message.error ? `：${message.error.message}` : ""}</span>
-        {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>再发一次</button>}
-        {state === "refused" && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
+        <span>{unsure ? message.error!.message : `${sendStates[state]}${(state === "refused" || state === "waiting") && message.error ? `：${message.error.message}` : ""}`}</span>
+        {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => void ask("chat.retry", { spaceId, operationId })}>{unsure ? "再说一遍" : "再发一次"}</button>}
+        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void editMessage(spaceId, target, operationId)}>改一改</button>}
         {state === "waiting" && <button type="button" className={action} onClick={() => void withdraw(spaceId, messageId)}>撤回</button>}
       </p>}>
       {message.content}
