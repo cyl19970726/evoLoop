@@ -12,7 +12,7 @@ import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Command, CommandResult, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { PgLeaderWorkWriter, readLeaderWorkTask, readTaskStageFacts } from "../src/work-index.ts";
+import { PgLeaderWorkWriter, readLeaderWorkTask, readLeaderWorkTasks, readTaskStageFacts } from "../src/work-index.ts";
 import { PgResidentQueue } from "../src/queues.ts";
 import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
@@ -763,7 +763,7 @@ test("a handed-over Task refuses an edit that would silently void the handover; 
   await apply(await edit());
 });
 
-test("a use recorded after the Task changed says so, instead of naming the same Delivery again", async () => {
+test("a use recorded on a delivery from before a redo says so, instead of naming the same Delivery again", async () => {
   const { taskId, deliveryId, merge } = await accepted(202, plan());
   merge();
   await workflow.recordHandovers(projectId);
@@ -771,7 +771,7 @@ test("a use recorded after the Task changed says so, instead of naming the same 
   await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start again" });
   const refusal = await messageOf(use(taskId, deliveryId, "good", "任务页最上面有进度线。"), user);
   assert.equal(refusal.code, "STALE_DELIVERY", refusal.message);
-  assert.match(refusal.message, /任务改过了.*重新交付.*重新验收/);
+  assert.match(refusal.message, /退回重做过.*重新交付.*重新验收/);
   assert.doesNotMatch(refusal.message, new RegExp(deliveryId));
 });
 
@@ -960,6 +960,9 @@ test("a new revision with the same content is not a changed Task: rework after a
   const second = await reserveRework(bad.taskId);
   await says(bad.taskId, false, "bad use, rework reserved");
   await finishRun(second);
+  const late = await messageOf(use(bad.taskId, bad.deliveryId, "good", "现在打开能看到了。"), user);
+  assert.equal(late.code, "STALE_DELIVERY", late.message);
+  assert.doesNotMatch(late.message, /任务改过了/, "a reserved Run changed no words");
 
   // Accepted, not yet handed over, back to todo: and then the title really changes.
   const back = await accepted(209, plan());
@@ -969,6 +972,26 @@ test("a new revision with the same content is not a changed Task: rework after a
   await apply({ type: "task.update", taskId: back.taskId, expectedVersion: now.version, title: "改了标题", content: now.content,
     acceptance: now.acceptance, owner: now.owner, reason: "scope" });
   await says(back.taskId, true, "title changed");
+  await apply({ type: "task.start", taskId: back.taskId, expectedVersion: await version(back.taskId), reason: "Again" });
+  const changed = await messageOf(use(back.taskId, back.deliveryId, "good", "现在打开能看到了。"), user);
+  assert.match(changed.message, /任务改过了/);
+});
+
+test("one Task whose words cannot be compared does not stop the work list, and a cancelled Task is not compared", async t => {
+  const broken = await accepted(210, plan()), gone = await accepted(211, plan());
+  await apply({ type: "task.reopen", taskId: broken.taskId, expectedVersion: await version(broken.taskId), reason: "Back" });
+  await apply({ type: "task.cancel", taskId: gone.taskId, expectedVersion: await version(gone.taskId), reason: "Not doing it" });
+  // The accepted revision loses its sealed basis, as no command would leave it: comparing it throws.
+  await pool.query(`ALTER TABLE "${schema}".task_revision DROP CONSTRAINT task_revision_basis_state_check, DISABLE TRIGGER USER`);
+  await pool.query(`UPDATE "${schema}".task_revision SET basis_set_id=NULL
+    WHERE (task_id,revision_id) IN (SELECT task_id,task_revision_id FROM "${schema}".delivery WHERE task_id=ANY($1))`, [[broken.taskId, gone.taskId]]);
+  await pool.query(`ALTER TABLE "${schema}".task_revision ENABLE TRIGGER USER`);
+  const warned = t.mock.method(console, "warn", () => {});
+  const page = await readLeaderWorkTasks(pool, projectId, { view: "tasks", limit: 200, includeClosed: true });
+  assert.doesNotMatch(page.items.find(item => item.taskId === broken.taskId)!.nextAction, /任务改过了/);
+  const lines = warned.mock.calls.map(call => String(call.arguments[0]));
+  assert.ok(lines.some(line => line.includes(broken.taskId)), lines.join("\n"));
+  assert.ok(!lines.some(line => line.includes(gone.taskId)), "a cancelled Task is skipped");
 });
 
 /** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */

@@ -9,6 +9,7 @@ import type { LiveUseCommand } from "@evoloop/contracts/live-use";
 import { applyWorkflow, completionView, requireMerged, usedMergeDeliveries } from "./workflow.js";
 import { assertAgreedUse, beijing, isProjectUser, liveUseStore, saysWhatWasSeen, writeWhatWasSeen } from "./live-use.js";
 import { appendRework } from "./task-dispatch-guard.js";
+import { taskInputChanged } from "./task-input.js";
 
 export interface HandoverInput {
   projectId: string;
@@ -86,8 +87,11 @@ export async function applyLiveUse({ tx, principal, command: c, now, nextId, mer
   if (task.state !== "in_progress") throw new DomainError("LIVE_USE_NOT_HANDED_OVER", "任务还没开工，没有可用的交付。");
   const deliveries = await tx.listDeliveries(task.id);
   const latest = deliveries.at(-1);
+  // A delivery of an earlier revision counts no more. Say "changed" only where the words did: a rework or a return to todo changes none.
   if (latest && latest.taskRevisionId !== task.currentRevisionId)
-    throw new DomainError("STALE_DELIVERY", "任务改过了，手上这份交付是按改之前的要求做的。要在现在这一版上重新交付、重新验收，交了以后再记。");
+    throw new DomainError("STALE_DELIVERY", (await taskInputChanged(tx, task, latest.taskRevisionId)
+      ? "任务改过了，手上这份交付是按改之前的要求做的。要在现在这一版上重新交付、重新验收"
+      : "这件任务退回重做过，手上这份交付不算数了。要重新交付、重新验收") + "，交了以后再记。");
   if (!latest || latest.id !== c.deliveryId)
     throw new DomainError("STALE_DELIVERY", latest ? `这件任务后来又交过一次，真用要记在最新那次交付上。\n（智能体用：deliveryId 填 ${latest.id}）` : "还没有交付。");
   if (deliveries.some(delivery => (delivery.submittedByActorId ?? delivery.actorId) === actorId))

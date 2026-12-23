@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contentWithAcceptance, stripAcceptanceBlock } from "../../../packages/core/src/live-use.ts";
+import { contentWithAcceptance, stripAcceptanceBlock } from "@evoloop/core/live-use";
 import { boundarySentence, whyParagraph } from "../src/features/workflow/taskReadingPresentation.ts";
 import { progressEvents } from "../src/features/workflow/taskPagePresentation.ts";
 import { completionBoundaryFact } from "../src/features/workflow/acceptanceConventionPresentation.ts";

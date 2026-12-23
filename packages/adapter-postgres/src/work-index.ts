@@ -1281,15 +1281,18 @@ export async function readTaskStageFacts(db: Database, projectId: string): Promi
 
 /** Of the rows accepted on an older revision: those where the Task now asks for something else. */
 async function changedSinceAccepted(snapshot: Database, projectId: string, rows: readonly QueryResultRow[]): Promise<Set<string>> {
-  const changed = new Set<string>(), candidates = rows.filter(row => row.live_use_judged_revision_id);
+  const changed = new Set<string>(), candidates = rows.filter(row => row.live_use_judged_revision_id && row.state !== "cancelled");
   if (!candidates.length) return changed;
   // Loaded here and not at the top: index.ts imports this module.
   const { PgReader } = await import("./index.js");
   // A reader only queries, and the snapshot is one connection (withReadSnapshot).
   const reader = new PgReader(snapshot as PoolClient, projectId);
-  for (const row of candidates)
-    if (await taskInputChanged(reader, { id: row.task_id, projectId, currentRevisionId: row.current_revision_id } as Task, row.live_use_judged_revision_id))
-      changed.add(row.task_id);
+  for (const row of candidates) {
+    const task = { id: row.task_id, projectId, currentRevisionId: row.current_revision_id } as Task;
+    // One Task whose words cannot be read is taken as unchanged: the sentence is a hint, the list is not to fail for it.
+    try { if (await taskInputChanged(reader, task, row.live_use_judged_revision_id)) changed.add(task.id); }
+    catch (error) { console.warn(`Task ${task.id}: could not compare it with its accepted revision: ${error instanceof Error ? error.message : String(error)}`); }
+  }
   return changed;
 }
 
