@@ -982,4 +982,113 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     assert.equal((await sent("command.run"))[0].command.answer, "页头右侧");
     assert.equal((await sent("chat.send")).length, 0);
   });
+
+  // The card is pressed and no answer comes back; what it asked about then leaves the list.
+  const pressedUnanswered = async (t: TestContext, mode: "lost" | "slow") => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    await toToday(page);
+    await page.evaluate(`window.${mode} = true`);
+    await page.getByRole("button", { name: /页面顶部/ }).click();
+    return page;
+  };
+  const said = (answer: string) => ({ ...decided([]), data: { ...decided([]).data, recentlyAnswered: [{ id: uuid(400), title: "搜索框放哪里", answer, at: new Date().toISOString(), state: "answered", sessionId }] } });
+  const text = (page: any) => page.locator("main").innerText();
+
+  await t.test("today: an answer nobody confirmed is not said to be what was chosen", async t => {
+    // Somebody else answered the other way first.
+    const page = await pressedUnanswered(t, "lost");
+    await push(page, "resource:decisions", said("页头右侧"));
+    await page.locator("[data-kept]").filter({ hasText: "已经定了：页头右侧" }).waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await text(page), /定了：页面顶部/);
+    await page.mouse.move(5, 5);
+    await page.locator("[data-kept]").waitFor({ state: "detached", timeout: 4_000 });
+    const after = page.getByRole("region", { name: "今天定过的" });
+    await after.getByText("页头右侧").waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await text(page), /页面顶部/);
+    // Withdrawn, or run out: nothing says what was chosen, so nothing is said to have been.
+    const gone = await pressedUnanswered(t, "lost");
+    await push(gone, "resource:decisions", decided([]));
+    await gone.locator("[data-kept]").filter({ hasText: "已经不在了" }).waitFor({ timeout: 3_000 });
+    await gone.mouse.move(5, 5);
+    await gone.locator("[data-kept]").waitFor({ state: "detached", timeout: 4_000 });
+    assert.doesNotMatch(await text(gone), /定了|页面顶部/);
+  });
+
+  await t.test("today: the list can hear of an answer before the press does, and the press still has its line", async t => {
+    const page = await pressedUnanswered(t, "slow");
+    await push(page, "resource:decisions", said("页面顶部"));
+    await page.locator("[data-kept]").filter({ hasText: "已经定了：页面顶部" }).waitFor({ timeout: 3_000 });
+    await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
+    await page.locator("[data-kept]").filter({ hasText: /^定了：页面顶部$/ }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today: a release nobody confirmed says went on only when it is read to be so", async t => {
+    for (const [members, line] of [
+      [[], "已经不在了"],
+      [[{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }], "开发甲接着做了"],
+    ] as const) {
+      const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+        "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
+      await toToday(page);
+      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "让它接着做" });
+      await release.waitFor();
+      await stood(page);
+      await page.evaluate("window.lost = true");
+      await release.click();
+      await push(page, "resource:team", read({ members }));
+      await page.locator("[data-kept]").filter({ hasText: line }).waitFor({ timeout: 3_000 });
+      if (line === "已经不在了") assert.doesNotMatch(await text(page), /接着做了/);
+    }
+  });
+
+  await t.test("a card that takes no press yet looks it", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    await push(page, "resource:decisions", decided([request(["页面顶部", "页头右侧"])]));
+    const option = page.getByRole("button", { name: /页面顶部/ });
+    await option.waitFor();
+    const faded = () => option.evaluate((element: Element) => Number(getComputedStyle(element).opacity));
+    assert.ok(await faded() < 0.8, "faded while it takes nothing");
+    await stood(page);
+    await page.waitForTimeout(250);
+    assert.equal(await faded(), 1);
+  });
+
+  await t.test("a press on a button in the chat is not reading it: Enter still sends", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下"), step(1)], [turn()]) });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await box.fill("打好的一句");
+    await page.getByRole("button", { name: /跑了/ }).click();
+    await page.waitForTimeout(100);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 2_000 });
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
+  await t.test("after a number, a button reached by Tab still takes Space, and the number goes nowhere", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("2");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 2_000 });
+    assert.equal((await sent("command.run"))[0].command.answer, "页面顶部");
+    assert.equal(await page.getByRole("textbox", { name: "给开发甲发消息" }).inputValue(), "");
+  });
+
+  await t.test("offline, a number and Enter send nothing and show nothing as chosen", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await push(page, "link", { state: "offline", chat: false });
+    await card.getByText("离线，接上以后才能选").waitFor();
+    await card.getByText("搜索框放哪里").click();
+    await page.keyboard.press("2");
+    await page.keyboard.press("Enter");
+    await card.getByText("离线，还没送出").waitFor({ timeout: 2_000 });
+    assert.equal(await card.locator('[aria-pressed="true"]').count(), 0);
+    assert.equal((await sent("command.run")).length, 0);
+    await push(page, "link", { state: "online", chat: true });
+    await card.getByText("离线，还没送出").waitFor({ state: "detached", timeout: 2_000 });
+    assert.equal(await card.locator('[aria-pressed="true"]').count(), 0);
+  });
 });

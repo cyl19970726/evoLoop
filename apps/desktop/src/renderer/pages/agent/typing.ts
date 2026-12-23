@@ -37,7 +37,9 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
     // By the pointer only: somebody moving by Tab stays where they went.
     const pressed = (event: MouseEvent) => {
       if (event.detail === 0) return;
-      const reading = event.target instanceof Element && !!event.target.closest(chat);
+      // A press on something that does a thing is not reading.
+      const on = event.target instanceof Element ? event.target : null;
+      const reading = !!on?.closest(chat) && !on.closest("button,a,summary,label,[role=button]");
       writing();
       clearTimeout(timer);
       timer = setTimeout(() => { give(); if (reading && document.activeElement === element) element.dataset.reading = ""; });

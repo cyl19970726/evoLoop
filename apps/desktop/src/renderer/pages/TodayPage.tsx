@@ -17,7 +17,7 @@ import { progressOf, waitingId, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { answeredHere, remember, Waiting } from "./today/Waiting";
-import { useSlots, type Below } from "./today/slots";
+import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList } from "./today/Stopped";
 import { useStops } from "./today/useStops";
 
@@ -78,10 +78,16 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   // A day that turned without a connection, or with the new day unreadable: the block stays and says so.
   const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
   const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
-  const { stops, readers: stopReaders } = useStops();
+  const { stops, released, readers: stopReaders } = useStops();
   // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
   const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
-  const asks = useSlots(new Set(waiting.map(waitingId)), !!open, keep), releases = useSlots(new Set(stops.map(stop => stop.id)), !!team, keep);
+  // A question that is gone says what the service lists as answered, and nothing where it lists nothing.
+  const asks = useSlots(new Set(waiting.map(waitingId)), !!open, id => {
+    const answer = decisions.data?.recentlyAnswered?.find(item => item.id === id)?.answer;
+    return answer ? { line: `已经定了：${answer}`, below: null } : unseen;
+  }, keep);
+  const releases = useSlots(new Set(stops.map(stop => stop.id)), !!team, (id, { question: name }) =>
+    released(id.split(":")[1]!) ? { line: `${name}接着做了`, below: { question: name, answer: "接着做了" } } : unseen, keep);
   const holding = asks.pinned().length + releases.pinned().length > 0;
   // Those the person can set going wait for them; the others are only said to stand.
   const ready = stops.filter(stop => stop.member.chat && (stop.state === "ready" || releases.pin(stop.id))), standing = stops.filter(stop => !ready.includes(stop));

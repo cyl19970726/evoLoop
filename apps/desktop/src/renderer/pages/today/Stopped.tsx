@@ -28,7 +28,7 @@ export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Sto
   const settles = useSettles(), released = hold?.state === "released";
   const press = (ended: Promise<Released>) => {
     slots.press(stop.id, `${stop.member.name}接着做了`, { question: stop.member.name, answer: "接着做了" });
-    void ended.then(how => { if (how === "applied") slots.done(stop.id); else if (how !== "unconfirmed") slots.failed(stop.id, null); });
+    void ended.then(how => { if (how === "applied") slots.done(stop.id); else if (how !== "unconfirmed") slots.failed(stop.id, false); });
   };
   // Seen to be released by another road: an answer that came late, or somebody else.
   useEffect(() => { if (released) slots.done(stop.id); }, [released, slots, stop.id]);

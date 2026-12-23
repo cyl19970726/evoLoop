@@ -41,5 +41,10 @@ export function useStops() {
     return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold?.reason ?? null, cause: stopTitle(known?.gate?.failureCategory),
       state: !known || known.unread ? null : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
   });
-  return { stops, readers: blocked.map(({ sessionId }) => <Reader key={sessionId} id={sessionId} onRead={onRead} />) };
+  /** Read to be over: the team says the agent is going on, or its reason read just now no longer holds it. */
+  const released = (sessionId: string): boolean => {
+    const state = team?.members.find(member => member.sessionId === sessionId)?.state, read = reads.get(sessionId);
+    return state === "working" || state === "idle" || state === "starting" || read?.freshness === "current" && !!read.data?.gate && read.data.gate.phase !== "blocked";
+  };
+  return { stops, released, readers: blocked.map(({ sessionId }) => <Reader key={sessionId} id={sessionId} onRead={onRead} />) };
 }

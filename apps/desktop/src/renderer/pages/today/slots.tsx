@@ -8,15 +8,20 @@ import { Check } from "lucide-react";
 const stays = 2_000;
 /** What stays of it among what was done today. */
 export interface Below { question: string; answer: string }
-interface Pin { line: string; below: Below; height: number; index: number; doneAt: number | null; told: boolean }
+/** What can be said of one that is gone with nothing to say its press did it. `below`: what stays, when what was read shows that much. */
+export interface Seen { line: string; below: Below | null }
+export const unseen: Seen = { line: "已经不在了", below: null };
+interface Pin { line: string; below: Below; height: number; index: number; doneAt: number | null; confirmed: boolean; seen: Seen; told: boolean }
 export interface Slots {
   /** Pressed: from now on this card keeps its place, even if what it is about is gone before the answer comes. */
   press(id: string, line: string, below: Below): void;
-  /** It was done: the line takes the card's place. */
+  /** The service took the press: only now is what was pressed said to be so. */
   done(id: string): void;
-  /** Nothing was taken. `line`: what to say in its place if the card is gone all the same; none when nothing is to be said. */
-  failed(id: string, line: string | null): void;
+  /** Nothing was taken. `refused`: the service turned it down, so a card that is gone still has its place held for what is read. */
+  failed(id: string, refused: boolean): void;
   pin(id: string): Pin | undefined;
+  /** What the line in a card's place says. */
+  line(id: string): string;
   pinned(): string[];
   /** The wrapper each card stands in: its height is what the line keeps. */
   slot(id: string): (element: HTMLElement | null) => void;
@@ -25,8 +30,11 @@ export interface Slots {
   leave(id: string): void;
 }
 
-/** `present`: the ids there still is something about; one that is not, after a press, was done. `known`: they have been read. */
-export function useSlots(present: ReadonlySet<string>, known: boolean, onDone: (id: string, below: Below) => void): Slots {
+/**
+ * `present`: the ids there still is something about. `known`: they have been read. One that is pressed and leaves `present` gives its place to
+ * a line, which says what `read` shows and not what was pressed: somebody else may have got there first, or it was taken back.
+ */
+export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id: string, pressed: Below) => Seen, onDone: (id: string, below: Below) => void): Slots {
   const pins = useRef(new Map<string, Pin>()), left = useRef(new Set<string>()), elements = useRef(new Map<string, HTMLElement>()), shown = useRef<string[]>([]);
   const there = useRef(present);
   there.current = present;
@@ -34,26 +42,32 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, onDone: (
   if (known) {
     // A later stop of the same agent is a new card.
     for (const id of left.current) if (!present.has(id)) left.current.delete(id);
-    for (const [id, pin] of pins.current) if (!present.has(id) && pin.doneAt === null) pin.doneAt = Date.now();
+    for (const [id, pin] of pins.current) if (!present.has(id) && !pin.confirmed) {
+      // What shows it may be read a moment after it is gone.
+      if (pin.seen === unseen) pin.seen = read(id, pin.below);
+      pin.doneAt ??= Date.now();
+    }
   }
   useEffect(() => {
-    for (const [id, pin] of pins.current) if (pin.doneAt !== null && !pin.told) { pin.told = true; onDone(id, pin.below); }
+    for (const [id, pin] of pins.current) {
+      const below = pin.confirmed ? pin.below : pin.seen.below;
+      if (below && !pin.told) { pin.told = true; onDone(id, below); }
+    }
   });
   return {
     press(id, line, below) {
       const at = shown.current.indexOf(id);
-      pins.current.set(id, { line, below, height: elements.current.get(id)?.offsetHeight ?? 0, index: Math.max(0, at), doneAt: null, told: false });
+      pins.current.set(id, { line, below, height: elements.current.get(id)?.offsetHeight ?? 0, index: Math.max(0, at), doneAt: null, confirmed: false, seen: unseen, told: false });
       redraw();
     },
-    done(id) { const pin = pins.current.get(id); if (pin && pin.doneAt === null) { pin.doneAt = Date.now(); redraw(); } },
-    failed(id, line) {
-      const pin = pins.current.get(id);
-      if (!pin) return;
-      if (there.current.has(id) || line === null) pins.current.delete(id);
-      else Object.assign(pin, { line, told: true });
+    done(id) { const pin = pins.current.get(id); if (pin && !pin.confirmed) { pin.confirmed = true; pin.doneAt ??= Date.now(); redraw(); } },
+    failed(id, refused) {
+      if (!pins.current.has(id)) return;
+      if (there.current.has(id) || !refused) pins.current.delete(id);
       redraw();
     },
     pin: id => pins.current.get(id),
+    line: id => { const pin = pins.current.get(id); return !pin ? "" : pin.confirmed ? pin.line : pin.seen.line; },
     pinned: () => [...pins.current.keys()],
     slot: id => element => { if (element) elements.current.set(id, element); else elements.current.delete(id); },
     order(ids) {

@@ -11,3 +11,5 @@
 }
 /* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */
 textarea[data-reading] { caret-color: transparent; }
+/* A card that takes no press yet looks it (pages/agent/settle.ts). */
+[data-settling] :is(button, summary) { opacity: .5; }

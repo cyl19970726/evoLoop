@@ -25,6 +25,7 @@ export const pendingId = (pending: Pending): string => pending.kind === "decisio
 export const askedAbout = (pending: Pending): string => pending.kind === "decision" ? pending.item.title : pending.question.questions[0]?.question ?? "";
 
 interface Part { id: string; title: string; detail: string; /** What the asker says it rests on. */ facts?: string[]; options: Array<{ label: string; shown: string; note: string; advised: boolean }>; other: boolean }
+const unsent = "离线，还没送出";
 const advice = /\s*[（(](?:Recommended|推荐|建议)[）)]\s*$/i;
 /** An option as it is shown: what the asker recommends is marked otherwise. */
 export const withoutAdvice = (label: string): string => label.replace(advice, "");
@@ -74,6 +75,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     return () => clearTimeout(timer);
   }, [unsure, asking, refused, spaceId]);
 
+  useEffect(() => { if (online) setTrouble(said => said === unsent ? null : said); }, [online]);
   const submit = async (answers: Record<string, string>) => {
     if (busy.current || !online) return;
     busy.current = true; setTrouble(null);
@@ -116,10 +118,11 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       return;
     }
     if (marked && (event.key === "Escape" || event.key === "Backspace")) { event.preventDefault(); event.stopPropagation(); unmark(); return; }
+    // On another button of the card, Enter and Space are that button's.
+    if (at !== event.currentTarget && (event.key === "Enter" || event.key === " ")) return unmark();
     if (marked && event.key === "Enter") {
-      // On another button of the card, Enter is that button's.
-      if (at !== event.currentTarget) return unmark();
       event.preventDefault();
+      if (!online) { unmark(); setTrouble(unsent); return; }
       return choose(parts.find(item => item.id === marked.part)!, marked.label);
     }
     const character = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
@@ -140,10 +143,10 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       className={`appear overflow-hidden rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
-      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
+      <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
       {sending !== null && !trouble && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">正在送出：<span className="text-foreground">{sending}</span></p>}
       {trouble && <p role="alert" className="border-t border-border px-3 py-2 text-label text-warning">{trouble}</p>}
-      {!online && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
+      {!online && trouble !== unsent && <p role="status" className="border-t border-border px-3 py-2 text-label text-text-secondary">离线，接上以后才能选</p>}
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
         <Instead title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} />}
       {foot}

@@ -75,14 +75,14 @@ export function Waiting({ items, slots, stops, stopSlots, renderStop, now, membe
     const id = waitingId(item);
     return <Question key={id} pending={item} online={online} className="flex flex-1 flex-col" head={head} foot={foot}
       onPress={(question, answer) => slots.press(id, `定了：${answer}`, { question, answer })}
-      onAnswered={() => slots.done(id)} onFailed={refused => slots.failed(id, refused ? "已经定了" : null)} />;
+      onAnswered={() => slots.done(id)} onFailed={refused => slots.failed(id, refused)} />;
   };
   // A pressed one that is done, or gone, is a line in its own place.
   const slot = (id: string, content: ReactNode): ReactNode => {
     const pin = slots.pin(id), said = late.find(item => item.id === id);
     return (
       <div key={id} ref={slots.slot(id)} className="flex min-w-0 flex-col [&>*]:flex-1">
-        {pin?.doneAt ? <Kept line={said ? `已经定了：${said.answer}` : pin.line} height={pin.height} doneAt={pin.doneAt} onLeave={() => { slots.leave(id); if (picked === id) setPicked(null); }} /> : content}
+        {pin?.doneAt ? <Kept line={said ? `已经定了：${said.answer}` : slots.line(id)} height={pin.height} doneAt={pin.doneAt} onLeave={() => { slots.leave(id); if (picked === id) setPicked(null); }} /> : content}
       </div>
     );
   };
@@ -95,7 +95,7 @@ export function Waiting({ items, slots, stops, stopSlots, renderStop, now, membe
         const stop = stops.find(item => item.id === id), pin = stopSlots.pin(id);
         return (
           <div key={id} ref={stopSlots.slot(id)} className="flex min-w-0 flex-col">
-            {pin?.doneAt ? <Kept line={pin.line} height={pin.height} doneAt={pin.doneAt} onLeave={() => stopSlots.leave(id)} /> : stop && renderStop(stop)}
+            {pin?.doneAt ? <Kept line={stopSlots.line(id)} height={pin.height} doneAt={pin.doneAt} onLeave={() => stopSlots.leave(id)} /> : stop && renderStop(stop)}
           </div>
         );
       })}</div>}
