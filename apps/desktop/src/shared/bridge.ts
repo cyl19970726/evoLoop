@@ -200,10 +200,12 @@ export const requestSchemas = {
    * Asked of the service each time and never stored on this computer: keep it while it is shown.
    */
   "chat.media": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), mediaId: z.uuid(), variant: z.enum(["thumb", "original"]) }),
-  /** Answers as soon as the words are written down here; what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
+  /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
-    fromBox: z.boolean().default(false) }),
+    fromBox: z.boolean().default(false),
+    /** For words sent from a place that does not show the chat: the answer says whether they were taken. */
+    wait: z.boolean().default(false) }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
   /** Takes a refused message, or one with DELIVERY_UNCONFIRMED, off the list and gives its text back as the draft. */
   "chat.edit": z.strictObject({ spaceId, operationId: z.uuid() }),
@@ -227,7 +229,8 @@ export interface RequestValues {
   "chat.older": null;
   "chat.entry": WorkspaceEntry;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
-  "chat.send": { operationId: string; messageId: string };
+  /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
+  "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
   "chat.edit": { text: string };
   "command.run": CommandOutcome;

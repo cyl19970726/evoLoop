@@ -108,26 +108,30 @@ export function Question({ pending, keys, online, onAnswered, talkTo, head, foot
 function Instead({ title, to, online }: { title: string; to: ChatTarget; online: boolean }) {
   const { id: spaceId } = useSpace();
   const [open, setOpen] = useState(false), [words, setWords] = useState("");
-  const [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+  const [sending, setSending] = useState(false), [outcome, setOutcome] = useState<string | null>(null), [trouble, setTrouble] = useState<string | null>(null);
   const busy = useRef(false);
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!words.trim() || busy.current || !online) return;
-    busy.current = true; setTrouble(null);
-    const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject" });
-    busy.current = false;
-    if (reply.ok) { setSaid(true); setOpen(false); setWords(""); } else setTrouble(reply.error.message);
+    busy.current = true; setSending(true); setTrouble(null); setOutcome(null);
+    // This card does not show the chat: it waits for the service before it says the words were said.
+    const reply = await ask("chat.send", { spaceId, target: to, content: `关于“${title}”：${words.trim()}`, whenBusy: "interject", wait: true });
+    busy.current = false; setSending(false);
+    if (!reply.ok) setTrouble(reply.error.message);
+    else if (reply.value.state === "refused") setTrouble(`没发出去：${reply.value.error?.message ?? "服务没有收"}`);
+    else { setOutcome(reply.value.state === "unconfirmed" ? "还没确认它收到" : "说给它了"); setOpen(false); setWords(""); }
   };
   return (
     <div className="border-t border-border px-3 py-1.5">
       {open ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
-        <input autoFocus aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
+        <input autoFocus readOnly={sending} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
           className="h-[30px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
+        {sending ? <p role="status" className="flex-none text-label text-text-secondary">正在发</p>
+          : words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
       </form> : <div className="flex items-center gap-3">
-        <button type="button" onClick={() => { setOpen(true); setSaid(false); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
-        {said && <p role="status" className="text-label text-text-secondary">说给它了</p>}
+        <button type="button" onClick={() => { setOpen(true); setOutcome(null); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
+        {outcome && <p role="status" className="text-label text-text-secondary">{outcome}</p>}
       </div>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
     </div>

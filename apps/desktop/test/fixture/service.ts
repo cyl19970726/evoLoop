@@ -104,7 +104,9 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const entries = readNative ? chat.native.slice(from, native.end) : [];
     return { sessionKey: key as never, sessionTitle: "对话", entries, pending: readSaved ? chat.pending.slice(savedFrom, saved.end).reverse() : [], turns: chat.turns.filter(item => entries.some(entry => entry.turnId === item.id)),
       nextCursor: readNative && from ? `${service.epoch}:${from}` : null, messagesCursor: readSaved && savedFrom ? `${service.epoch}:${savedFrom}` : null, observedAt: now(), partial: false, limitations: [], unsupportedKinds: [],
-      live: { cursor: "", resetRequired: true, entries: chat.native.filter(entry => "state" in entry && entry.state === "running"), turns: chat.turns.filter(item => item.state === "running"), freshness: "live", limitations: [],
+      // As the coordinator: its cache of the last entries goes along with every reading, ended Turns too, all marked live, and only
+      // there does a command carry the end of its output.
+      live: { cursor: "", resetRequired: true, entries: chat.native.slice(-128).map(entry => ({ ...entry, freshness: "live" as const, ...entry.kind === "tool" && entry.nativeKind === "commandExecution" ? { outputTail: "最后几行\n" } : {} })), turns: chat.turns.slice(-64), freshness: "live", limitations: [],
         activeTurnId: chat.turns.find(item => item.state === "running")?.id ?? null },
       capabilities: { history: readNative, live: true, originalToolDetail: true, reason: readNative ? null : "Native history unavailable" } };
   };

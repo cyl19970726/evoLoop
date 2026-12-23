@@ -1,7 +1,7 @@
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
+import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
 import { isLocal } from "./address";
@@ -106,7 +106,7 @@ export class Space {
       sessionState: id => this.sessionState(id), outgoing: target => this.outbox.chat(target), onRead: (target, log) => this.outbox.onRead(target, log), visible: deps.visible,
       ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     this.seats = new SeatChats({ api, projectId: info.projectId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
-      refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
+      opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
   }
   /** The person opened this project, or went to another. The connection stays. */
@@ -345,10 +345,14 @@ export class Space {
       return { ok: true, value: entry };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
-  send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean): Reply<{ operationId: string; messageId: string }> {
+  /** `wait`: answer only once the service has, with how the message stands then. */
+  async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean): Promise<Reply<RequestValues["chat.send"]>> {
     if ("sessionKey" in target && !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
-    return { ok: true, value: this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null) };
+    const { done, ...ids } = this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null);
+    if (!wait) return { ok: true, value: ids };
+    await done;
+    return { ok: true, value: { ...ids, ...this.outbox.standing(ids.operationId) } };
   }
   retry(operationId: string): Reply<null> { return this.outbox.retry(operationId); }
   edit(operationId: string): Reply<{ text: string }> {

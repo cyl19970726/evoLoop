@@ -33,13 +33,17 @@ const bridge = `function (given) {
   const keyOf = topic => topic.kind === "resource" ? "resource:" + topic.ref.name + (topic.ref.id ? ":" + topic.ref.id : "") : topic.kind;
   const answers = {
     "draft.read": () => ({ text: "" }),
-    "chat.send": () => ({ operationId: crypto.randomUUID(), messageId: crypto.randomUUID() }),
+    "chat.send": () => {
+      const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
+      // Held until the test says how the service answered.
+      return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
+    },
     "command.run": () => ({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() }),
   };
   window.sent = sent;
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
   window.evoloop = {
-    request: async (name, input) => { sent.push([name, input]); return { ok: true, value: answers[name] ? answers[name](input) : null }; },
+    request: async (name, input) => { sent.push([name, input]); return { ok: true, value: answers[name] ? await answers[name](input) : null }; },
     subscribe: (topic, listener) => {
       const key = keyOf(topic);
       if (!listeners.has(key)) listeners.set(key, new Set());
@@ -129,10 +133,18 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByRole("button", { name: "都不合适，跟它说一句" }).click();
     await card.getByRole("textbox").fill("放到侧栏里");
     await page.keyboard.press("1");
+    await page.evaluate("window.hold = true");
     await card.getByRole("button", { name: "发给它" }).click();
+    await card.getByText("正在发").waitFor();
+    assert.equal(await card.getByText("说给它了").count(), 0, "not said before the service has answered");
+    await page.evaluate(() => (window as any).answer({ state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }));
+    await card.getByText("没发出去：这个会话已经关了").waitFor();
+    assert.equal(await card.getByRole("textbox").inputValue(), "放到侧栏里1", "the words are still there");
+    await card.getByRole("button", { name: "发给它" }).click();
+    await page.evaluate(() => (window as any).answer({ state: "waiting" }));
     await card.getByText("说给它了").waitFor();
     const [said] = await sent("chat.send");
-    assert.deepEqual([said.target, said.content], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1"]);
+    assert.deepEqual([said.target, said.content, said.wait], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", true]);
     assert.equal((await sent("command.run")).length, 0, "the request stays open");
 
     await page.locator("body").evaluate((body: HTMLElement) => { (document.activeElement as HTMLElement | null)?.blur(); body.dispatchEvent(new KeyboardEvent("keydown", { key: "2", isComposing: true, bubbles: true })); });
@@ -163,6 +175,9 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       await page.evaluate((patch: unknown) => (window as any).push("chat", patch), { kind: "patches", patches: [{ op: "older", sessionKey, entries: steps(from) }, { op: "view", set: { older: "more" } }] });
       await asked(from === 160 ? 2 : 3);
     }
-    assert.equal((await sent("chat.older")).length, 3, "once for each time there is more");
+    // The next stretch comes without the page ever having been told it was being read.
+    await page.evaluate((patch: unknown) => (window as any).push("chat", patch), { kind: "patches", patches: [{ op: "older", sessionKey, entries: steps(80) }] });
+    await asked(4);
+    assert.equal((await sent("chat.older")).length, 4, "once for each time there is more");
   });
 });

@@ -137,6 +137,19 @@ test("sending to a busy agent: my words wait in sight, then stand where they wer
   assert.deepEqual(bodies(chat.last).slice(-2), ["先看这个", "好"]);
 });
 
+test("a finished step does not go back to being written because the service still sends it as live", () => {
+  const saved = { ...step("s", "t"), sentAt: minute(1) } as never, live = { ...(step("s", "t") as object), freshness: "live", outputTail: "最后几行" } as never;
+  const kept = newer(saved, live) as { freshness: string; sentAt?: string; outputTail?: string };
+  assert.deepEqual([kept.freshness, kept.sentAt, kept.outputTail], ["persisted", minute(1), "最后几行"]);
+});
+
+test("a sending that waits for the service says when the service would not take it", async t => {
+  const { from, request, spaceId } = await open(t, 5);
+  from.refuse = { status: 409, code: "SESSION_CLOSED" };
+  const reply = await request("chat.send", { spaceId, target, content: "收不下的话", whenBusy: "queue", wait: true });
+  assert.deepEqual(reply.ok && [(reply.value as { state?: string }).state, !!(reply.value as { error?: unknown }).error], ["refused", true]);
+});
+
 test("words sent by a button leave what is written in the box alone", async t => {
   const { send, spaceId, app } = await open(t, 5);
   app.opened(spaceId)!.store.setDraft(`chat:${sessionKey}`, "打了一半还没发");

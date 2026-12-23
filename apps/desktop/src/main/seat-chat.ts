@@ -26,6 +26,8 @@ export interface SeatChatsDeps {
   watchSeat(seatId: string, listener: (snapshot: Snapshot<ResourceTypes["seat"]>) => void): () => void;
   /** What is on its way from this computer to this target. */
   outgoing(target: string): OutgoingMessage[];
+  /** The chat of this Session is being read for a seat's chat. */
+  opened(sessionKey: string): void;
   /** Read the seat again. */
   refresh(seatId: string): void;
   /** The conversation shows these: their rows here are done. */
@@ -40,15 +42,16 @@ const idOfMessage = (entry: WorkspaceEntry): string | null => inputIdOf(entry) ?
 /** When an entry counts as said, for the stretch it belongs to (docs/architecture/agent-seats.md, 读聊天): the service's rule, not one of this page's. */
 const saidAt = (turns: ChatSegment["turns"], entry: WorkspaceEntry): string | null => seatEntryTime(entry, turns.find(turn => turn.id === entry.turnId));
 /**
- * What the Session that holds the seat now (`live`) is still pushing carries no sending time: it is shown where it comes, and the next
- * reading places it.
+ * What the Session that holds the seat now (`live`) is writing in a running Turn carries no sending time yet: it is shown where it comes,
+ * and the next reading places it. Only that: the service also sends long finished work as live.
  */
-const pushed = (segment: SeatSegment, live: string | null, entry: WorkspaceEntry): boolean => entry.freshness === "live" && segment.sessionKey === live;
+const pushed = (segment: SeatSegment, live: string | null, turns: ChatSegment["turns"], entry: WorkspaceEntry): boolean =>
+  segment.sessionKey === live && entry.freshness === "live" && !entry.sentAt && turns.find(turn => turn.id === entry.turnId)?.state === "running";
 /** Whether the stretch shows the entry. */
 function belongs(segment: SeatSegment, live: string | null, moved: ReadonlySet<string>, turns: ChatSegment["turns"], entry: WorkspaceEntry): boolean {
   const message = idOfMessage(entry);
   if (message !== null && moved.has(message)) return false;
-  return pushed(segment, live, entry) ? segment.to === null : inSeatSegment(segment, saidAt(turns, entry));
+  return pushed(segment, live, turns, entry) ? segment.to === null : inSeatSegment(segment, saidAt(turns, entry));
 }
 const turnBelongs = (segment: SeatSegment, live: string | null, turn: ChatSegment["turns"][number]): boolean =>
   turn.state === "running" && segment.sessionKey === live ? segment.to === null : inSeatSegment(segment, seatEntryTime({ occurredAt: turn.startedAt }, turn));
@@ -65,6 +68,8 @@ class SeatRoom {
   private readingEarlier = false;
   /** The last reading of older stretches did not come: it is said, and asked again when the person wants. */
   private earlierFailed = false;
+  /** The first entry on screen when the person asked for older ones; asked on until another stands above it. Null: nothing is asked for. */
+  private wanted: { first: string | undefined } | null = null;
   private arranging = false;
   private closed = false;
   private readonly leaveSeat: () => void;
@@ -109,35 +114,54 @@ class SeatRoom {
         const part: Part = { snapshot: undefined, leave: () => undefined };
         this.parts.set(key, part);
         part.leave = this.deps.chats.watch(key as `owned:${string}`, push => this.heard(key, part, push));
+        this.deps.opened(key);
       }
       if (!this.short()) break;
       this.revealed += 1;
     }
     this.arranging = false;
     this.say();
+    this.readOn();
   }
+
+  /** What was read for an older stretch may all be of another time: then more is read, until something shows or there is no more. */
+  private readOn(): void {
+    if (!this.wanted) return;
+    const view = this.view();
+    if (!view || view.older === "end" || view.older === "failed" || this.first(view) !== this.wanted.first) this.wanted = null;
+    else if (view.older === "more") queueMicrotask(() => { if (!this.closed && this.wanted) this.step(); });
+  }
+  private first(view: ChatView): string | undefined { return view.segments.find(segment => segment.entries.length)?.entries[0]!.id; }
 
   /** Too little to show, and the stretch before can be added without paging the ones on screen. */
   private short(): boolean {
     const segments = this.segments();
-    if (this.revealed >= segments.length) return false;
+    if (this.revealed >= segments.length || this.frontier(segments) >= 0) return false;
     const view = this.view();
-    const oldest = segments[this.revealed - 1]!, part = this.parts.get(oldest.sessionKey)?.snapshot;
-    if (!view || !part?.data || part.readAt === null) return false;
-    return view.segments.reduce((count, segment) => count + segment.entries.length, 0) < enough && !this.hasMore(oldest, part.data);
+    if (!view || this.parts.get(segments[this.revealed - 1]!.sessionKey)?.snapshot?.readAt === null) return false;
+    return view.segments.reduce((count, segment) => count + segment.entries.length, 0) < enough;
+  }
+
+  /**
+   * Of the stretches on screen, newest first, the first that has not been read or goes further up than what was read: nothing older than
+   * it is drawn, so that nothing in between is left out. -1: each of them is whole.
+   */
+  private frontier(segments: SeatSegment[]): number {
+    return segments.slice(0, this.revealed).findIndex(segment => { const data = this.parts.get(segment.sessionKey)?.snapshot?.data; return !data || this.hasMore(segment, data); });
   }
 
   /** The Session has older entries that still belong to this stretch. */
   private hasMore(segment: SeatSegment, view: ChatView): boolean {
     if (view.older === "end") return false;
     const from = segment.from, { entries, turns } = view.segments[0]!;
-    return from === null || !entries.some(entry => { const at = pushed(segment, this.live(), entry) ? null : saidAt(turns, entry); return at !== null && Date.parse(at) < Date.parse(from); });
+    // Words still waiting say nothing of how far up was read; a time cut to the second stands for the whole second.
+    return from === null || !entries.some(entry => !("state" in entry && entry.state === "pending") && !pushed(segment, this.live(), turns, entry) && !inSeatSegment({ from, to: null, againFrom: null }, saidAt(turns, entry)));
   }
 
   private view(): ChatView | null {
     const data = this.source?.data;
     if (!data) return null;
-    const segments = this.segments(), shown = segments.slice(0, this.revealed), moved = this.moved(shown);
+    const segments = this.segments(), frontier = this.frontier(segments), shown = segments.slice(0, frontier < 0 ? this.revealed : frontier + 1), moved = this.moved(shown);
     const current = data.detail.seat.current;
     const head = current ? this.parts.get(shown[0]?.sessionKey ?? "")?.snapshot : undefined;
     // The newest Session has not been read yet: a chat of older stretches alone would look like the whole.
@@ -147,16 +171,15 @@ class SeatRoom {
       const read = this.parts.get(segment.sessionKey)?.snapshot?.data?.segments[0];
       const turns = read?.turns ?? [];
       // The line says where this stretch began: not before what comes right after it has been read.
-      const view = this.parts.get(segment.sessionKey)?.snapshot?.data, cut = index === shown.length - 1 && !!view && this.hasMore(segment, view);
       return { sessionKey: segment.sessionKey,
-        handover: !cut && segment.handover && segment.handover.fromSessionKey ? { at: segment.handover.at, by: segment.handover.by, reason: segment.handover.reason } : null,
+        handover: index !== frontier && segment.handover && segment.handover.fromSessionKey ? { at: segment.handover.at, by: segment.handover.by, reason: segment.handover.reason } : null,
         // A Session that held the seat twice is two stretches: each has only its own Turns.
         entries: (read?.entries ?? []).filter(entry => belongs(segment, this.live(), moved[index]!, turns, entry)), turns: turns.filter(turn => turnBelongs(segment, this.live(), turn)) };
     }).reverse();
 
-    const oldest = shown.at(-1), oldestView = oldest ? this.parts.get(oldest.sessionKey)?.snapshot?.data : null;
-    const older: ChatView["older"] = this.readingEarlier || oldestView?.older === "loading" ? "loading" : oldestView?.older === "failed" || this.earlierFailed ? "failed"
-      : (oldest && oldestView && this.hasMore(oldest, oldestView)) || this.revealed < segments.length || this.olderSeq() !== null ? "more" : "end";
+    const last = frontier < 0 ? null : this.parts.get(shown[frontier]!.sessionKey)?.snapshot;
+    const older: ChatView["older"] = this.readingEarlier || last?.data?.older === "loading" ? "loading" : this.earlierFailed || last?.data?.older === "failed" || last?.freshness === "failed" && !last.data ? "failed"
+      : last && !last.data ? "loading" : last || this.revealed < segments.length || this.olderSeq() !== null ? "more" : "end";
     return { title: data.detail.seat.name, segments: stretches, older, outgoing: this.outgoing(stretches), session: head?.data?.session ?? null };
   }
 
@@ -221,9 +244,19 @@ class SeatRoom {
 
   older(): void {
     this.earlierFailed = false;
-    const segments = this.segments(), oldest = segments[this.revealed - 1];
-    const view = oldest ? this.parts.get(oldest.sessionKey)?.snapshot?.data : null;
-    if (oldest && view && this.hasMore(oldest, view)) { this.deps.chats.older(oldest.sessionKey); return; }
+    const view = this.view();
+    this.wanted = view ? { first: this.first(view) } : null;
+    this.step();
+  }
+  /** One step further up: the newest stretch that is not whole first, then the one before the oldest on screen. */
+  private step(): void {
+    const segments = this.segments(), frontier = this.frontier(segments);
+    if (frontier >= 0) {
+      const key = segments[frontier]!.sessionKey;
+      // Not read yet: it is waited for.
+      if (this.parts.get(key)?.snapshot?.data) this.deps.chats.older(key);
+      return;
+    }
     if (this.revealed < segments.length) { this.revealed += 1; this.arrange(); return; }
     void this.readEarlier();
   }

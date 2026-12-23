@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import { requestHandler } from "../src/main/requests";
-import { answer, minute, projectId, turn, uuid, type FakeService } from "./fixture/service";
+import { answer, minute, projectId, step, turn, uuid, type FakeService } from "./fixture/service";
 import { client, seeChat, service, signedIn, tempDir } from "./fixture/setup";
 import { SeatChats, seatTargetKey } from "../src/main/seat-chat";
 import type { ChatPush, ChatView, OutgoingMessage, Snapshot } from "../src/shared/bridge";
@@ -22,23 +22,28 @@ function world() {
     return found;
   };
   const seatListeners: Array<(snapshot: Snapshot<ResourceTypes["seat"]>) => void> = [];
-  const outgoing: OutgoingMessage[] = [], shown: string[] = [];
+  const outgoing: OutgoingMessage[] = [], shown: string[] = [], asked: string[] = [], unread = new Set<string>();
+  const reading = (key: SessionKey): Snapshot<ChatView> => unread.has(key) ? { data: null, readAt: null, freshness: "checking", error: null } : read(room(key).view);
+  const tell = (key: SessionKey) => { for (const listener of room(key).listeners) listener({ kind: "snapshot", snapshot: reading(key) }); };
   let seat: ResourceTypes["seat"] | null = null;
   /** What a reading of older stretches answers; thrown when it is an error. */
   let earlier: unknown = new Error("nothing older");
   const chats = new SeatChats({
     api: { read: async () => { if (earlier instanceof Error) throw earlier; return earlier; } } as never, projectId: "p",
-    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: read(found.view) }); return () => { found.listeners.delete(listener); }; }, older: () => undefined },
+    chats: { watch: (key, listener) => { const found = room(key as SessionKey); found.listeners.add(listener); listener({ kind: "snapshot", snapshot: reading(key as SessionKey) }); return () => { found.listeners.delete(listener); }; }, older: key => { asked.push(key); } },
     watchSeat: (_id, listener) => { seatListeners.push(listener); if (seat) listener(read(seat)); return () => undefined; },
     outgoing: () => outgoing,
-    refresh: () => undefined,
+    refresh: () => undefined, opened: () => undefined,
     shown: (_target, ids) => shown.push(...ids),
   });
   const segment = (seq: number, sessionKey: SessionKey, from: string | null, to: string | null, fromSessionKey: SessionKey | null) =>
     ({ seq, sessionKey, from, to, againFrom: null as string | null, handover: fromSessionKey ? { at: from!, by: "统筹", reason: "换一个会话接着做", fromSessionKey, toSessionKey: sessionKey, transfers: [], missingGrants: [] } : null });
   let pushed: Snapshot<ChatView> | undefined;
   return {
-    chats, outgoing, shown, pushed: () => pushed!.data!,
+    chats, outgoing, shown, asked, pushed: () => pushed!.data!,
+    unread: (key: SessionKey) => { unread.add(key); },
+    /** What the Session's chat now holds, in place of what it held. */
+    put: (key: SessionKey, entries: never[], older: ChatView["older"] = "end") => { const found = room(key); unread.delete(key); found.view = { ...found.view, older, segments: [{ ...found.view.segments[0]!, entries }] }; tell(key); },
     /** The stretches as the service would give them, newest first. */
     held: (segments: ReturnType<typeof segment>[]) => {
       seat = { detail: { seat: { seatId: "seat-1", name: "小开", current: { sessionId: "x" } }, segments, olderSeq: null } as never, held: [], unconfirmed: [] };
@@ -154,7 +159,7 @@ test("older stretches that cannot be read are said to have failed, and can be as
 
 test("words said right after the change stay, though their Turn reports its start to the second only", () => {
   const w = world(), changed = "2026-01-01T08:10:00.500Z";
-  const turnOf = { id: "turn-9", state: "completed", startedAt: at(10), sentAt: "2026-01-01T08:10:00.700Z", completedAt: at(11), origin: null };
+  const turnOf = { id: "turn-9", state: "completed", startedAt: at(5), sentAt: "2026-01-01T08:10:00.700Z", completedAt: at(11), origin: null };
   w.say("owned:new", [{ ...(said("9", 10, "紧接着说的") as object), sentAt: turnOf.sentAt } as never, { id: "native:a", kind: "message", role: "assistant", body: "紧接着的回复", turnId: "turn-9", occurredAt: null, origin: null } as never]);
   w.turns("owned:new", [turnOf as never]);
   w.held([w.segment(2, "owned:new", changed, null, "owned:old"), w.segment(1, "owned:old", null, changed, null)]);
@@ -164,11 +169,78 @@ test("words said right after the change stay, though their Turn reports its star
 
 test("what the Session of the seat is pushing now is shown, though it has no sending time yet", () => {
   const w = world();
+  w.turns("owned:new", [{ id: "turn-early", state: "running", startedAt: at(5), completedAt: null, origin: null } as never]);
   w.held([w.segment(2, "owned:new", at(10), null, "owned:old"), w.segment(1, "owned:old", null, at(10), null)]);
   w.watch();
   // Said into a Turn that had begun before the seat came to this Session.
   w.stream("owned:new", { id: "native:b", kind: "message", role: "assistant", body: "正在写", turnId: "turn-early", occurredAt: at(5), freshness: "live", origin: null } as never);
   assert.deepEqual(lines(w.pushed()).map(item => item.words), [[], ["正在写"]]);
+});
+
+const ran = (id: string, turnId: string, minute: number, body: string, more: object = {}) => ({ id: `native:${id}`, nativeItemId: id, kind: "message", role: "assistant", body, turnId, occurredAt: at(minute), origin: null, state: "completed", freshness: "persisted", ...more }) as never;
+const done = (id: string, minute: number) => ({ id, state: "completed", startedAt: at(minute), completedAt: at(minute), origin: null }) as never;
+
+test("work that ended long ago stays in its stretch, though the service still sends it as live", () => {
+  const w = world();
+  w.turns("owned:a", [done("early", 5)]);
+  w.say("owned:a", [ran("e", "early", 5, "第一任做的", { freshness: "live" })]);
+  w.say("owned:b", [ran("m", "mid", 15, "中间那位做的")]);
+  w.held([w.segment(3, "owned:a", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  assert.deepEqual(lines(w.pushed()).map(item => item.words), [["第一任做的"], ["中间那位做的"], []]);
+});
+
+test("after two changes of Session nothing of the stretch in the middle is skipped on the way up", () => {
+  const w = world();
+  w.unread("owned:b");
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.say("owned:a", [ran("a", "ta", 5, "最早")]);
+  w.held([w.segment(3, "owned:c", at(20), null, "owned:b"), w.segment(2, "owned:b", at(10), at(20), "owned:a"), w.segment(1, "owned:a", null, at(10), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  // The middle one has not been read: nothing older than it may be put under it.
+  assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
+  w.put("owned:b", [ran("b2", "tb", 15, "中间的后半")], "more");
+  assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
+  w.chats.older("seat-1");
+  assert.deepEqual(w.asked, ["owned:b"]);
+  w.put("owned:b", [ran("b0", "tb0", 8, "接手前"), ran("b1", "tb", 12, "中间的前半"), ran("b2", "tb", 15, "中间的后半")], "more");
+  w.chats.older("seat-1");
+  assert.deepEqual(lines(w.pushed()).map(item => item.words), [["最早"], ["中间的前半", "中间的后半"], ["现在"]]);
+  // Its chat let go of what was above and holds only the end again: the older stretch is not drawn under that.
+  w.put("owned:b", [ran("b2", "tb", 15, "中间的后半")], "more");
+  assert.deepEqual(w.pushed().segments.map(segment => segment.sessionKey), ["owned:b", "owned:c"]);
+  w.chats.older("seat-1");
+  assert.equal(w.asked.at(-1), "owned:b");
+});
+
+test("a batch with nothing of this stretch in it is read past: more is asked until something shows", async () => {
+  const w = world();
+  w.say("owned:c", [ran("c", "tc", 25, "现在")]);
+  w.put("owned:b", [ran("x", "tx", 40, "离任以后的别的活")], "more");
+  w.held([w.segment(2, "owned:c", at(20), null, "owned:b"), w.segment(1, "owned:b", at(10), at(20), null)]);
+  w.watch();
+  w.chats.older("seat-1");
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(w.asked, ["owned:b"]);
+  w.put("owned:b", [ran("w", "tw", 30, "更早一点的别的活"), ran("x", "tx", 40, "离任以后的别的活")], "more");
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(w.asked, ["owned:b", "owned:b"]);
+  w.put("owned:b", [ran("b", "tb", 15, "这一任的话"), ran("w", "tw", 30, "更早一点的别的活")], "more");
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(w.asked, ["owned:b", "owned:b"]);
+});
+
+test("the start of a stretch is not taken as read for a time cut to the second, or for words still waiting", () => {
+  const changed = "2026-01-01T08:10:00.500Z";
+  for (const [name, entries] of [["整秒", [ran("a", "t", 10, "同一秒里说的")]], ["排着的话", [ran("p", "t0", 5, "早先排下的", { state: "pending" }), ran("b", "t", 15, "后面的")]]] as const) {
+    const w = world();
+    w.put("owned:new", [...entries], "more");
+    w.held([w.segment(2, "owned:new", changed, null, "owned:old"), w.segment(1, "owned:old", null, changed, null)]);
+    w.watch();
+    assert.deepEqual(w.pushed().segments.map(segment => [segment.sessionKey, segment.handover?.reason ?? null]), [["owned:new", null]], name);
+  }
 });
 
 /** The stand-in service with one seat: said words are written down and put into whichever Session holds it. */
@@ -198,7 +270,7 @@ function seated(from: FakeService) {
   chatOf(first).native.push(answer("a1", "t1", "先做这个") as never);
   chatOf(first).turns.push(turn("t1", "completed", minute(1)));
   const state = { takes: false };
-  return { seatId, first, second,
+  return { seatId, first, second, chatOf,
     /** A Turn is running and takes what is said into it. */
     takes() { state.takes = true; },
     move() {
@@ -235,6 +307,37 @@ test("words said into a running Turn of a seat stand in the conversation at once
   seat.takes();
   await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "插进去的话", whenBusy: "interject" });
   await chat.until(item => item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "插进去的话").length === 1, "in the conversation, once");
+  assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
+});
+
+test("what the Session did before it took over is not drawn under the line, though the service still remembers it", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  seat.chatOf(seat.second).turns.push(turn("t0", "completed", minute(2)));
+  seat.chatOf(seat.second).native.push(step("别的活", "t0"));
+  const spaceId = await signedIn(app, from), chat = seeChat(app, spaceId, { seatId: seat.seatId });
+  await chat.until(item => item.freshness === "current");
+  seat.move();
+  seat.chatOf(seat.second).turns.push(turn("t2", "completed", minute(12)));
+  seat.chatOf(seat.second).native.push(step("接手以后", "t2"));
+  from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(601), sessionId: seat.second, seatId: seat.seatId, version: 1 } as never);
+  await chat.until(item => item.data?.segments.length === 2 && item.data.segments[1]!.entries.length > 0 && item.freshness === "current", "read after the change");
+  assert.deepEqual(chat.last!.data!.segments[1]!.entries.map(entry => entry.nativeItemId), ["接手以后"]);
+});
+
+test("words a seat took into a running Turn while nobody looked are in the conversation on coming back, not waiting", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  seat.takes();
+  let release = () => undefined as void;
+  from.late.set(`/seats/${seat.seatId}/messages`, new Promise<void>(done => { release = done; }));
+  await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "发完就走", whenBusy: "interject" });
+  await chat.until(() => saidToSeat(from) === 1, "the service has them");
+  chat.leave();
+  release();
+  await new Promise(done => setTimeout(done, 200));
+  const again = seeChat(app, spaceId, target);
+  await again.until(item => item.freshness === "current" && item.data!.outgoing.length === 0 && item.data!.segments[0]!.entries.filter(entry => "body" in entry && entry.body === "发完就走").length === 1, "in the conversation, once, with no waiting row");
   assert.deepEqual(app.opened(spaceId)!.store.outgoing("chat"), []);
 });
 

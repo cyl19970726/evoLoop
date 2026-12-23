@@ -19,6 +19,9 @@ export function newer(before: WorkspaceEntry, after: WorkspaceEntry): WorkspaceE
   if ("body" in before && "body" in after && before.kind === after.kind && before.body.length > after.body.length && (after.truncated || after.state === "running") && before.body.startsWith(after.body))
     next = { ...after, body: before.body, truncated: before.truncated } as WorkspaceEntry;
   if (next.origin === null && before.origin !== null) next = { ...next, origin: before.origin };
+  // The service goes on sending finished work as live, without its sending time: what the record said of it stays.
+  if (before.sentAt && !next.sentAt) next = { ...next, sentAt: before.sentAt };
+  if (before.freshness === "persisted" && next.freshness === "live" && !("state" in next && next.state === "running")) next = { ...next, freshness: "persisted" };
   const plain = (entry: WorkspaceEntry) => JSON.stringify({ ...entry, observedAt: "", freshness: "", order: null });
   // Read back from the record, it is no longer "being written now": whose stretch of a seat's chat it is goes by that.
   return plain(before) === plain(next) && !(before.freshness === "live" && next.freshness !== "live") ? before : next;
