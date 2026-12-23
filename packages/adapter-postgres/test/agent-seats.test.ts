@@ -9,13 +9,16 @@ import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
+import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import { WorkflowService } from "@evoloop/core";
+import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
 import { heldSeatProjects } from "../src/seats.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
+import { SessionTimelineService } from "../../../apps/coordinator/src/session-timeline/index.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -718,4 +721,119 @@ test("registering, words and succession are events of the seat, and events of it
   assert.deepEqual([named.get(a), named.get(b)], [null, seatId]);
   assert.equal((await seatSessions(pool, projectId)).get(b), seatId);
   assert.equal((await seatSessions(pool, projectId)).get(a), undefined);
+});
+
+/** A fake engine that, like Codex, reports when a Turn started to the second only and gives its entries no time at all. */
+function fakeEngine() {
+  const turns = new Map<string, Array<{ id: string; startedAt: string; reply: string | null; steer?: { clientId: string; itemId: string; body: string } }>>();
+  const toTheSecond = () => new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+  const start = (sessionId: string, id: string, reply: string | null = null) => {
+    const turn: { id: string; startedAt: string; reply: string | null; steer?: { clientId: string; itemId: string; body: string } } = { id, startedAt: toTheSecond(), reply };
+    turns.set(sessionId, [...turns.get(sessionId) ?? [], turn]);
+    return turn;
+  };
+  /** Takes every waiting message of the Session, one Turn each, and answers it. */
+  const answer = async (sessionId: string) => {
+    const { rows } = await pool.query(`SELECT message_id,content FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'
+      ORDER BY created_at,message_id`, [projectId, sessionId]);
+    for (const row of rows) {
+      const turnId = `turn-${row.message_id}`;
+      await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+          native_turn_id,response,read_only_policy_fingerprint,version,started_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,'agent','completed',$6,$7,$8,1,now(),now())`,
+      [projectId, randomUUID(), row.message_id, sessionId, randomUUID(), turnId, `re ${row.content}`, "a".repeat(64)]);
+      for (const state of ["processing", "replied"])
+        await pool.query("UPDATE session_message SET state=$3,version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, row.message_id, state]);
+      start(sessionId, turnId, `re ${row.content}`);
+    }
+  };
+  const item = (sessionId: string, turnId: string, itemId: string, role: "input" | "assistant", body: string, clientId: string | null) => ({
+    id: `native:thread-${sessionId}:${turnId}:${itemId}`, kind: "message" as const, role, phase: role === "input" ? "unknown" as const : "final_answer" as const,
+    body, clientId, state: "completed" as const, turnId, nativeItemId: itemId, nativeKind: role === "input" ? "userMessage" : "agentMessage",
+    author: { kind: "native" as const, id: null, label: "Agent" }, origin: null, occurredAt: null, observedAt: new Date().toISOString(),
+    freshness: "persisted" as const, truncated: false, order: { kind: "native-item" as const, key: `${turnId}:${itemId}`, position: 1, generation: "fake" } });
+  const runner = {
+    workspaceBinding: async (_p: Principal, _project: string, sessionId: string) => ({ nativeThreadId: `thread-${sessionId}`, nativeSessionId: `native-${sessionId}` }),
+    workspaceHistory: async (_p: Principal, _project: string, sessionId: string) => {
+      const mine = turns.get(sessionId) ?? [];
+      return { entries: mine.flatMap(turn => [...turn.steer ? [item(sessionId, turn.id, turn.steer.itemId, "input", turn.steer.body, turn.steer.clientId)] : [],
+        ...turn.reply ? [item(sessionId, turn.id, `answer-${turn.id}`, "assistant", turn.reply, null)] : []]),
+      turns: mine.map(turn => ({ id: turn.id, state: "completed" as const, startedAt: turn.startedAt, completedAt: turn.startedAt, origin: null })),
+      nextCursor: null, observedAt: new Date().toISOString(), historyMode: "paginated" as const, method: "items" as const, partial: false,
+      limitations: [], unsupportedKinds: [] };
+    },
+    nativeAdapter: () => ({ onWorkspaceUpdate: true }), status: () => ({ available: true }),
+    onWorkspaceUpdate: () => () => {}, onWorkspaceDisconnect: () => () => {},
+  };
+  const timeline = new SessionTimelineService({ uow, observation: new SessionObservationService({ uow }), runner: runner as never,
+    directInputs: new PgDirectInputs(pool) });
+  /** The chat as the guide tells a client to read it: each text shown, with the tenure it is shown in. */
+  const chat = async (seatId: string) => {
+    const detail = await seats.detail(owner, projectId, seatId, { limit: 20 });
+    const moved = new Set(detail.segments.flatMap(segment => segment.handover?.transfers.flatMap(t => t.toMessageId ? [`message:${t.fromMessageId}`] : []) ?? []));
+    const shown: string[] = [];
+    for (const segment of detail.segments) {
+      const page = await timeline.page(owner, projectId, segment.sessionKey, { limit: 50 });
+      for (const entry of new Map([...page.pending, ...page.entries].map(value => [value.id, value])).values()) {
+        if (entry.kind !== "message" || moved.has(entry.id)) continue;
+        if (inSeatSegment(segment, seatEntryTime(entry, page.turns.find(turn => turn.id === entry.turnId)))) shown.push(`${segment.seq}:${entry.body}`);
+      }
+    }
+    return shown.sort();
+  };
+  return { answer, start, chat, turns };
+}
+const assign = async (seatId: string, sessionId: string, expectedSeq: number) =>
+  seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId, expectedSeq, reason: "next" });
+const tell = (seatId: string, content: string) => send(seatId, content, "queue");
+
+test("what is said right after a change of main Session, and its reply, are in the chat once, under that tenure", async () => {
+  noGrant.clear();
+  const engine = fakeEngine(), a = await session(), b = await session(), c = await session();
+  const seatId = await register("seconds", a);
+  await tell(seatId, "first");
+  await engine.answer(a);
+  // A Turn with no saved words behind it, within the same second as the change that follows.
+  engine.start(a, "native-a", "own work of a");
+  await assign(seatId, b, 1);
+  engine.start(b, "native-b", "own work of b");
+  await tell(seatId, "right after");
+  await engine.answer(b);
+  // Delivered by the service later, not by the request that said it.
+  noGrant.add(b);
+  await tell(seatId, "kept");
+  noGrant.delete(b);
+  await seats.deliverHeld(projectId);
+  await engine.answer(b);
+  // Still waiting when the seat moves on.
+  await tell(seatId, "moved over");
+  await assign(seatId, c, 2);
+  await engine.answer(c);
+  // The first Session again, a second or more later: within one second the later stretch would keep what `a` did itself.
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await assign(seatId, a, 3);
+  await tell(seatId, "back home");
+  await engine.answer(a);
+  assert.deepEqual(await engine.chat(seatId), [
+    "1:first", "1:own work of a", "1:re first",
+    "2:kept", "2:own work of b", "2:re kept", "2:re right after", "2:right after",
+    "3:moved over", "3:re moved over",
+    "4:back home", "4:re back home",
+  ].sort());
+});
+
+test("words said into a Turn that was already running when the seat took the Session keep that Turn in the chat", async () => {
+  noGrant.clear();
+  const engine = fakeEngine(), a = await session(), d = await session();
+  const seatId = await register("joined", a);
+  const primary = await running(d, "already under way");
+  await assign(seatId, d, 1);
+  const turn = engine.start(d, `turn-${primary}`, "done, with your words");
+  let inputId = "";
+  const service = new SeatService({ ...deps, directInput: steering(d, primary, async () => ({ turnId: turn.id, itemId: "steer-1" })) });
+  const said = await say(service, seatId, "one more thing");
+  assert.equal(said.delivery, "interjected");
+  inputId = said.sessionMessageId!;
+  turn.steer = { clientId: inputId, itemId: "steer-1", body: "native input" };
+  assert.deepEqual(await engine.chat(seatId), ["2:already under way", "2:done, with your words", "2:one more thing"]);
 });

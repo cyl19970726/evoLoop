@@ -50,6 +50,13 @@ export interface WorkspaceEntryBase {
   author: WorkspaceAuthor;
   origin: WorkspaceOrigin | null;
   occurredAt: string | null;
+  /**
+   * When the words this entry belongs to entered the Session (service clock, milliseconds): the saved message itself, or for
+   * the steps and reply of a Turn the message that started it, or the words a seat later said into it. Absent when no saved
+   * words are behind it, and on live frames. A seat's chat places entries by it (`seatEntryTime`), not by the Turn's start,
+   * which some runtimes report to the second only.
+   */
+  sentAt?: string;
   observedAt: string;
   freshness: 'persisted' | 'live' | 'stale';
   truncated: boolean;
@@ -201,6 +208,8 @@ export interface WorkspaceTurn {
   id: string;
   state: WorkspaceState;
   startedAt: string | null;
+  /** As on an entry: when the words this Turn answers entered the Session. */
+  sentAt?: string;
   completedAt: string | null;
   origin: WorkspaceOrigin | null;
   order?: WorkspaceOrderAnchor;

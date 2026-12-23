@@ -137,7 +137,7 @@ export class SeatService {
       const segments: SeatSegment[] = shown.map((tenure, index) => {
         const next = index ? shown[index - 1] : newer, previous = rows[index + 1];
         return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : null,
-          to: next?.startedAt ?? null,
+          to: next?.startedAt ?? null, againFrom: tenure.againAt,
           handover: previous ? { at: tenure.startedAt, by: tenure.by, reason: tenure.reason,
             fromSessionKey: sessionKey(previous.sessionId), toSessionKey: sessionKey(tenure.sessionId), transfers: tenure.transfers,
             missingGrants: !index && newest ? newest : tenure.missingGrants } : null };

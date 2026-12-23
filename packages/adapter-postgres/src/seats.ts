@@ -12,7 +12,7 @@ const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seat
   createdAt: iso(r.created_at) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
-  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants });
+  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null });
 const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.project_id, seatId: r.seat_id, messageId: r.message_id,
   operationId: r.operation_id, senderActorId: r.sender_actor_id, senderOrigin: r.sender_origin, content: r.content,
   context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
@@ -41,8 +41,10 @@ export class PgSeats implements SeatTransaction {
     return r.rows[0] ? seat(r.rows[0]) : null;
   }
   async tenures(seatId: string, beforeSeq: number | null, limit: number) {
-    const r = await this.client.query(`SELECT * FROM agent_seat_tenure WHERE project_id=$1 AND seat_id=$2 AND ($3::integer IS NULL OR seq<$3)
-      ORDER BY seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
+    const r = await this.client.query(`SELECT t.*,(SELECT min(n.started_at) FROM agent_seat_tenure n
+          WHERE n.project_id=t.project_id AND n.seat_id=t.seat_id AND n.session_id=t.session_id AND n.seq>t.seq) AS again_at
+      FROM agent_seat_tenure t WHERE t.project_id=$1 AND t.seat_id=$2 AND ($3::integer IS NULL OR t.seq<$3)
+      ORDER BY t.seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
     return r.rows.map(tenure);
   }
   async tenureByOperation(operationId: string) {
@@ -78,6 +80,13 @@ export class PgSeats implements SeatTransaction {
         WHERE m.project_id=d.project_id AND m.message_id=d.input_id) AS queued
       FROM session_direct_input d WHERE d.project_id=$1 AND d.session_id=$2 AND d.input_id=$3`, [this.projectId, sessionId, inputId]);
     return row ? { state: row.state as DirectInputState, queued: row.queued as boolean } : null;
+  }
+  async interjectedAt(sessionId: string, turnIds: string[]) {
+    const { rows } = await this.client.query(`SELECT d.actual_turn_id AS turn_id,max(d.created_at) AS at FROM agent_seat_message s
+        JOIN session_direct_input d ON d.project_id=s.project_id AND d.session_id=s.session_id AND d.input_id=s.session_message_id
+      WHERE s.project_id=$1 AND s.session_id=$2 AND s.state='sent' AND s.delivery='interjected' AND d.state='accepted'
+        AND d.actual_turn_id=ANY($3::text[]) GROUP BY d.actual_turn_id`, [this.projectId, sessionId, turnIds]);
+    return new Map(rows.map(r => [r.turn_id as string, (r.at as Date).toISOString()]));
   }
   async unconfirmedInterjections(seatId: string | null) {
     const r = await this.client.query(`SELECT s.* FROM agent_seat_message s JOIN session_direct_input d
