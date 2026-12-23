@@ -7,7 +7,7 @@ import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
-import { inPlainWords, refusalWords } from "./words";
+import { refusalWords, serviceWords } from "./words";
 import { stopTitle } from "./rows";
 import { sinceStop } from "../today/useStops";
 import { useSettles } from "./settle";
@@ -121,8 +121,8 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
-  const why = state === "outdated" || state === "unpermitted" ? null : stop?.reason ? inPlainWords(stop.reason) : title ? `${title}，它停着。` : null;
-  const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || mayRelease === undefined, trouble = mine?.trouble ?? null;
+  const why = state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
+  const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
 

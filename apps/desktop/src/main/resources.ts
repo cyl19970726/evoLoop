@@ -1,4 +1,4 @@
-import { hasDecisionAuthority, type Goal, type Page, type Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
@@ -65,7 +65,8 @@ async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTyp
 const readMe: Source["read"] = async (api, projectId) => {
   const { principal } = await api.read<{ principal: Principal }>("/api/session");
   // The service refuses a runtime worker whatever it was granted.
-  return { mayRelease: hasDecisionAuthority(principal, projectId, "session") && !principal.actorId.startsWith("worker-") };
+  return { mayRelease: hasDecisionAuthority(principal, projectId, "session") && !principal.actorId.startsWith("worker-"),
+    mayMessage: hasPermission(principal, projectId, "session") };
 };
 
 /** Where each name is read from. The only list of read paths. */

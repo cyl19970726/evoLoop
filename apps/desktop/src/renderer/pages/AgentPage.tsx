@@ -92,6 +92,8 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
   const builder = useRef(rowBuilder());
   // With no connection nothing is known to be going on.
   const offline = link.state === "offline" || link.state === "stopped";
+  // Only a reading that says no takes the box away: one saved before this was read says nothing.
+  const maySpeak = useResource("me").data?.mayMessage !== false;
   const busy = view?.session === "working";
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
@@ -183,7 +185,9 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
-      <Composer target={target} name={member.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
+      {maySpeak
+        ? <Composer target={target} name={member.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
+        : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>}
     </ChatContext.Provider>
   );
 }

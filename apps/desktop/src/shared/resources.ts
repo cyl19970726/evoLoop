@@ -55,7 +55,7 @@ export interface ResourceTypes {
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
-  me: { mayRelease: boolean };
+  me: { mayRelease: boolean; mayMessage: boolean };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */

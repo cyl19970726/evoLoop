@@ -1,8 +1,8 @@
 /**
  * A card answered or released here stays where it stood, as one line in the room it had, so that nothing moves under the pointer. It goes
- * below, with the others, after two seconds and once the pointer has left it.
+ * to 今天定过的, with the others, once the person has left the cards (held.ts) and two seconds after it was done.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 const stays = 2_000;
@@ -79,18 +79,58 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
   };
 }
 
-/** The line in the card's place. It calls `onLeave` when it may go. */
-export function Kept({ line, height, doneAt, onLeave }: { line: string; height: number; doneAt: number; onLeave: () => void }) {
-  const box = useRef<HTMLDivElement>(null), leave = useRef(onLeave);
+/** The line in a card's place. */
+export function Line({ children, height }: { children: string; height?: number }) {
+  return (
+    <div data-kept="" tabIndex={-1} style={{ minHeight: height }} className="rounded-lg border border-border px-3 py-2 -outline-offset-2">
+      <p role="status" className="appear flex items-center gap-2.5"><Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /><span className="min-w-0 flex-1 truncate font-semibold">{children}</span></p>
+    </div>
+  );
+}
+
+/** The line of one done here. It calls `onLeave` when it may go: not while the person is among the cards. */
+export function Kept({ line, height, doneAt, held, onLeave }: { line: string; height: number; doneAt: number; held: boolean; onLeave: () => void }) {
+  const leave = useRef(onLeave);
   useLayoutEffect(() => { leave.current = onLeave; });
   useEffect(() => {
-    const element = box.current!, go = () => leave.current();
-    const timer = setTimeout(() => { if (element.matches(":hover")) element.addEventListener("pointerleave", go, { once: true }); else go(); }, Math.max(0, doneAt + stays - Date.now()));
-    return () => { clearTimeout(timer); element.removeEventListener("pointerleave", go); };
-  }, [doneAt]);
+    if (held) return undefined;
+    const timer = setTimeout(() => leave.current(), Math.max(0, doneAt + stays - Date.now()));
+    return () => clearTimeout(timer);
+  }, [doneAt, held]);
+  return <Line height={height}>{line}</Line>;
+}
+
+/**
+ * Where one card stands. While the person is among the cards it keeps the height it has, whatever becomes of what is in it: a longer text
+ * scrolls inside, and what has just been said stays in view (agent.css). The keyboard that was in the card stays with the line after it.
+ */
+export function Place({ held, register, children }: { held: boolean; register: (element: HTMLElement | null) => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement | null>(null), focused = useRef(false);
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current!;
+    if (!held) setHeight(null);
+    // One still being read has not reached its height.
+    else if (height === null && element.offsetHeight && !element.querySelector("[data-loading]")) setHeight(element.offsetHeight);
+    if (focused.current && document.activeElement === document.body) element.querySelector<HTMLElement>("[data-kept]")?.focus({ preventScroll: true });
+  });
+  // The wrapper is registered anew with each drawing: `register` is a new function each time.
+  const place = useRef(register);
+  useLayoutEffect(() => { place.current = register; place.current(box.current); });
+  const ref = useCallback((element: HTMLDivElement | null) => {
+    box.current = element;
+    if (!element) return place.current(null);
+    // What the person opens in a card is theirs to see.
+    const opened = () => setHeight(null);
+    element.addEventListener("toggle", opened, true);
+    return () => { element.removeEventListener("toggle", opened, true); place.current(null); };
+  }, []);
+  const locked = held && height !== null;
   return (
-    <div ref={box} data-kept="" style={{ minHeight: height }} className="rounded-lg border border-border px-3 py-2">
-      <p role="status" className="appear flex items-center gap-2.5"><Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /><span className="min-w-0 flex-1 truncate font-semibold">{line}</span></p>
+    <div ref={ref} data-locked={locked ? "" : undefined} style={locked ? { height } : undefined} className={`flex min-w-0 flex-col [&>*]:flex-1 ${locked ? "overflow-y-auto" : ""}`}
+      onFocusCapture={() => { focused.current = true; }}
+      onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focused.current = false; }}>
+      {children}
     </div>
   );
 }

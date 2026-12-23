@@ -8,6 +8,7 @@ import type { ResourceTypes } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
 import { useResource } from "../../data/hooks";
 import { stopTitle } from "../agent/rows";
+import { serviceWords } from "../agent/words";
 import { stopState, type StopState } from "../agent/stop";
 
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
@@ -38,7 +39,7 @@ export function useStops() {
     // Read now, and nothing holds it any more.
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
-    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold?.reason ?? null, cause: stopTitle(known?.gate?.failureCategory),
+    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory),
       state: !known || known.unread ? null : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
   });
   /** Read to be over: the team says the agent is going on, or its reason read just now no longer holds it. */

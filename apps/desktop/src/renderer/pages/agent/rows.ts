@@ -2,7 +2,7 @@
  * The conversation as the rows the list draws. Pure: what is on screen follows from the timeline, what the person opened, and what they
  * answered. A row that did not change is the same object as last time, so the list only draws what moved.
  */
-import { inPlainWords } from "./words";
+import { serviceWords } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
@@ -120,8 +120,7 @@ const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环�
  */
 export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true): string {
   if (code && waits[code]) return waits[code];
-  const words = (reason ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
-  const said = /[\u4e00-\u9fff]/.test(words) ? inPlainWords(words) : "";
+  const said = serviceWords(code, reason);
   return !releasable && said.includes("让它接着做") ? "它停着" : said;
 }
 

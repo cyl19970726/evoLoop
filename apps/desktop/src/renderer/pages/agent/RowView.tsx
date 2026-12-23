@@ -7,7 +7,7 @@ import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone } from "../../data/hooks";
 import { Withdraw } from "./Withdraw";
-import { personName, inPlainWords } from "./words";
+import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
 import { readTime } from "../../../shared/day";
 import { useChatActions } from "./context";
@@ -117,7 +117,7 @@ function Handover({ at, by, reason }: { at: string; by: string; reason: string }
   return (
     <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 从这里起换了一段对话，{personName(by, me)}{reason ? `：${inPlainWords(reason)}` : ""}</span>
+      <span>{readTime(at, zone)} 从这里起换了一段对话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

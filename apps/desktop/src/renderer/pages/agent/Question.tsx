@@ -140,7 +140,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     // A press anywhere on the card puts the focus in it, and its number keys with it.
     <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
-      className={`appear overflow-hidden rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid ${className}`}>
+      className={`appear overflow-clip rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
