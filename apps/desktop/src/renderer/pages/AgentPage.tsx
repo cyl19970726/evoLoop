@@ -75,9 +75,12 @@ function Chat({ member, target }: { member: TeamMember; target: ChatTarget }) {
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
   const rows = builder.current(segments, memo, receipts, busy && !blockedOnYou);
-  const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "input" || row.kind === "group");
+  // Words still waiting to be read do not make an earlier stop old.
+  const lastFailure = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
   const latestFailure = lastFailure?.kind === "failure" && !busy ? lastFailure.id : null;
-  const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} />, [latestFailure]);
+  // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
+  const held = view?.session === "blocked";
+  const render = useCallback((row: Row) => <RowView row={row} latestFailure={row.id === latestFailure} held={held} />, [latestFailure, held]);
 
   const actions = useMemo<ChatActions>(() => ({
     spaceId, me: space.actorId,
@@ -134,7 +137,7 @@ function Chat({ member, target }: { member: TeamMember; target: ChatTarget }) {
           <ArrowDown size={13} aria-hidden="true" />回到最新
         </button>}
       </div>
-      <Composer target={target} name={member.name} busy={busy} onSent={() => list.current?.toEnd()} />
+      <Composer target={target} name={member.name} busy={busy} held={held} onSent={() => list.current?.toEnd()} />
     </ChatContext.Provider>
   );
 }

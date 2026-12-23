@@ -12,11 +12,11 @@ import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, s
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
-export function RowView({ row, latestFailure }: { row: Row; latestFailure: boolean }) {
-  return <div className={column}><Content row={row} latestFailure={latestFailure} /></div>;
+export function RowView({ row, latestFailure, held }: { row: Row; latestFailure: boolean; held: boolean }) {
+  return <div className={column}><Content row={row} latestFailure={latestFailure} held={held} /></div>;
 }
 
-function Content({ row, latestFailure }: { row: Row; latestFailure: boolean }) {
+function Content({ row, latestFailure, held }: { row: Row; latestFailure: boolean; held: boolean }) {
   switch (row.kind) {
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} />;
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
@@ -24,7 +24,7 @@ function Content({ row, latestFailure }: { row: Row; latestFailure: boolean }) {
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
-    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} />;
+    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} held={held} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "working": return <Working />;
   }
@@ -254,7 +254,14 @@ function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: Works
   );
 }
 
-function Failure({ turn, tried, last, latest }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean }) {
+/** The same thing tried again is one line with how often, newest last. */
+const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) => {
+  const target = stepTarget(step), count = seen.get(target) ?? 0;
+  seen.delete(target);
+  return seen.set(target, count + 1);
+}, new Map<string, number>());
+
+function Failure({ turn, tried, last, latest, held }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; held: boolean }) {
   const { say } = useChatActions();
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
@@ -264,15 +271,18 @@ function Failure({ turn, tried, last, latest }: { turn: WorkspaceTurn; tried: St
   return (
     <section aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
-      {last && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span>{!failed(last) && <span className="flex-none text-muted-foreground">之后</span>}</p>}
-      {tried.length > (last && failed(last) ? 1 : 0) && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
-        {tried.slice(-3).map(step => <li key={step.id} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
+      {/* Where it stopped. A last step that did not pass is in the list below already. */}
+      {last && !failed(last) && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span><span className="flex-none text-muted-foreground">之后</span></p>}
+      {tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
+        {[...times(tried)].slice(-3).map(([target, count]) => <li key={target} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
           <X size={13} aria-hidden="true" className="flex-none text-destructive" />
-          <span className="min-w-0 flex-1 truncate font-mono">{stepTarget(step)}</span>
+          <span className="min-w-0 flex-1 truncate font-mono">{target}</span>
+          {count > 1 && <span className="flex-none text-caption text-muted-foreground">{count} 次</span>}
         </li>)}
       </ul>}
-      <p>{why.next}</p>
-      {latest && why.retry && <div className="flex gap-2">
+      {/* What happens now is said for the stop that still holds; an older one is history. */}
+      {latest && <p>{held && why.retry ? "它停住了，放行以后才能接着做。放行现在要到工作台里做。" : why.next}</p>}
+      {latest && why.retry && !held && <div className="flex gap-2">
         <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
         <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
       </div>}
