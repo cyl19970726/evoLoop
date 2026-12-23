@@ -170,11 +170,16 @@ async function templateFromTask(client: PoolClient, projectId: string, taskId: s
     documentIds: links.rows.map(r => r.document_id), dependencyIds: deps.rows.map(r => r.depends_on_task_id),
     priority: plan.rows[0]?.priority ?? null };
 }
-/** The source Task's first agreed time minus its running time, added to the copy's. A gap that is not after the run would be due at once: a day then. */
+/**
+ * What the source Task had agreed when it ran, minus its running time, added to the copy's: the last agreement made by then (an earlier one was
+ * put right; a later one is about a use that was missed). A gap that is not after the run would be due at once: a day then.
+ */
 async function copyUseDueAt(client: PoolClient, projectId: string, sourceTaskId: string, firstAt: string, plannedAtUtc: string): Promise<string> {
   const agreed = (await client.query(`SELECT p.due_at,COALESCE(o.planned_at_utc,$3::timestamptz) AS ran FROM task_live_use_plan p
     LEFT JOIN task_timing_occurrence o ON o.project_id=p.project_id AND o.task_id=p.task_id
-    WHERE p.project_id=$1 AND p.task_id=$2 ORDER BY p.version LIMIT 1`, [projectId, sourceTaskId, firstAt])).rows[0];
+    WHERE p.project_id=$1 AND p.task_id=$2
+    ORDER BY p.created_at<=COALESCE(o.planned_at_utc,$3::timestamptz) DESC,
+      CASE WHEN p.created_at<=COALESCE(o.planned_at_utc,$3::timestamptz) THEN -p.version ELSE p.version END LIMIT 1`, [projectId, sourceTaskId, firstAt])).rows[0];
   const gap = agreed ? new Date(agreed.due_at).getTime() - new Date(agreed.ran).getTime() : 0;
   return new Date(Date.parse(plannedAtUtc) + (gap > 0 ? gap : 86_400_000)).toISOString();
 }

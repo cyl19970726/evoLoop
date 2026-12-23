@@ -330,11 +330,17 @@ test("a queue claim is released once its Task is handed over", async () => {
 test("a daily copy keeps the items, the size and the person who will use it", async () => {
   const taskId = randomUUID(), first = "2027-01-07T00:00:00.000Z", second = "2027-01-08T00:00:00.000Z";
   // Agreed three days after the Task runs: each copy keeps that gap from its own running time.
-  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: { ...plan(), dueAt: "2027-01-10T00:00:00.000Z" } });
+  await apply({ ...base(taskId), acceptanceItems: items, taskSize: "hard", notPass: "旧任务打不开", liveUsePlan: { ...plan(), dueAt: "2027-01-20T00:00:00.000Z" } });
+  // Agreed wrongly at first, put right before the run: the last agreement in force at the running time counts.
+  await apply({ type: "task.liveUse.plan", taskId, ...plan(), dueAt: "2027-01-10T00:00:00.000Z", reason: "Agreed again" });
   await onClient(client => new PgTaskTimingQueries(client, projectId)
     .create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, lead.actorId, new Date().toISOString()));
   const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, lead.actorId, roleId, taskTimingScopeId(taskId));
   await tick(first);
+  // An agreement made after the run (a missed use, moved on) says nothing about how long after its run a copy is due.
+  await pool.query(`INSERT INTO "${schema}".task_live_use_plan(project_id,task_id,version,by_actor_id,due_at,used_where,actor_id,reason,created_at)
+    SELECT project_id,task_id,version+1,by_actor_id,'2027-01-30T00:00:00Z',used_where,actor_id,'Moved after the run','2027-01-07T01:00:00Z'
+    FROM "${schema}".task_live_use_plan WHERE task_id=$1 ORDER BY version DESC LIMIT 1`, [taskId]);
   const copy = (await tick(second))[0]!;
   assert.equal(copy.created, true);
   const made = await read(copy.taskId);
@@ -911,6 +917,58 @@ test("a Task changed between its acceptance and the recorded handover says the a
     acceptance: now.acceptance, owner: now.owner, reason: "scope" });
   assert.match((await indexRow(taskId)).nextAction, /^任务改过了，上次的验收不算，要重新交付。/);
   assert.equal(await reasonOf(taskId), "还没交了：任务改过了，要重新交付");
+});
+
+const voided = /任务改过了，上次的验收不算/;
+/** The words for a changed Task, on the task page and in the work list alike. */
+async function says(taskId: string, expected: boolean, at: string) {
+  assert.equal(/任务改过了/.test(await reasonOf(taskId)), expected, `${at}: ${await reasonOf(taskId)}`);
+  assert.equal(voided.test((await indexRow(taskId)).nextAction), expected, `${at}: ${(await indexRow(taskId)).nextAction}`);
+}
+const reserveRework = async (taskId: string) => {
+  const runId = randomUUID();
+  await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: await version(taskId), input: "Do it again." });
+  return runId;
+};
+const redo = async (taskId: string) => {
+  // Where the author has a line the rework queues itself there; these rounds are redone by hand.
+  const entry = (await workflow.listSessionLineEntries(lead, projectId, sessionId)).find(item => item.taskId === taskId);
+  if (entry) await apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Redo by hand" });
+  await apply({ type: "task.reopen", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+  await apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Rework" });
+};
+
+test("a new revision with the same content is not a changed Task: rework after a failed acceptance, rework after a bad use, back to todo", async () => {
+  // Acceptance failed, the rework Run reserved.
+  const failed = randomUUID();
+  await apply({ ...base(failed), acceptance: "1. 页面能打开", liveUsePlan: plan() });
+  await apply({ type: "task.start", taskId: failed, expectedVersion: 1, reason: "Start" });
+  const failedDelivery = await deliver(failed, { artifactRef: "git:owner/repo", artifactRevision: "a1", contentHash: hash("failed-rework") });
+  await apply({ type: "observation.record", taskId: failed, deliveryId: failedDelivery, observer: checker.actorId, observerKind: "agent",
+    result: "failed", evidence: "Opened", reason: "Broken", conditionResults: [{ number: 1, result: "failed", reason: "打不开" }] }, checker);
+  await redo(failed);
+  const first = await reserveRework(failed);
+  await says(failed, false, "failed acceptance, rework reserved");
+  await finishRun(first);
+
+  // Bad use, the rework Run reserved.
+  const bad = await accepted(208, plan());
+  bad.merge();
+  await workflow.recordHandovers(projectId);
+  await apply(use(bad.taskId, bad.deliveryId, "bad", "打开是一片空白。"), user);
+  await redo(bad.taskId);
+  const second = await reserveRework(bad.taskId);
+  await says(bad.taskId, false, "bad use, rework reserved");
+  await finishRun(second);
+
+  // Accepted, not yet handed over, back to todo: and then the title really changes.
+  const back = await accepted(209, plan());
+  await apply({ type: "task.reopen", taskId: back.taskId, expectedVersion: await version(back.taskId), reason: "Back to todo" });
+  await says(back.taskId, false, "back to todo");
+  const now = await task(back.taskId);
+  await apply({ type: "task.update", taskId: back.taskId, expectedVersion: now.version, title: "改了标题", content: now.content,
+    acceptance: now.acceptance, owner: now.owner, reason: "scope" });
+  await says(back.taskId, true, "title changed");
 });
 
 /** The resident queue pump against the real service, looking at one queue. `beforeRelease` runs once, after the pump's read. */

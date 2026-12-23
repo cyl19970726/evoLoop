@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contentWithAcceptance, stripAcceptanceBlock } from "../../../packages/core/src/live-use.ts";
-import { boundarySentence, whyParagraph, withoutAcceptanceBlock } from "../src/features/workflow/taskReadingPresentation.ts";
+import { boundarySentence, whyParagraph } from "../src/features/workflow/taskReadingPresentation.ts";
 import { progressEvents } from "../src/features/workflow/taskPagePresentation.ts";
 import { completionBoundaryFact } from "../src/features/workflow/acceptanceConventionPresentation.ts";
 import { boardRows } from "../src/features/stages/milestonePresentation.ts";
@@ -12,12 +12,14 @@ import { dispatchLabel } from "../src/features/sessions/roundPresentation.ts";
 const content = contentWithAcceptance("# 订单页\n\n使用者打不开订单页。", [{ how: "打开订单页", expect: "看到列表" }], "白屏不算");
 
 test("the task page takes the generated acceptance block, markers and all, out of the body and out of 为什么做", () => {
-  assert.equal(withoutAcceptanceBlock(content).trim(), stripAcceptanceBlock(content).trim());
-  assert.doesNotMatch(withoutAcceptanceBlock(content), /evoloop:acceptance|\| --- \|/);
+  assert.equal(stripAcceptanceBlock(content), "# 订单页\n\n使用者打不开订单页。");
+  assert.doesNotMatch(stripAcceptanceBlock(content), /evoloop:acceptance|\| --- \|/);
   assert.equal(whyParagraph(content), "使用者打不开订单页。");
   assert.equal(whyParagraph(contentWithAcceptance("订单页打不开", [{ how: "a", expect: "b" }], undefined)), "订单页打不开");
+  const example = `正文\n\n\`\`\`\n${content.slice(content.indexOf("[//]"))}\`\`\`\n\n后文`;
+  assert.equal(stripAcceptanceBlock(example), example, "the page and the service share one rule");
   const unclosed = "[//]: # (evoloop:acceptance)\n作者自己写的";
-  assert.equal(withoutAcceptanceBlock(unclosed), unclosed, "an opening marker with no end is the author's own text");
+  assert.equal(stripAcceptanceBlock(unclosed), unclosed, "an opening marker with no end is the author's own text");
 });
 
 test("a merged `used` task says what the service says, never 合并后才能关闭", () => {

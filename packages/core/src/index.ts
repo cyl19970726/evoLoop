@@ -53,7 +53,7 @@ import { applyDiscussion } from "./discussions.js";
 import { applyTaskCollaboration, taskAnswerInputBlock } from "./task-collaboration.js";
 export { taskAnswerInputBlock } from "./task-collaboration.js";
 import { applyQueue } from "./queues/index.js";
-import { canonicalTaskInputJson, taskInputSignature } from "./task-input.js";
+import { canonicalTaskInputJson, taskInputChanged, taskInputSignature } from "./task-input.js";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { applyEvaluation, taskSignature } from "./evaluation/index.js";
 import type { ScheduleCommand } from "@evoloop/contracts/scheduling";
@@ -1426,9 +1426,10 @@ export class WorkflowService {
     if (!detail.proposal?.completionBoundary) return detail;
     const boundary = detail.proposal.completionBoundary;
     if (boundary === "used") {
-      const { liveUse, toMerge } = await this.deps.uow.read(projectId, async reader => {
+      const { liveUse, toMerge, changed } = await this.deps.uow.read(projectId, async reader => {
         const latest = detail.deliveries?.at(-1);
-        return { toMerge: await usedMergeDeliveries(reader, taskId, detail.deliveries ?? []), liveUse: {
+        return { toMerge: await usedMergeDeliveries(reader, taskId, detail.deliveries ?? []),
+          changed: detail.task.state !== "done" && !!latest && await taskInputChanged(reader, detail.task, latest.taskRevisionId), liveUse: {
           handedOver: detail.task.state === "done" && latest ? await reader.liveUse?.getHandover(latest.id) ?? null
             : await reader.liveUse?.handoverInForce(taskId) ?? null,
           plan: await reader.liveUse?.getLiveUsePlan(taskId) ?? null,
@@ -1438,8 +1439,6 @@ export class WorkflowService {
       const readyToHandOver = (mergeFacts: import("@evoloop/contracts").MergeFactReader | undefined) => this.deps.uow.read(projectId, reader => assessHandover(reader,
         { projectId, taskId, now: this.deps.clock.now(), nextId: () => this.deps.ids.next(), ...(mergeFacts && { mergeFacts }) })
         .then(() => true, error => { if (error instanceof DomainError) return false; throw error; }));
-      const last = detail.deliveries?.at(-1);
-      const changed = detail.task.state !== "done" && !!last && last.taskRevisionId !== detail.task.currentRevisionId;
       return { ...detail, completion: await usedCompletionView(projectId, detail.deliveries ?? [], toMerge, liveUse, this.deps.mergeFacts, changed, readyToHandOver) };
     }
     const completion = await completionView(projectId, boundary, detail.deliveries ?? [], this.deps.mergeFacts);

@@ -130,7 +130,7 @@ export const isLiveUseCommand = (command: Command): command is LiveUseCommand =>
 /** How a `used` Task reads back: the handover, who is to use it, and what was seen. */
 export async function usedCompletionView(projectId: string, deliveries: readonly Delivery[], toMerge: readonly Delivery[],
   liveUse: TaskLiveUseView, mergeFacts: MergeFactReader | undefined,
-  /** An open Task whose latest delivery answers an older revision of it. */
+  /** An open Task that asks for something else than it did when it was last delivered. */
   changed: boolean,
   /** Whether everything but the handover row itself is in place, given what was just read about the merge. */
   readyToHandOver: (mergeFacts: MergeFactReader | undefined) => Promise<boolean>): Promise<TaskCompletionView> {

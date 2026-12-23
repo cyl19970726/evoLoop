@@ -3,7 +3,8 @@ import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
-import { taskOpinionHandoff, taskOpinionPrompt, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
+import { taskInputChanged } from "@evoloop/core/task-input";
+import { taskOpinionHandoff, taskOpinionPrompt, type Task, type TaskReaderState, type CommandResult, type Principal } from "@evoloop/contracts";
 import type {
   LeaderWorkChange, LeaderWorkChangesPage, LeaderWorkDependenciesCommand, LeaderWorkDocument, LeaderWorkPage,
   LeaderWorkPhase, LeaderWorkPlanCommand, LeaderWorkReviewCommand, LeaderWorkTask,
@@ -210,7 +211,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,waiting_task.handed_over AS waiting_task_handed_over,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       declared.completion_boundary,
-      live_use.voided AS live_use_voided,live_use.bad AS live_use_bad,live_use.waiting AS live_use_waiting,live_use.handed_at AS live_use_handed_at,
+      live_use.judged AS live_use_judged_revision_id,live_use.bad AS live_use_bad,live_use.waiting AS live_use_waiting,live_use.handed_at AS live_use_handed_at,
       live_use.plan_by AS live_use_by,live_use.plan_due_at AS live_use_due_at,live_use.plan_where AS live_use_where,
       CASE
         WHEN t.state='cancelled' THEN 'cancelled'
@@ -319,17 +320,17 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
         h.delivery_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM task_live_use u
           WHERE u.project_id=t.project_id AND u.delivery_id=h.delivery_id AND u.result='good') AS waiting,
         h.handed_over_at AS handed_at,p.by_actor_id AS plan_by,p.due_at AS plan_due_at,p.used_where AS plan_where,
-        -- Accepted, then the Task changed: the last thing judged was a used on an older revision and nothing is delivered for this one.
-        effective_delivery.delivery_id IS NULL AND (SELECT o.result FROM delivery d
+        -- Accepted on an older revision and nothing delivered for this one: the revision that was accepted, to compare with the current words.
+        CASE WHEN effective_delivery.delivery_id IS NULL THEN (SELECT CASE WHEN o.result='used' THEN d.task_revision_id END FROM delivery d
           JOIN consumer_observation o ON o.project_id=d.project_id AND o.delivery_id=d.delivery_id
           WHERE d.project_id=t.project_id AND d.task_id=t.task_id AND d.task_revision_id<>t.current_revision_id
-          ORDER BY d.created_at DESC,o.sequence DESC LIMIT 1)='used' AS voided
+          ORDER BY d.created_at DESC,o.sequence DESC LIMIT 1) END AS judged
       FROM (SELECT 1) one
       LEFT JOIN task_handover h ON h.project_id=t.project_id AND h.delivery_id=task_handed_over_delivery(t.project_id,t.task_id)
       LEFT JOIN LATERAL (SELECT by_actor_id,due_at,used_where FROM task_live_use_plan
         WHERE project_id=t.project_id AND task_id=t.task_id ORDER BY version DESC LIMIT 1) p ON true
       WHERE declared.completion_boundary='used')`
-      : "(SELECT NULL::boolean voided,NULL::boolean bad,NULL::boolean waiting,NULL::timestamptz handed_at,NULL::text plan_by,NULL::timestamptz plan_due_at,NULL::text plan_where WHERE false)"} live_use ON true
+      : "(SELECT NULL::uuid judged,NULL::boolean bad,NULL::boolean waiting,NULL::timestamptz handed_at,NULL::text plan_by,NULL::timestamptz plan_due_at,NULL::text plan_where WHERE false)"} live_use ON true
     LEFT JOIN LATERAL (SELECT wt.task_id,wt.title,wt.owner,wt.state,
         (wt.state NOT IN ('done','cancelled') AND NOT EXISTS(SELECT 1 FROM task_closure wc
           WHERE wc.project_id=wt.project_id AND wc.task_id=wt.task_id AND wc.task_revision_id=wt.current_revision_id)${schema.liveUse ? `
@@ -1278,6 +1279,20 @@ export async function readTaskStageFacts(db: Database, projectId: string): Promi
     link: row.has_link ? { stageId: row.stage_id ? String(row.stage_id) : null } : null, usedForReal: row.used_for_real === true }));
 }
 
+/** Of the rows accepted on an older revision: those where the Task now asks for something else. */
+async function changedSinceAccepted(snapshot: Database, projectId: string, rows: readonly QueryResultRow[]): Promise<Set<string>> {
+  const changed = new Set<string>(), candidates = rows.filter(row => row.live_use_judged_revision_id);
+  if (!candidates.length) return changed;
+  // Loaded here and not at the top: index.ts imports this module.
+  const { PgReader } = await import("./index.js");
+  // A reader only queries, and the snapshot is one connection (withReadSnapshot).
+  const reader = new PgReader(snapshot as PoolClient, projectId);
+  for (const row of candidates)
+    if (await taskInputChanged(reader, { id: row.task_id, projectId, currentRevisionId: row.current_revision_id } as Task, row.live_use_judged_revision_id))
+      changed.add(row.task_id);
+  return changed;
+}
+
 export async function readLeaderWorkTasks(db: Database, projectId: string, query: LeaderWorkQuery,
   observedAtOverride?: string): Promise<LeaderWorkPage<LeaderWorkTask>> {
   return withReadSnapshot(db, async snapshot => {
@@ -1411,8 +1426,9 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
       LIMIT $2 OFFSET $3`, query.taskId ? [projectId, query.limit, offset, query.taskId] : [projectId, query.limit, offset]);
     const observedAt = observedAtOverride ?? new Date().toISOString();
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
+    const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);
     const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row,
-      timing_events: events.get(row.task_id) ?? [] }, observedAt));
+      live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [] }, observedAt));
     const nextOffset = offset + items.length;
     const counts = Object.fromEntries(Object.keys(phaseOrder).map(phase =>
       [phase, int(summary.rows[0]?.[phase] ?? 0)]));

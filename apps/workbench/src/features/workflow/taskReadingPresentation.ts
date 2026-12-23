@@ -1,5 +1,6 @@
 // The words of a task page's reading column (the canvas drawing of 任务, its <main>): the steps of 谁交给谁 and where the task stands on them,
 // the acceptance conditions one per line, the last verdict as a sentence, and short times. Pure, so the page and the tests read the same rules.
+import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import type { LeaderWorkPhase } from "@evoloop/contracts/work-index";
 import { acceptanceLayout, type ConditionReview, type ConsumerObservation, type TaskState } from "@evoloop/contracts";
 import { dayKeyOf, shortWhen } from "../../shared/dayTime";
@@ -72,13 +73,9 @@ export function shortTime(iso: string | null | undefined, now = new Date()): str
   return shortWhen(iso, dayKeyOf(now), "时间未记录");
 }
 
-/** The body without the acceptance table the service generates between its two markers; the page lists those items on their own. */
-export const withoutAcceptanceBlock = (content: string) =>
-  content.replace(/^\[\/\/\]: # \(evoloop:acceptance\)$[\s\S]*?^\[\/\/\]: # \(\/evoloop:acceptance\)$/gm, "").trimEnd();
-
 /** The paragraph the text gives as its reason: a “为什么做” paragraph, else the first paragraph that is more than a title line. */
 export function whyParagraph(content: string) {
-  const paragraphs = withoutAcceptanceBlock(content).trim().split(/\n\s*\n/).map(item => item.replace(/^#{1,6}\s+[^\n]*(?:\n|$)/, "").trim()).filter(Boolean);
+  const paragraphs = stripAcceptanceBlock(content).trim().split(/\n\s*\n/).map(item => item.replace(/^#{1,6}\s+[^\n]*(?:\n|$)/, "").trim()).filter(Boolean);
   const titleLine = (item: string) => !item.includes("\n") && (/^(?:\*\*|__).+(?:\*\*|__)$/.test(item) || item.length < 40 && !/[。！？]/u.test(item));
   // A paragraph that starts from the person the work is for (使用者…, 你…) says why before one that records a decision or a sample.
   const why = paragraphs.find(item => /^(?:\*\*)?为什么做/.test(item)) ?? paragraphs.find(item => /^(?:使用者|你)/u.test(item))

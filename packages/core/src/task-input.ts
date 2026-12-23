@@ -42,6 +42,12 @@ export async function taskInputSignature(tx: Reader, task: Task,
       referenceId: item.referenceId, revision: item.revision, contentHash: item.contentHash })), item => item.slotId) };
 }
 
+/** Whether the Task asks for something else than at `sinceRevisionId`. Reserving a Run, reopening or cancelling makes a revision with the same words. */
+export async function taskInputChanged(tx: Reader, task: Task, sinceRevisionId: string): Promise<boolean> {
+  if (sinceRevisionId === task.currentRevisionId) return false;
+  return canonicalTaskInputJson(await taskInputSignature(tx, task, sinceRevisionId)) !== canonicalTaskInputJson(await taskInputSignature(tx, task));
+}
+
 export function canonicalTaskInputJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalTaskInputJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b))

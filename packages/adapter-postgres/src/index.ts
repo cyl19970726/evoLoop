@@ -177,7 +177,8 @@ function page<T>(rows: Row[], limit: number, map: (row: Row) => T, id: (row: Row
   return { items: chosen.map(map), nextCursor: hasMore ? id(chosen[chosen.length - 1]!) : null };
 }
 
-class PgReader implements Reader {
+/** Exported for work-index, which compares revisions inside its own snapshot. */
+export class PgReader implements Reader {
   getPreTurnReviewDecision(id:string){return this.runtime.getPreTurnReviewDecision(id);}
   readonly taskTiming: PgTaskTimingQueries;
   readonly attention: PgTaskAttention;

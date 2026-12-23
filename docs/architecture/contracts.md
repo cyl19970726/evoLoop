@@ -456,7 +456,7 @@
 
 - `task.create` 写 `acceptance` 或 `acceptanceItems`，二选一（`ACCEPTANCE_ITEMS_CONFLICT`）。
 - 服务把条目排成编号列表存进 `acceptance`：`1. 怎么试：…；应该看到：…`，缺的写“（没写）”，`什么不算过：…` 放在列表后。现有的逐条编号和 `conditionResults` 照旧。
-- 服务同时在任务正文末尾生成一张“怎么试 / 应该看到”的表和“什么不算过”。前后标记用 Markdown 链接定义 `[//]: # (evoloop:acceptance)`：任务页关着 HTML，注释式标记会原样露出来。每次修订整段重写。
+- 服务同时在任务正文末尾生成一张“怎么试 / 应该看到”的表和“什么不算过”。前后标记用 Markdown 链接定义 `[//]: # (evoloop:acceptance)`：任务页关着 HTML，注释式标记会原样露出来。每次修订整段重写。服务改写和任务页去掉它用同一条规则（`@evoloop/contracts/acceptance-block`）：开始标记后紧跟“## 怎样算完成”、到结束标记之间没有第二个开始标记、不在代码块里，才算这一段；正文里手写的标记和示例原样保留。
 - 有条目的任务，`task.update` 传回原样的 `acceptance` 照常通过；传别的文字拒绝（`ACCEPTANCE_ITEMS_OWNED`），要改就改条目，`acceptanceItems: null` 退回一段文字。
 - **缺项拦在开工前，不拦登记。** `task.start`、派给本人或会话队伍、`task.assignment.set`、`runtime.run.reserve`、队列领取前都核一次：缺“怎么试”或“应该看到”返回 `ACCEPTANCE_ITEM_INCOMPLETE`，逐条说第几条缺哪样；`normal`、`hard` 缺 `notPass` 返回 `NOT_PASS_REQUIRED`。没用条目的旧任务不核。
 
@@ -464,7 +464,7 @@
 
 **真用约定和记录。** 两张单独的表，都只追加，不复用验收的使用观察。
 
-- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。经这两条命令约的，`by` 必须是项目里现有的身份（大小写要一致），`dueAt` 要在以后，否则返回 `LIVE_USE_NOT_ALLOWED`。每日复制的那一份由服务写入，沿用 `by`、`where`，`dueAt` 是它自己的执行时间加上来源任务第一次约定的时间减执行时间（这个间隔不是正数时加一天）。
+- 约定 `{by, dueAt, where}`：建任务时写 `liveUsePlan`，之后用 `task.liveUse.plan` 改（任务决定权，带理由）。最新一版算数。经这两条命令约的，`by` 必须是项目里现有的身份（大小写要一致），`dueAt` 要在以后，否则返回 `LIVE_USE_NOT_ALLOWED`。每日复制的那一份由服务写入，沿用 `by`、`where`，`dueAt` 是它自己的执行时间加上来源任务执行前最后一次约定的时间减执行时间（这个间隔不是正数时加一天）。
 - 记录：`task.liveUse.record` 写 `taskId`、`deliveryId`、`usedAt`、`where`、`seen`、`result`（`good`、`bad`）。谁用的取认证身份。
 - 能记的：约定里的 `by`；使用者本人。使用者本人指项目配置的 `projectOwners`，配了就只认它；没配时认带任务决定权的人类凭据。智能体凭据不算使用者本人。读 `projectOwners` 出错时拒绝（`PROJECT_OWNER_UNREADABLE`），不退回按决定权认人。
 - 只记当前修订最新的交付（`STALE_DELIVERY`）；任务改过、这份交付属于旧修订时，拒绝里说明要重新交付、重新验收；`usedAt` 不早于该交付、不晚于现在一分钟。定时检查还没跑到时，记录当场判定“交了”。
