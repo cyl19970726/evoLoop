@@ -157,6 +157,7 @@ import { SupersededMessagesPump } from "./superseded-messages/pump.js";
 import { SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, openOwnerSessionAttention, postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
 import { throttledLog } from "./log-throttle.js";
+import { projectFaultLog } from "./fault-log.js";
 import { materialCliRecipientMatches, createReserveRecipientCheck, requireOrdinaryRecipient } from "./runtime/recipient-preflight.js";
 import { createMessageExecutionReader } from "./session-messages/execution-capability.js";
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
@@ -1160,7 +1161,7 @@ const residentQueue = new ResidentQueuePump({workflow:service,canWrite:lease.can
   messageBusy: (projectId, sessionId) => messageService.isBusy(projectId, sessionId),
   credentials:currentIdentity,enabled:async()=>!!(await currentQueueConfiguration())?.enabled,
   pollIntervalMs:integrations.residentQueue?.pollIntervalMs??2000,
-  onError:(()=>{const log=throttledLog(line=>console.error(line));return(error:unknown)=>log(`Resident queue tick failed: ${error instanceof Error?error.message.slice(0,200):"unknown"}; inspect persisted queue and Run state before retrying.`);})()});
+  onError:projectFaultLog("Resident queue tick","inspect persisted queue and Run state before retrying.")});
 const lineRecipient=async(projectId:string,sessionId:string)=>{
     const found=await resolveSessionLineRecipient(projectId,sessionId);
     if(!found)return null;
@@ -1171,7 +1172,7 @@ const sessionLinePump = new SessionLinePump({workflow:service,canWrite:lease.can
   enabled:async()=>!!(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.enabled,
   pollIntervalMs:integrations.residentQueue?.pollIntervalMs??2000,
   recipientActorId:lineRecipient,
-  onError:()=>console.error("Session line tick failed; inspect the persisted line entry and its Run before retrying.")});
+  onError:projectFaultLog("Session line tick","inspect the persisted line entry and its Run before retrying.")});
 // The team growth rules (DEC-038, DEC-055): one set of reads for the 分工检查 route, the door on new business Sessions and the review-Task pump.
 const staffingConfiguration = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).staffing;
 const staffingDeps: StaffingGateDeps = {

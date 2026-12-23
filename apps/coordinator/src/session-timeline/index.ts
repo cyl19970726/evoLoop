@@ -245,9 +245,13 @@ export class SessionTimelineService {
   close(){this.unsubscribeUpdate();this.unsubscribeDisconnect();for(const key of this.waiters.keys())this.wake(key);
     this.live.clear();this.historyAvailability.clear();this.resetInputProofs()}
   private resetInputProofs(){this.proofEpoch++;this.settledInputBindings.clear()}
+  /** The service is stopping: every long poll answers now with what there is, and none waits any more. */
+  stopWaiting(){this.waitingStopped=true;for(const key of [...this.waiters.keys()])this.wake(key)}
+  private waitingStopped=false;
   private wake(key:string){const listeners=this.waiters.get(key);this.waiters.delete(key);
     for(const listener of listeners??[])listener()}
   private wait(key:string,ms:number):Promise<void>{return new Promise(resolve=>{
+    if(this.waitingStopped)return resolve();
     const listeners=this.waiters.get(key)??new Set<()=>void>();this.waiters.set(key,listeners);
     let timer:ReturnType<typeof setTimeout>;
     const done=()=>{clearTimeout(timer);listeners.delete(done);if(!listeners.size)this.waiters.delete(key);resolve()};

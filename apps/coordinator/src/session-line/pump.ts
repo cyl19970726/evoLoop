@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
+import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
@@ -41,7 +42,8 @@ export interface SessionLinePumpDeps {
   enabled(): Promise<boolean>;
   canWrite(): boolean;
   pollIntervalMs: number;
-  onError(error: unknown): void;
+  /** `projectId` is absent only when the round failed before it reached a project. */
+  onError(error: unknown, projectId?: string): void;
   /**
    * The Session's own business identity (the recipient of its assignments), null when none is configured, or `{ unresolved }` with
    * the reason when it cannot be told from the configuration (for example several Sessions share its Role).
@@ -79,21 +81,25 @@ export class SessionLinePump {
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; }
   tick(): Promise<void> {
     if (this.busy) return this.busy;
-    this.busy = this.scan().catch(this.deps.onError).finally(() => { this.busy = null; });
+    this.busy = this.scan().catch(error => this.deps.onError(error)).finally(() => { this.busy = null; });
     return this.busy;
   }
   private async scan(): Promise<void> {
     if (!this.deps.canWrite() || !await this.deps.enabled()) return;
     const credentials = await this.deps.credentials();
     for (const projectId of new Set(credentials.flatMap(p => p.projectIds))) {
+      if (!this.deps.canWrite()) return;
       const reader = credentials.find(p => isProjectMember(p, projectId));
       if (!reader) continue;
-      for (const line of await this.deps.workflow.listSessionLines(reader, projectId)) {
-        const controller = credentials.find(p => p.actorId === line.controllerActorId &&
-          hasDecisionAuthority(p, projectId, "management"));
-        if (!controller) continue;
-        try { await this.advance(projectId, line.sessionId, controller); } catch (error) { this.deps.onError(error); }
-      }
+      // A project that cannot be read (the identity file may name one that does not exist) does not stop the projects after it.
+      try {
+        for (const line of await this.deps.workflow.listSessionLines(reader, projectId)) {
+          const controller = credentials.find(p => p.actorId === line.controllerActorId &&
+            hasDecisionAuthority(p, projectId, "management"));
+          if (!controller) continue;
+          try { await this.advance(projectId, line.sessionId, controller); } catch (error) { this.deps.onError(error, projectId); }
+        }
+      } catch (error) { this.deps.onError(error, projectId); }
     }
   }
   async advance(projectId: string, sessionId: string, lead: Principal): Promise<void> {
@@ -124,7 +130,7 @@ export class SessionLinePump {
       throw error;
     }
     if (result.status === "rejected" && !["VERSION_CONFLICT", "SESSION_BUSY", "LINE_BUSY", "NOT_AT_HEAD"].includes(result.code))
-      this.deps.onError(new Error(`session line begin ${result.code}`));
+      this.deps.onError(new DomainError(result.code, `session line begin ${result.code}`), projectId);
   }
   private async sessionFree(projectId: string, sessionId: string, lead: Principal): Promise<boolean> {
     if (await this.deps.workflow.sessionHasLiveRun(lead, projectId, sessionId)) return false;

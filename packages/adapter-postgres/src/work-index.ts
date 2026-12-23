@@ -164,6 +164,8 @@ const handedOverPrerequisite = (schema: Schema): string =>
 function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
+      (SELECT rr.proposal->>'title' FROM role_definition rd JOIN role_revision rr ON rr.project_id=rd.project_id AND rr.role_id=rd.role_id
+        AND rr.revision_id=rd.current_revision_id WHERE rd.project_id=t.project_id AND rd.role_id::text=t.owner) AS owner_title,
       tr.content_document_id,tr.content_revision_id,tr.acceptance AS task_acceptance,
       tr.created_at AS business_changed_at,
       first_revision.first_at AS created_at,
@@ -425,10 +427,10 @@ function taskAction(phase: LeaderWorkPhase): string {
     case "blocked": return "先处理待复核依据、依赖或队列阻断，再决定承接";
     case "awaiting_delivery": return "核对 Run 终态与本人提交；缺交付时保留缺口，不猜结果";
     case "awaiting_acceptance": return "由声明验收责任者核对当前交付与实际使用";
-    case "awaiting_prerequisite": return "声明消费者已对当前交付签 used；等待所列前置 Task 完成后再关闭，不需要再验收";
-    case "awaiting_release": return "声明消费者已对当前交付签 used；等待所列发布责任者发布，之后再关闭，不需要再验收";
-    case "awaiting_close": return "声明消费者已对当前交付签 used；只差负责关闭的责任者按验收结论关闭，不需要再验收";
-    case "awaiting_live_use": return "交了，等真用：不占执行者，不用派活、不催；约定的使用者用过后记 task.liveUse.record，好的记录之后再关闭";
+    case "awaiting_prerequisite": return "验收人已经验收通过；等所列前置任务完成后再关闭，不需要再验收";
+    case "awaiting_release": return "验收人已经验收通过；等发布的人发布，之后再关闭，不需要再验收";
+    case "awaiting_close": return "验收人已经验收通过；只差负责关闭的人按验收结论关闭，不需要再验收";
+    case "awaiting_live_use": return "交了，等真用：不占执行者，不用派活、不催；约定的使用者用过后记一条真用记录，记的是“好”才能关闭";
     case "ready": return "核对当前版本后按既有 assignment/queue 规则安排执行";
     case "awaiting_assignment": return "等待承接者确认当前 assignment 与 Task 修订";
     case "running": return "等待当前 Run 的真实终态，运行结束不代表验收";
@@ -441,9 +443,9 @@ function taskAction(phase: LeaderWorkPhase): string {
 /** Waiting for real use: say what the arranger still owes, or that the agreed date has passed. */
 function liveUseAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string, observedAt: string): string {
   if (phase !== "awaiting_live_use") return base;
-  if (!row.live_use_by) return "交了，还没说约谁、什么时候、在哪真用：安排的人用 task.liveUse.plan 定下来";
+  if (!row.live_use_by) return "交了，还没说约谁、什么时候、在哪真用：安排的人定下来";
   return new Date(String(row.live_use_due_at)).getTime() <= Date.parse(observedAt)
-    ? `约定的真用时间已过，还没记：催 ${row.live_use_by} 用过后记 task.liveUse.record，或用 task.liveUse.plan 改约；不会自动算过` : base;
+    ? `约定的真用时间已过，还没记：催 ${row.live_use_by} 用过后记一条，或改约一个时间；不会自动算过` : base;
 }
 /** A dependent learns that what it builds on was sent back after its handover; one that already started is not called back. */
 function failedPrerequisiteAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
@@ -474,10 +476,10 @@ function closeAction(row: QueryResultRow, base: string): string {
   if (!row.completion_boundary) return base;
   if (row.completion_boundary === "used") return row.live_use_handed_at
     ? "已交了并记了好的真用；由负责关闭的责任者按验收结论关闭"
-    : "声明消费者已对当前交付签 used；完成边界是 used：系统核到交了（有 PR 的先合并进主干）后等真用，现在不能关闭。一直没记“交了”就读这件任务的 completion.reason，没合并、仓库读不到都写在那里";
+    : "验收人已经验收通过；这件要真用过才算完成：系统核到交了（有 PR 的先合并进主干）以后等人用，现在不能关闭。一直没显示“交了”，打开任务看卡在哪（没合并、仓库读不到都写在那里）";
   return row.completion_boundary === "merged"
-    ? "声明消费者已对当前交付签 used；完成边界是 merged：PR 合并进主干后由负责关闭的责任者关闭，不等发布，发布后的正式核验另建 Task"
-    : "声明消费者已对当前交付签 used；完成边界是 delivered：由负责关闭的责任者按验收结论关闭，不等发布，发布后的正式核验另建 Task";
+    ? "验收人已经验收通过；这件要合并才算完成：PR 合并进主干后由负责关闭的人关闭，不等发布，发布后的正式核验另建任务"
+    : "验收人已经验收通过；这件交付并验收就算完成：由负责关闭的人按验收结论关闭，不等发布，发布后的正式核验另建任务";
 }
 /** A delivery that is waiting for its precondition is not "ready to accept"; a named-agent Task needs no arrangement. */
 function conventionAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
@@ -533,9 +535,9 @@ function reworkAnswerAction(row: QueryResultRow, phase: LeaderWorkPhase, base: s
   if (["rework", "awaiting_close", "awaiting_release", "awaiting_prerequisite"].includes(phase) && row.delivery_result === "failed" &&
     row.consumer_conclusion_result === "used") return failedDeliveryNext;
   if (phase === "rework" && row.live_use_bad === true)
-    return "真用下来不好：按真用记录里看到的改（原 PR 已合并就开新 PR），在原 Task 重新交付，独立验收后再真用一次";
+    return "真用下来不好：按真用记录里看到的改（原 PR 已合并就开新 PR），在原任务重新交付，独立验收后再真用一次";
   if (phase !== "rework" || !row.delivery_id || !consumerRejected(row)) return base;
-  return `声明消费者已对当前交付判 ${row.consumer_conclusion_result}，不需要再验收；在原 Task 安排返工并重新交付，新交付登记后才回到待验收`;
+  return `验收人对当前交付记的是“${row.consumer_conclusion_result === "notUsed" ? "未使用" : "使用失败"}”，不需要再验收；在原任务安排返工并重新交付，新交付登记后才回到待验收`;
 }
 /** The consumer signed used for a Delivery whose technical result was recorded as failed: the wait is the same, but `task.close` refuses a latest Delivery whose technical result is failed (TECHNICAL_CHECK_FAILED), so the way out is a new passed Delivery that the consumer signs again. */
 function usedAfterFailedAction(row: QueryResultRow, phase: LeaderWorkPhase, base: string): string {
@@ -546,11 +548,14 @@ function stoppedRunAction(row: QueryResultRow, phase: LeaderWorkPhase, base: str
   if (!row.latest_run_stopped_at || phase === "running" || phase === "unknown") return base;
   return `上一个 Run 已按请求停止（${String(row.latest_run_stop_reason ?? "未写理由").slice(0, 120)}），不是待返工；${base}`;
 }
+/** The owning Role by its registered title; only a Role without one is shown by its identifier. */
+const roleLabel = (row: QueryResultRow, id: string): string =>
+  id === row.owner && row.owner_title ? `负责人：${row.owner_title}` : `负责 Role ${id}`;
 function taskResponsibility(row: QueryResultRow, phase: LeaderWorkPhase,
   timing: LeaderWorkTaskTiming): LeaderWorkTask["responsible"] {
   if (phase === "awaiting_live_use") return row.live_use_by
     ? { kind: "user", id: String(row.live_use_by), label: `使用者 ${row.live_use_by}` }
-    : { kind: "leader", id: null, label: "还没约定谁来用，Leader 用 task.liveUse.plan 约定" };
+    : { kind: "leader", id: null, label: "还没约定谁来用，Leader 来约" };
   if (phase === "awaiting_close") {
     // The answer exists, so nobody is owed an acceptance. The follow-up names who closes; without a named responsible party (or when it only
     // pointed at a Task that has since closed) the Leader closes.
@@ -577,7 +582,7 @@ function taskResponsibility(row: QueryResultRow, phase: LeaderWorkPhase,
     if (waiting.kind === "leader" && waiting.id)
       return { kind: "leader", id: waiting.id, label: `项目 Leader ${waiting.id}` };
     if (waiting.kind === "role" && waiting.id)
-      return { kind: "role", id: waiting.id, label: `负责 Role ${waiting.id}` };
+      return { kind: "role", id: waiting.id, label: roleLabel(row, waiting.id) };
     if (waiting.kind === "session" && waiting.id)
       return { kind: "session", id: waiting.id, label: `Session ${waiting.id}` };
     if (waiting.kind === "publisher" && waiting.id)
@@ -591,13 +596,13 @@ function taskResponsibility(row: QueryResultRow, phase: LeaderWorkPhase,
   if (phase === "unassigned" && hasOlderAssignment(row)) {
     const { kind, id } = timing.current.waitingFor;
     if (kind === "leader") return { kind, id, label: "负责重新安排的项目负责人" };
-    if (kind === "role" && id) return { kind, id, label: `负责 Role ${id}` };
+    if (kind === "role" && id) return { kind, id, label: roleLabel(row, id) };
   }
   const acceptedCurrent = phase === "ready" && row.assignment_state === "accepted" && row.assignment_task_revision_id === row.current_revision_id;
   if ((acceptedCurrent || ["running", "awaiting_delivery", "awaiting_assignment"].includes(phase)) && row.assignment_target_id)
     return { kind: "session", id: row.assignment_target_id,
       label: `${row.assignment_target_kind === "owned" ? "受管 Session" : "外部 HostLink"} ${row.assignment_target_id}` };
-  if (row.owner) return { kind: "role", id: row.owner, label: `负责 Role ${row.owner}` };
+  if (row.owner) return { kind: "role", id: row.owner, label: roleLabel(row, row.owner) };
   return { kind: "unknown", id: null, label: "责任者未登记" };
 }
 
@@ -1253,12 +1258,14 @@ export async function readLeaderWorkPhaseCounts(db: Database, projectId: string)
  * Every Task of the project (closed ones too) with the phase of the same classification the Task page and the Leader index use (taskFactsSql), and its
  * `task_stage` ownership row. The stage projection counts from this, so its 卡住 is the Task page's 受阻 and cannot drift from it.
  */
-export async function readTaskStageFacts(db: Database, projectId: string): Promise<Array<{ taskId: string; phase: string; state: string; link: { stageId: string | null } | null }>> {
+export async function readTaskStageFacts(db: Database, projectId: string): Promise<Array<{ taskId: string; phase: string; state: string; link: { stageId: string | null } | null; usedForReal: boolean }>> {
   const result = await db.query(`${taskFactsSql(true, await readSchema(db))}
-    SELECT facts.task_id,facts.phase,facts.state,ts.task_id IS NOT NULL AS has_link,ts.stage_id
+    SELECT facts.task_id,facts.phase,facts.state,ts.task_id IS NOT NULL AS has_link,ts.stage_id,
+      COALESCE(facts.completion_boundary='used' AND (facts.state='done'
+        OR facts.live_use_handed_at IS NOT NULL AND facts.live_use_waiting IS FALSE AND facts.live_use_bad IS FALSE),false) AS used_for_real
     FROM facts LEFT JOIN task_stage ts ON ts.project_id=facts.project_id AND ts.task_id=facts.task_id`, [projectId]);
   return result.rows.map(row => ({ taskId: String(row.task_id), phase: String(row.phase), state: String(row.state),
-    link: row.has_link ? { stageId: row.stage_id ? String(row.stage_id) : null } : null }));
+    link: row.has_link ? { stageId: row.stage_id ? String(row.stage_id) : null } : null, usedForReal: row.used_for_real === true }));
 }
 
 export async function readLeaderWorkTasks(db: Database, projectId: string, query: LeaderWorkQuery,

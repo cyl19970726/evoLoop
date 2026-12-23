@@ -230,6 +230,8 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
       [[68, "11px"], [68, "11px"], [68, "11px"]], "the tab bar is 68px with 11px names (MobileE)");
     await phone.page.locator("[data-shell=tabs] a[data-tab-space]").nth(1).click();
     await phone.page.waitForURL(/\/work/);
+    // The address changes before the bar is drawn again: wait for the bar to leave Today, then check it.
+    await header.locator("[data-mobile-today]").waitFor({ state: "detached" });
     assert.equal(await header.locator("[data-mobile-today]").count(), 0, "elsewhere the top bar says the page's name");
     await phone.context.close();
   }

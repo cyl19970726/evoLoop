@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+/**
+ * A program that answers as `codex app-server` does and never asks a model anything: for trying the client against a real coordinator.
+ * How long a thread's history is comes from the name of its directory: `talk-20000` has 20,000 items, ten to a Turn; `steps-800` is Turns of 400 steps.
+ * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing.
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { FEATURE_METHODS, USED_NOTIFICATIONS, USED_REQUESTS } from "../../../../packages/adapter-codex-app-server/dist/protocol-surface.js";
+
+const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args.includes("generate-json-schema")) {
+  // The real one is thousands of lines. The coordinator's `surface` check looks for the methods it uses, and this says it has them.
+  const names = [...new Set([...Object.keys(USED_REQUESTS), ...USED_NOTIFICATIONS, ...Object.values(FEATURE_METHODS).flat()])].filter(name => !["thread/compact/start", "thread/settings/update", "localImage"].includes(name));
+  mkdirSync(value("--out"), { recursive: true });
+  writeFileSync(join(value("--out"), "codex_app_server_protocol.v2.schemas.json"), JSON.stringify({ definitions: Object.fromEntries(names.map(name => [name, { properties: { method: { const: name }, params: { type: "object", properties: {} } } }])) }));
+  process.exit(0);
+}
+
+const state = process.env.EVOLOOP_STAND_STATE, book = join(state, "threads.jsonl"), send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
+const words = "把这一段写长一点，读的人才看得出换行和间距。先说结论，再说依据，最后说接下来做什么。".repeat(8), firstTurnAt = Date.UTC(2026, 10, 1) / 1000;
+/** @type {Map<string, { id: string; cwd: string; model: string; name?: string; made: number; perTurn: number; turns: any[]; items: any[]; active: null | { id: string; stop: boolean } }>} */
+const threads = new Map();
+const note = record => appendFileSync(book, `${JSON.stringify(record)}\n`);
+const apply = record => {
+  if (record.kind === "thread") { const [, kind, count] = /^(talk|steps)-(\d+)/.exec(basename(record.cwd)) ?? []; threads.set(record.id, { ...record, made: Number(count ?? 0), perTurn: kind === "steps" ? 400 : 10, turns: [], items: [], active: null }); return; }
+  const thread = threads.get(record.threadId);
+  if (record.kind === "turn") { const at = thread.turns.findIndex(turn => turn.id === record.turn.id); if (at < 0) thread.turns.push(record.turn); else thread.turns[at] = record.turn; }
+  if (record.kind === "item") { const at = thread.items.findIndex(row => row.item.id === record.row.item.id); if (at < 0) thread.items.push(record.row); else thread.items[at] = record.row; }
+};
+if (existsSync(book)) for (const line of readFileSync(book, "utf8").split("\n")) if (line) apply(JSON.parse(line));
+// Whatever was running when the program ended was cut off.
+for (const thread of threads.values()) for (const turn of thread.turns) if (turn.status === "inProgress") Object.assign(turn, { status: "interrupted", completedAt: turn.startedAt + 1 });
+const keep = record => { note(record); apply(record); };
+
+/** Item `n` of the history nobody had to say. */
+const madeItem = (thread, n) => {
+  const turnId = `made-${Math.floor(n / thread.perTurn)}`, place = n % thread.perTurn, id = `item-${n}`, startedAtMs = (firstTurnAt + n * 60) * 1000;
+  const command = () => ({ type: "commandExecution", id, command: `npm test -- --only ${n}`, cwd: thread.cwd, status: "completed", commandActions: [], aggregatedOutput: `ok ${n}\n`.repeat(n % 23), exitCode: n % 29 ? 0 : 1, durationMs: 300 + n % 900 });
+  const text = `第 ${n} 段。${words.slice(0, 20 + n * 37 % 300)}`;
+  let item;
+  if (thread.perTurn === 400) item = place === 0 ? { type: "userMessage", id, clientId: null, content: [{ type: "text", text: `请把第 ${turnId} 批都跑一遍。` }] }
+    : place === 399 ? { type: "agentMessage", id, phase: "final_answer", text: `${text}\n${words.repeat(60)}`.slice(0, 16_000) } : place % 40 === 39 ? { type: "agentMessage", id, phase: "commentary", text } : command();
+  else item = place === 0 ? { type: "userMessage", id, clientId: null, content: [{ type: "text", text: `第 ${n} 句：接着往下做。` }] } : place === 9 ? { type: "agentMessage", id, phase: "final_answer", text }
+    : place === 1 ? { type: "reasoning", id, summary: [`想一想第 ${n} 步`], content: [] } : place % 3 === 2 ? { type: "agentMessage", id, phase: "commentary", text } : command();
+  return { turnId, item, startedAtMs };
+};
+const madeTurns = thread => Math.ceil(thread.made / thread.perTurn);
+const madeTurn = (thread, n) => ({ id: `made-${n}`, status: "completed", startedAt: firstTurnAt + n * thread.perTurn * 60, completedAt: firstTurnAt + (n + 1) * thread.perTurn * 60 - 30, items: [], itemsView: "notLoaded" });
+/** Newest first, from a place counted from the oldest, so a place stays right while more is said. */
+const page = (count, at, { limit = 25, cursor }) => {
+  const end = cursor ? Number(cursor) : count, from = Math.max(0, end - limit);
+  return { data: Array.from({ length: end - from }, (_, n) => at(end - 1 - n)), nextCursor: from > 0 ? String(from) : null };
+};
+const itemAt = (thread, n) => n < thread.made ? madeItem(thread, n) : thread.items[n - thread.made];
+const turnAt = (thread, n) => n < madeTurns(thread) ? madeTurn(thread, n) : thread.turns[n - madeTurns(thread)];
+const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd, model: thread.model, source: "appServer", historyMode: "paginated", name: thread.name ?? null, status: thread.active ? { type: "active", activeFlags: [] } : { type: "idle" } });
+const settings = thread => ({ thread: shown(thread), model: thread.model, modelProvider: "openai", cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
+
+const pause = ms => new Promise(done => setTimeout(done, ms));
+/** One Turn: it reads, runs three steps, and answers in growing text. `慢慢说` in the message makes it a long one. */
+async function run(thread, turnId, input, clientId) {
+  const { id: threadId } = thread, now = () => Math.floor(Date.now() / 1000), startedAt = now(), active = thread.active;
+  const turn = more => { const value = { id: turnId, status: "inProgress", startedAt, completedAt: null, items: [], itemsView: "notLoaded", error: null, ...more }; keep({ kind: "turn", threadId, turn: value }); return value; };
+  const item = (method, value) => { keep({ kind: "item", threadId, row: { turnId, item: value, startedAtMs: Date.now() } }); send({ method, params: { threadId, turnId, item: value, startedAtMs: Date.now(), completedAtMs: Date.now() } }); };
+  active.say = (text, inputId) => { const value = { type: "userMessage", id: `in-${randomUUID()}`, clientId: inputId, content: text }; item("item/started", value); item("item/completed", value); };
+  send({ method: "turn/started", params: { threadId, turn: turn({}) } });
+  active.say(input, clientId);
+  const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
+  for (let n = 0; n < (slow ? 12 : 3) && !active.stop; n += 1) {
+    const command = { type: "commandExecution", id: `run-${randomUUID()}`, command: `npm test -- --part ${n}`, cwd: thread.cwd, status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+    item("item/started", command); await pause(slow ? 500 : 60);
+    item("item/completed", { ...command, status: "completed", aggregatedOutput: "ok\n", exitCode: 0, durationMs: 60 });
+  }
+  const answer = { type: "agentMessage", id: `say-${randomUUID()}`, phase: "final_answer", text: "" }, whole = `收到。${words.repeat(slow ? 6 : 1)}`;
+  if (!active.stop) item("item/started", answer);
+  for (let at = 0; at < whole.length && !active.stop; at += 6) { answer.text += whole.slice(at, at + 6); send({ method: "item/agentMessage/delta", params: { threadId, turnId, itemId: answer.id, delta: whole.slice(at, at + 6) } }); await pause(slow ? 30 : 8); }
+  if (answer.text) item("item/completed", { ...answer });
+  thread.active = null;
+  send({ method: "turn/completed", params: { threadId, turn: turn({ status: active.stop ? "interrupted" : "completed", completedAt: now() }) } });
+}
+
+const methods = {
+  "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
+  "thread/start": ({ cwd, model }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); return settings(threads.get(id)); },
+  "thread/resume": ({ threadId }) => settings(threads.get(threadId)),
+  "thread/read": ({ threadId }) => ({ thread: shown(threads.get(threadId)) }),
+  "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
+  "thread/items/list": ({ threadId, turnId, ...where }) => {
+    const thread = threads.get(threadId);
+    if (!turnId) return page(thread.made + thread.items.length, n => itemAt(thread, n), where);
+    const made = /^made-(\d+)$/.exec(turnId), rows = made ? Array.from({ length: Math.min(thread.perTurn, thread.made - made[1] * thread.perTurn) }, (_, n) => madeItem(thread, made[1] * thread.perTurn + n)) : thread.items.filter(row => row.turnId === turnId);
+    return page(rows.length, n => rows[n], where);
+  },
+  "thread/items/read": ({ threadId, itemIds }) => { const thread = threads.get(threadId), made = /^item-(\d+)$/.exec(itemIds[0]); return { data: [made ? madeItem(thread, Number(made[1])) : thread.items.find(row => row.item.id === itemIds[0])].filter(Boolean) }; },
+  "thread/name/set": ({ threadId, name }) => { threads.get(threadId).name = name; return {}; },
+  "thread/archive": () => ({}),
+  "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
+  "turn/start": ({ threadId, input, clientUserMessageId }) => {
+    const thread = threads.get(threadId), id = randomUUID();
+    if (thread.active) throw { code: -32600, message: "a turn is active" };
+    thread.active = { id, stop: false };
+    setImmediate(() => void run(thread, id, input, clientUserMessageId ?? null));
+    return { turn: { id, status: "inProgress", items: [], itemsView: "notLoaded", startedAt: Math.floor(Date.now() / 1000), completedAt: null } };
+  },
+  "turn/steer": ({ threadId, expectedTurnId, input, clientUserMessageId }) => {
+    const { active } = threads.get(threadId);
+    if (active?.id !== expectedTurnId) throw { code: -32600, message: `expected active turn id ${expectedTurnId} but found ${active?.id ?? "none"}` };
+    active.say(input, clientUserMessageId);
+    return { turnId: active.id };
+  },
+  "turn/interrupt": ({ threadId }) => { const { active } = threads.get(threadId); if (active) active.stop = true; return {}; },
+  "model/list": () => ({ data: [{ id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT", description: "", hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium" }], nextCursor: null }),
+  "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined || !method) continue;
+  try { if (!methods[method]) throw { code: -32601, message: `unknown method ${method}` }; send({ id, result: methods[method](params ?? {}) }); }
+  catch (error) { send({ id, error: { code: error.code ?? -32603, message: String(error.message ?? error) } }); }
+}
+process.exit(0);

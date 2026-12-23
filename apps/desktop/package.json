@@ -1,0 +1,32 @@
+{
+  "name": "@evoloop/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "evoLoop Desktop: the Mac client (DEC-076). Connects to a coordinator, keeps a local copy, shows the pages.",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "start": "electron .",
+    "look": "node --import tsx scripts/look.ts"
+  },
+  "dependencies": {
+    "@evoloop/contracts": "0.1.0",
+    "@evoloop/ui": "0.1.0",
+    "@tailwindcss/vite": "4.3.3",
+    "electron": "45.8.2",
+    "lucide-react": "1.60.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.4"
+  }
+}

@@ -32,6 +32,31 @@ const inventoryQuery = `query($owner:String!, $name:String!, $after:String) {
   }
 }`;
 
+const prFilesQuery = `query($owner:String!, $name:String!, $number:Int!, $after:String) {
+  repository(owner:$owner,name:$name) {
+    pullRequest(number:$number) { headRefOid changedFiles files(first:100,after:$after) { pageInfo { hasNextPage endCursor } nodes { path } } }
+  }
+}`;
+
+// Every file of one large PR, page by page: GitHub gives at most 100 at a time, and `gh pr view --json files` stops there.
+// Each page must still show the head and the file count the inventory saw.
+function readAllPrFiles(run, node, owner, name) {
+  const files = [], cursors = new Set();
+  let after;
+  do {
+    const detail = JSON.parse(run("gh", ["api", "graphql", "-f", `query=${prFilesQuery}`, "-F", `owner=${owner}`, "-F", `name=${name}`,
+      "-F", `number=${node.number}`, ...(after ? ["-f", `after=${after}`] : [])])).data.repository.pullRequest;
+    if (detail.headRefOid !== node.headRefOid || detail.changedFiles !== node.changedFiles) throw Error(`PR #${node.number} 在核对文件时已变化`);
+    const { nodes, pageInfo } = detail.files ?? {};
+    if (!Array.isArray(nodes) || typeof pageInfo?.hasNextPage !== "boolean") throw Error(`PR #${node.number} 的文件清单不完整，无法核对迁移号`);
+    files.push(...nodes);
+    if (!pageInfo.hasNextPage) return files;
+    after = pageInfo.endCursor;
+    if (!after || cursors.has(after)) throw Error(`PR #${node.number} 的文件清单分页不完整`);
+    cursors.add(after);
+  } while (true);
+}
+
 /** Reads the open PRs and the base branch's migration files; `exec` is replaced in tests. */
 export function readOpenPrState({ repo, base = "origin/main", exec = execFileSync } = {}) {
   const run = (file, args) => exec(file, args, { encoding: "utf8", maxBuffer: 128 << 20, cwd: root });
@@ -48,13 +73,7 @@ export function readOpenPrState({ repo, base = "origin/main", exec = execFileSyn
     for (const node of page.nodes) {
       if (!Number.isSafeInteger(node.number) || numbers.has(node.number)) throw Error("开放 PR 清单含无效或重复的编号");
       numbers.add(node.number);
-      let pr = { ...node, files: node.files?.nodes };
-      if (node.changedFiles > 100) {
-        const detail = JSON.parse(run("gh", ["pr", "view", String(node.number), ...(repo ? ["--repo", repo] : []),
-          "--json", "files,changedFiles,headRefOid"]));
-        if (detail.headRefOid !== node.headRefOid || detail.changedFiles !== node.changedFiles) throw Error(`PR #${node.number} 在核对文件时已变化`);
-        pr = { ...pr, files: detail.files };
-      }
+      const pr = { ...node, files: node.changedFiles > 100 ? readAllPrFiles(run, node, owner, name) : node.files?.nodes };
       checkedPrFiles(pr);
       prs.push(pr);
     }

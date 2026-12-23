@@ -1,0 +1,212 @@
+import type { ChatDeltaEvent } from "@evoloop/contracts/project-events";
+import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceState, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+
+/** The identity of a record. A native item keeps its own when the service later finds out who sent it, although `id` changes then. */
+export const entryKey = (entry: WorkspaceEntry): string => entry.nativeItemId && entry.turnId ? `${entry.turnId}\n${entry.nativeItemId}` : entry.id;
+const ended = (state: WorkspaceState): boolean => state === "completed" || state === "failed" || state === "interrupted" || state === "declined";
+/** An input of the native record whose sender the service has not established. */
+const unresolved = (entry: WorkspaceEntry): boolean => entry.kind === "notice" && entry.nativeKind === "userMessage" && !entry.inputBindingIssue;
+/** The saved message or direct input an entry shows, if any. */
+export const inputIdOf = (entry: WorkspaceEntry): string | null =>
+  entry.kind !== "message" || entry.role !== "input" ? null : entry.clientId ?? (entry.origin?.kind === "message" ? entry.origin.id : null);
+
+/** Which of two readings of one record to keep, and in which form. Returns `before` itself when nothing changed. */
+export function newer(before: WorkspaceEntry, after: WorkspaceEntry): WorkspaceEntry {
+  if (before.kind === "message" && before.role === "input" && unresolved(after)) return before;
+  if ("state" in before && ended(before.state) && after.state === "running") return before;
+  let next = after;
+  // The service cuts a finished answer shorter than what it had streamed: the same text must not shrink on screen.
+  if ("body" in before && "body" in after && before.kind === after.kind && before.body.length > after.body.length && (after.truncated || after.state === "running") && before.body.startsWith(after.body))
+    next = { ...after, body: before.body, truncated: before.truncated } as WorkspaceEntry;
+  if (next.origin === null && before.origin !== null) next = { ...next, origin: before.origin };
+  const plain = (entry: WorkspaceEntry) => JSON.stringify({ ...entry, observedAt: "", freshness: "", order: null });
+  return plain(before) === plain(next) ? before : next;
+}
+function newerTurn(before: WorkspaceTurn, after: WorkspaceTurn): WorkspaceTurn {
+  const next: WorkspaceTurn = { ...before, ...after, startedAt: after.startedAt ?? before.startedAt, completedAt: after.completedAt ?? before.completedAt,
+    origin: after.origin ?? before.origin, state: ended(before.state) && !ended(after.state) ? before.state : after.state };
+  if (before.usage && !after.usage) next.usage = before.usage;
+  const plain = (turn: WorkspaceTurn) => JSON.stringify({ ...turn, order: null });
+  return plain(before) === plain(next) ? before : next;
+}
+
+/**
+ * One Session's conversation in memory: the native record in its own order, what the event stream adds to it, and the saved messages that belong
+ * to no native item. It holds one unbroken stretch that ends now; `older` says whether there is more above it.
+ */
+export class ChatLog {
+  native: WorkspaceEntry[] = [];
+  readonly saved = new Map<string, WorkspaceMessage>();
+  readonly turns = new Map<string, WorkspaceTurn>();
+  private readonly byKey = new Map<string, WorkspaceEntry>();
+  /** What the local copy does not have yet. */
+  readonly dirty = new Set<string>();
+  readonly dirtyTurns = new Set<string>();
+  readonly removed = new Set<string>();
+  /** Counts up with every change. */
+  version = 0;
+
+  entry(key: string): WorkspaceEntry | undefined { return this.byKey.get(key); }
+  clear(): void {
+    for (const key of [...this.byKey.keys(), ...this.saved.keys()]) this.removed.add(key);
+    this.native = []; this.byKey.clear(); this.saved.clear(); this.turns.clear(); this.dirty.clear(); this.dirtyTurns.clear(); this.version += 1;
+  }
+  /** Puts in what the local copy had, without marking it as new. `above`: older than everything here. */
+  restore(entries: WorkspaceEntry[], saved: WorkspaceEntry[], turns: WorkspaceTurn[]): void {
+    const unknown = entries.filter(entry => !this.byKey.has(entryKey(entry)));
+    for (const entry of unknown) this.byKey.set(entryKey(entry), entry);
+    this.native = [...unknown, ...this.native];
+    for (const entry of saved) if (entry.kind === "message" && !this.saved.has(entry.id)) this.saved.set(entry.id, entry);
+    for (const turn of turns) if (!this.turns.has(turn.id)) this.turns.set(turn.id, turn);
+    this.version += 1;
+  }
+
+  private indexOf(entry: WorkspaceEntry): number { return this.native.lastIndexOf(entry); }
+  /** The record often never says how a step ended when its Turn was cut off: that is not known, but it is not running. */
+  private honest(entry: WorkspaceEntry): WorkspaceEntry {
+    const turn = entry.kind === "tool" && entry.state === "running" && entry.turnId ? this.turns.get(entry.turnId) : undefined;
+    return turn && ended(turn.state) ? { ...entry, state: "unknown" } as WorkspaceEntry : entry;
+  }
+  private replace(at: number, entry: WorkspaceEntry): void {
+    const key = entryKey(entry);
+    if (this.native[at] === entry) return;
+    this.native[at] = entry; this.byKey.set(key, entry); this.dirty.add(key); this.version += 1;
+  }
+  private insert(at: number, entries: WorkspaceEntry[]): void {
+    if (!entries.length) return;
+    entries = entries.map(entry => this.honest(entry));
+    this.native.splice(at, 0, ...entries);
+    for (const entry of entries) { const key = entryKey(entry); this.byKey.set(key, entry); this.dirty.add(key); this.removed.delete(key); }
+    this.version += 1;
+  }
+  private drop(which: (entry: WorkspaceEntry) => boolean): void {
+    if (!this.native.some(which)) return;
+    this.native = this.native.filter(entry => { if (!which(entry)) return true; const key = entryKey(entry); this.byKey.delete(key); this.dirty.delete(key); this.removed.add(key); return false; });
+    this.version += 1;
+  }
+
+  /** Whether a page touches what is here, so there is no hole between them. */
+  touches(entries: WorkspaceEntry[]): boolean { return entries.some(entry => this.byKey.has(entryKey(entry))); }
+  /** Merges a page, oldest first. What is not known goes where the page has it: beside the known ones, or above everything, or at the end. */
+  merge(entries: WorkspaceEntry[], place: "above" | "end"): void {
+    const isResponse = (entry: WorkspaceEntry) => entry.id.startsWith("message-response:");
+    // Saved answers stand in while the native record cannot be read; the native record has the same answers.
+    if (entries.some(entry => entry.nativeItemId)) this.drop(isResponse);
+    else if (this.native.some(entry => entry.nativeItemId)) entries = entries.filter(entry => !isResponse(entry));
+    let at = -1, waiting: WorkspaceEntry[] = [];
+    for (const entry of entries) {
+      const known = this.byKey.get(entryKey(entry));
+      if (!known) { if (at < 0) waiting.push(entry); else { this.insert(at, [entry]); at += 1; } continue; }
+      let index = this.indexOf(known);
+      if (waiting.length) { this.insert(index, waiting); index += waiting.length; waiting = []; }
+      this.replace(index, newer(known, this.honest(entry)));
+      at = Math.max(at, index + 1);
+    }
+    this.insert(place === "above" ? 0 : this.native.length, waiting);
+    this.settleInputs();
+  }
+  /** What the service process still remembers of the running Turn: the record may not have it yet. */
+  mergeLive(live: SessionTimelinePage["live"]): void {
+    const last = live.entries.findLastIndex(entry => this.byKey.has(entryKey(entry)));
+    live.entries.forEach((entry, index) => {
+      if (this.byKey.has(entryKey(entry))) this.take(entry);
+      // Older ones that are not here belong above the window.
+      else if (index > last && (last >= 0 || !this.native.length || entry.state === "running" || entry.turnId !== null && entry.turnId === live.activeTurnId)) this.insert(this.native.length, [entry]);
+    });
+    this.mergeTurns(live.turns.filter(turn => this.turns.has(turn.id) || this.native.some(entry => entry.turnId === turn.id)));
+  }
+  mergeTurns(turns: WorkspaceTurn[]): void {
+    for (const turn of turns) {
+      const known = this.turns.get(turn.id), next = known ? newerTurn(known, turn) : turn;
+      if (next !== known) { this.turns.set(turn.id, next); this.dirtyTurns.add(turn.id); this.version += 1; }
+      if (!ended(next.state) || known && ended(known.state)) continue;
+      for (let index = this.native.length - 1; index >= 0; index -= 1) {
+        const entry = this.native[index]!;
+        if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, this.honest(entry));
+      }
+    }
+  }
+  mergeSaved(messages: WorkspaceMessage[]): void {
+    for (const message of messages) {
+      const known = this.saved.get(message.id), next = known ? newer(known, message) as WorkspaceMessage : message;
+      if (next !== known) { this.saved.set(message.id, next); this.dirty.add(message.id); this.removed.delete(message.id); this.version += 1; }
+    }
+    this.settleInputs();
+  }
+  /** A saved message whose native item is here is shown there. */
+  private settleInputs(): void {
+    if (!this.saved.size) return;
+    for (const entry of this.native) {
+      const id = inputIdOf(entry), key = `message:${id}`;
+      if (id && this.saved.delete(key)) { this.dirty.delete(key); this.removed.add(key); this.version += 1; }
+    }
+  }
+  /** Whether a message or direct input of this ID is here, and no longer waiting to be read. */
+  shows(id: string): boolean {
+    const saved = this.saved.get(`message:${id}`);
+    return saved ? saved.state !== "pending" : this.native.some(entry => inputIdOf(entry) === id);
+  }
+
+  // ---- The event stream -----------------------------------------------------------------------------------------------------------
+
+  /** One entry as it is now. */
+  take(entry: WorkspaceEntry): void {
+    const known = this.byKey.get(entryKey(entry));
+    if (known) this.replace(this.indexOf(known), newer(known, this.honest(entry))); else this.insert(this.native.length, [entry]);
+  }
+  /** False: a piece is missing, the timeline has to be read. Of what is partly here already only the rest is added. */
+  append(frame: ChatDeltaEvent): boolean {
+    const at = this.native.findLastIndex(entry => entry.id === frame.entryId), entry = this.native[at];
+    if (!entry || !("body" in entry)) return false;
+    // Cut by the service: reading it again brings no more, and the end of it comes whole.
+    if (entry.truncated) return true;
+    if (entry.body.length < frame.offset) return false;
+    const rest = frame.text.slice(entry.body.length - frame.offset);
+    if (rest) this.replace(at, { ...entry, body: entry.body + rest });
+    return true;
+  }
+
+  // ---- In the order of the screen ---------------------------------------------------------------------------------------------------
+
+  /**
+   * Native entries in their own order; each saved message where its Turn begins, or by its time. What no agent has read yet is last. `more`: there is
+   * more above, so a message from before this stretch is left out until its place is here. `own`: shown apart, as sent and not read yet.
+   */
+  arranged(more: boolean, own: ReadonlySet<string>): WorkspaceEntry[] {
+    if (!this.saved.size) return [...this.native];
+    const first = new Map<string, number>(), times: string[] = [];
+    let latest = "";
+    this.native.forEach((entry, index) => {
+      if (entry.turnId && !first.has(entry.turnId)) first.set(entry.turnId, index);
+      const at = entry.occurredAt ?? (entry.turnId ? this.turns.get(entry.turnId)?.startedAt : null) ?? "";
+      if (at > latest) latest = at;
+      times.push(latest);
+    });
+    const start = this.native.findIndex((_, index) => times[index] !== ""), windowStart = start < 0 ? "" : times[start]!;
+    /** The first native entry later than `at`. */
+    const after = (at: string): number => { let low = 0, high = times.length; while (low < high) { const middle = (low + high) >> 1; if (times[middle]! > at) high = middle; else low = middle + 1; } return low; };
+    const before = new Map<number, WorkspaceEntry[]>(), last: WorkspaceEntry[] = [], instead = new Map<number, WorkspaceEntry>();
+    const messages = [...this.saved.values()].sort((a, b) => (a.occurredAt ?? "").localeCompare(b.occurredAt ?? "") || a.id.localeCompare(b.id));
+    for (const message of messages) {
+      const id = message.id.slice("message:".length);
+      if (message.state === "pending") { if (!own.has(id)) last.push(message); continue; }
+      const turnAt = message.turnId ? first.get(message.turnId) : undefined, at = message.occurredAt ?? "";
+      if (more && (message.turnId ? turnAt === undefined && at < windowStart : at < windowStart)) continue;
+      // Said into a running Turn by this person: the record has it as an input it cannot name yet.
+      if (turnAt !== undefined && message.clientId === id) {
+        const index = this.native.findIndex((entry, position) => position >= turnAt && entry.turnId === message.turnId && unresolved(entry) && !instead.has(position));
+        if (index >= 0) { instead.set(index, message); continue; }
+      }
+      const index = turnAt !== undefined && message.clientId !== id ? turnAt : after(at), list = before.get(index);
+      if (list) list.push(message); else before.set(index, [message]);
+    }
+    const result: WorkspaceEntry[] = [];
+    this.native.forEach((entry, index) => { const list = before.get(index); if (list) result.push(...list); result.push(instead.get(index) ?? entry); });
+    return [...result, ...before.get(this.native.length) ?? [], ...last];
+  }
+  /** The time of the oldest native entry here that has one. */
+  oldestAt(): string | null {
+    for (const entry of this.native) { const at = entry.occurredAt ?? (entry.turnId ? this.turns.get(entry.turnId)?.startedAt : null); if (at) return at; }
+    return null;
+  }
+}
