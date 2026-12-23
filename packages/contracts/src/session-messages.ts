@@ -220,6 +220,39 @@ export function sessionSendBlock(state: string | null | undefined, hasNativeThre
     default: return { code: "SESSION_NEEDS_WAKE", reason: "此会话还没有运行记录，需先唤醒（准备）后才能收消息。" };
   }
 }
+/**
+ * Why a stopped or recovering Session starts no new Turn, for the person waiting: `reason` says what is so and what it takes,
+ * `action` what then happens to words that were kept, `canRelease` whether releasing the Session now would do anything.
+ * A client offers the release exactly when `canRelease` is true, never by reading the code.
+ */
+export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS"; reason: string; action: string;
+  canRelease: boolean }
+/**
+ * `phase` of the Session's recovery gate (null: no gate); `causeState` and `failureCategory` of what closed it (an `unknown`
+ * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
+ * opens this gate by itself; `unreleasable`: what else a release is refused for, a failed Task claim awaiting a retry decision
+ * or unconfirmed model settings; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
+ * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts.
+ */
+export function recoveryHold(value: { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
+  selfReleasing?: boolean; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null }): RecoveryHold | null {
+  if (!value.phase || value.phase === "open") return null;
+  const after = "恢复后，话会按先后顺序自动送过去。";
+  const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
+  if (value.providerHold) return wait("PROVIDER_HELD", value.providerHold === "authentication_failed"
+    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。");
+  if (value.phase === "awaiting_acceptance") return wait("RECOVERY_IN_PROGRESS", "会话在等交付验收。", "验收通过后，话会按先后顺序自动送过去。");
+  if (value.phase !== "blocked") return wait("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
+  if (value.causeState === "unknown") return wait("RECOVERY_BLOCKED", "会话停住了：上一轮结果不明，要先核对。", "核对清楚后，话才能按先后顺序送过去。");
+  if (value.selfReleasing) return wait("RECOVERY_BLOCKED", "模型服务一时没有容量，会话暂停着，会自动恢复。");
+  if (value.unreleasable) return wait("RECOVERY_BLOCKED", value.unreleasable === "retry_decision"
+    ? "会话停住了：一项任务失败了，要先在会话页决定是否重试。" : "会话停住了：它的模型设置还没确认，要先在会话页核对。",
+    "处理好以后，话会按先后顺序送过去。");
+  const reason = value.failureCategory === "quota_exhausted" ? "会话上次因模型额度用完停住了，确认额度恢复后要放行。"
+    : value.failureCategory === "authentication_failed" ? "会话上次因模型服务登录失效停住了，确认登录恢复后要放行。"
+      : "会话停住了，要放行。";
+  return { code: "RECOVERY_BLOCKED", reason, action: "放行这个会话，话会按先后顺序自动送过去。", canRelease: true };
+}
 /** Machine-readable lead of a saved waiting reason ("CODE: text", also with a full-width colon); null for a free-text reason. */
 export function waitCodeOf(reason: string | null | undefined): string | null {
   const match = /^([A-Z][A-Z0-9_]{2,})\s*[:：]/.exec(reason ?? "");

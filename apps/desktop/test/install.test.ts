@@ -246,7 +246,7 @@ test("the disk was full before anything was sent and an old draft is on it: the 
   store.setDraft(draftKey, "要发的话");
   await pause(40);
   inside(store).exec("PRAGMA query_only = ON");
-  assert.ok((await request("chat.send", { spaceId, target, content: "要发的话", whenBusy: "queue" })).ok);
+  assert.ok((await request("chat.send", { spaceId, target, content: "要发的话", whenBusy: "queue", fromBox: true })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "refused");
   assert.deepEqual(from.written, []);
   app.stop();
@@ -286,7 +286,7 @@ for (const by of ["said again", "changed and sent"]) test(`nobody knows whether 
   if (by === "said again") assert.ok((await request("chat.retry", { spaceId, operationId })).ok);
   else {
     assert.ok((await request("chat.edit", { spaceId, operationId })).ok);
-    assert.ok((await request("chat.send", { spaceId, target, content: "停一下，先别发", whenBusy: "interject" })).ok);
+    assert.ok((await request("chat.send", { spaceId, target, content: "停一下，先别发", whenBusy: "interject", fromBox: true })).ok);
   }
   await chat.until(item => item.data!.outgoing.length === 1 && item.data!.outgoing[0]!.error?.code === "NOT_SENT");
   assert.equal(from.written.length, went);

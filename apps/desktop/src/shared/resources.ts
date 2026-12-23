@@ -4,36 +4,69 @@
  * To add one: a line in `resourceTypes` below, a line in main/resources.ts (path, version, which events make it stale), and its test.
  */
 import { z } from "zod";
-import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, DiscussionRecord } from "@evoloop/contracts";
+import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskState, DiscussionRecord } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
-import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
+import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
+import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
+import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
+import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { TeamView } from "./team";
+
+export interface OpenWork {
+  /** The most urgent first: at most 1000. */
+  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState }>;
+  /** There are more than these: no number counted here is a total. */
+  more: boolean;
+}
+export interface DayClosings {
+  /** The day it was read for, in the project's zone, `YYYY-MM-DD`. On another day it says nothing. */
+  day: string;
+  /** Done now and done today, newest first. */
+  tasks: Array<{ id: string; title: string; at: string }>;
+  /** The day has more events than are read (20000): the list is not the whole day. */
+  more: boolean;
+}
 
 export interface ResourceTypes {
   /** What waits for this person. */
   decisions: DecisionsForMe;
   /** The agents of the project and what each is doing. */
   team: TeamView;
-  /** First page, newest first. `nextCursor` not null: there are more than these. */
+  /** One page, in the order of the random IDs: not the newest. `nextCursor` not null: there are more than these. */
   tasks: Page<Task>;
   task: TaskDetail;
   documents: Page<Document>;
   document: DocumentDetail;
+  /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
   goals: Page<Goal>;
   goal: Goal;
   stages: Stage[];
+  /** Every stage with the count of its Tasks; the service gives them all at once. */
+  milestones: StageProjection;
+  openWork: OpenWork;
+  closings: DayClosings;
   role: RoleRecord;
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
+  /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
+  recovery: { gate: SessionRecoveryGate | null; hold: { code: string; reason: string | null } | null };
+  /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
+  inputs: NativeInputView[];
+  /** What this identity may do that a page shows a button for. */
+  me: { mayRelease: boolean };
+  /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
+  seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
+  /** The zone the project's schedules agree on; null: use this computer's. */
+  zone: { timeZone: string | null };
 }
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "document", "goal", "role", "discussion", "session"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

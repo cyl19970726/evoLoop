@@ -20,8 +20,24 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team` | 不要 | `task`、`document`、`goal` | 要 |
-| `tasks`、`documents`、`goals`、`stages` | 不要，只有第一页；`nextCursor` 不为空就是还有 | `role`、`discussion`、`session` | 要（`session` 用会话 ID，不是 key） |
+| `decisions`、`team` | 不要 | `task`、`document`、`goal`、`seat` | 要（`seat` 用席位 ID） |
+| 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
+
+列表一次读多少（按编号排的，第一页不是最新的）：
+
+| 名字 | 最多 | 读不全时 |
+| --- | --- | --- |
+| `tasks`、`documents` | 一页 100 | `nextCursor` 不为空 |
+| `goals` | 500 | `nextCursor` 不为空 |
+| `stages`、`milestones` | 全部 | — |
+| `openWork`：没完的任务，最急的在前 | 1000 | `more` |
+| `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+
+有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
+
+`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；额度或登录暂停时页面不给放行按钮），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
+
+读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
 `freshness` 四种：
 
@@ -73,11 +89,15 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 
 ```tsx
 const [text, setText] = useDraft(chatDraftKey(target));       // 每个字都交给主进程，退出、重开、断网都在
-const reply = await ask("chat.send", { spaceId, target, content: text });
+const reply = await ask("chat.send", { spaceId, target, content: text, fromBox: true });
 if (!reply.ok) show(reply.error.message);                      // 断网是 OFFLINE：没发，草稿还在
 ```
 
-返回成功只表示已记在本机并开始发。之后看 `chat.outgoing`，它的条目出现在聊天里就从这里消失：
+`fromBox` 只有输入框发话时给：这时才清掉草稿。按钮替人说的话（放行后的“接着做”、对提问方说的一句）不带它，写了一半的草稿还在。
+
+返回成功只表示已记在本机并开始发。不显示那段对话的地方发话（提问卡上对提问方说的一句）带 `wait: true`：等服务回话才返回，多带 `state` 和 `error`，被拒就在原处说。
+
+之后看 `chat.outgoing`，它的条目出现在聊天里就从这里消失：
 
 | `state` | 意思 | 页面给什么 |
 | --- | --- | --- |
@@ -91,13 +111,17 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 
 默认 `whenBusy: "interject"`（插话），插不了时服务自动排队；要排队就传 `"queue"`。
 
+目标是席位（`{ seatId }`）时发给席位接口，进哪个会话由服务定，换了主会话也一样发；没听到回答就按席位消息编号去问。扣在席位上、还没进会话的话写服务给的原因，页面暂时不给“撤回”。席位接受了插话（`delivery` 是 `interjected`）时，这句话直接进对话，不再留在下面排队；对话没开着时先记在本机，下次打开时放进去。
+
+席位聊天里每一段只显示那一任期间说的话（[agent-seats.md](agent-seats.md) 的“读聊天”）。服务的实时缓存带着早已结束的轮次，只有正在跑的轮次里还没有发送时间的条目算“正在写”。往上翻时先把最新的、还没读全的那一段读全，更早的段才接在上面。
+
 ## 5. 其他操作
 
 ```tsx
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行三种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`。要加就改 `pageCommandTypes`。
+项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查）。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
 
 `unconfirmed` 的查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。
 
@@ -189,7 +213,7 @@ apps/desktop/
   src/shared/    两边共用：bridge.ts（全部接口）、resources.ts（能读什么）、team.ts、chat.ts
   src/main/      主进程：client.ts（登录、几个项目）、space.ts（一个项目）、link.ts（推送连接）、again.ts（没读成隔多久再读）、store.ts + schema.ts（本机一份）、
                  chats.ts + chat-log.ts（聊天读取与合并）、outbox.ts（发话）、menu.ts（应用菜单）、
-                 api.ts（唯一加令牌的地方）、team.ts（席位接口合入后只改这里）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
+                 api.ts（唯一加令牌的地方）、team.ts（团队和聊天对象）、seat-chat.ts + seat-send.ts（席位聊天的读和发）、requests.ts + ipc.ts（校验页面的请求）、vault.ts、page.ts、window.ts
   src/preload/   只把两个函数交给页面
   src/renderer/  页面：data/（取数）、shell/（侧栏和页头）、login/、list/（LongList）、pages/（C2 写这里）
   test/          单元测试；breaks.test.ts 试断开、读失败、磁盘满、别人占了端口，install.test.ts 试断电、不发两遍、上限；fixture/service.ts 是假服务

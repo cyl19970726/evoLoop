@@ -1,27 +1,135 @@
-import { useResource } from "../data/hooks";
+/**
+ * 今天 (canvas board Today): what waits for the person first, answered where it is; then what is being done, what got finished today, and
+ * the goals. A block with no facts behind it is not drawn.
+ */
+import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
+import { stillWaiting, type TeamMember } from "../../shared/team";
+import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
+import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
-import { Unfinished } from "../shell/Unfinished";
+import "./agent/agent.css";
+import { taskFacts } from "./task";
+import { progressOf, waitingInOrder } from "./today/order";
+import { Doing, Done, Section } from "./today/Work";
+import { useTaskDetails } from "./today/useTaskDetails";
+import { answeredHere, Waiting } from "./today/Waiting";
 
-/** A stand-in for package C2 (canvas board Today): it shows that the page gets real data, not how the page should look. */
-export function TodayPage() {
-  const { data, error } = useResource("decisions");
-  const waiting = data ? [...data.sessionQuestions ?? [], ...data.items] : [];
+/** Redraws once a minute, for how long things have waited. */
+function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => everyMinute(setNow), []);
+  return now;
+}
+
+/** Rows shown before "还有". The done ones are read one by one to say which were used, so only the newest are. */
+const doingShown = 8, doneShown = 24;
+
+/** Under a list that does not show everything: how many more, or only that there are more. */
+function More({ rest, whole }: { rest: number; whole: boolean }) {
+  if (whole && rest <= 0) return null;
+  return <p className="text-label text-text-secondary">{whole ? `还有 ${rest} 件` : "还有更多"}</p>;
+}
+
+export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => void }) {
+  const { id: spaceId } = useSpace();
+  const decisions = useResource("decisions"), team = useResource("team").data, work = useResource("openWork").data, closings = useResource("closings").data;
+  const goals = useResource("goals").data, stages = useResource("stages").data, milestones = useResource("milestones").data;
+  const now = useNow(), zone = useZone(), today = dayOf(now, zone);
+  // What was read for another day says nothing about this one: read again when the day turns.
+  // Asked again when the link comes back: a day that turned while offline has no event to say so.
+  const past = turned(closings, now, zone), link = useLink().state;
+  useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
+
+  const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null;
+  const waiting = open ? waitingInOrder(open) : [];
+  const members = team?.members ?? [];
+  const memberOf = (sessionId: string): TeamMember | undefined => members.find(member => member.sessionIds.includes(sessionId));
+  const memberOfRole = (roleId: string): TeamMember | undefined => members.find(member => member.roleId === roleId);
+
+  const underWay = work?.tasks.filter(task => task.state === "in_progress") ?? [];
+  const closed = closings && !past ? closings : null;
+  const finished = closed?.tasks.slice(0, doneShown) ?? [];
+  const { details, readers } = useTaskDetails([...underWay.slice(0, doingShown), ...finished].map(task => task.id));
+  // A number is given only when everything it counts was read.
+  const workWhole = !!work && !work.more, doneWhole = !!closed && !closed.more;
+  const owners = new Set(underWay.map(task => task.owner));
+  const others = members.filter(member => (member.state === "working" || member.state === "blocked") && !owners.has(member.roleId));
+  const done = finished.map(task => {
+    const detail = details.get(task.id);
+    return { id: task.id, title: task.title, used: detail ? taskFacts(detail).used : null };
+  });
+  const here = answeredHere();
+  const answeredToday = decisions.data?.recentlyAnswered?.filter(item => dayOf(item.at, zone) === today) ?? [];
+  const answeredElsewhere = answeredToday.filter(item => !here.has(item.id));
+  const aims = goals?.items ?? [];
+  // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
+  const busy = underWay.length > 0 || others.length > 0 || work?.more === true;
+  const busySide = busy || done.length > 0 || closed?.more === true || answeredElsewhere.length > 0;
+
   return (
-    <>
-      <PageHead title="今天">{new Date().toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai", month: "long", day: "numeric", weekday: "short" })}</PageHead>
-      <Unfinished>今天页现在只列出等你的事，要处理请先用网页工作台。</Unfinished>
-      <div className="flex-1 overflow-y-auto px-7 py-5">
-        {!data && <p role="status">{error ? error.message : "正在读等你的事"}</p>}
-        {data && !waiting.length && <p className="mt-3">现在没有等你的事。</p>}
-        {data && <h2 className="flex items-baseline gap-2 font-semibold">等你<span className="text-label font-normal text-muted-foreground">{waiting.length} 件</span></h2>}
-        <ul className="mt-3 flex flex-col gap-2">
-          {waiting.map(item => (
-            <li key={item.id} className="flex items-center gap-2.5 rounded-lg border border-border bg-card px-4 py-3">
-              <span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />{item.title}
-            </li>
-          ))}
-        </ul>
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      <PageHead title="今天">{headDate(now, zone)}</PageHead>
+      {readers}
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
+          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? decisions.error?.message : decisions.freshness === "saved" ? "离线，这一页还没读过" : "正在读"}</p>}
+          {open && !waiting.length && (
+            <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
+              <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
+              <p className="text-heading">没有等你的事</p>
+              <dl className="ml-auto flex gap-8">
+                {[...workWhole ? [["在做", underWay.length + others.filter(member => member.state === "working").length]] : [], ...doneWhole ? [["今天办完", closed.tasks.length]] : [], ["今天定过", answeredToday.length]].map(([name, count]) =>
+                  <div key={name} className="flex flex-col items-end"><dt className="order-2 text-caption text-muted-foreground">{name}</dt><dd className="text-heading tabular-nums">{count}</dd></div>)}
+              </dl>
+            </div>
+          )}
+          <Waiting items={waiting} total={waiting.length} now={now} memberOf={memberOf} onOpenAgent={onOpenAgent} />
+          <div className={`grid items-start gap-5 ${aims.length && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
+            {busySide && <div className="flex min-w-0 flex-col gap-5">
+              {busy && <Section name="正在做" count={workWhole ? underWay.length + others.length : undefined}>
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={underWay.slice(0, doingShown)} details={details} others={others} now={now} memberOfRole={memberOfRole} onOpenAgent={onOpenAgent} />}
+                <More rest={underWay.length - doingShown} whole={workWhole} />
+              </Section>}
+              {closed && (done.length > 0 || closed.more) && <Section name="今天办完的" count={doneWhole ? closed.tasks.length : undefined}>
+                {done.length > 0 && <Done items={done} />}
+                <More rest={closed.tasks.length - doneShown} whole={doneWhole} />
+              </Section>}
+              {answeredElsewhere.length > 0 && <Section name="今天定过的" count={answeredElsewhere.length}>
+                <ul className="overflow-hidden rounded-lg border border-border bg-card">
+                  {answeredElsewhere.map(item => (
+                    <li key={item.id} className="flex min-h-[40px] items-center gap-3 border-t border-border px-3.5 first:border-t-0">
+                      <span className="min-w-0 flex-1 truncate text-text-secondary">{item.title}</span>
+                      <span className="max-w-[50%] flex-none truncate font-semibold">{item.answer}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Section>}
+            </div>}
+            {aims.length > 0 && <Section name="目标">
+              <ul className={busySide ? "overflow-hidden rounded-lg border border-border bg-card" : "grid gap-2.5 min-[1100px]:grid-cols-2 [&>li]:rounded-lg [&>li]:border [&>li]:border-border [&>li]:bg-card"}>
+                {aims.map(goal => {
+                  const stage = stages?.find(item => item.goalId === goal.id && item.state === "active");
+                  const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
+                  return (
+                    <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
+                      <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>
+                      {stage && <p className="line-clamp-2 text-label text-text-secondary">{stage.deliverable}</p>}
+                      {counted && counted.total > 0 && (
+                        <div className="mt-1 flex items-center gap-2.5">
+                          <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
+                          <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {goals?.nextCursor && <p className="text-label text-text-secondary">还有更多</p>}
+            </Section>}
+          </div>
+        </div>
       </div>
-    </>
+    </div>
   );
 }

@@ -84,6 +84,9 @@ test('formal commands preserve failure, fixed business input and original M thro
   let view=await workflow.getSessionRecovery(lead,projectId,sessionId);
   assert.equal(view.gate!.phase,'blocked');assert.equal(view.gate!.resumeMessageId,originalM);
   await assert.rejects(messages.beginDispatch(projectId,originalM,randomUUID(),randomUUID(),'a'.repeat(64)),/recovery|gate/i);
+  // A failed claimed Task is decided by a retry, not by a release: nothing offers one.
+  const held=await uow.read(projectId,tx=>tx.seats!.recoveryHold(sessionId));
+  assert.equal(held!.canRelease,false);assert.match(held!.reason,/决定是否重试/);
   const session=await workflow.getRuntimeSession(lead,projectId,sessionId);
   await apply({type:'runtime.session.executionProfile.revise',sessionId,expectedVersion:session.version,expectedExecutionProfileRevisionId:session.executionProfile!.revision.revisionId,model:'reviewed-model',sandbox:'danger-full-access',approvalPolicy:'never',evidenceRef:'fixture://exact-grant-and-provider',reason:'Explicit controlled revision'});
   const revised=await workflow.getRuntimeSession(lead,projectId,sessionId);

@@ -1,3 +1,4 @@
+import { readRecoveryHold } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
@@ -12,7 +13,8 @@ const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seat
   createdAt: iso(r.created_at) });
 const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
   startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
-  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants });
+  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants, againAt: r.again_at ? iso(r.again_at) : null,
+  freeFrom: r.seq === 1 && r.since ? iso(r.since) : null });
 const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.project_id, seatId: r.seat_id, messageId: r.message_id,
   operationId: r.operation_id, senderActorId: r.sender_actor_id, senderOrigin: r.sender_origin, content: r.content,
   context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
@@ -41,8 +43,22 @@ export class PgSeats implements SeatTransaction {
     return r.rows[0] ? seat(r.rows[0]) : null;
   }
   async tenures(seatId: string, beforeSeq: number | null, limit: number) {
-    const r = await this.client.query(`SELECT * FROM agent_seat_tenure WHERE project_id=$1 AND seat_id=$2 AND ($3::integer IS NULL OR seq<$3)
-      ORDER BY seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
+    // `since`: where a tenure's stretch of its Session begins. A later one starts when it was taken; a first one takes the Session's
+    // earlier history, except what it held as another seat's, so it begins when the Session last left one (null: never held).
+    const r = await this.client.query(`WITH held AS (
+        SELECT h.seat_id,h.seq,h.session_id,h.started_at,n.started_at AS ended_at FROM agent_seat_tenure h
+          LEFT JOIN agent_seat_tenure n ON n.project_id=h.project_id AND n.seat_id=h.seat_id AND n.seq=h.seq+1
+         WHERE h.project_id=$1 AND h.session_id IN (SELECT session_id FROM agent_seat_tenure WHERE project_id=$1 AND seat_id=$2)
+      ), stretch AS (
+        SELECT h.seat_id,h.seq,h.session_id,h.started_at,CASE WHEN h.seq>1 THEN h.started_at ELSE
+            (SELECT max(least(coalesce(o.ended_at,h.started_at),h.started_at)) FROM held o
+              WHERE o.session_id=h.session_id AND o.seat_id<>h.seat_id AND o.started_at<h.started_at) END AS since
+          FROM held h
+      )
+      SELECT t.*,(SELECT s.since FROM stretch s WHERE s.seat_id=t.seat_id AND s.seq=t.seq) AS since,
+          (SELECT min(s.since) FROM stretch s WHERE s.session_id=t.session_id AND s.started_at>t.started_at) AS again_at
+        FROM agent_seat_tenure t WHERE t.project_id=$1 AND t.seat_id=$2 AND ($3::integer IS NULL OR t.seq<$3)
+        ORDER BY t.seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
     return r.rows.map(tenure);
   }
   async tenureByOperation(operationId: string) {
@@ -79,6 +95,13 @@ export class PgSeats implements SeatTransaction {
       FROM session_direct_input d WHERE d.project_id=$1 AND d.session_id=$2 AND d.input_id=$3`, [this.projectId, sessionId, inputId]);
     return row ? { state: row.state as DirectInputState, queued: row.queued as boolean } : null;
   }
+  async interjectedAt(sessionId: string, turnIds: string[]) {
+    const { rows } = await this.client.query(`SELECT d.actual_turn_id AS turn_id,max(d.created_at) AS at FROM agent_seat_message s
+        JOIN session_direct_input d ON d.project_id=s.project_id AND d.session_id=s.session_id AND d.input_id=s.session_message_id
+      WHERE s.project_id=$1 AND s.session_id=$2 AND s.state='sent' AND s.delivery='interjected' AND d.state='accepted'
+        AND d.actual_turn_id=ANY($3::text[]) GROUP BY d.actual_turn_id`, [this.projectId, sessionId, turnIds]);
+    return new Map(rows.map(r => [r.turn_id as string, (r.at as Date).toISOString()]));
+  }
   async unconfirmedInterjections(seatId: string | null) {
     const r = await this.client.query(`SELECT s.* FROM agent_seat_message s JOIN session_direct_input d
         ON d.project_id=s.project_id AND d.session_id=s.session_id AND d.input_id=s.session_message_id
@@ -112,6 +135,15 @@ export class PgSeats implements SeatTransaction {
       [this.projectId]);
     return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
   }
+  recoveryHold(sessionId: string) {
+    return readRecoveryHold(this.client, this.projectId, sessionId);
+  }
+  async running(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state='running')
+      OR EXISTS(SELECT 1 FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state='running') AS running`,
+      [this.projectId, sessionId]);
+    return r.rows[0].running as boolean;
+  }
   async busy(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2
         AND state IN ('dispatching','running','unknown'))
@@ -127,7 +159,7 @@ export class PgSeats implements SeatTransaction {
   }
   async changeSession(change: SeatSessionChange): Promise<SeatTransfer[]> {
     const current = await this.get(change.seatId);
-    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    if (!current) throw new DomainError("NOT_FOUND", "找不到这个席位。");
     const previous = (await this.tenures(change.seatId, null, 1))[0];
     const transfers: SeatTransfer[] = [];
     if (previous && previous.sessionId !== change.sessionId) for (const item of await this.unprocessed(previous.sessionId)) {
@@ -139,7 +171,7 @@ export class PgSeats implements SeatTransaction {
   }
   async appendHistory(change: SeatSessionChange, main: boolean) {
     const current = await this.get(change.seatId);
-    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    if (!current) throw new DomainError("NOT_FOUND", "找不到这个席位。");
     await this.appendTenure(change, current.currentSeq + 1, [], main);
   }
   private async appendTenure(change: SeatSessionChange, seq: number, transfers: SeatTransfer[], main: boolean) {

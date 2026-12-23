@@ -1,0 +1,113 @@
+/**
+ * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
+ * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
+ */
+import { createElement, memo, useState, type ReactNode } from "react";
+import MarkdownIt from "markdown-it";
+import { Check, Copy } from "lucide-react";
+import { ask } from "../../data/hooks";
+
+// Line breaks are kept: agents write one thought a line.
+const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
+// Only a whole address becomes a link; no bare domain or e-mail is guessed into one.
+markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
+
+type Token = ReturnType<typeof markdown.parse>[number];
+
+const fileName = (src: string): string => { const last = src.split("/").at(-1) ?? ""; try { return decodeURIComponent(last); } catch { return last; } };
+
+/** A paragraph that only places pictures which are shown under the message anyway. */
+const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): boolean => !!inline?.children?.some(child => child.type === "image") &&
+  inline.children.every(child => child.type === "softbreak" || child.type === "text" && !child.content.trim() || child.type === "image" && shown.has(fileName(String(child.attrGet("src") ?? ""))));
+
+/** The source of each top block, in order; those that only place `shown` pictures are left out. */
+export function blocksOf(source: string, shown: ReadonlySet<string> = new Set()): string[] {
+  const lines = source.split("\n"), ranges: Array<[number, number]> = [];
+  let depth = 0;
+  const tokens = markdown.parse(source, {});
+  for (const [index, token] of tokens.entries()) {
+    if (depth === 0 && token.map && token.nesting >= 0 && !(token.type === "paragraph_open" && onlyPictures(tokens[index + 1], shown))) ranges.push(token.map);
+    depth += token.nesting;
+  }
+  return ranges.map(([from, to]) => lines.slice(from, to).join("\n"));
+}
+
+const openable = (href: string): boolean => /^(https?:|mailto:)/i.test(href);
+
+function Link({ href, children }: { href: string; children: ReactNode }) {
+  if (!openable(href)) return <span>{children}</span>;
+  return <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); void ask("external.open", { url: href }); }}>{children}</a>;
+}
+
+function CodeBlock({ code, language }: { code: string; language: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  return (
+    <figure className="group/code overflow-hidden rounded-lg border border-border bg-field">
+      <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
+        <button type="button" onClick={copy} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
+          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "已复制" : "复制"}
+        </button>
+      </figcaption>
+      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
+    </figure>
+  );
+}
+
+const blockClass: Record<string, string> = {
+  p: "", h1: "text-body font-semibold", h2: "text-body font-semibold", h3: "font-semibold", h4: "font-semibold", h5: "font-semibold", h6: "font-semibold",
+  ul: "flex list-disc flex-col gap-1 pl-5", ol: "flex list-decimal flex-col gap-1 pl-5", li: "pl-0.5 marker:text-muted-foreground [&>ul]:mt-1 [&>ol]:mt-1",
+  blockquote: "border-l-2 border-line-strong pl-3 text-text-secondary",
+  table: "w-full min-w-max text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
+};
+
+/** The inline tokens of one line of text. */
+function inline(tokens: Token[]): ReactNode[] {
+  const stack: Array<{ tag: string; href: string; children: ReactNode[] }> = [{ tag: "", href: "", children: [] }];
+  const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
+  tokens.forEach((token, index) => {
+    if (token.nesting === 1) stack.push({ tag: token.type === "link_open" ? "a" : token.tag, href: String(token.attrGet("href") ?? ""), children: [] });
+    else if (token.nesting === -1) {
+      const made = stack.pop();
+      if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
+    } else if (token.type === "code_inline") put(<code key={index} className="rounded-sm bg-selected px-[5px] py-px font-mono text-label">{token.content}</code>);
+    else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
+    // The picture itself is shown under the message, from what the service kept; here is where it was named.
+    else if (token.type === "image") put(<span key={index} className="text-text-secondary">图：{token.content || "图片"}</span>);
+    else put(token.content);
+  });
+  return stack[0]!.children;
+}
+
+/** The elements of one block's tokens. */
+function elements(tokens: Token[]): ReactNode[] {
+  const stack: Array<{ tag: string; hidden: boolean; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
+  tokens.forEach((token, index) => {
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, children: [] });
+    else if (token.nesting === -1) {
+      const made = stack.pop();
+      if (!made) return;
+      if (made.hidden) { made.children.forEach(put); return; }
+      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined }, ...made.children);
+      put(made.tag === "table" ? <div key={index} className="overflow-x-auto rounded-lg border border-border" tabIndex={0}>{element}</div> : element);
+    } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
+    else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);
+    else if (token.type === "hr") put(<hr key={index} className="border-t border-border" />);
+    else put(token.content);
+  });
+  return stack[0]!.children;
+}
+
+const Block = memo(function Block({ source }: { source: string }) {
+  return <>{elements(markdown.parse(source, {}))}</>;
+});
+
+export const Markdown = memo(function Markdown({ source, pictures }: { source: string; /** Names of the pictures shown with this message. */ pictures?: ReadonlySet<string> }) {
+  return (
+    <div className="flex min-w-0 select-text flex-col gap-3 [overflow-wrap:anywhere]">
+      {blocksOf(source, pictures).map((block, index) => <Block key={index} source={block} />)}
+    </div>
+  );
+});

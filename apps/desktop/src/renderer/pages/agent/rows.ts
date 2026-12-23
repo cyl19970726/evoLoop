@@ -1,0 +1,256 @@
+/**
+ * The conversation as the rows the list draws. Pure: what is on screen follows from the timeline, what the person opened, and what they
+ * answered. A row that did not change is the same object as last time, so the list only draws what moved.
+ */
+import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { ChatSegment } from "../../../shared/bridge";
+
+export type Step = WorkspaceTool | WorkspaceReasoning;
+export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
+
+/** What a step did, from the names the adapters give (Codex item types, Claude tool names). */
+export function stepKind(step: Step): StepKind {
+  if (step.kind === "reasoning") return "thought";
+  const name = step.name;
+  if (/^(Read file|Read|NotebookRead)$/.test(name)) return "read";
+  if (/^(List files|Search|Grep|Glob|LS)$/.test(name)) return "search";
+  if (/^(File change|Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "edit";
+  if (/^(Web search|WebSearch|WebFetch)$/.test(name)) return "web";
+  if (step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(name)) return "command";
+  return "tool";
+}
+export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查", command: "运行", edit: "改", web: "搜网页", tool: "调用", thought: "想" };
+
+/** What the step worked on. */
+export function stepTarget(step: Step): string {
+  if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
+  const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
+  return step.preview || (summary !== step.name ? summary : "") || step.name;
+}
+
+export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
+
+export function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) return "不到 1 秒";
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 ? `${minutes} 分 ${seconds % 60} 秒` : `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分` : `${hours} 小时`;
+}
+
+/** From the first step's start to the last one's end; without times, the sum of what they took. */
+export function spent(steps: readonly Step[]): number {
+  let from = Infinity, to = -Infinity, sum = 0;
+  for (const step of steps) {
+    const took = step.kind === "tool" ? step.durationMs ?? 0 : 0;
+    sum += took;
+    const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN;
+    if (!Number.isFinite(at)) continue;
+    from = Math.min(from, at); to = Math.max(to, at + took);
+  }
+  return to > from ? to - from : sum;
+}
+
+/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
+export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
+  const count = new Map<StepKind, number>();
+  let files = 0, failures = 0;
+  for (const step of steps) {
+    const kind = stepKind(step);
+    count.set(kind, (count.get(kind) ?? 0) + 1);
+    if (failed(step)) failures += 1;
+    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? 1;
+  }
+  const parts: string[] = [];
+  const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
+  add("read", n => `读了 ${n} 个文件`);
+  add("search", n => `查了 ${n} 次`);
+  add("command", n => `跑了 ${n} 条命令`);
+  if (files) parts.push(`改了 ${files} 个文件`);
+  add("web", n => `搜了 ${n} 次网页`);
+  add("tool", n => `用了 ${n} 次工具`);
+  if (!parts.length) parts.push(`想了 ${count.get("thought") ?? 0} 次`);
+  const took = spent(steps);
+  if (!running && took >= 1000) parts.push(`用时 ${duration(took)}`);
+  return { words: parts.join("，"), failures };
+}
+
+export interface Detail { state: "loading" | "failed" | "ready"; input: string | null; output: string | null; error: string | null; message: string | null }
+export interface Receipt { id: string; at: string; question: string; answer: string }
+
+/** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
+export interface Stopped { title: string; next: string; retry: boolean }
+const goOn = "这一轮到此结束。可以让它接着做。";
+const stops: Record<string, Stopped> = {
+  quota_exhausted: { title: "模型额度用完了", next: "要给模型账号充值，或等额度恢复；在那之前再发也会停在这里。", retry: false },
+  budget_exceeded: { title: "这次的预算用完了", next: "要放宽预算才能接着做。", retry: false },
+  authentication_failed: { title: "模型账号的登录失效了", next: "要重新授权；在那之前再发也会停在这里。", retry: false },
+  unsupported_model: { title: "这个账号用不了现在的模型", next: "要换一个模型才能接着做。", retry: false },
+  rate_limited: { title: "被模型服务限流了", next: "过一会儿再让它接着做。", retry: true },
+  connection_lost: { title: "连不上模型", next: goOn, retry: true },
+  provider_unavailable: { title: "模型服务暂时不可用", next: goOn, retry: true },
+  provider_rejected: { title: "模型服务没接受这次请求", next: "原因在详情里。可以换一种办法。", retry: true },
+  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "让它接着做时会先压缩记忆。", retry: true },
+  native_failure: { title: "运行它的程序出错了", next: goOn, retry: true },
+  unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
+};
+const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
+export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">): Stopped {
+  const failure = turn.failure;
+  if (!failure) return turn.state === "interrupted" ? { title: "这一轮被停掉了", next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
+  if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
+  return stops[failure.category] ?? stops.native_failure!;
+}
+/** A failure saved with a message reads "category：words"; the category is said in words. */
+export function messageFailure(reason: string | null | undefined): string {
+  const category = /^([a-z_]+)[：:]/.exec(reason ?? "")?.[1];
+  return category ? stops[category]?.title ?? "" : /[\u4e00-\u9fff]/.test(reason ?? "") ? reason! : "";
+}
+const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
+/** Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. */
+export function waitReason(code: string | null | undefined, reason: string | null | undefined): string {
+  if (code && waits[code]) return waits[code];
+  const words = (reason ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
+  return /[\u4e00-\u9fff]/.test(words) ? words : "";
+}
+
+export type Row =
+  | { kind: "handover"; id: string; at: string; by: string; reason: string }
+  /** `stopped`: its Turn ended badly and a card at the answer's place says so. */
+  | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean }
+  | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage }
+  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
+  | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
+  | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
+  /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
+  | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
+  | { kind: "receipt"; id: string; receipt: Receipt }
+  | { kind: "working"; id: string };
+
+const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
+/**
+ * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
+ * its own), a wait, a record no page can draw, and the marker that a Turn stopped (the card for the Turn says that).
+ */
+const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Turn interrupted"]);
+const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
+/** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
+const silent = (entry: WorkspaceEntry): boolean =>
+  entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
+  entry.kind === "reasoning" && (!entry.readable || entry.body.trim() === "") ||
+  entry.kind === "message" && entry.role === "assistant" && entry.state !== "running" && entry.body === "" && !entry.media?.length;
+
+export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
+
+const same = (a: Row, b: Row): boolean => {
+  if (a.kind !== b.kind) return false;
+  const x = a as unknown as Record<string, unknown>, y = b as unknown as Record<string, unknown>, names = Object.keys(x);
+  return names.length === Object.keys(y).length && names.every(name => {
+    const left = x[name], right = y[name];
+    return left === right || Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => item === right[index]);
+  });
+};
+
+/** A builder remembers the rows it gave, to give the same ones again. */
+export function rowBuilder() {
+  let before = new Map<string, Row>();
+  /** `more`: there is more above than what is in `segments`. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false): Row[] => {
+    const rows: Row[] = [], times: Array<number | null> = [];
+    // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
+    const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
+    const push = (row: Row, at: string | null) => { rows.push(row); times.push(at ? Date.parse(at) : null); };
+    // One card for each Task, where the chat first turns to it.
+    const carded = new Set<string>(), changes = new Map<string, { files: number; added: number; removed: number; turns: number }>();
+    for (const turn of segments.flatMap(segment => segment.turns)) {
+      const taskId = turn.origin?.taskId;
+      if (!taskId || !turn.changes) continue;
+      const sum = changes.get(taskId) ?? { files: 0, added: 0, removed: 0, turns: 0 };
+      changes.set(taskId, { files: sum.files + turn.changes.files, added: sum.added + turn.changes.added, removed: sum.removed + turn.changes.removed, turns: sum.turns + 1 });
+    }
+    const card = (taskId: string, at: string | null) => {
+      carded.add(taskId);
+      const sum = changes.get(taskId);
+      // The same file changed in two Turns would be counted twice, so the files are only counted for one.
+      push({ kind: "task", id: `task:${taskId}`, taskId, files: sum?.turns === 1 ? sum.files : null, added: sum?.added ?? null, removed: sum?.removed ?? null }, at);
+    };
+    for (const segment of segments) {
+      const { sessionKey, handover } = segment;
+      if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover }, handover.at);
+      const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
+      const lastOf = new Map<string, number>();
+      segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
+      let group: Step[] = [];
+      const flush = () => {
+        const first = group[0];
+        if (!first) return;
+        const id = group.map(step => named.get(step.id)).find(name => name !== undefined && !taken.has(name)) ?? `steps:${first.id}`, open = opened.open.has(id);
+        taken.add(id);
+        const turn = first.turnId ? turns.get(first.turnId) : undefined;
+        const running = group.some(step => step.state === "running") && turn?.state !== "interrupted";
+        push({ kind: "group", id, steps: group, open, running }, first.occurredAt);
+        if (open) group.forEach((step, index) => {
+          const stepId = `step:${step.id}`;
+          push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1 }, step.occurredAt);
+        });
+        group = [];
+      };
+      segment.entries.forEach((entry, index) => {
+        const taskId = entry.origin?.taskId ?? (entry.turnId ? turns.get(entry.turnId)?.origin?.taskId : null);
+        const brings = !!taskId && !carded.has(taskId) && (isStep(entry) || !silent(entry));
+        const input = entry.kind === "message" && entry.role === "input";
+        if (brings && !input) { flush(); card(taskId!, entry.occurredAt); }
+        if (isStep(entry)) {
+          if (group.length && group[0]!.turnId !== entry.turnId) flush();
+          group.push(entry);
+        } else if (!silent(entry)) {
+          flush();
+          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined) }, entry.occurredAt);
+          else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          // The words that handed the Task over come first, the card under them.
+          if (brings && input) card(taskId!, entry.occurredAt);
+        }
+        if (entry.turnId && lastOf.get(entry.turnId) === index) {
+          const turn = turns.get(entry.turnId);
+          if (turn && badly(turn)) {
+            flush();
+            const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null }, turn.completedAt ?? entry.occurredAt);
+          }
+        }
+      });
+      flush();
+    }
+    // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
+    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
+    for (const receipt of receipts) {
+      const at = Date.parse(receipt.at);
+      if (since !== null && at < Date.parse(since)) continue;
+      let place = rows.length;
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        const time = times[index];
+        if (time !== null && time !== undefined && time <= at) break;
+        if (time !== null && time !== undefined) place = index;
+      }
+      rows.splice(place, 0, { kind: "receipt", id: `receipt:${receipt.id}`, receipt }); times.splice(place, 0, at);
+    }
+    // Something is being done and nothing on screen says so yet.
+    const segment = segments.at(-1), last = segment?.entries.at(-1);
+    // Not after a Turn that has ended: the state of the Session can be a moment behind.
+    const settled = !!last && !(last.kind === "message" && last.role === "input") && segment!.turns.some(turn => turn.id === last.turnId && turn.state !== "running");
+    if (working && !settled && !(last && "state" in last && last.state === "running")) push({ kind: "working", id: "working" }, null);
+    const next = new Map<string, Row>();
+    const result = rows.map(row => {
+      const old = before.get(row.id), kept = old && same(old, row) ? old : row;
+      next.set(row.id, kept);
+      return kept;
+    });
+    before = next;
+    return result;
+  };
+}

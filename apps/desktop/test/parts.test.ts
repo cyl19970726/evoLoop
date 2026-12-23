@@ -9,6 +9,7 @@ import { applyChat } from "../src/shared/chat";
 import { listNames, objectNames, refKey } from "../src/shared/resources";
 import { externalAddress, parseTopic, requestHandler } from "../src/main/requests";
 import { Link } from "../src/main/link";
+import type { Api } from "../src/main/api";
 import { affectedBy, sources } from "../src/main/resources";
 import { sseData } from "../src/main/sse";
 import { Store } from "../src/main/store";
@@ -31,12 +32,15 @@ test("events are read whole however the bytes are cut, comments are skipped, an 
 test("every kind of object the service reports makes something stale that a page can read", () => {
   const event = (objectType: (typeof projectObjectTypes)[number]) =>
     ({ kind: "object.changed", seq: 1, at: "", objectType, objectId: uuid(1), revision: 3, sessionId: uuid(2), seatId: null }) satisfies StoredProjectEvent;
+  const of = (n: number) => [`session:${uuid(n)}`, `recovery:${uuid(n)}`, `inputs:${uuid(n)}`];
   const names = Object.fromEntries(projectObjectTypes.map(type => [type, affectedBy(event(type)).map(item => `${item.ref.name}:${refKey(item.ref)}`)]));
   assert.deepEqual(names, {
-    task: [`task:${uuid(1)}`, "tasks:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "decisions:"],
-    role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [`session:${uuid(1)}`, "team:"],
-    message: [`session:${uuid(2)}`], direct_input: [`session:${uuid(2)}`], run: [`session:${uuid(2)}`], seat: ["team:"],
+    task: [`task:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:"], stage: ["stages:", "milestones:", "decisions:"],
+    role: [`role:${uuid(1)}`, "team:", "decisions:"], discussion: [`discussion:${uuid(1)}`, "decisions:"], session: [...of(1), "team:"],
+    message: of(2), direct_input: of(2), run: of(2), seat: [`seat:${uuid(1)}`, "team:"],
   });
+  // Words said to a seat that change are reported as something of its Session's, naming the seat.
+  assert.deepEqual(affectedBy({ ...event("message"), seatId: uuid(3) }).map(item => `${item.ref.name}:${refKey(item.ref)}`), [`seat:${uuid(3)}`, ...of(2)]);
   assert.deepEqual(Object.keys(sources).sort(), [...listNames, ...objectNames].sort(), "every name has a place it is read from");
 });
 
@@ -116,4 +120,11 @@ test("trying again: 1, 2, 4 seconds, then every 5 while somebody looks and every
   looking = false;
   assert.deepEqual((await waits(3)).slice(1), [30_000, 30_000]);
   link.stop();
+});
+
+test("the release button is for those the service lets release", async () => {
+  const me = (more: object) => sources.me.read({ read: async () => ({ principal: { actorId: "a", projectIds: [uuid(1)], permissions: ["session"], identityKind: "human", ...more } }) } as unknown as Api, uuid(1), "");
+  assert.deepEqual(await me({}), { mayRelease: true });
+  assert.deepEqual(await me({ identityKind: "agent", decisions: true }), { mayRelease: true });
+  for (const other of [{ identityKind: "agent" }, { permissions: ["task"] }, { actorId: "worker-1" }, { projectIds: [uuid(2)] }]) assert.deepEqual(await me(other), { mayRelease: false });
 });

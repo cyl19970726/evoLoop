@@ -1,4 +1,5 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
+import type { Zone } from "../../shared/day";
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
@@ -13,13 +14,13 @@ export { ask } from "./store";
 export { chatDraftKey };
 
 const latest = <V,>(_before: V | undefined, message: unknown): V => message as V;
-function useTopic<T extends Topic, V>(topic: T, fold: (before: V | undefined, message: TopicMessage<T>) => V | undefined = latest): V | undefined {
+function useTopic<T extends Topic, V>(topic: T | null, fold: (before: V | undefined, message: TopicMessage<T>) => V | undefined = latest): V | undefined {
   const key = JSON.stringify(topic);
   // The key says everything about the topic.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const same = useMemo(() => topic, [key]);
-  const subscribe = useCallback((listener: () => void) => watchTopic(same, listener, fold), [same, fold]);
-  return useSyncExternalStore(subscribe, () => topicValue(same) as V | undefined);
+  const subscribe = useCallback((listener: () => void) => same ? watchTopic(same, listener, fold) : () => undefined, [same, fold]);
+  return useSyncExternalStore(subscribe, () => same ? topicValue(same) as V | undefined : undefined);
 }
 
 /** Who is signed in and which project is open. Undefined for the first few milliseconds. */
@@ -46,6 +47,18 @@ export function useResource(name: ResourceName, id?: string): Snapshot<unknown> 
   const { id: spaceId } = useSpace();
   const ref = (id === undefined ? { name } : { name, id }) as ResourceRef;
   return useTopic<Topic, Snapshot<unknown>>({ kind: "resource", spaceId, ref }) ?? nothing;
+}
+
+/** The same for an object there may be none of: null reads nothing. */
+export function useResourceIf<N extends ObjectName>(name: N, id: string | null): Snapshot<ResourceTypes[N]> {
+  const { id: spaceId } = useSpace();
+  const topic: Topic | null = id === null ? null : { kind: "resource", spaceId, ref: { name, id } as ResourceRef };
+  return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
+}
+
+/** The zone every day and clock time is shown in: `shared/day`. */
+export function useZone(): Zone {
+  return useResource("zone").data?.timeZone ?? undefined;
 }
 
 /** A whole conversation, with the text growing by itself. */

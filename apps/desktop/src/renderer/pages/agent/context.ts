@@ -1,0 +1,28 @@
+import { createContext, useContext } from "react";
+import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { Step } from "./rows";
+
+/** What a row can do. The value stays the same while one chat is open, so rows are not drawn again for it. */
+export interface ChatActions {
+  spaceId: string;
+  /** The person at this computer. */
+  me: string;
+  /** Opens or closes a group of steps, or one step. */
+  toggle(id: string): void;
+  /** Reads one step's input and output. */
+  readDetail(sessionKey: SessionKey, step: Step): void;
+  /** Says something in this chat, as if typed. */
+  say(content: string): void;
+  /** The agent whose Session this is, when it is another one than the open chat. */
+  memberOfRole(roleId: string): { id: string; name: string } | null;
+  /** Goes to another agent's chat. */
+  openMember(memberId: string): void;
+  /** Takes back a message the agent has not read. */
+  withdraw(messageId: string): void;
+}
+export const ChatContext = createContext<ChatActions | null>(null);
+export function useChatActions(): ChatActions {
+  const value = useContext(ChatContext);
+  if (!value) throw new Error("rows are only drawn inside a chat");
+  return value;
+}

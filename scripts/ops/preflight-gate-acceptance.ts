@@ -152,7 +152,8 @@ try {
     const refusedNext = await command("runtime.run.reserve (blocked gate)", { type: "runtime.run.reserve", runId: randomUUID(), taskId: await startedTask("Scenario B blocked next"), sessionId, expectedVersion: 2, input: "fixed input" });
     assert.equal(blocked.run?.state, "failed"); assert.equal(blocked.gate.phase, "blocked"); assert.equal(blocked.gate.cause_id, first.runId);
     assert.equal(held.startedMore, false); assert.equal(held.message.state, "queued");
-    assert.ok(pumpErrors.length > 0 && pumpErrors.every(text => text.startsWith("RECOVERY_BLOCKED")), "held by the recovery gate itself");
+    assert.match(String(held.message.blocked_reason), /^RECOVERY_BLOCKED\b/, "held by the recovery gate itself");
+    assert.deepEqual(held.pumpErrors, [], "a held message is a saved reason, not a pump error");
     assert.equal(refusedNext.status, "rejected");
     const g = blocked.gate;
     const resumed = await command("runtime.session.recovery.resume (explicit)", { type: "runtime.session.recovery.resume", sessionId, expectedVersion: g.version, expectedCauseId: g.cause_id,

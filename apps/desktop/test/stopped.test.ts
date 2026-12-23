@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { requestHandler } from "../src/main/requests";
+import { stopLine, stopState } from "../src/renderer/pages/agent/stop";
+import type { ResourceTypes } from "../src/shared/resources";
+import { turn, minute, uuid } from "./fixture/service";
+import { client, see, seeChat, service, signedIn, tempDir } from "./fixture/setup";
+
+for (const code of ["RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]) test(`said straight in just as the Session stopped (${code}): the words wait in the queue instead`, async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200), target = { sessionKey: `owned:${sessionId}` as const };
+  from.chats.set(target.sessionKey, { native: [], pending: [], turns: [turn("t", "completed", minute(1))] });
+  const spaceId = await signedIn(app, from), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.freshness === "current");
+  from.direct = { mode: "start", expectedTurnId: null };
+  from.refuse = { status: 409, code };
+  await requestHandler(app, async () => undefined)("chat.send", { spaceId, target, content: "停住时说的", whenBusy: "interject" });
+  await chat.until(() => from.written.some(item => item.path === "/api/commands" && item.body.content === "停住时说的"), "queued");
+  assert.equal(from.written.length, 1);
+});
+
+test("quota or login paused: there is nothing to release, and the words about a stop are the service's", () => {
+  assert.equal(stopState("PROVIDER_HELD", null, true), "provider");
+  assert.equal(stopState("RECOVERY_BLOCKED", null, true), "ready");
+  assert.equal(stopState(null, "unknown", true), "stuck");
+  assert.equal(stopLine("开发", "ready", "模型服务一时没有容量，会话暂停着，会自动恢复。", false, "放行后就能接着发话。"), "开发：模型服务一时没有容量，会话暂停着，会自动恢复。放行后就能接着发话。");
+  assert.equal(stopLine("开发", "provider", "模型额度用完了，会话停着，要先等额度恢复。", false, ""), "开发：模型额度用完了，会话停着，要先等额度恢复。现在发的话先排着。");
+  assert.equal(stopLine("开发", "ready", null, false, "放行后就能接着发话。"), "开发停住了。放行后就能接着发话。");
+});
+
+test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let code = "PROVIDER_HELD", busy = 2;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/sessions/${sessionId}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: busy-- > 0 ? "SESSION_INPUT_BUSY" : code, detail: "模型额度用完了。", observedAt: minute(1) } } : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate);
+  assert.deepEqual(read.last!.data!.hold, { code: "PROVIDER_HELD", reason: "模型额度用完了。" });
+  // Anything else the service says to such words is not a reason the Session is held.
+  code = "DIRECT_GRANT_MISSING";
+  from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
+  await read.until(item => item.data?.hold === null, "no hold");
+});
