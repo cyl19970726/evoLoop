@@ -23,15 +23,15 @@
 
 | 表 | 列 | 约束 |
 | --- | --- | --- |
-| `agent_seat` | `project_id, seat_id, role_id, name, current_seq, current_session_id, operation_id, created_by, created_at` | 项目内 `name` 唯一；一个会话同时只当一个席位的主会话 |
+| `agent_seat` | `project_id, seat_id, role_id, name, current_seq, current_session_id, operation_id, create_reason, created_by, created_at` | 项目内 `name` 唯一；一个会话同时只当一个席位的主会话 |
 | `agent_seat_tenure` | `project_id, seat_id, seq, session_id, started_at, actor_id, reason, source, team_version, operation_id, transfers, missing_grants` | 主键含 `seq`；触发器拒绝改和删 |
-| `agent_seat_message` | `project_id, seat_id, message_id, operation_id, sender_actor_id, sender_origin, content, context_task_id, context_task_revision_id, state, delivery, session_id, session_message_id, held_code, held, wait_code, ordered_at, position, version, created_at, updated_at` | 项目内 `operation_id` 唯一；正文和发送者写入后服务不再改；按 `ordered_at`、`position` 排先后 |
+| `agent_seat_message` | `project_id, seat_id, message_id, operation_id, sender_actor_id, sender_origin, content, context_task_id, context_task_revision_id, when_busy, state, delivery, session_id, session_message_id, held_code, held, wait_code, ordered_at, position, version, created_at, updated_at` | 项目内 `operation_id` 唯一；正文和发送者写入后服务不再改；按 `ordered_at`、`position` 排先后 |
 
 要按会话找席位（例如推送事件带 `seatId`）：现任用 `agent_seat.current_session_id`，历任用 `agent_seat_tenure.session_id`。
 
 ## 3. 接口
 
-都在 `/api/projects/:projectId` 下。写接口按 `operationId` 幂等：同号同内容返回原结果，同号不同内容拒绝。结果未知时按消息 ID 或席位读回。
+都在 `/api/projects/:projectId` 下。写接口按 `operationId` 幂等：同号同内容返回原结果，同号不同内容拒绝。“同内容”指请求的每一项：登记比席位、名字、职责、会话和理由；换主会话比会话和理由；发话比正文、任务上下文和 `whenBusy`。结果未知时按消息 ID 或席位读回。
 
 | 方法与路径 | 做什么 | 返回 | CLI |
 | --- | --- | --- | --- |
@@ -63,14 +63,31 @@
 | `SEAT_NO_SESSION` | 给席位指定主会话 |
 | `SESSION_NEEDS_WAKE`、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_STATE_UNKNOWN` | 等它就绪或核对它；或换主会话 |
 | `SESSION_CLOSING`、`SESSION_CLOSED` | 换主会话。关掉的会话不能重开 |
-| `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING`、`MESSAGE_ROUTE_DENIED` | 有权的人补授权或配置；原因里写缺哪一条 |
+| `SESSION_MESSAGES_UNAVAILABLE`、`MESSAGE_GRANT_MISSING` | 有权的人开启会话消息或补授权 |
+| `MESSAGE_ROUTE_DENIED` | 团队沟通规则不许直接发：建任务交给统筹，或撤回 |
+| `TASK_MISMATCH` | 带的任务和固定修订对不上：撤回后带对了重发 |
+| `REVIEW_NOMINATION_INVALID` | 统筹或需求身份点名架构审核的写法不对：撤回改好重发 |
+| `MESSAGE_ID_TAKEN` | 消息编号被别的消息用过：撤回后重发 |
+| `DELIVERY_REFUSED` | 不在上面几类的拒收；服务记录里有拒收码 |
 | `RECIPIENT_UNIDENTIFIED` | 认不出接手的会话用哪个身份收话（常见：同一职责还有别的会话没关）；关掉不用的旧会话，或给它单独配身份 |
 | `SENDER_UNAVAILABLE` | 发送者的身份已读不到或已没有写权限，重发 |
 | `EARLIER_MESSAGE_HELD` | 同一发送者前面还有话没送出 |
 
 给使用者看的 `reason` 和 `actions` 是中文短句，不含错误码、接口名、文件名。`waiting` 只在对方确实还忙或额度暂停时出现。
 
-留着的话按发送者、按先后自动送出（服务每几秒看一次，换主会话和团队设置生效后立即看一次）；发送者可以先撤回。自动送出时重新核发送者现在的权限和授权。
+留着的话按发送者、按先后自动送出（服务每几秒看一次，换主会话和团队设置生效后立即看一次）；发送者可以先撤回。自动送出时重新核发送者现在的权限和授权。一句话出错只挡住同一席位、同一发送者后面的话，别的照送。
+
+经席位发的话和网页入口走同样的检查，包括架构审核点名。
+
+### 送出时怎样不走错
+
+| 可能撞上的事 | 做法 |
+| --- | --- |
+| 正在送，主会话换了，或发送者撤回了 | “送到了哪个会话”和投递写在同一个事务里（插话写在即时输入的登记事务里）；那一刻席位主会话变了、或这句话变了，整个事务回滚，重读再投。撤回和投递谁先提交算谁的 |
+| 进程在投递中途停了 | 两样要么都在，要么都不在，所以话不会进了会话却仍记成留着；之后换主会话照常跟着转 |
+| 一句话长时间送不出去 | 先做和网页入口一样的只读预检，不过就只留着，不产生命令，操作日志不增行；同一拒绝最长隔一分钟再问，配置、身份、团队设置或会话状态一变立刻再试 |
+| 同一投递重复执行 | 操作号由消息号、目标会话和上述状态推出，状态没变就是同一次操作 |
+| 插话登记后被运行时直接拒掉 | 原编号作废，话换一个消息号排队 |
 
 ### 换主会话
 
@@ -85,7 +102,7 @@
 
 授权不随换会话增加。新会话缺的列在 `missingGrants`，每条写明要改哪里：旧会话有而它没有的发消息、插话、开轮、结果通知收件、限定会话的身份，以及收话身份（`recipient`，`actorId` 为空）。转过去的话如果缺这些，就留在席位名下，补上后自动送出。
 
-**团队成员的席位只跟 `team.yml`。** 席位名和某个成员同名时，换主会话只能改成员的 `sessionId` 再 `team apply`，授权自然跟着；`seat assign` 和 `seat preview` 拒绝（`SEAT_FOLLOWS_TEAM`）。`team apply` 的同一个事务里自动记一任（`source: team`）并转消息；转不了的（职责不一致、会话已是别的席位的主会话、有话留在旧会话、这一步出错）写进返回的 `notices`，不会让 `team apply` 失败。没有 `team.yml` 的项目才用 `seat assign`。
+**团队成员的席位只跟 `team.yml`。** 席位名和某个成员同名时，换主会话只能改成员的 `sessionId` 再 `team apply`，授权自然跟着；`seat assign` 和 `seat preview` 拒绝（`SEAT_FOLLOWS_TEAM`）。`team apply` 的同一个事务里自动记一任（`source: team`）并转消息；转不了的（职责不一致、会话已是别的席位的主会话、有话留在旧会话、这一步出错）写进返回的 `notices` 和服务记录，不会让 `team apply` 失败。某个席位出错只回退它自己，别的席位照跟。没有 `team.yml` 的项目才用 `seat assign`。
 
 ### 读聊天
 
