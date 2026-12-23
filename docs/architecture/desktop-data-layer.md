@@ -59,7 +59,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - `chat.segments`：从旧到新。换过主会话就有几段，`handover` 不为空时在这段上面画一行交接。
 - `segment.entries`：从旧到新，类型就是现有时间线的 `WorkspaceEntry`。正在写的那条，正文自己变长；没变的条目对象不变，列表不用重画。
 - `segment.turns`：按 `entry.turnId` 找这一轮，任务在 `turn.origin.taskId`，用来折任务卡。
-- 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
+- 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（服务回 200，在 `limitations` 里说明）同样处理，已保存的消息照常读。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
@@ -121,7 +121,7 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。后来查到被拒的，回答卡片和放行条自己说原因并 `operation.dismiss`。放行后替人说的“接着做”从按下时记着，只发一次：放行回答没来时由页面外的守候看着停住原因和那条命令（`pages/agent/goOn.ts`），停住一解除就发；放行没做成、或后来解除的是别人放的，就不发。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
+项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。后来查到被拒的，回答卡片和放行条自己说原因并 `operation.dismiss`。放行后替人说的“接着做”从按下时记着，只发一次：放行回答没来时由页面外的守候看着停住原因和那条命令（`pages/agent/goOn.ts`），停住一解除就发；放行没做成、或后来解除的是别人放的、或离按下已过 10 分钟，就不发。替人发过以后那张卡片显示“已放行”；卡片上的“让它接着做”“换一种办法”按了就顶替这一句。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
 
 `unconfirmed` 的查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。
 
@@ -191,7 +191,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | 一段聊天在本机 | 5000 条 | 离开时删最旧的，往上翻再向服务读 |
 | 没打开过的聊天和对象 | 60 天 | 删掉，打开时再读 |
 | 几个项目加起来 | 512 MB | 从最久没看的聊天删起，开着的不动；每小时看一次 |
-| 一段开着的聊天在内存 | 3000 条 | 留最新 1000 条，其余从本机一份读回来；一小时内往上翻过、或有人正看着底部以上的地方，就不动 |
+| 一段开着的聊天在内存 | 3000 条 | 留最新 1000 条，其余从本机一份读回来；一小时内往上翻过就不动；有人正看着底部以上的地方时到 20000 条才收 |
 
 **写到一半断掉的字。** 智能体和模型之间断线，会从头再写一遍，断掉的那段不进服务的记录。客户端读到记录里没有它，就从画面和本机去掉。人点停止留下的半段在记录里，照样留着。
 
