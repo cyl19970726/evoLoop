@@ -218,7 +218,7 @@ export class Store {
     const drafts = this.drafts(), outgoing = this.outgoing(), permissions = this.permissions();
     this.db.close(); this.prepared.clear();
     // Neither written nor deleted: the client does it again at its next start (client.ts, `cleanKept`).
-    try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.trouble = storageFailure(error); this.deps.onTrouble?.(this.trouble); }
+    try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.moving = []; this.trouble = storageFailure(error); this.deps.onTrouble?.(this.trouble); }
     for (const [key, text] of drafts) this.unwritten.drafts.set(key, text);
     for (const row of outgoing) this.unwritten.outgoing.set(row.operationId, row);
     this.keep(() => { if (permissions) this.setPermissions(permissions); }, undefined);

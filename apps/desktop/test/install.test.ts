@@ -84,6 +84,23 @@ test("no room while the words move: they are shown, the old file keeps its name,
   assert.equal(second.draft("chat:x"), "写了一半"); assert.deepEqual(files(path, "moving"), []);
 });
 
+test("no room while the words move, and then the copy can be neither written nor deleted: the old file is not taken for done", t => {
+  const path = join(tempDir(t), "a.sqlite"), old = new Store(path);
+  old.setDraft("chat:x", "写了一半"); old.close();
+  renameSync(path, `${path}.moving-1000`);
+  const real = DatabaseSync.prototype.exec;
+  let full = true;
+  t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) { if (full && sql === "BEGIN IMMEDIATE" && this.location() !== null) throw Object.assign(new Error("full"), { errcode: 13 }); real.call(this, sql); });
+  const store = new Store(path);
+  chmodSync(dirname(path), 0o500);
+  try { assert.equal(store.keepOnlyOwnWords(), true); } finally { chmodSync(dirname(path), 0o700); }
+  // It works from memory now: what is written there is not on disk.
+  store.setDraft("chat:y", "又写了"); store.close();
+  assert.deepEqual(files(path, "moving"), ["a.sqlite.moving-1000"]); full = false;
+  const again = new Store(path); t.after(() => again.close());
+  assert.equal(again.draft("chat:x"), "写了一半");
+});
+
 test("of the files that were set aside the newest three stay, and none longer than sixty days", t => {
   const path = join(tempDir(t), "a.sqlite"), store = new Store(path), day = 86_400_000, now = Date.now(); t.after(() => store.close());
   const names = [1, 2, 3, 4].map(n => now - n * day), old = now - 61 * day;
