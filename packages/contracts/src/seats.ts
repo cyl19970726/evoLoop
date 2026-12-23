@@ -28,9 +28,10 @@ export type SeatRegisterRequest = z.infer<typeof seatRegisterRequest>;
 export type SeatAssignRequest = z.infer<typeof seatAssignRequest>;
 export type SeatSendRequest = z.infer<typeof seatSendRequest>;
 
-/** Refusals that save nothing. A missing seat or message is NOT_FOUND; a missing right is FORBIDDEN. */
+/** Refusals that save nothing. A missing seat or message is NOT_FOUND; a missing right is FORBIDDEN. `SEAT_FOLLOWS_TEAM`: the
+ * seat is a team.yml member, so its main Session changes only by editing the member's sessionId and applying the team. */
 export const seatErrorCodes = ["SEAT_NAME_TAKEN", "SEAT_ROLE_MISMATCH", "SEAT_SESSION_TAKEN", "SEAT_SESSION_UNUSABLE",
-  "SEAT_CHANGED", "SEAT_MESSAGE_CONFLICT", "SEAT_MESSAGE_NOT_HELD", "SEAT_PLAN_CHANGED"] as const;
+  "SEAT_CHANGED", "SEAT_MESSAGE_CONFLICT", "SEAT_MESSAGE_NOT_HELD", "SEAT_PLAN_CHANGED", "SEAT_FOLLOWS_TEAM"] as const;
 export type SeatErrorCode = typeof seatErrorCodes[number];
 
 /** `register`/`assign`: by the seat commands. `team`: a later team.yml moved the member. `history`: read from old team revisions. */
@@ -64,8 +65,6 @@ export interface SeatSummary extends Seat {
   /** Null: the current Session takes messages now. */
   blocked: SeatBlock | null;
   heldCount: number;
-  /** Set only when the applied team.yml names another Session for this member than the seat's current one. */
-  teamSessionId: string | null;
 }
 
 /** A queued message that stayed where it was at a change of main Session, and why. */
@@ -119,6 +118,55 @@ export interface SeatSuccessionPreview {
   expectedSeq: number; sessionKey: SessionKey;
   transfers: Array<Pick<SeatTransfer, "fromMessageId" | "leftReason">>;
   missingGrants: SeatGrantGap[];
+}
+
+/** Stored rows and the store a transaction offers (adapter-postgres). */
+export interface SeatRecord {
+  projectId: string; seatId: string; roleId: string; name: string; currentSeq: number; currentSessionId: string | null;
+  operationId: string; createdBy: string; createdAt: string;
+}
+export interface SeatTenureRecord extends SeatTenure { seatId: string; operationId: string; transfers: SeatTransfer[]; missingGrants: SeatGrantGap[] }
+export interface SeatMessageRecord {
+  projectId: string; seatId: string; messageId: string; operationId: string; senderActorId: string; senderOrigin: "hub" | null;
+  content: string; context: MessageTaskContext | null; state: SeatMessage["state"]; delivery: SeatMessage["delivery"];
+  sessionId: string | null; sessionMessageId: string | null; held: SeatBlock | null; waitCode: SeatWaitCode | null;
+  orderedAt: string; version: number; createdAt: string; updatedAt: string;
+}
+export interface SeatSessionChange {
+  seatId: string; sessionId: string; at: string; actorId: string; reason: string; source: SeatTenureSource;
+  teamVersion: number | null; operationId: string; missingGrants: SeatGrantGap[];
+}
+export interface SeatReader {
+  list(): Promise<SeatRecord[]>;
+  get(seatId: string): Promise<SeatRecord | null>;
+  byOperation(operationId: string): Promise<SeatRecord | null>;
+  /** Newest first. */
+  tenures(seatId: string, beforeSeq: number | null, limit: number): Promise<SeatTenureRecord[]>;
+  tenureByOperation(operationId: string): Promise<SeatTenureRecord | null>;
+  /** The Session's unprocessed messages in their order; `leftReason` null: it moves with a change of main Session. */
+  unprocessed(sessionId: string): Promise<Array<{ messageId: string; leftReason: SeatLeftReason | null }>>;
+  message(messageId: string): Promise<SeatMessageRecord | null>;
+  messageByOperation(operationId: string): Promise<SeatMessageRecord | null>;
+  /** In their order; `seatId` null: every seat of the project. */
+  heldMessages(seatId: string | null): Promise<SeatMessageRecord[]>;
+  /** Work of a Task done in this Session between the two times, newest first. */
+  work(sessionId: string, from: string | null, to: string | null, before: string | null, limit: number): Promise<SeatWorkItem[]>;
+  /** Every applied team.yml, oldest first. */
+  teamHistory(): Promise<Array<{ version: number; spec: import("./team-spec.js").Team | null; actorId: string; reason: string; at: string }>>;
+  liveSessions(): Promise<Array<{ sessionId: string; roleId: string; state: string }>>;
+  /** A Turn is under way in the Session (a message or a Run). */
+  busy(sessionId: string): Promise<boolean>;
+}
+export interface SeatTransaction extends SeatReader {
+  insert(seat: SeatRecord): Promise<void>;
+  /** Moves the predecessor's unprocessed messages into the seat's held ones, appends the tenure and sets the main Session. */
+  changeSession(change: SeatSessionChange): Promise<SeatTransfer[]>;
+  /** A tenure of the past, read from team history; no messages move. `main`: it is the current one. */
+  appendHistory(change: SeatSessionChange, main: boolean): Promise<void>;
+  insertMessage(message: SeatMessageRecord): Promise<void>;
+  updateMessage(message: SeatMessageRecord, expectedVersion: number): Promise<void>;
+  /** After team.yml is applied: seats whose member names another Session follow it. Returns what could not follow. */
+  followTeam(input: { spec: import("./team-spec.js").Team; version: number; actorId: string; at: string; operationId: string; reason: string }): Promise<string[]>;
 }
 
 /** Words sent to a seat. `sent`: they are in a Session; how they fare there is read from that Session's timeline. */

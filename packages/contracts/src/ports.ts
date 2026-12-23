@@ -39,6 +39,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   /** Queue capability is optional for legacy in-memory adapters; commands reject its absence. */
   queue?: QueueReader;
   sessionMessages?: SessionMessageReader;
+  seats?: import("./seats.js").SeatReader;
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
@@ -181,6 +182,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   recovery?: import('./session-recovery.js').SessionRecoveryTransaction;
   queue?: QueueTransaction;
   sessionMessages?: SessionMessageTransaction;
+  seats?: import("./seats.js").SeatTransaction;
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;

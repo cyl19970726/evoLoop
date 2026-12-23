@@ -34,6 +34,14 @@ export async function requireNoHumanHandoff(reader: Reader, taskId: string) {
 }
 
 /** Route identity comes from the authenticated sender and the target's business binding. */
+/** Seats follow their member's new Session in the same transaction. What cannot follow is reported; the team is still applied. */
+async function followSeats(tx: Transaction, input: Parameters<NonNullable<Transaction["seats"]>["followTeam"]>[0]): Promise<string[]> {
+  const seats = tx.seats;
+  if (!seats) return [];
+  try { return await tx.savepoint(() => seats.followTeam(input)); }
+  catch { return ["席位没有跟着换会话：这一步出错，团队设置已照常生效。请核对各席位的主会话。"]; }
+}
+
 export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
   deps: WorkflowDependencies, confirmationEntry?: string) {
   const check = (sessionId: string | undefined, action: "message" | "dispatch" | "manual", taskId?: string | null, receiver?: string | null) =>
@@ -102,7 +110,9 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     }
     const version = c.expectedVersion + 1;
     await store.configure({ projectId, version, spec: c.spec, actorId, at, reason: c.reason });
-    return done(projectId, version);
+    const notices = c.spec ? await followSeats(tx, { spec: c.spec, version, actorId, at, operationId, reason: c.reason }) : [];
+    const applied = done(projectId, version);
+    return notices.length ? { ...applied, result: { ...applied.result, notices } } : applied;
   }
   const task = await tx.getTask(c.taskId) ?? fail("NOT_FOUND", "Task not found");
   const previous = await store.handoff(task.id);

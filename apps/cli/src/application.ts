@@ -29,12 +29,13 @@ import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
 import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
 import { FileGroupSendJournal, runGroupSendCommand } from "./group-send.js";
+import { seatCommand, seatHelp } from "./seats.js";
 
 type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", ...groupValueOptions]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", ...groupValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
@@ -127,6 +128,7 @@ const help = {
     "work leader changes --project UUID [--cursor CURSOR --limit 1..100] (monotonic Task/Document change feed)",
     "work leader notices --project UUID [--task TASK_UUID --cursor CURSOR --limit 1..100] (durable result notices and dispatch status)",
     "request leader.notice.recover --project UUID --id BLOCKED_PACKET_UUID --file BODY.json --receipt LOCAL_UUID (body {\"reason\":...}: recover a notice packet that stopped behind a closed recovery gate, after the Session itself was recovered; its items return to the next packet. A notice from before packets keeps the old body: BLOCKED_NOTICE_UUID with expectedOperationId, newNoticeId, newMessageId, newOperationId, reason)",
+    ...seatHelp,
     "session prepare --file PRIVATE_JSON (prepare or reuse one authorized owned Session; never assigns a Task)",
     "session input send OWNED_SESSION_UUID --project UUID --mode insert|queue (--content TEXT | --file TEXT_FILE) [--input UUID --operation UUID] [--context-task UUID --context-revision UUID] (insert: into the running Turn, or open one when idle; queue: ordinary message handled after the current Turn; a missing grant is named)",
     "session input show OWNED_SESSION_UUID INPUT_UUID --project UUID (read only: read back one input by its ID: inserted, started, queued, queued after a Turn change, refused or unknown)",
@@ -393,6 +395,21 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       return client.post("/api/instance/drain", { action: mode, reason });
     }
     throw new UsageError("Use drain status | history | start --reason TEXT | release --reason TEXT.");
+  }
+  if(action==="seat"){
+    return seatCommand({words:args.words,client,projectId:project(),option:name=>option(args,name),
+      only:(count,allowed)=>check(args,count,allowed),uuid,usage:message=>new UsageError(message),
+      diagnostic:value=>io.stderr(JSON.stringify(value)+"\n"),
+      body:async(file,inline)=>{
+        const stdin=args.options.has("stdin");
+        if([!!file,!!inline,stdin].filter(Boolean).length!==1)
+          throw new UsageError("Give the text with exactly one of --content TEXT, --file TEXT_FILE or --stdin.");
+        let content:string;
+        try{content=inline!==undefined?inline.trim():await readMessageBody(file,io.stdin?.()??process.stdin);}
+        catch(error){if(error instanceof MessageBodyError)throw new UsageError(error.message);throw error;}
+        if(!content||content.length>16000)throw new UsageError("The text must be 1..16000 characters.");
+        return content;
+      }});
   }
   if(action==="session"&&args.words[1]==="prepare"){
     check(args,2,["file"]);

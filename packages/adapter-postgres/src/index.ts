@@ -9,6 +9,7 @@ import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { PgRuntimeStore } from "./runtime.js";
 import { PgSessionRecovery } from "./session-recovery.js";
 import { messageDispatchKey, PgSessionMessages } from "./session-messages.js";
+import { PgSeats } from "./seats.js";
 import { PgNativeInputs } from "./native-input.js";
 import { PgNativeObservation } from "./native-observation.js";
 import { PgUsage } from "./usage.js";
@@ -181,6 +182,7 @@ class PgReader implements Reader {
   allocationRelations(scope: string) { return new PgAllocationRelations(this.client, this.projectId, scope); }
   readonly queue: PgResidentQueue;
   readonly sessionMessages: PgSessionMessages;
+  readonly seats: PgSeats;
   readonly nativeInputs: PgNativeInputs;
   readonly nativeObservation: PgNativeObservation;
   readonly usage: PgUsage;
@@ -211,6 +213,7 @@ class PgReader implements Reader {
     this.runtime = new PgRuntimeStore(client, projectId);
     this.recovery = new PgSessionRecovery(client, projectId);
     this.sessionMessages = new PgSessionMessages(client, projectId);
+    this.seats = new PgSeats(client, projectId);
     this.nativeInputs = new PgNativeInputs(client, projectId);
     this.nativeObservation = new PgNativeObservation(client, projectId);
     this.usage = new PgUsage(client, projectId);
@@ -1106,6 +1109,7 @@ export class PostgresUnitOfWork implements UnitOfWork {
   }
 }
 
+export { heldSeatProjects } from "./seats.js";
 export function createPool(connectionString: string): pg.Pool { return new Pool({ connectionString }); }
 export async function migrate(connectionString: string, schema = "public"): Promise<void> {
   await runner({

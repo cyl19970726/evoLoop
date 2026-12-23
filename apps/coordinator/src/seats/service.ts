@@ -1,0 +1,470 @@
+import { createHash, randomUUID } from "node:crypto";
+import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, principalFromAuthEntry, type AuthConfig,
+  type CommandResult, type Principal } from "@evoloop/contracts";
+import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import { DomainError, type Reader, type UnitOfWork } from "@evoloop/contracts/ports";
+import { sessionSendBlock, waitCodeOf, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import type { SeatAssignRequest, SeatDetail, SeatHoldCode, SeatMessage, SeatMessageRecord, SeatPlan, SeatPlanEntry,
+  SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
+  SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage } from "@evoloop/contracts/seats";
+import { seatBlock, WAITING } from "./blocks.js";
+import { missingGrants, type SessionGrants } from "./grants.js";
+
+export interface SeatServiceDeps {
+  uow: UnitOfWork;
+  /** The same command entry the workbench uses, so a seat message is checked like any other. */
+  execute(principal: Principal, command: unknown): Promise<CommandResult>;
+  /** Absent when this instance runs no runtime: nothing can be interjected. */
+  directInput?: {
+    capability(principal: Principal, projectId: string, sessionId: string, context?: MessageTaskContext): Promise<DirectInputCapability>;
+    submit(principal: Principal, projectId: string, sessionId: string, command: DirectInputCommand): Promise<DirectInputReceipt>;
+    get(principal: Principal, projectId: string, inputId: string): Promise<DirectInputReceipt>;
+  } | undefined;
+  /** Read on every use: private configuration with the applied team.yml composed in. */
+  grants(projectId: string): Promise<SessionGrants & { messagesEnabled: boolean;
+    hubGrant(actorId: string, sessionId: string): boolean }>;
+  identities(): Promise<AuthConfig>;
+  /** A message was queued in a Session: let the dispatcher look now. */
+  posted(): void;
+  canWrite(): boolean;
+  now(): string;
+}
+
+const sessionKey = (sessionId: string) => `owned:${sessionId}` as const;
+const publicTenure = ({ seatId: _seat, operationId: _operation, transfers: _transfers, missingGrants: _missing, ...tenure }: SeatTenureRecord): SeatTenure => tenure;
+const seats = (reader: Reader): SeatReader => reader.seats ?? unavailable();
+function unavailable(): never { throw new DomainError("CAPABILITY_UNAVAILABLE", "Seat storage is unavailable"); }
+const notFound = (label: string): never => { throw new DomainError("NOT_FOUND", `${label} not found`); };
+
+export class SeatService {
+  /** Words being delivered right now; one coordinator owns the database, so this is enough to keep two senders apart. */
+  private readonly inFlight = new Map<string, Promise<SeatMessageRecord>>();
+  constructor(private readonly deps: SeatServiceDeps) {}
+
+  private requireMember(principal: Principal, projectId: string) {
+    if (!isProjectMember(principal, projectId)) throw new DomainError("FORBIDDEN", "Project membership is required");
+  }
+  private requireManage(principal: Principal, projectId: string) {
+    this.requireWrite();
+    if (!hasDecisionAuthority(principal, projectId, "management"))
+      throw new DomainError("FORBIDDEN", "登记席位或换主会话需要本项目的管理决定权限。");
+  }
+  private requireWrite() {
+    if (!this.deps.canWrite()) throw new DomainError("FORBIDDEN", "This service cannot write now");
+  }
+  private transaction<T>(projectId: string, action: (tx: Parameters<Parameters<UnitOfWork["transaction"]>[1]>[0], store: SeatTransaction) => Promise<T>) {
+    return this.deps.uow.transaction(projectId, tx => action(tx, tx.seats ?? unavailable()));
+  }
+
+  /** Why the seat's current Session takes no messages from anyone, or null. */
+  private async sessionBlock(reader: Reader, seat: SeatRecord, messagesEnabled: boolean): Promise<SeatHoldCode | null> {
+    if (!seat.currentSessionId) return "SEAT_NO_SESSION";
+    const session = await reader.getRuntimeSession(seat.currentSessionId);
+    const blocked = sessionSendBlock(session?.state, !!session?.nativeThreadId);
+    if (blocked) return blocked.code;
+    return messagesEnabled ? null : "SESSION_MESSAGES_UNAVAILABLE";
+  }
+  private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
+    const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
+    const role = await reader.getRole(seat.roleId);
+    const block = await this.sessionBlock(reader, seat, messagesEnabled);
+    return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
+      createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
+      sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : null,
+      heldCount: held.filter(value => value.seatId === seat.seatId).length };
+  }
+
+  async list(principal: Principal, projectId: string): Promise<SeatSummary[]> {
+    this.requireMember(principal, projectId);
+    const { messagesEnabled } = await this.deps.grants(projectId);
+    return this.deps.uow.read(projectId, async reader => {
+      const held = await seats(reader).heldMessages(null);
+      const result: SeatSummary[] = [];
+      for (const seat of await seats(reader).list()) result.push(await this.summary(reader, seat, messagesEnabled, held));
+      return result;
+    });
+  }
+
+  /** The chat, newest tenure first. Each segment is read through the Session's own timeline, with its own permissions. */
+  async detail(principal: Principal, projectId: string, seatId: string, page: { beforeSeq?: number | undefined; limit: number }): Promise<SeatDetail> {
+    this.requireMember(principal, projectId);
+    const config = await this.deps.grants(projectId), identities = await this.deps.identities();
+    return this.deps.uow.read(projectId, async reader => {
+      const seat = await seats(reader).get(seatId) ?? notFound("Seat");
+      // One newer tenure closes the newest segment's window; one older names the predecessor of the oldest.
+      const rows = await seats(reader).tenures(seatId, page.beforeSeq === undefined ? null : page.beforeSeq + 1, page.limit + 2);
+      const newer = page.beforeSeq !== undefined && rows[0]?.seq === page.beforeSeq ? rows.shift() : undefined;
+      const shown = rows.slice(0, page.limit);
+      const segments: SeatSegment[] = shown.map((tenure, index) => {
+        const next = index ? shown[index - 1] : newer, previous = rows[index + 1];
+        const live = !next && previous && tenure.source === "team";
+        return { seq: tenure.seq, sessionKey: sessionKey(tenure.sessionId), from: previous ? tenure.startedAt : null,
+          to: next?.startedAt ?? null,
+          handover: previous ? { at: tenure.startedAt, by: tenure.by, reason: tenure.reason,
+            fromSessionKey: sessionKey(previous.sessionId), toSessionKey: sessionKey(tenure.sessionId), transfers: tenure.transfers,
+            missingGrants: live ? missingGrants(config, identities, projectId, previous.sessionId, tenure.sessionId) : tenure.missingGrants } : null };
+      });
+      const oldest = shown.at(-1);
+      return { seat: await this.summary(reader, seat, config.messagesEnabled, await seats(reader).heldMessages(seatId)),
+        segments, olderSeq: oldest && oldest.seq > 1 ? oldest.seq : null };
+    });
+  }
+
+  private async teamMember(store: SeatReader, name: string) {
+    return (await store.teamHistory()).at(-1)?.spec?.members.find(member => member.name === name);
+  }
+  private followsTeam(): never {
+    throw new DomainError("SEAT_FOLLOWS_TEAM", "这个席位是团队成员：换主会话请在 team.yml 里改该成员的 sessionId，再 team apply。");
+  }
+  private async usableSession(reader: Reader, store: SeatReader, roleId: string, sessionId: string, seatId: string) {
+    const session = await reader.getRuntimeSession(sessionId) ?? notFound("Session");
+    if (session.roleId !== roleId) throw new DomainError("SEAT_ROLE_MISMATCH", "这个会话属于另一个职责。");
+    if (session.state === "closing" || session.state === "closed") throw new DomainError("SEAT_SESSION_UNUSABLE", "这个会话已经关闭或正在关闭。");
+    const holder = (await store.list()).find(seat => seat.currentSessionId === sessionId && seat.seatId !== seatId);
+    if (holder) throw new DomainError("SEAT_SESSION_TAKEN", `这个会话已经是席位 ${holder.name} 的主会话。`);
+  }
+
+  async register(principal: Principal, projectId: string, request: SeatRegisterRequest): Promise<SeatDetail> {
+    this.requireManage(principal, projectId);
+    if (request.sessionId && !mayAccessSession(principal, projectId, request.sessionId))
+      throw new DomainError("FORBIDDEN", "这个身份无权操作该会话。");
+    await this.transaction(projectId, async (tx, store) => {
+      const prior = await store.byOperation(request.operationId);
+      if (prior) {
+        if (prior.seatId !== request.seatId || prior.name !== request.name || prior.roleId !== request.roleId)
+          throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different seat");
+        return;
+      }
+      if (!await tx.getRole(request.roleId)) notFound("Role");
+      const existing = await store.list();
+      if (existing.some(seat => seat.seatId === request.seatId)) throw new DomainError("ALREADY_EXISTS", "Seat ID is already used");
+      if (existing.some(seat => seat.name === request.name)) throw new DomainError("SEAT_NAME_TAKEN", "这个项目里已经有同名席位。");
+      const member = await this.teamMember(store, request.name);
+      if (member && member.roleId !== request.roleId) throw new DomainError("SEAT_ROLE_MISMATCH", "team.yml 里这位成员属于另一个职责。");
+      if (member?.sessionId && request.sessionId && member.sessionId !== request.sessionId) this.followsTeam();
+      if (request.sessionId) await this.usableSession(tx, store, request.roleId, request.sessionId, request.seatId);
+      const at = this.deps.now();
+      await store.insert({ projectId, seatId: request.seatId, roleId: request.roleId, name: request.name, currentSeq: 0,
+        currentSessionId: null, operationId: request.operationId, createdBy: principal.actorId, createdAt: at });
+      if (request.sessionId) await store.changeSession({ seatId: request.seatId, sessionId: request.sessionId, at, actorId: principal.actorId,
+        reason: request.reason, source: "register", teamVersion: null, operationId: request.operationId, missingGrants: [] });
+    });
+    await this.deliverHeld(projectId);
+    return this.detail(principal, projectId, request.seatId, { limit: 5 });
+  }
+
+  async preview(principal: Principal, projectId: string, seatId: string, sessionId: string): Promise<SeatSuccessionPreview> {
+    this.requireManage(principal, projectId);
+    const config = await this.deps.grants(projectId), identities = await this.deps.identities();
+    return this.deps.uow.read(projectId, async reader => {
+      const store = seats(reader), seat = await store.get(seatId) ?? notFound("Seat");
+      if (await this.teamMember(store, seat.name)) this.followsTeam();
+      await this.usableSession(reader, store, seat.roleId, sessionId, seatId);
+      const previous = seat.currentSessionId;
+      return { expectedSeq: seat.currentSeq, sessionKey: sessionKey(sessionId),
+        transfers: previous && previous !== sessionId ? (await store.unprocessed(previous))
+          .map(item => ({ fromMessageId: item.messageId, leftReason: item.leftReason })) : [],
+        missingGrants: previous && previous !== sessionId ? missingGrants(config, identities, projectId, previous, sessionId) : [] };
+    });
+  }
+
+  async assign(principal: Principal, projectId: string, seatId: string, request: SeatAssignRequest): Promise<SeatDetail> {
+    this.requireManage(principal, projectId);
+    if (!mayAccessSession(principal, projectId, request.sessionId)) throw new DomainError("FORBIDDEN", "这个身份无权操作该会话。");
+    const config = await this.deps.grants(projectId), identities = await this.deps.identities();
+    await this.transaction(projectId, async (tx, store) => {
+      const prior = await store.tenureByOperation(request.operationId);
+      if (prior) {
+        if (prior.seatId !== seatId || prior.sessionId !== request.sessionId)
+          throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different change");
+        return;
+      }
+      const seat = await store.get(seatId) ?? notFound("Seat");
+      if (await this.teamMember(store, seat.name)) this.followsTeam();
+      if (seat.currentSeq !== request.expectedSeq) throw new DomainError("SEAT_CHANGED", "席位的主会话已经变过，请重新读取后再换。");
+      if (seat.currentSessionId === request.sessionId) throw new DomainError("SEAT_SESSION_UNUSABLE", "这个会话已经是该席位的主会话。");
+      await this.usableSession(tx, store, seat.roleId, request.sessionId, seatId);
+      await store.changeSession({ seatId, sessionId: request.sessionId, at: this.deps.now(), actorId: principal.actorId,
+        reason: request.reason, source: "assign", teamVersion: null, operationId: request.operationId,
+        missingGrants: seat.currentSessionId ? missingGrants(config, identities, projectId, seat.currentSessionId, request.sessionId) : [] });
+    });
+    await this.deliverHeld(projectId);
+    return this.detail(principal, projectId, seatId, { limit: 5 });
+  }
+
+  private async view(reader: Reader, row: SeatMessageRecord): Promise<SeatMessage> {
+    let waiting: SeatMessage["waiting"] = null;
+    if (row.state === "sent" && row.delivery === "posted" && row.sessionMessageId && row.sessionId) {
+      const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
+      if (message?.state === "queued") {
+        const code: SeatWaitCode | null = row.waitCode ?? (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
+          await seats(reader).busy(row.sessionId) ? "SESSION_BUSY" : null);
+        if (code) waiting = { code, reason: WAITING[code] };
+      }
+    }
+    return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
+      content: row.content, context: row.context, state: row.state, delivery: row.delivery,
+      sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
+      held: row.state === "held" ? row.held : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+  }
+  private read(projectId: string, row: SeatMessageRecord) {
+    return this.deps.uow.read(projectId, reader => this.view(reader, row));
+  }
+
+  async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage> {
+    this.requireWrite();
+    if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
+    const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
+    const saved = await this.transaction(projectId, async (tx, store) => {
+      const seat = await store.get(seatId) ?? notFound("Seat");
+      if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
+        throw new DomainError("FORBIDDEN", "这个身份无权给该会话发消息。");
+      const prior = await store.message(request.messageId) ?? await store.messageByOperation(request.operationId);
+      if (prior) {
+        if (prior.seatId !== seatId || prior.messageId !== request.messageId || prior.operationId !== request.operationId ||
+          prior.senderActorId !== principal.actorId || prior.content !== request.content) conflict();
+        return { row: prior, fresh: false };
+      }
+      if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
+      if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("Task revision");
+      const at = this.deps.now();
+      const row: SeatMessageRecord = { projectId, seatId, messageId: request.messageId, operationId: request.operationId,
+        senderActorId: principal.actorId, senderOrigin: principal.origin ?? null, content: request.content,
+        context: request.context ?? null, state: "held", delivery: null, sessionId: null, sessionMessageId: null, held: null,
+        waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at };
+      await store.insertMessage(row);
+      return { row, fresh: true };
+    });
+    // The words are saved. A repeat of a saved request only reports where they are.
+    return this.read(projectId, saved.fresh ? await this.deliver(saved.row, principal, request.whenBusy) : saved.row);
+  }
+
+  private deliver(row: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
+    const key = `${row.projectId}\u0000${row.messageId}`;
+    const running = this.inFlight.get(key);
+    if (running) return running;
+    const next = this.attempt(row, principal, whenBusy).finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, next);
+    return next;
+  }
+
+  private async save(row: SeatMessageRecord, change: Partial<SeatMessageRecord>): Promise<SeatMessageRecord> {
+    return this.transaction(row.projectId, async (_tx, store) => {
+      const current = await store.message(row.messageId) ?? notFound("Seat message");
+      // Cancelled or moved meanwhile: what happened then stands.
+      if (current.version !== row.version) return current;
+      const next = { ...current, ...change, version: current.version + 1, updatedAt: this.deps.now() };
+      await store.updateMessage(next, current.version);
+      return next;
+    });
+  }
+  private hold(row: SeatMessageRecord, code: SeatHoldCode) {
+    return row.held?.code === code ? Promise.resolve(row) : this.save(row, { held: seatBlock(code), waitCode: null });
+  }
+
+  private async attempt(input: SeatMessageRecord, principal: Principal | null, whenBusy: "interject" | "queue"): Promise<SeatMessageRecord> {
+    const { projectId } = input;
+    const config = await this.deps.grants(projectId);
+    const facts = await this.deps.uow.read(projectId, async reader => {
+      const store = seats(reader);
+      const row = await store.message(input.messageId) ?? notFound("Seat message");
+      const seat = await store.get(row.seatId) ?? notFound("Seat");
+      // Words of one sender to one seat keep their order.
+      const queue = (await store.heldMessages(row.seatId)).filter(value => value.senderActorId === row.senderActorId);
+      const earlier = queue.findIndex(value => value.messageId === row.messageId) > 0;
+      const block = await this.sessionBlock(reader, seat, config.messagesEnabled);
+      const sessionId = seat.currentSessionId;
+      const targetId = row.sessionMessageId ?? row.messageId;
+      const posted = sessionId ? await reader.sessionMessages?.getSessionMessage(targetId) : null;
+      return { row, sessionId, targetId, block, earlier, busy: sessionId ? await store.busy(sessionId) : false,
+        posted: !!posted && posted.target.kind === "owned" && posted.target.sessionId === sessionId };
+    });
+    const { row, sessionId, targetId } = facts;
+    if (row.state !== "held") return row;
+    const sent = (delivery: "posted" | "interjected", waitCode: SeatWaitCode | null) =>
+      this.save(row, { state: "sent", delivery, sessionId: sessionId!, sessionMessageId: targetId, held: null, waitCode });
+    // Posted before the service could record it.
+    if (facts.posted) return sent("posted", null);
+    if (facts.earlier) return this.hold(row, "EARLIER_MESSAGE_HELD");
+    if (facts.block || !sessionId) return this.hold(row, facts.block ?? "SEAT_NO_SESSION");
+    const sender = principal ?? await this.senderPrincipal(row, sessionId, config.hubGrant);
+    if (!sender || !mayAccessSession(sender, projectId, sessionId)) return this.hold(row, "SENDER_UNAVAILABLE");
+
+    let waitCode: SeatWaitCode | null = facts.busy ? "SESSION_BUSY" : null;
+    const direct = this.deps.directInput;
+    const interject = async (expectedTurnId: string | null) => {
+      const receipt = await direct!.submit(sender, projectId, sessionId, { inputId: targetId, operationId: row.operationId,
+        content: row.content, ...(row.context ? { context: row.context } : {}), expectedTurnId });
+      if (receipt.state === "rejected") return receipt.queuedMessageId ? sent("posted", "SESSION_BUSY") : null;
+      // Accepted, or its outcome is not known yet: either way it must not be sent a second time.
+      return sent("interjected", null);
+    };
+    // Words that already moved once have their own message ID; an interjection keeps the original one, so they queue.
+    if (facts.busy && direct && whenBusy === "interject" && targetId === row.messageId) {
+      const capability = await direct.capability(sender, projectId, sessionId, row.context ?? undefined);
+      if (capability.available && capability.mode === "steer") {
+        try {
+          const done = await interject(capability.expectedTurnId);
+          if (done) return done;
+        } catch (error) {
+          // Nothing proves it was sent: queue it below. A reserved interjection with this ID is picked up there.
+          if (!(error instanceof DomainError)) throw error;
+        }
+      } else if (capability.reasonCode === "NATIVE_STEER_UNAVAILABLE") waitCode = "STEER_UNSUPPORTED";
+      else if (capability.reasonCode === "DIRECT_GRANT_MISSING" || capability.reasonCode === "DIRECT_STEER_DISABLED") waitCode = "STEER_NOT_GRANTED";
+      else if (capability.reasonCode === "PROVIDER_HELD") waitCode = "PROVIDER_HELD";
+    }
+    let result: CommandResult;
+    try {
+      result = await this.deps.execute(sender, { type: "session.message.post", projectId, operationId: randomUUID(), messageId: targetId,
+        target: { kind: "owned", sessionId }, content: row.content, ...(row.context ? { context: row.context } : {}) });
+    } catch (error) {
+      if (error instanceof DomainError && error.code === "FORBIDDEN") return this.hold(row, "SENDER_UNAVAILABLE");
+      throw error;
+    }
+    if (result.status === "applied") {
+      const done = await sent("posted", waitCode);
+      this.deps.posted();
+      return done;
+    }
+    if (result.code === "INPUT_ID_IS_DIRECT_INPUT" && direct) {
+      const receipt = await direct.get(sender, projectId, targetId);
+      return await interject(receipt.expectedTurnId) ?? this.hold(row, "SESSION_STATE_UNKNOWN");
+    }
+    if (result.code === "SESSION_NOT_READY") return this.hold(row, "SESSION_STATE_UNKNOWN");
+    if (result.code === "MESSAGE_GRANT_MISSING" || result.code === "SESSION_BINDING_CHANGED") return this.hold(row, "MESSAGE_GRANT_MISSING");
+    return this.hold(row, "MESSAGE_ROUTE_DENIED");
+  }
+
+  /** Who held words are sent as later: the sender's identity as it is configured now, never a copy of an old right. */
+  private async senderPrincipal(row: SeatMessageRecord, sessionId: string, hubGrant: (actorId: string, sessionId: string) => boolean): Promise<Principal | null> {
+    if (row.senderOrigin === "hub") return hubGrant(row.senderActorId, sessionId)
+      ? { actorId: row.senderActorId, origin: "hub", projectIds: [row.projectId], permissions: ["session"] } : null;
+    const entries = (await this.deps.identities()).filter(entry => entry.actorId === row.senderActorId && entry.projectIds.includes(row.projectId))
+      .map(principalFromAuthEntry);
+    return entries.find(entry => hasPermission(entry, row.projectId, "session") && mayAccessSession(entry, row.projectId, sessionId)) ?? null;
+  }
+
+  /** Sends whatever can go now. Run by the pump, and right after a seat changes its Session. */
+  async deliverHeld(projectId: string): Promise<void> {
+    if (!this.deps.canWrite()) return;
+    const held = await this.deps.uow.read(projectId, reader => seats(reader).heldMessages(null));
+    const stopped = new Set<string>();
+    for (const row of held) {
+      const lane = `${row.seatId}\u0000${row.senderActorId}`;
+      if (stopped.has(lane)) {
+        if (!row.held) await this.hold(row, "EARLIER_MESSAGE_HELD");
+        continue;
+      }
+      if ((await this.deliver(row, null, "queue")).state === "held") stopped.add(lane);
+    }
+  }
+
+  async held(principal: Principal, projectId: string, seatId: string): Promise<SeatMessage[]> {
+    this.requireMember(principal, projectId);
+    return this.deps.uow.read(projectId, async reader => {
+      await seats(reader).get(seatId) ?? notFound("Seat");
+      const result: SeatMessage[] = [];
+      for (const row of await seats(reader).heldMessages(seatId)) result.push(await this.view(reader, row));
+      return result;
+    });
+  }
+  async message(principal: Principal, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> {
+    this.requireMember(principal, projectId);
+    return this.deps.uow.read(projectId, async reader => {
+      const row = await seats(reader).message(messageId);
+      return row && row.seatId === seatId ? this.view(reader, row) : notFound("Seat message");
+    });
+  }
+
+  async cancel(principal: Principal, projectId: string, seatId: string, messageId: string,
+    request: { expectedVersion: number }): Promise<SeatMessage> {
+    this.requireWrite();
+    const row = await this.transaction(projectId, async (_tx, store) => {
+      const current = await store.message(messageId);
+      if (!current || current.seatId !== seatId) return notFound("Seat message");
+      if (current.senderActorId !== principal.actorId || !hasPermission(principal, projectId, "session"))
+        throw new DomainError("FORBIDDEN", "只有发话人可以撤回还没送出的话。");
+      if (current.state === "cancelled") return current;
+      if (current.state !== "held" || this.inFlight.has(`${projectId}\u0000${messageId}`))
+        throw new DomainError("SEAT_MESSAGE_NOT_HELD", "这句话已经送进会话，不能在席位这里撤回。");
+      if (current.version !== request.expectedVersion) throw new DomainError("VERSION_CONFLICT", "message changed", current.version);
+      const next: SeatMessageRecord = { ...current, state: "cancelled", held: null, version: current.version + 1, updatedAt: this.deps.now() };
+      await store.updateMessage(next, current.version);
+      return next;
+    });
+    await this.deliverHeld(projectId);
+    return this.read(projectId, row);
+  }
+
+  /** The Task work of one tenure, so the client can fold its Turns into cards. */
+  async work(principal: Principal, projectId: string, seatId: string, query: { seq?: number | undefined; cursor?: string | undefined; limit: number }): Promise<SeatWorkPage> {
+    this.requireMember(principal, projectId);
+    return this.deps.uow.read(projectId, async reader => {
+      const store = seats(reader), seat = await store.get(seatId) ?? notFound("Seat");
+      const seq = query.seq ?? seat.currentSeq;
+      if (!seq) return { items: [], nextCursor: null };
+      const rows = await store.tenures(seatId, seq + 2, 2);
+      const tenure = rows.find(value => value.seq === seq) ?? notFound("Seat tenure");
+      const next = rows.find(value => value.seq === seq + 1);
+      const items = await store.work(tenure.sessionId, seq === 1 ? null : tenure.startedAt, next?.startedAt ?? null, query.cursor ?? null, query.limit + 1);
+      const shown = items.slice(0, query.limit), last = shown.at(-1);
+      return { items: shown, nextCursor: items.length > query.limit && last ? `${last.at}|${last.id}` : null };
+    });
+  }
+
+  private async planFrom(store: SeatReader): Promise<SeatPlan> {
+    const history = await store.teamHistory(), current = history.at(-1);
+    const existing = await store.list(), mains = new Map<string, string>();
+    for (const seat of existing) if (seat.currentSessionId) mains.set(seat.currentSessionId, seat.name);
+    const entries: SeatPlanEntry[] = [];
+    for (const member of current?.spec?.members ?? []) {
+      const tenures: SeatPlanEntry["tenures"] = [];
+      for (const revision of history) {
+        const at = revision.spec?.members.find(value => value.name === member.name);
+        if (at?.sessionId && at.roleId === member.roleId && tenures.at(-1)?.sessionId !== at.sessionId)
+          tenures.push({ sessionId: at.sessionId, startedAt: revision.at, by: revision.actorId, reason: revision.reason, teamVersion: revision.version });
+      }
+      const registered = existing.find(seat => seat.name === member.name), last = tenures.at(-1)?.sessionId;
+      let status: SeatPlanEntry["status"] = registered ? "registered" : "new", problem: string | null = null;
+      if (registered && (registered.roleId !== member.roleId || last && registered.currentSessionId !== last)) {
+        status = "conflict";
+        problem = "已登记的席位和团队设置不一致（职责或主会话不同）。";
+      } else if (!registered && last) {
+        const holder = mains.get(last);
+        if (holder) { status = "conflict"; problem = `这个会话已经是席位 ${holder} 的主会话。`; }
+        else mains.set(last, member.name);
+      }
+      entries.push({ name: member.name, roleId: member.roleId, tenures, status, problem });
+    }
+    const unseatedSessions = (await store.liveSessions()).filter(session => session.state === "ready" && !mains.has(session.sessionId));
+    const teamVersion = current?.version ?? null;
+    return { teamVersion, seats: entries, unseatedSessions,
+      hash: createHash("sha256").update(JSON.stringify({ teamVersion, seats: entries })).digest("hex") };
+  }
+  async plan(principal: Principal, projectId: string): Promise<SeatPlan> {
+    this.requireManage(principal, projectId);
+    return this.deps.uow.read(projectId, reader => this.planFrom(seats(reader)));
+  }
+  /** Registers the previewed new seats with their past from team history. Nothing moves: they start where the team already is. */
+  async apply(principal: Principal, projectId: string, request: { operationId: string; hash: string }): Promise<SeatPlan> {
+    this.requireManage(principal, projectId);
+    await this.transaction(projectId, async (_tx, store) => {
+      if (await store.byOperation(request.operationId)) return;
+      const plan = await this.planFrom(store);
+      if (plan.hash !== request.hash) throw new DomainError("SEAT_PLAN_CHANGED", "预览之后团队或席位变了，请重新预览。");
+      let first = true;
+      for (const entry of plan.seats) {
+        if (entry.status !== "new") continue;
+        const seatId = randomUUID(), operationId = first ? request.operationId : randomUUID();
+        first = false;
+        await store.insert({ projectId, seatId, roleId: entry.roleId, name: entry.name, currentSeq: 0, currentSessionId: null,
+          operationId, createdBy: principal.actorId, createdAt: this.deps.now() });
+        for (const [index, tenure] of entry.tenures.entries()) await store.appendHistory({ seatId, sessionId: tenure.sessionId,
+          at: tenure.startedAt, actorId: tenure.by, reason: tenure.reason, source: "history", teamVersion: tenure.teamVersion,
+          operationId, missingGrants: [] }, index === entry.tenures.length - 1);
+      }
+    });
+    return this.plan(principal, projectId);
+  }
+}

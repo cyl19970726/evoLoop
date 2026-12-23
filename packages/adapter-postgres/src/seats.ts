@@ -1,0 +1,210 @@
+import { randomUUID } from "node:crypto";
+import type { PoolClient, QueryResultRow } from "pg";
+import { DomainError } from "@evoloop/contracts/ports";
+import type { SeatLeftReason, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
+  SeatWorkItem } from "@evoloop/contracts/seats";
+import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+
+const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
+const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
+  currentSeq: r.current_seq, currentSessionId: r.current_session_id, operationId: r.operation_id, createdBy: r.created_by,
+  createdAt: iso(r.created_at) });
+const tenure = (r: QueryResultRow): SeatTenureRecord => ({ seatId: r.seat_id, seq: r.seq, sessionId: r.session_id,
+  startedAt: iso(r.started_at), by: r.actor_id, reason: r.reason, source: r.source, teamVersion: r.team_version,
+  operationId: r.operation_id, transfers: r.transfers, missingGrants: r.missing_grants });
+const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.project_id, seatId: r.seat_id, messageId: r.message_id,
+  operationId: r.operation_id, senderActorId: r.sender_actor_id, senderOrigin: r.sender_origin, content: r.content,
+  context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
+  state: r.state, delivery: r.delivery, sessionId: r.session_id, sessionMessageId: r.session_message_id, held: r.held,
+  waitCode: r.wait_code, orderedAt: iso(r.ordered_at), version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
+
+/** Records that point at one exact message; such a message stays where it is when a seat changes its main Session. */
+const SYSTEM_TRACKED = ["connector_message_link", "decision_request_delivery", "delivery_acceptance_queue",
+  "delivery_acceptance_retired_reservation", "group_daily_todo", "group_order_reminder", "group_turn_observation",
+  "leader_notice_packet", "leader_notice_packet_attempt", "leader_recipient_alert_delivery", "leader_result_notice",
+  "role_session_notice", "session_attention_delivery", "session_line_entry", "session_message_review_nomination",
+  "task_acceptance_relay"].map(table => `EXISTS(SELECT 1 FROM ${table} t WHERE t.project_id=m.project_id AND t.message_id=m.message_id)`).join(" OR ");
+
+export class PgSeats implements SeatTransaction {
+  constructor(private readonly client: PoolClient, private readonly projectId: string) {}
+  async list() {
+    const r = await this.client.query("SELECT * FROM agent_seat WHERE project_id=$1 ORDER BY name,seat_id", [this.projectId]);
+    return r.rows.map(seat);
+  }
+  async get(seatId: string) {
+    const r = await this.client.query("SELECT * FROM agent_seat WHERE project_id=$1 AND seat_id=$2", [this.projectId, seatId]);
+    return r.rows[0] ? seat(r.rows[0]) : null;
+  }
+  async byOperation(operationId: string) {
+    const r = await this.client.query("SELECT * FROM agent_seat WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId]);
+    return r.rows[0] ? seat(r.rows[0]) : null;
+  }
+  async tenures(seatId: string, beforeSeq: number | null, limit: number) {
+    const r = await this.client.query(`SELECT * FROM agent_seat_tenure WHERE project_id=$1 AND seat_id=$2 AND ($3::integer IS NULL OR seq<$3)
+      ORDER BY seq DESC LIMIT $4`, [this.projectId, seatId, beforeSeq, limit]);
+    return r.rows.map(tenure);
+  }
+  async tenureByOperation(operationId: string) {
+    const r = await this.client.query("SELECT * FROM agent_seat_tenure WHERE project_id=$1 AND operation_id=$2 ORDER BY seq DESC LIMIT 1",
+      [this.projectId, operationId]);
+    return r.rows[0] ? tenure(r.rows[0]) : null;
+  }
+  async unprocessed(sessionId: string) {
+    const r = await this.client.query(`SELECT m.message_id,m.state,m.superseded_at,
+        EXISTS(SELECT 1 FROM session_direct_input d WHERE d.project_id=m.project_id AND d.from_message_id=m.message_id AND d.state<>'rejected') AS interjecting,
+        (${SYSTEM_TRACKED}) AS tracked
+      FROM session_message m WHERE m.project_id=$1 AND m.target_kind='owned' AND m.session_id=$2 AND m.state IN ('queued','processing','unknown')
+      ORDER BY m.created_at,m.message_id`, [this.projectId, sessionId]);
+    return r.rows.map(row => ({ messageId: row.message_id as string, leftReason: (row.state !== "queued" ? "IN_PROGRESS" :
+      row.superseded_at ? "SUPERSEDED" : row.interjecting ? "INTERJECTING" : row.tracked ? "SYSTEM_OWNED" : null) as SeatLeftReason | null }));
+  }
+  async message(messageId: string) {
+    const r = await this.client.query("SELECT * FROM agent_seat_message WHERE project_id=$1 AND message_id=$2", [this.projectId, messageId]);
+    return r.rows[0] ? message(r.rows[0]) : null;
+  }
+  async messageByOperation(operationId: string) {
+    const r = await this.client.query("SELECT * FROM agent_seat_message WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId]);
+    return r.rows[0] ? message(r.rows[0]) : null;
+  }
+  async heldMessages(seatId: string | null) {
+    const r = await this.client.query(`SELECT * FROM agent_seat_message WHERE project_id=$1 AND state='held' AND ($2::uuid IS NULL OR seat_id=$2)
+      ORDER BY seat_id,ordered_at,position`, [this.projectId, seatId]);
+    return r.rows.map(message);
+  }
+  async work(sessionId: string, from: string | null, to: string | null, before: string | null, limit: number) {
+    const [beforeAt, beforeId] = before ? before.split("|") : [null, null];
+    const r = await this.client.query(`SELECT w.*,t.title,t.state AS task_state FROM (
+        SELECT 'run' AS kind,run_id AS id,native_turn_id AS turn_id,task_id,task_revision_id,state,created_at AS at
+          FROM runtime_run WHERE project_id=$1 AND session_id=$2
+        UNION ALL
+        SELECT 'message',m.message_id,p.native_turn_id,m.context_task_id,m.context_task_revision_id,m.state,m.created_at
+          FROM session_message m LEFT JOIN session_message_processing p ON p.project_id=m.project_id AND p.message_id=m.message_id
+          WHERE m.project_id=$1 AND m.target_kind='owned' AND m.session_id=$2 AND m.context_task_id IS NOT NULL AND m.state<>'cancelled'
+      ) w JOIN task t ON t.project_id=$1 AND t.task_id=w.task_id
+      WHERE ($3::timestamptz IS NULL OR w.at>=$3) AND ($4::timestamptz IS NULL OR w.at<$4)
+        AND ($5::timestamptz IS NULL OR (w.at,w.id)<($5::timestamptz,$6::uuid))
+      ORDER BY w.at DESC,w.id DESC LIMIT $7`, [this.projectId, sessionId, from, to, beforeAt, beforeId, limit]);
+    return r.rows.map((row): SeatWorkItem => ({ kind: row.kind, id: row.id, turnId: row.turn_id, taskId: row.task_id,
+      taskRevisionId: row.task_revision_id, taskTitle: row.title, taskState: row.task_state, state: row.state, at: iso(row.at) }));
+  }
+  async teamHistory() {
+    const r = await this.client.query("SELECT version,spec,actor_id,reason,at FROM team_revision WHERE project_id=$1 ORDER BY version", [this.projectId]);
+    return r.rows.map(row => ({ version: row.version as number, spec: row.spec === null ? null : teamSchema.parse(row.spec),
+      actorId: row.actor_id as string, reason: row.reason as string, at: iso(row.at) }));
+  }
+  async liveSessions() {
+    const r = await this.client.query("SELECT session_id,role_id,state FROM runtime_session WHERE project_id=$1 AND state<>'closed' ORDER BY session_id",
+      [this.projectId]);
+    return r.rows.map(row => ({ sessionId: row.session_id as string, roleId: row.role_id as string, state: row.state as string }));
+  }
+  async busy(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2
+        AND state IN ('dispatching','running','unknown'))
+      OR EXISTS(SELECT 1 FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state IN ('dispatching','running','unknown')) AS busy`,
+      [this.projectId, sessionId]);
+    return r.rows[0].busy as boolean;
+  }
+  private scope(projectId: string) { if (projectId !== this.projectId) throw new DomainError("PROJECT_SCOPE", "seat belongs to another project"); }
+  async insert(v: SeatRecord) {
+    this.scope(v.projectId);
+    await this.client.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,created_by,created_at)
+      VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7)`, [v.projectId, v.seatId, v.roleId, v.name, v.operationId, v.createdBy, v.createdAt]);
+  }
+  async changeSession(change: SeatSessionChange): Promise<SeatTransfer[]> {
+    const current = await this.get(change.seatId);
+    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    const previous = (await this.tenures(change.seatId, null, 1))[0];
+    const transfers: SeatTransfer[] = [];
+    if (previous && previous.sessionId !== change.sessionId) for (const item of await this.unprocessed(previous.sessionId)) {
+      if (item.leftReason) { transfers.push({ fromMessageId: item.messageId, toMessageId: null, leftReason: item.leftReason }); continue; }
+      transfers.push({ fromMessageId: item.messageId, toMessageId: await this.move(change, item.messageId), leftReason: null });
+    }
+    await this.appendTenure(change, current.currentSeq + 1, transfers, true);
+    return transfers;
+  }
+  async appendHistory(change: SeatSessionChange, main: boolean) {
+    const current = await this.get(change.seatId);
+    if (!current) throw new DomainError("NOT_FOUND", "Seat not found");
+    await this.appendTenure(change, current.currentSeq + 1, [], main);
+  }
+  private async appendTenure(change: SeatSessionChange, seq: number, transfers: SeatTransfer[], main: boolean) {
+    await this.client.query(`INSERT INTO agent_seat_tenure(project_id,seat_id,seq,session_id,started_at,actor_id,reason,source,team_version,
+        operation_id,transfers,missing_grants) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb)`,
+      [this.projectId, change.seatId, seq, change.sessionId, change.at, change.actorId, change.reason, change.source, change.teamVersion,
+        change.operationId, JSON.stringify(transfers), JSON.stringify(change.missingGrants)]);
+    // An old tenure of a history import never claims the Session: another seat may hold it now.
+    await this.client.query("UPDATE agent_seat SET current_seq=$3,current_session_id=$4 WHERE project_id=$1 AND seat_id=$2",
+      [this.projectId, change.seatId, seq, main ? change.sessionId : null]);
+  }
+  /** Withdraws one queued message from the predecessor and keeps its words, in their place, for the seat. Returns the new message's ID. */
+  private async move(change: SeatSessionChange, messageId: string): Promise<string> {
+    const next = randomUUID();
+    const { rows: [old] } = await this.client.query(`UPDATE session_message SET state='cancelled',version=version+1,updated_at=GREATEST(updated_at,$3),
+        blocked_reason='已转到接手的会话。' WHERE project_id=$1 AND message_id=$2 AND state='queued'
+      RETURNING sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,created_at`, [this.projectId, messageId, change.at]);
+    if (!old) throw new DomainError("VERSION_CONFLICT", "message changed while the seat was changing its Session");
+    // The same words keep one row however often they move.
+    const updated = await this.client.query(`UPDATE agent_seat_message SET state='held',delivery=NULL,session_id=NULL,session_message_id=$3,
+        held=NULL,held_code=NULL,wait_code=NULL,version=version+1,updated_at=GREATEST(updated_at,$4)
+      WHERE project_id=$1 AND session_message_id=$2 AND seat_id=$5`, [this.projectId, messageId, next, change.at, change.seatId]);
+    if (!updated.rowCount) await this.client.query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,
+        sender_origin,content,context_task_id,context_task_revision_id,state,session_message_id,ordered_at,version,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'held',$10,$11,1,$11,$12)`,
+      [this.projectId, change.seatId, messageId, randomUUID(), old.sender_actor_id, old.sender_origin, old.content, old.context_task_id,
+        old.context_task_revision_id, next, old.created_at, change.at]);
+    return next;
+  }
+  async insertMessage(v: SeatMessageRecord) {
+    this.scope(v.projectId);
+    await this.client.query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,sender_origin,content,
+        context_task_id,context_task_revision_id,state,delivery,session_id,session_message_id,held_code,held,wait_code,ordered_at,version,
+        created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20)`,
+      [v.projectId, v.seatId, v.messageId, v.operationId, v.senderActorId, v.senderOrigin, v.content, v.context?.taskId ?? null,
+        v.context?.taskRevisionId ?? null, v.state, v.delivery, v.sessionId, v.sessionMessageId, v.held?.code ?? null,
+        v.held ? JSON.stringify(v.held) : null, v.waitCode, v.orderedAt, v.version, v.createdAt, v.updatedAt]);
+  }
+  async updateMessage(v: SeatMessageRecord, expectedVersion: number) {
+    this.scope(v.projectId);
+    const r = await this.client.query(`UPDATE agent_seat_message SET state=$3,delivery=$4,session_id=$5,session_message_id=$6,held_code=$7,
+        held=$8::jsonb,wait_code=$9,version=$10,updated_at=GREATEST(updated_at,$11) WHERE project_id=$1 AND message_id=$2 AND version=$12`,
+      [v.projectId, v.messageId, v.state, v.delivery, v.sessionId, v.sessionMessageId, v.held?.code ?? null,
+        v.held ? JSON.stringify(v.held) : null, v.waitCode, v.version, v.updatedAt, expectedVersion]);
+    if (!r.rowCount) throw new DomainError("VERSION_CONFLICT", "seat message changed");
+  }
+  async followTeam(input: { spec: Team; version: number; actorId: string; at: string; operationId: string; reason: string }) {
+    const notices: string[] = [];
+    const seats = await this.list();
+    let changes = input.spec.members.flatMap(member => {
+      const found = seats.find(value => value.name === member.name);
+      if (!found || !member.sessionId || found.currentSessionId === member.sessionId) return [];
+      if (found.roleId !== member.roleId) {
+        notices.push(`席位 ${found.name} 登记在另一个职责上，没有跟着换会话。`);
+        return [];
+      }
+      return [{ seat: found, sessionId: member.sessionId }];
+    });
+    // A Session may only be taken from a seat that is itself changing.
+    for (;;) {
+      const changing = new Set(changes.map(value => value.seat.seatId));
+      const blocked = changes.find(change => seats.some(other => other.currentSessionId === change.sessionId && !changing.has(other.seatId)));
+      if (!blocked) break;
+      notices.push(`席位 ${blocked.seat.name} 没有跟着换会话：目标会话仍是另一个席位的主会话。`);
+      changes = changes.filter(value => value !== blocked);
+    }
+    for (const change of changes) await this.client.query("UPDATE agent_seat SET current_session_id=NULL WHERE project_id=$1 AND seat_id=$2",
+      [this.projectId, change.seat.seatId]);
+    for (const change of changes) {
+      const transfers = await this.changeSession({ seatId: change.seat.seatId, sessionId: change.sessionId, at: input.at, actorId: input.actorId,
+        reason: input.reason, source: "team", teamVersion: input.version, operationId: input.operationId, missingGrants: [] });
+      const left = transfers.filter(value => value.leftReason).length;
+      if (left) notices.push(`席位 ${change.seat.name} 换了会话；有 ${left} 条消息留在原会话。`);
+    }
+    return notices;
+  }
+}
+
+/** Projects with words still waiting for a seat: what the delivery pump looks at. */
+export async function heldSeatProjects(pool: { query(sql: string): Promise<{ rows: QueryResultRow[] }> }): Promise<string[]> {
+  const r = await pool.query("SELECT DISTINCT project_id FROM agent_seat_message WHERE state='held'");
+  return r.rows.map(row => row.project_id as string);
+}

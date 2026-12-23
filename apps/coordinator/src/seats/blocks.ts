@@ -1,0 +1,29 @@
+import type { SeatBlock, SeatHoldCode, SeatWaitCode } from "@evoloop/contracts/seats";
+
+/** What a person sees when their words are kept: plain short sentences, with no codes, interface names or file names. */
+const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
+  SEAT_NO_SESSION: ["这个席位还没有主会话。", "给席位指定一个主会话，话会自动送过去。"],
+  SESSION_NEEDS_WAKE: ["接手的会话还没有启动。", "唤醒这个会话，话会自动送过去。", "或者给席位换一个主会话。"],
+  SESSION_STARTING: ["会话正在启动。", "等它就绪，话会自动送过去。"],
+  SESSION_NO_THREAD: ["这个会话还没有准备好对话。", "唤醒这个会话，话会自动送过去。", "或者给席位换一个主会话。"],
+  SESSION_CLOSING: ["会话正在关闭，不能再收消息。", "给席位换一个主会话，话会自动送过去。"],
+  SESSION_CLOSED: ["会话已经关闭，不能再收消息。", "给席位换一个主会话，话会自动送过去。"],
+  SESSION_STATE_UNKNOWN: ["还不能确认这个会话是否在运行。", "核对这个会话。", "或者给席位换一个主会话。"],
+  SESSION_MESSAGES_UNAVAILABLE: ["这个实例还没有开启会话消息。", "请实例管理员开启会话消息。"],
+  MESSAGE_GRANT_MISSING: ["发话人还没有给接手的会话发消息的授权。", "请实例管理员补上这条授权，话会自动送过去。"],
+  MESSAGE_ROUTE_DENIED: ["按团队的沟通规则，这句话不能直接发给这位成员。", "建一个任务交给统筹安排。", "或者撤回这句话。"],
+  SENDER_UNAVAILABLE: ["现在无法确认发话人的身份或权限。", "恢复发话人的权限，话会自动送过去。", "或者撤回后重发。"],
+  EARLIER_MESSAGE_HELD: ["前面还有话没送出去，按先后顺序排着。", "先处理前面那一句。"],
+};
+
+export function seatBlock(code: SeatHoldCode): SeatBlock {
+  const [reason, ...actions] = BLOCKS[code];
+  return { code, reason, actions };
+}
+
+export const WAITING: Record<SeatWaitCode, string> = {
+  SESSION_BUSY: "对方正在忙，已经排队，忙完就读。",
+  STEER_UNSUPPORTED: "对方这种会话不能中途插话，已经排队，忙完就读。",
+  STEER_NOT_GRANTED: "你没有向这个会话插话的授权，已经排队，忙完就读。",
+  PROVIDER_HELD: "模型额度或登录暂停了，已经排队，恢复后再读。",
+};
