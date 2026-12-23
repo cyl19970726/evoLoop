@@ -13,6 +13,8 @@ let answered: Answered[] = [];
 export const answeredHere = (): ReadonlySet<string> => new Set(answered.map(item => item.id));
 
 const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
+/** No space between two Chinese words, one before a number. */
+const waited = (time: string): string => /^\d/.test(time) ? `等了 ${time}` : `等了${time}`;
 const action = "flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
 
 export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
@@ -32,7 +34,7 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
     const by = member?.name ?? (item.kind === "other" ? kinds[item.item.kind] : null);
     const head = (
       <p className="flex items-center gap-2 px-3 pt-3 text-label text-text-secondary">
-        {by && <span>{by}</span>}<span className="text-muted-foreground">等了 {since(waitingSince(item), now)}</span>
+        {by && <span>{by}</span>}<span className="text-muted-foreground">{waited(since(waitingSince(item), now))}</span>
       </p>
     );
     const foot = member ? <div className="border-t border-border px-3 py-2"><button type="button" className={action} onClick={() => onOpenAgent(member.id)}>进入会话</button></div> : null;
@@ -58,9 +60,9 @@ export function Waiting({ items, total, now, memberOf, onOpenAgent }: {
         </p>
       ))}
       {large.length > 0 && <div className={`grid items-stretch gap-3.5 ${large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{large.map(card)}</div>}
-      {small.length > 0 && <ul aria-label="还在等的" className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5">
+      {small.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
         {small.map(item => (
-          <li key={waitingId(item)}>
+          <li key={waitingId(item)} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
             <button type="button" onClick={() => setPicked(waitingId(item))} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
               <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />
               <span className="min-w-0 flex-1 truncate text-label font-semibold">{waitingTitle(item)}</span>

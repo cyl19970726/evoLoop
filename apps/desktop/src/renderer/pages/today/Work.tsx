@@ -19,7 +19,7 @@ export function Section({ name, count, children }: { name: string; count?: numbe
 
 const box = "overflow-hidden rounded-lg border border-border bg-card";
 const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
-const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-selected" };
+const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
 
 export function Doing({ tasks, details, others, now, memberOfRole, onOpenAgent }: {
   tasks: Task[]; details: ReadonlyMap<string, TaskDetail>; /** Agents at work, or stopped, on no Task listed here. */ others: TeamMember[];
