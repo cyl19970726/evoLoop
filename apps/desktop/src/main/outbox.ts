@@ -155,7 +155,7 @@ export class Outbox {
       if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
       // Not allowed now says nothing about the time before.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
-      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookSoon(); }
+      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
       else this.put({ ...now, state: "refused", error: failure });
       if (error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code);
     } finally { this.busyRows.delete(row.operationId); }
@@ -252,7 +252,7 @@ export class Outbox {
         return { ok: true, value: { status: "rejected", operationId, error: failureOf(error), currentVersion: version } };
       }
       this.put({ ...row, state: "unconfirmed" });
-      this.lookSoon();
+      this.lookAnew();
       return { ok: true, value: { status: "unconfirmed", operationId } };
     }
   }
@@ -261,6 +261,8 @@ export class Outbox {
 
   /** The connection is back: ask about everything whose answer was lost. */
   resumed(): void { this.lookups = 0; this.lookSoon(0); }
+  /** One more answer was lost: an older one that nobody can settle may have made the wait a minute long. */
+  private lookAnew(): void { this.lookups = 0; if (this.timer) clearTimeout(this.timer); this.timer = null; this.lookSoon(); }
   private lookSoon(wait?: number): void {
     if (this.closed) return;
     if (this.timer) { if (wait !== 0) return; clearTimeout(this.timer); }

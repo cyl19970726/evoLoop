@@ -200,6 +200,21 @@ test("a command whose answer was lost turns out to be refused: it is said, also 
   assert.deepEqual(later.last, []);
 });
 
+test("an old message that nobody can settle does not make a new question wait its minute", async t => {
+  const { from, chat, request, spaceId } = await open(t, 5, { lookupMs: 100, link: { firstWaitMs: 20, silenceMs: 20_000 } }), asked = (id: string) => from.requests.filter(path => path.includes(id)).length;
+  from.loseRequest = true;
+  assert.ok((await request("chat.send", { spaceId, target, content: "没人知道到没到", whenBusy: "queue" })).ok);
+  const first = (await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed")).data!.outgoing[0]!.operationId;
+  // 100, 200, 400, 800, and then more than a second and a half.
+  await until(() => asked(first) === 4, "it was looked up four times");
+  from.loseAnswer = true;
+  const began = Date.now(), reply = await request("command.run", { spaceId, command: { type: "session.message.cancel", messageId: uuid(7), expectedVersion: 1, reason: "不用了" } });
+  assert.ok(reply.ok);
+  const { operationId } = reply.value as { operationId: string };
+  await until(() => asked(operationId) === 1, "the new one is looked up");
+  assert.ok(Date.now() - began < 700, `it took ${Date.now() - began} ms`);
+});
+
 test("quit right after the last keystroke: it is there at the next start", async t => {
   const { dir, app, spaceId, request } = await open(t, 5, { typedMs: 60_000 });
   void request("draft.write", { spaceId, key: draftKey, text: "写到最后一个" }); void request("draft.write", { spaceId, key: draftKey, text: "写到最后一个字" });
