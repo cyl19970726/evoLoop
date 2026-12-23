@@ -13,20 +13,30 @@ const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,se
   resumeMessageId:r.resume_message_id,decisionOperationId:r.decision_operation_id,updatedAt:iso(r.updated_at),
   ...(r.blocked_since ? {blockedSince:iso(r.blocked_since)} : {}),
   failureCategory:r.failure_category??null});
-/** What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. */
+/**
+ * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
+ * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
+ */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
   // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts).
   const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
       COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
         AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
         AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
+      CASE WHEN g.cause_kind='run' AND EXISTS(SELECT 1 FROM resident_queue_claim c WHERE c.project_id=g.project_id
+            AND c.claim_id=g.claim_id AND c.released_at IS NULL)
+          AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.state<>'completed')
+          THEN 'retry_decision'
+        WHEN EXISTS(SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id
+            AND e.activation_state<>'active') THEN 'model_settings' END AS unreleasable,
       (SELECT h.category FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
         WHERE h.project_id=g.project_id AND s.session_id=g.session_id AND h.state='held') AS provider_hold
     FROM session_recovery_gate g CROSS JOIN LATERAL (SELECT COALESCE((SELECT p.failure_category FROM session_message_processing p
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId])).rows[0];
-  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,providerHold:row.provider_hold}):null;
+  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,
+    unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,
   revisionId:r.revision_id,version:r.version,previousRevisionId:r.previous_revision_id,

@@ -43,6 +43,8 @@ export const publicDirectInput = ({content: _content, ...receipt}: DirectInputRe
 export interface DirectInputCapability {
   available: boolean; mode: "steer" | "start" | null; expectedTurnId: string | null;
   reasonCode: string; observedAt: string;
+  /** Only when the reason is that the Session is stopped or recovering: offer the release exactly when true. */
+  canRelease?: boolean;
   /** Which authorization or condition is missing, in words, when the grant is the reason. */
   detail?: string;
 }
