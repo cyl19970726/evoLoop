@@ -250,20 +250,43 @@ test("a service that stops ends a handshake too, with an answer that says to com
   open(); await pause(30); assert.equal(s.hub.activeProjects(), 0);
 });
 
-test("catching up: what is written meanwhile arrives once and in order; a client that stops reading is cut off", async () => {
-  const s = await start({ rows: Array.from({ length: 12_000 }, (_, i) => goal(i + 1)), drainMs: 400 });
+/**
+ * The next client's network takes nothing until `open` is called. The bytes are held in the service, before the system's socket buffers: how much
+ * those swallow differs by system (about 0.9 MB on macOS, several on Linux), and a backlog that fits in them is, for the service, delivered.
+ */
+const holdNextClient = (s: Service) => {
+  let open = () => {};
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  s.app.server.once("connection", socket => {
+    for (const name of ["_write", "_writev"] as const) {
+      const send = (socket[name] as (...args: unknown[]) => void).bind(socket);
+      socket[name] = ((...args: unknown[]) => { void gate.then(() => send(...args)); }) as never;
+    }
+  });
+  return open;
+};
+
+test("catching up: what is written meanwhile arrives once and in order", async () => {
+  const s = await start({ rows: Array.from({ length: 2000 }, (_, i) => goal(i + 1)) });
   try {
-    const socket = await knock(s, "?after=0"); let text = ""; socket.pause();
+    const open = holdNextClient(s), socket = await knock(s, "?after=0"); let text = ""; socket.on("data", chunk => { text += chunk; });
+    await pause(60); assert.ok(s.state.reads < 10, "it waits for the client instead of reading all ten pages");
     for (let i = 0; i < 10; i++) { s.state.rows.push(goal(s.state.rows.length + 1)); await pause(10); }
-    socket.on("data", chunk => { text += chunk; }); socket.resume();
+    open();
     for (const end = Date.now() + 5000; !text.includes("event: ready") && Date.now() < end;) await pause(5);
     const seqs = [...text.matchAll(/^id: (\d+)\nevent: object/gm)].map(m => Number(m[1]));
-    assert.deepEqual(seqs, Array.from({ length: 12_010 }, (_, i) => i + 1)); socket.destroy();
+    assert.deepEqual(seqs, Array.from({ length: 2010 }, (_, i) => i + 1)); socket.destroy();
+  } finally { await s.app.close(); }
+});
 
-    const stuck = await knock(s, "?after=0"); stuck.pause(); await pause(700);
-    assert.equal(s.hub.activeProjects(), 0, "its loop is gone although it still holds the socket");
-    let rest = ""; stuck.on("data", chunk => { rest += chunk; }); stuck.resume();
-    await once(stuck, "end", { signal: AbortSignal.timeout(5000) });
+test("a client that leaves what it missed unread is cut off, and its loop goes although it still holds the socket", async () => {
+  const s = await start({ rows: Array.from({ length: 2000 }, (_, i) => goal(i + 1)), drainMs: 100 });
+  try {
+    const open = holdNextClient(s), stuck = await knock(s, "?after=0"); let rest = ""; stuck.on("data", chunk => { rest += chunk; });
+    await pause(40); assert.equal(s.hub.activeProjects(), 1); assert.equal(rest, "");
+    for (const end = Date.now() + 2000; s.hub.activeProjects() && Date.now() < end;) await pause(5);
+    assert.equal(s.hub.activeProjects(), 0); assert.equal(stuck.destroyed, false);
+    open(); await once(stuck, "end", { signal: AbortSignal.timeout(5000) });
     assert.match(rest, /"code":"SLOW_CONSUMER","retry":true/); assert.ok(!rest.includes("event: ready"));
   } finally { await s.app.close(); }
 });
@@ -271,11 +294,10 @@ test("catching up: what is written meanwhile arrives once and in order; a client
 test("a client that does not read is cut off; stopping the service ends every stream at once", async () => {
   const s = await start({ maxBufferedBytes: 64 * 1024 });
   try {
-    const socket = connect(s.port, "127.0.0.1"); socket.pause();
-    socket.write(`GET ${s.path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer full\r\n\r\n`);
+    const letGo = holdNextClient(s), socket = await knock(s); let text = ""; socket.on("data", chunk => { text += chunk; });
     const reader = await open(s, "full"); assert.equal(reader.status, 200);
-    for (let i = 0; i < 400; i++) { s.source.item("big", { body: "x".repeat(16_000) }); await new Promise(r => setTimeout(r, 1)); }
-    let text = ""; socket.on("data", chunk => { text += chunk; }); socket.resume();
+    for (let i = 0; i < 20; i++) { s.source.item("big", { body: "x".repeat(16_000) }); await new Promise(r => setTimeout(r, 1)); }
+    letGo();
     await once(socket, "end", { signal: AbortSignal.timeout(5000) });
     assert.match(text, /"code":"SLOW_CONSUMER","retry":true/); assert.equal(reader.ended(), false, "the others stay");
     const stopping = Date.now(); await s.app.close();
