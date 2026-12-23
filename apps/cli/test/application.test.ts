@@ -81,7 +81,9 @@ test("an unauthenticated fresh Agent can discover help, IDs, exact command schem
   const schema = await run(["command", "schema", "task.create"]); assert.equal(schema.code, 0);
   const create = JSON.parse(schema.stdout);
   assert.ok(create.required.includes("content"));
-  assert.ok(create.required.includes("acceptance"));
+  // A Task states its acceptance as text or as items, one of the two (ACCEPTANCE_ITEMS_CONFLICT), so neither is required alone.
+  assert.equal(create.required.includes("acceptance"), false);
+  assert.ok(create.properties.acceptance && create.properties.acceptanceItems && create.properties.notPass && create.properties.taskSize);
   assert.equal(create.properties.goal, undefined);
   const update = await run(["command", "schema", "task.update"]);
   const updateShape = JSON.parse(update.stdout);

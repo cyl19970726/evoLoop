@@ -85,7 +85,7 @@ export function sessionWorkPath(words: string[], options: Map<string, string | b
     else if (name === "task") query.set("taskId", z.uuid().parse(value));
     else if (name === "state") query.set(name, z.enum(["open", "resolved"]).parse(value));
     else if (name === "stage") query.set("stageId", z.uuid().parse(value));
-    else if (name === "phase") query.set(name, z.enum(["unassigned", "awaiting_ack", "awaiting_run", "run_reserved", "running", "awaiting_submission", "awaiting_delivery", "awaiting_publication", "awaiting_acceptance", "rework", "blocked", "closed", "cancelled", "unknown"]).parse(value));
+    else if (name === "phase") query.set(name, z.enum(["unassigned", "awaiting_ack", "awaiting_run", "run_reserved", "running", "awaiting_submission", "awaiting_delivery", "awaiting_publication", "awaiting_acceptance", "awaiting_live_use", "rework", "blocked", "closed", "cancelled", "unknown"]).parse(value));
     else if (name === "signal") query.set(name, z.enum(["stage_overdue", "activity_without_progress", "observation_gap"]).parse(value));
     else if (name === "waiting-on-kind") query.set("waitingOnKind", z.enum(["session", "consumer", "leader", "publisher", "user", "task", "unknown"]).parse(value));
     else if (name === "waiting-on-id") query.set("waitingOnId", z.string().trim().min(1).max(500).parse(value));

@@ -36,7 +36,7 @@ class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
 const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", ...groupValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "stdin", "confirm-review-as-management", "settings-only", ...groupSwitches];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -110,6 +110,7 @@ const help = {
     "work acceptance mine --project UUID (the caller's pending acceptance: human relays in items; deliveries it is the declared consumer of and has not signed, with precondition readiness, in direct)",
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
+    "work live-use --project UUID [--due] (used Tasks handed over and waiting for a good record of real use, earliest agreed date first; --due: only those whose date has come)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
     "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
     "request acceptance.assign --project UUID --id TASK_UUID --file BODY.json (persist one exact Delivery/recipient handoff)",
@@ -147,7 +148,7 @@ const help = {
     "flow apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (one revision of one named Flow)",
     "flow show --project UUID (latest revision of every Flow name)",
     "work assign TASK_UUID --to NAME --task-version N --team-version N --reason TEXT [--operation UUID] --project UUID",
-    "work inbox [--limit N --cursor CURSOR] | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID (inbox: everything waiting for this identity: handoffs in items, decision requests in decisionRequests, deliveries it is to use in deliveriesToUse, human acceptance arrangements in acceptanceRelays; a leg that could not be read says state unread)",
+    "work inbox [--limit N --cursor CURSOR] | work handoffs TASK_UUID [--limit N --cursor CURSOR] --project UUID (inbox: everything waiting for this identity: handoffs in items, decision requests in decisionRequests, deliveries it is to use in deliveriesToUse, human acceptance arrangements in acceptanceRelays, real uses due for this identity in liveUses; a leg that could not be read says state unread)",
     "work handoff approve|send-back TASK_UUID --version N --reason TEXT [--condition N (required for send-back)] [--operation UUID] --project UUID",
     "work handoff accept|return|submit|release TASK_UUID --version N --reason TEXT [--operation UUID] --project UUID",
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
@@ -763,9 +764,16 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       let handoffsPath: string;
       try { handoffsPath = sessionWorkPath(["inbox"], args.options); }
       catch (error) { throw new UsageError(error instanceof Error ? error.message : "Invalid Session work read parameters."); }
-      const [handoffs, decisions, deliveries] = await Promise.all([client.get(`${prefix}${handoffsPath}`),
-        readLeg(() => client.get(`${prefix}/decisions-for-me`)), readLeg(() => client.get(`${prefix}/acceptance-relay/mine?direct=1`))]);
-      return inboxView(handoffs, decisions, deliveries);
+      const [handoffs, decisions, deliveries, liveUses] = await Promise.all([client.get(`${prefix}${handoffsPath}`),
+        readLeg(() => client.get(`${prefix}/decisions-for-me`)), readLeg(() => client.get(`${prefix}/acceptance-relay/mine?direct=1`)),
+        readLeg(() => client.get(`${prefix}/live-use`))]);
+      return inboxView(handoffs, decisions, deliveries, liveUses);
+    }
+    // Everything handed over and waiting for real use; --due keeps those whose agreed date has come.
+    if (args.words[1] === "live-use") {
+      check(args, 2, ["project", "due"]);
+      const view = await client.get(`${prefix}/live-use`) as { items: { due: boolean }[] };
+      return args.options.has("due") ? { ...view, items: view.items.filter(item => item.due) } : view;
     }
     let path: string;
     try { path = sessionWorkPath(args.words.slice(1), args.options); }
