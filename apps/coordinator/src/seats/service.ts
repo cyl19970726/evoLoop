@@ -114,8 +114,8 @@ export class SeatService {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
     const role = await reader.getRole(seat.roleId);
     const block = await this.sessionBlock(reader, seat, messagesEnabled);
-    // While a Turn runs, words can join it: the seat is not blocked yet.
-    const stopped = !block && seat.currentSessionId && !await seats(reader).busy(seat.currentSessionId)
+    // While a Turn runs, words can join it: the seat is not blocked yet. One whose outcome is unknown runs nothing.
+    const stopped = !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
       ? await this.stopped(reader, seat.currentSessionId) : null;
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",

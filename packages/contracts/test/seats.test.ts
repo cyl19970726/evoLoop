@@ -60,6 +60,7 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.deepEqual(say({ phase: "blocked" }), ["RECOVERY_BLOCKED", "会话停住了，要放行。"]);
   assert.deepEqual(say({ phase: "blocked", providerHold: "authentication_failed" }), ["PROVIDER_HELD", "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。"]);
   assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
+  assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
   assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
   assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
   for (const phase of ["retrying", "reworking", "message_pending"])

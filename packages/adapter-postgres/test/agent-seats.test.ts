@@ -1,4 +1,5 @@
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import { RuntimeServerError } from "@evoloop/contracts/runtime";
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -992,16 +993,19 @@ for (const phase of ["message_pending", "reworking"]) test(`after a release, wor
   assert.equal(await gatePhase(a), phase);
   let refuse = false;
   const service = new SeatService({ ...deps, directInput: steering(a, pinned.sessionMessageId!, async () => {
-    if (refuse) throw Object.assign(new Error("refused"), { category: "not_steerable" });
+    if (refuse) throw new RuntimeServerError("turn/steer", 7, -32600, "no active turn to steer");
     return { turnId: `turn-${pinned.sessionMessageId}`, itemId: "steer-1" };
   }) });
   assert.equal((await service.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked, null);
   const steered = await say(service, seatId, "one more thing");
   assert.deepEqual([steered.state, steered.delivery, steered.held], ["sent", "interjected", null]);
   // Words that cannot join this Turn wait for the recovery, and say which.
+  // The runtime says outright that the Turn takes no input: the words queue in the Session behind the recovery, once.
   refuse = true;
   const refused = await say(service, seatId, "not taken");
-  assert.equal(refused.state === "held" ? refused.held?.code : refused.delivery, refused.state === "held" ? "RECOVERY_IN_PROGRESS" : null);
+  assert.deepEqual([refused.state, refused.delivery, refused.unconfirmed], ["sent", "posted", null]);
+  assert.equal(refused.waiting?.code, "RECOVERY_IN_PROGRESS");
+  assert.deepEqual((await inSession(a)).filter(line => line.startsWith("not taken")), ["not taken:queued"]);
   noGrant.clear();
 });
 
@@ -1056,4 +1060,21 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   const after = (await seats.detail(owner, projectId, spentSeat, { limit: 5 })).seat;
   assert.equal(after.blocked?.code, "RECOVERY_BLOCKED");
   assert.match(after.blocked!.reason, /额度.*要放行/);
+});
+
+test("a Turn whose outcome is unknown leaves the seat stopped, asking for a check and not for a release", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("unknown outcome", a);
+  const primary = await running(a, "lost track of");
+  await pool.query("UPDATE session_message_processing SET state='unknown',version=version+1,updated_at=now() WHERE message_id=$1", [primary]);
+  await pool.query("UPDATE session_message SET state='unknown',version=version+1 WHERE message_id=$1", [primary]);
+  const blocked = (await seats.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked;
+  assert.equal(blocked?.code, "RECOVERY_BLOCKED");
+  const kept = await send(seatId, "after the lost Turn");
+  assert.deepEqual([kept.state, kept.held?.code], ["held", "RECOVERY_BLOCKED"]);
+  for (const words of [blocked!, kept.held!]) {
+    assert.match(words.reason, /结果不明，要先核对/);
+    assert.doesNotMatch([words.reason, words.actions[0]].join(""), /放行/);
+    assert.match(words.reason, PLAIN);
+  }
 });

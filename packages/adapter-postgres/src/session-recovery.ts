@@ -16,7 +16,7 @@ const gateOf=(r:QueryResultRow):SessionRecoveryGate=>({projectId:r.project_id,se
 /** What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. */
 export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string):Promise<RecoveryHold|null>{
   // `self_releasing` repeats the conditions of listRateLimitedGates (provider-recovery.ts).
-  const row=(await db.query(`SELECT g.phase,f.category,
+  const row=(await db.query(`SELECT g.phase,g.cause_state,f.category,
       COALESCE(g.phase='blocked' AND g.cause_state='failed' AND g.queue_id IS NULL AND g.claim_id IS NULL
         AND g.blocked_since>=(SELECT started_at FROM provider_recovery_start)
         AND f.category IN ('rate_limited','provider_unavailable'),false) AS self_releasing,
@@ -26,7 +26,7 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId])).rows[0];
-  return row?recoveryHold({phase:row.phase,failureCategory:row.category,selfReleasing:row.self_releasing,providerHold:row.provider_hold}):null;
+  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_releasing,providerHold:row.provider_hold}):null;
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,
   revisionId:r.revision_id,version:r.version,previousRevisionId:r.previous_revision_id,

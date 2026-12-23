@@ -226,11 +226,12 @@ export function sessionSendBlock(state: string | null | undefined, hasNativeThre
  */
 export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS"; reason: string; action: string }
 /**
- * `phase` of the Session's recovery gate (null: no gate); `failureCategory` of what closed it; `selfReleasing`: the service
+ * `phase` of the Session's recovery gate (null: no gate); `causeState` and `failureCategory` of what closed it (an `unknown`
+ * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
  * opens this gate by itself; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
  * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts.
  */
-export function recoveryHold(value: { phase: string | null | undefined; failureCategory?: string | null;
+export function recoveryHold(value: { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; providerHold?: string | null }): RecoveryHold | null {
   if (!value.phase || value.phase === "open") return null;
   const after = "恢复后，话会按先后顺序自动送过去。";
@@ -239,6 +240,8 @@ export function recoveryHold(value: { phase: string | null | undefined; failureC
   if (value.phase === "awaiting_acceptance") return { code: "RECOVERY_IN_PROGRESS", reason: "会话在等交付验收。",
     action: "验收通过后，话会按先后顺序自动送过去。" };
   if (value.phase !== "blocked") return { code: "RECOVERY_IN_PROGRESS", reason: "会话已经放行，正在恢复。", action: after };
+  if (value.causeState === "unknown") return { code: "RECOVERY_BLOCKED", reason: "会话停住了：上一轮结果不明，要先核对。",
+    action: "核对清楚后，话才能按先后顺序送过去。" };
   if (value.selfReleasing) return { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", action: after };
   const action = "放行这个会话，话会按先后顺序自动送过去。";
   const reason = value.failureCategory === "quota_exhausted" ? "会话上次因模型额度用完停住了，确认额度恢复后要放行。"

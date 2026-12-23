@@ -138,6 +138,12 @@ export class PgSeats implements SeatTransaction {
   recoveryHold(sessionId: string) {
     return readRecoveryHold(this.client, this.projectId, sessionId);
   }
+  async running(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state='running')
+      OR EXISTS(SELECT 1 FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state='running') AS running`,
+      [this.projectId, sessionId]);
+    return r.rows[0].running as boolean;
+  }
   async busy(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2
         AND state IN ('dispatching','running','unknown'))

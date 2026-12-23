@@ -180,6 +180,8 @@ export interface SeatReader {
   interjection(sessionId: string, inputId: string): Promise<{ state: DirectInputState; queued: boolean } | null>;
   /** Per Turn of a Session, when a seat last said words into it that the runtime accepted. */
   interjectedAt(sessionId: string, turnIds: string[]): Promise<Map<string, string>>;
+  /** A Turn is under way for certain: unlike `busy`, a Turn whose outcome is unknown does not count. */
+  running(sessionId: string): Promise<boolean>;
   /** Why the Session starts no new Turn now; null when nothing stops it. */
   recoveryHold(sessionId: string): Promise<RecoveryHold | null>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
