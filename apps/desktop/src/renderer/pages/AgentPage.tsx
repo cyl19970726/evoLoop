@@ -122,7 +122,8 @@ function Chat({ member, target, onOpenAgent }: { member: TeamMember; target: Cha
       });
     },
     say: content => {
-      if (content === goOnWords && sessionId) saidGoOn(spaceId, sessionId);
+      // The buttons of a stopped Turn's card: either of them takes the place of the go on still owed after a release.
+      if (sessionId) saidGoOn(spaceId, sessionId);
       void ask("chat.send", { spaceId, target, content });
     },
     // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.

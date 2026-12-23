@@ -216,6 +216,40 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await page.getByText("没放行成：现在连不上服务，没有发送。").first().waitFor({ state: "detached", timeout: 3_000 });
   });
 
+  await t.test("once go on was said for the person, the card says released and offers no second go", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    await release(page);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.getByText("已放行").waitFor({ timeout: 3_000 });
+    for (const name of ["让它接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name }).count(), 0, name);
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
+  await t.test("doing it another way while a release is unanswered takes the place of go on", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.slow = true");
+    await release(page);
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.getByRole("button", { name: "换一种办法" }).click();
+    await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
+    await page.waitForTimeout(500);
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["换一种办法做，先用一句话说打算怎么做。"]);
+  });
+
+  await t.test("ten minutes after the press nothing is said for the person any more: it is left to them", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), clock: "2026-01-01T09:00:00Z" });
+    await page.evaluate("window.lost = true");
+    await release(page);
+    await page.getByText("还没确认放行，正在核对。").first().waitFor({ timeout: 5_000 });
+    await page.clock.fastForward("11:00");
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 5_000 });
+    await page.clock.fastForward("00:05");
+    assert.equal((await sent("chat.send")).length, 0);
+  });
+
   await t.test("releasing a stopped Session releases that stop, then says go on; what is half written stays", async t => {
     const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" };
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "failed", failure })], { session: "blocked" }),

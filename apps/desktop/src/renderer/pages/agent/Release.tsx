@@ -2,11 +2,11 @@
  * A stop can hold the Session: nothing is delivered until somebody releases it (`runtime.session.recovery.resume`). The card of the
  * stopped Turn and the line above the box say the same about it and press the same button.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
-import { goOn, notReleased, oweGoOn, releaseUnconfirmed } from "./goOn";
+import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
 import { refusalWords } from "./words";
 import { stopTitle } from "./rows";
 import { stopLine, stopState, type StopState } from "./stop";
@@ -86,7 +86,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     busy.current = true;
     const set = (releasing: boolean, done: boolean, trouble: string | null, unsure?: string) => setSent({ cause, turn, releasing, done, trouble, unsure });
     set(true, false, null);
-    if (work) oweGoOn(spaceId, sessionId, target, cause);
+    if (work) oweGoOn(spaceId, sessionId, target, cause, work.turnId);
     void (async () => {
       const reply = await ask("command.run", { spaceId, command: { type: "runtime.session.recovery.resume", sessionId, expectedVersion: gate.version, expectedCauseId: cause,
         resumeMessageId: gate.resumeMessageId, evidenceRef: `desktop-release:${cause}`, reason: "使用者在客户端放行" } });
@@ -108,7 +108,10 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     })();
   };
 
-  const state: Hold["state"] | null = mine?.done ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
+  // Go on was said for the person, perhaps while they looked elsewhere. Stopped again for something else, it offers a release again.
+  const said = useSyncExternalStore(watchSaid, () => sessionId ? saidFor(spaceId, sessionId) : undefined);
+  const taken = !!said && said.turnId === turn && !(blocked && said.cause !== cause);
+  const state: Hold["state"] | null = mine?.done || taken ? "released" : !blocked ? null : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
   const why = stop?.reason ?? (title ? `${title}，会话停着。` : null);
   const plan = planOf(work, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || mayRelease === undefined, trouble = mine?.trouble ?? null;
