@@ -379,6 +379,11 @@
       "group": "架构 · 运行"
     },
     {
+      "path": "docs/architecture/session-scene.md",
+      "title": "会话现场：改动、目录、进程和检查",
+      "group": "架构 · 运行"
+    },
+    {
       "path": "docs/architecture/chat-media-diff-preview.md",
       "title": "对话里的图片、附件、改动、PR 与页面",
       "group": "架构 · 运行"

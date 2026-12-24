@@ -12,13 +12,26 @@ const tree = z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/);
 export const sceneRange = z.enum(["turn", "uncommitted", "branch"]);
 export type SceneRange = z.infer<typeof sceneRange>;
 
-/** `mixed`: a terminal was used during the Turn and the two cannot be told apart. `later`: changed again after the Turn ended. */
-export interface SceneKept { path: string; why: "mixed" | "later" }
+/** `mixed`: changed during the Turn, but the engine did not report it and no command of the agent's ran then, or a terminal was used at the same time: it may be
+ * the owner's. Left alone unless the owner names it (`include`). `later`: changed again after the Turn ended.
+ * `unsaved`: there is no copy to go back to, or it cannot be proved that the file was not there before the Turn: too large, ignored then, from a repository
+ * inside, or changed by Git on the way in (a filter, line ends). Cannot be named. */
+export interface SceneKept { path: string; why: "mixed" | "later" | "unsaved" }
+/** Something a command of the agent's started that still runs. `port`: it is a service and listens there. */
+export interface SceneRunning { pid: number; name: string; since: string; port: number | null }
 export type SceneUndo =
   | { available: true; turnId: string; files: number;
+      /** What goes back when it is pressed: everything that changed during the Turn and is taken for the agent's. A file the owner changed as well meanwhile,
+       * in an editor, goes back with it, so these names are shown first and it is said. */
+      paths: string[];
       /** What an undo leaves as it is, said before it is pressed. */
-      kept: SceneKept[] }
-  | { available: false; reason: string };
+      kept: SceneKept[];
+      /** Services of the agent's that still run: they may write files again after an undo. Any other command that still runs makes the undo unavailable, with its name in `reason`. */
+      running: SceneRunning[] }
+  | { available: false; reason: string;
+      /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
+       * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
+      restore: { undoId: string; at: string; files: number } | null };
 
 export interface SceneChanges {
   range: SceneRange; base: string | null; branch: string | null;
@@ -70,4 +83,4 @@ export interface SceneProcesses {
 }
 
 /** A live frame only, never stored: read the named parts again. */
-export interface SceneChangedFrame { kind: "scene.changed"; sessionId: string; what: Array<"changes" | "files" | "processes"> }
+export interface SceneChangedFrame { kind: "scene.changed"; at: string; sessionId: string; sessionKey: string; seatId: string | null; what: Array<"changes" | "files" | "processes"> }

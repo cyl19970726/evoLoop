@@ -42,7 +42,9 @@ import { HubIdentityVerifier } from "./hub/identity.js";
 import { logHubIdentityRejected } from "./hub/log.js";
 import { acquireCoordinatorLease, leaseFencedUnitOfWork } from "./lease.js";
 import { RuntimeWorkflowService } from "@evoloop/core/runtime";
-import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
+import { CodexAppServerAdapter, redactSecrets } from "@evoloop/adapter-codex-app-server";
+import { createScene, followRuntimes } from "./scene/compose.js";
+import { withTurnCopies } from "./scene/runtime.js";
 import { ClaudeAgentSdkAdapter } from "@evoloop/adapter-claude-agent-sdk";
 import { FeishuBitableConnector } from "@evoloop/connector-feishu";
 import { WechatGatewayClient } from "@evoloop/connector-wechat";
@@ -611,10 +613,19 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   if (browserRead) adapter.onDisconnect(() => { void browserRead.close(); });
   return adapter;
 };
+const sceneRoot = process.env.EVOLOOP_SCENE_ROOT ?? join(dirname(blobRoot), "scene");
+if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_SCENE_ROOT must be an absolute data directory outside the development checkout.");
+/**
+ * What a Session changes, holds and runs (docs/architecture/session-scene.md). Copies of the working tree, and with them undo, are made only for
+ * the Sessions `own` names; until the owner can open their own there are none, and every other Session's Turns start exactly as before.
+ */
+const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, own: () => null, canWrite: lease.canWrite,
+  isOwner: async (projectId, actorId) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId),
+  lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
 /** One runtime, or one per driven provider behind a router; each Session goes to the runtime it was reserved for. */
 const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
   const build = (provider: RuntimeProvider): ManagedRuntime =>
-    provider === "claude" ? createClaudeRuntime(runtimeConfig) : createCodexRuntime(runtimeConfig);
+    withTurnCopies(provider === "claude" ? createClaudeRuntime(runtimeConfig) : createCodexRuntime(runtimeConfig), scene);
   const children = new Map<RuntimeProvider, ManagedRuntime>(drivenRuntimeProviders(runtimeConfig).map(provider => [provider, build(provider)]));
   // Recovery replaces only the runtime that lost its connection; the other keeps its running Turns.
   return children.size === 1 ? [...children.values()][0]! : new ProviderRoutedRuntime(children, runtimeConfig.provider, build);
@@ -1399,8 +1410,10 @@ const unsubscribeChatMedia = runner ? runner.onRuntimeEvent(event => {
   if (!lease.canWrite()) return;
   sessionMedia.onRuntimeEvent(event); turnDiffs.onRuntimeEvent(event);
 }) : () => {};
+const unfollowScene = runner ? followRuntimes(scene, runner) : () => {};
 const mediaSweep = setInterval(() => {
   if (!lease.canWrite()) return;
+  void scene.sweep().catch(error => console.warn(`scene sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void sessionMedia.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90"), 7).catch(error => console.warn(`media sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void publishedPages.sweep().catch(error => console.warn(`page sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void turnDiffs.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90")).catch(error => console.warn(`diff sweep failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -1502,7 +1515,8 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
-  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, readCredentials: currentIdentity },
+  projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity },
+  scene,
   sessionAttention: (projectId, visibility) => listSessionAttention(pool, projectId, visibility),
   leaderRecipientAlert: async projectId => (await currentLeaderRecipientAlert(pool, projectId))?.alert ?? null,
   clientErrors: createClientErrorStore(pool),
@@ -1739,7 +1753,7 @@ async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
     await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
-    await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
+    await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); unfollowScene(); scene.close(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
@@ -1757,7 +1771,7 @@ const stopOnSignal = () => void shutdown().catch(error => {
 });
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

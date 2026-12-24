@@ -8,6 +8,7 @@
  *  - live frames (no `seq`, no SSE `id`): chat text and steps, from this service process's memory only. Never resumable: after a gap, read the
  *    Session's timeline again.
  */
+import type { SceneChangedFrame } from "./scene.js";
 import type { WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "./session-timeline.js";
 import type { SessionKey } from "./session-work.js";
 
@@ -110,7 +111,7 @@ export interface ChatResetEvent extends LiveChatFrame {
   kind: "chat.reset";
 }
 
-export type LiveProjectEvent = ChatDeltaEvent | ChatItemEvent | ChatTurnEvent | ChatResetEvent;
+export type LiveProjectEvent = ChatDeltaEvent | ChatItemEvent | ChatTurnEvent | ChatResetEvent | SceneChangedFrame;
 
 /** Catching up is done; what follows is live. The unfinished entries of running Turns follow at once as `chat.item`. */
 export interface StreamReadyFrame {
