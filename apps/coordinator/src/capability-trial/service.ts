@@ -1,5 +1,6 @@
 // Tries what a Role can really do on its engine before its work is given out (DEC-075, docs/architecture/session-runtime.md). The answer is
 // checked by the system; "could not be tried just now" is kept apart from "cannot". A trial runs in no Session and wakes nobody.
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { randomUUID } from "node:crypto";
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -179,7 +180,8 @@ export class CapabilityTrialService {
   private expired(result: Settled): boolean { return result.countsUntil !== null && result.countsUntil <= this.deps.now(); }
   /** Open Sessions of the project whose own results already cover everything needed here. */
   private async others(principal: Principal, projectId: string, target: CapabilityTarget, needed: readonly Capability[]): Promise<CapabilityView["others"]> {
-    const sessions = (await this.deps.service.listRuntimeSessions(principal, projectId)).filter(item => item.state === "ready" && item.id !== target.sessionId).slice(0, 50);
+    const sessions = (await this.deps.service.listRuntimeSessions(principal, projectId)).filter(item => item.state === "ready" && item.id !== target.sessionId &&
+      !isOwnSessionScope(item.authorizationScope)).slice(0, 50);
     const found: CapabilityView["others"] = [];
     for (const session of sessions) {
       const own = await this.targetOf(projectId, session.roleId, sessionProvider(session), usableModel(session), session.cwd, session.id).catch(() => null);
