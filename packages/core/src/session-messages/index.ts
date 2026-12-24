@@ -7,6 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
 import { describeTurnEffort } from "../runtime/service.js";
 import { inclusiveRuntimeUsage } from "../usage.js";
+import { cancelQueuedRequest, ENTRY_WITHDRAWN } from "../session-line/request.js";
 import { NEVER_STARTED_FAILURE_CATEGORY, reviewNomination, reviewNominationFormat, sessionSendBlock } from '@evoloop/contracts/session-messages';
 
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
@@ -242,6 +243,12 @@ async function checkConfirmationRecipient(reader: Reader, item: SessionMessageRe
     throw new DomainError("TEAM_BINDING_CHANGED", "The confirmation receiver has changed");
 }
 
+/** A line confirmation request always names its entry's Task, so a message without a Task context needs no lookup. */
+async function isWithdrawnLineRequest(reader: Reader, item: SessionMessageRecord): Promise<boolean> {
+  return item.target.kind === "owned" && !!item.context &&
+    await reader.sessionLines?.isWithdrawnEntryRequest(item.target.sessionId, item.context.taskId, item.id) === true;
+}
+
 /** Trusted coordinator path. No public command can claim a native turn or change processing evidence. */
 export class SessionMessageService {
   async manualStopPreflight(projectId:string,messageId:string):Promise<SessionMessageManualStopPreflight|null>{
@@ -257,6 +264,9 @@ export class SessionMessageService {
     if(item.state!==(retry?'processing':'queued')||item.target.kind!=='owned')throw new DomainError('MESSAGE_NOT_QUEUED','only an owned queued message may dispatch');
     if(item.supersededAt&&!item.supersededConfirmedAt)
       throw new DomainError('MESSAGE_SUPERSEDED','its Task Run was stopped on request; the sender must confirm the message before it can be delivered, or cancel it');
+    // Before every waiting reason: a request nobody waits for any more must not stay queued behind a hold or a missing grant.
+    if(!retry&&await isWithdrawnLineRequest(reader,item))
+      throw new DomainError('LINE_ENTRY_WITHDRAWN','its Session line entry was withdrawn before this confirmation request was delivered');
     const session=required(await reader.getRuntimeSession(item.target.sessionId),'Session');
     if(session.state!=='ready'||!session.nativeThreadId||!session.nativeSessionId)
       throw new DomainError('SESSION_NOT_READY',sessionSendBlock(session.state,!!session.nativeThreadId&&!!session.nativeSessionId)?.reason??'recipient is unavailable');
@@ -293,6 +303,17 @@ export class SessionMessageService {
   /** Side-effect-free gate before Task answer scheduling can act on behalf of the sender. */
   async preflightDispatch(projectId:string,messageId:string):Promise<void>{
     await this.deps.uow.read(projectId,async reader=>{await this.admission(projectId,messageId,reader);});
+  }
+  /**
+   * Cancel a confirmation request whose line entry was withdrawn while the message stayed queued (left by versions whose line.remove
+   * did not cancel it). Both facts are read again in the project's transaction; if either changed, nothing is written.
+   */
+  async cancelWithdrawnLineRequest(projectId:string,messageId:string):Promise<boolean>{
+    return this.deps.uow.transaction(projectId,async tx=>{
+      const item=await tx.sessionMessages?.getSessionMessage(messageId);
+      if(item?.target.kind!=='owned'||!await isWithdrawnLineRequest(tx,item))return false;
+      return !!await cancelQueuedRequest(tx,item.id,item.target.sessionId,ENTRY_WITHDRAWN,this.deps.clock.now());
+    });
   }
   async get(projectId:string,id:string){return this.deps.uow.read(projectId,async r=>required(await r.sessionMessages?.getSessionMessage(id)??null,'message'));}
   /** Message and processing are read from the same repeatable-read project snapshot. */
