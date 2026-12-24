@@ -8,7 +8,7 @@ import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
-import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
+import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
 import type { Current } from "../trust";
 
@@ -26,7 +26,7 @@ export function Use({ taskId, deliveryId, records, mine, asked, where, online, c
   const out = `task-out:${taskId}:${deliveryId}:use`;
   const [kept, keep] = useKept(out);
   // Taken by the service and not among the records yet: there is no second one meanwhile.
-  const [taken, take] = useTaken(takenFor(out), said => { const known = readList<string>(said[2]); return mine.some(id => !known.includes(id)); });
+  const [taken, take] = useTaken(takenFor(out), said => newSince(mine, said[2]));
   // Kept by the delivery until it is sent: left and come back, it is still there.
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "use"));
   // Said of this delivery wherever the page was when the service answered: the words go back into whichever box is up, with the reason.

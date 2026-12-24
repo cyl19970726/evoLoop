@@ -211,13 +211,22 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
     const gone = `task-out:${taskId}:${uuid(301)}:opinion`, still = `task-out:${taskId}:${uuid(302)}:opinion`;
+    const done = `task-done:${taskId}:${uuid(301)}:opinion`;
     const kept = (operationId: string) => JSON.stringify({ operationId, said: ["要第二版"] });
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]),
       drafts: { [gone]: kept(uuid(501)), [still]: kept(uuid(502)) }, standings: { [uuid(501)]: { state: "applied" } } });
     await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
     await page.waitForTimeout(300);
     assert.deepEqual([...new Set((await sent("operation.look")).map(asked => asked.operationId))].sort(), [uuid(501), uuid(502)]);
-    assert.deepEqual((await sent("draft.write")).filter(written => written.key.startsWith("task-")).map(written => written.key), [gone]);
+    // The one that went through is remembered as taken, until a reading has it; of the other nothing is written.
+    const written = async () => (await sent("draft.write")).filter(item => item.key.startsWith("task-")).map(item => [item.key, item.text]);
+    assert.deepEqual(await written(), [[done, kept(uuid(501))], [gone, ""]]);
+    // No page is on this Task: it is read here all the same, and the record goes once the reading has what was said.
+    const resource = `resource:task:${taskId}`;
+    await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), resource, { timeout: 5_000 });
+    await push(page, resource, read({ task: { id: taskId, state: "in_progress" }, revision: { id: "rev" },
+      observations: [{ id: uuid(700), deliveryId: uuid(301), observer: "owner" }] }));
+    await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), done, { timeout: 5_000 });
   });
 
   await t.test("a release nobody confirmed still says go on, once the stop is seen to be gone", async t => {
@@ -2153,6 +2162,26 @@ test("the Task page: what only the person can do is said there, only on what is 
     await main.getByRole("region", { name: "交接" }).getByRole("status").filter({ hasText: "结果交上去了" }).waitFor({ timeout: 5_000 });
     await main.locator("[role=status]").filter({ hasText: /^结果交上去了，等.+核对$/ }).nth(1).waitFor({ timeout: 5_000 });
     assert.equal(await main.getByText("等你接手，见上面").count(), 0);
+  });
+
+  await t.test("what was taken of a Task nobody opens again is let go when that delivery is gone, the Task closed or not there", async t => {
+    const other = uuid(350), key = (task: string, of: string, what: string) => `task-done:${task}:${of}:${what}`;
+    const record = JSON.stringify({ operationId: uuid(501), said: ["说过的话", "[]", "[]"] });
+    const delivery = { id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), taskId };
+    const current = key(taskId, uuid(302), "opinion"), older = key(taskId, uuid(301), "opinion"), started = key(taskId, "rev", "say:start"), served = key(taskId, uuid(302), "use"), lost = key(other, uuid(303), "opinion");
+    const { page } = await open(t, dist, { ...scene(detail({ deliveries: [delivery] })), drafts: { [current]: record, [older]: record, [started]: record, [served]: record, [lost]: record } });
+    const left = () => page.evaluate(async () => (await (window as any).evoloop.request("draft.under", { prefix: "task-done:" })).value.drafts.map((item: any) => item.key).sort());
+    const until = async (expected: string[]) => {
+      await page.waitForFunction(async count => (await (window as any).evoloop.request("draft.under", { prefix: "task-done:" })).value.drafts.length === count, expected.length, { timeout: 5_000 });
+      assert.deepEqual(await left(), [...expected].sort());
+    };
+    // Of an earlier delivery: gone. The rest still wait to be read back.
+    await until([current, started, served, lost]);
+    await push(page, `resource:task:${other}`, { data: null, readAt: null, freshness: "failed", error: { code: "HTTP_404", message: "没有这件任务" } });
+    await until([current, started, served]);
+    // Closed: nothing will offer these again, but for saying how it served.
+    await push(page, resource, read(detail({ deliveries: [delivery], task: { ...detail().task, state: "done" } })));
+    await until([served]);
   });
 
   await t.test("turned back to whoever gave it, a Task is not set going; let go, it can be again", async t => {
