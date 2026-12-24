@@ -100,7 +100,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene sessionId={session.sessionId} own={session} tab={right.tab} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => change({ open: false })} pointed={right.pointed} point={point} say={say} sayBlocked={blocked} covered={false} />
+          close={() => change({ open: false })} pointed={right.pointed} point={point} say={say} sayBlocked={blocked} covered={ending} />
       </div>}
     </div>
   );
