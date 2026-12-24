@@ -5,36 +5,43 @@ import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { refusalWords } from "../agent/words";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
-import { keptThenSent, wordsKey } from "./kept";
-import { checking, notReceived, useKept, useStanding } from "./send";
+import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
+import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
+import type { Current } from "../trust";
 
-export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSay }: { taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
+export function Opinion({ taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
+  /** What the person has on record of this delivery. */
+  mine: readonly string[]; current: Current;
   /** What has to happen before an opinion is taken, or null. */
   waitingFor: string | null;
   onSay: (words: string, operationId: string) => Promise<Reply<CommandOutcome>> }) {
-  const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:opinion`);
+  const out = `task-out:${taskId}:${deliveryId}:opinion`;
+  const [kept, keep] = useKept(out);
+  const [taken, take] = useTaken(takenFor(out), said => { const known = readList<string>(said[1]); return mine.some(id => !known.includes(id)); });
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "opinion"));
   const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "opinion");
   const [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`);
-  const words = kept ? kept.said[0]! : typed, locked = busy || kept !== null;
+  const words = kept ? kept.said[0]! : typed, locked = busy || kept !== null || taken !== null;
   const box = useRef<HTMLTextAreaElement>(null), [wanted, setWanted] = useState(false);
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
     if (standing.state !== "applied") writeDraft(spaceId, at, words);
+    else if (kept) take(kept);
     keep(null);
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const say = async () => {
-    if (locked || !online) return;
+    if (locked || !online || current !== "current") return;
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     setBusy(true); setTrouble(null);
     const sent = typed.trim();
-    await keptThenSent([sent], record => { keep(record); setTyped(""); }, async operationId => {
+    await keptThenSent([sent, JSON.stringify(mine)], record => { keep(record); setTyped(""); }, async operationId => {
       const answer = await onSay(sent, operationId);
       // Unknown yet: what is kept stays, and is asked about.
       if (answer.ok && answer.value.status === "unconfirmed") return;
       if (!(answer.ok && answer.value.status === "applied")) writeDraft(spaceId, at, sent);
+      else take({ operationId, said: [sent, JSON.stringify(mine)] });
       keep(null);
       if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
@@ -46,12 +53,14 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
       <h2 className="text-heading">请你给意见</h2>
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>
-      {said ? <p role="status" className="font-semibold">好了</p>
+      {taken ? <p role="status" className="text-text-secondary">{readingBack}</p>
+        : said ? <p role="status" className="font-semibold">好了</p>
         : waitingFor ? <p role="status" className="text-warning">等{waitingFor}后才能给意见</p> : <>
         <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
           className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {!online && <p role="status" className="text-warning">现在离线，接上以后再发</p>}
-        <button type="button" disabled={locked || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
+        {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能发</p>}
+        <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
       </>}
       {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}

@@ -6,6 +6,7 @@
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { z } from "zod";
 import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskRevision, TaskState, DiscussionRecord } from "@evoloop/contracts";
+import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
@@ -49,6 +50,8 @@ export interface ResourceTypes {
   taskPullRequests: PullRequestsView;
   /** Every wording the Task has had, oldest first: when work started is only here. */
   taskRevisions: Array<{ revision: TaskRevision }>;
+  /** Every step of the Task's personal hand-offs, newest first: an answer writes its own words over what was handed over. */
+  taskHandoffs: { items: Handoff[] };
   /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
   taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader">;
   documents: Page<Document>;
@@ -81,7 +84,7 @@ export interface ResourceTypes {
      * Whether it may record what it saw of a Delivery at all. Whether of this one is for the Task to say: its `consumer` is this `actorId`, and with
      * `human_required` a human. Null, or missing in an older copy: not known, so there is no button.
      */
-    mayAccept?: boolean | null };
+    mayAccept?: boolean | null; mayClose?: boolean };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */
@@ -92,7 +95,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskPullRequests", "taskRevisions", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

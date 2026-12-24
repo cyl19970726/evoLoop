@@ -1,16 +1,6 @@
 /** What can be done about a stop, and what is said about it. The words for why are the service's wherever it gives them. */
-export type StopState = "provider" | "stuck" | "outdated" | "unreleasable" | "unpermitted" | "ready";
-
-/** `code`: what the service answers to words said straight into the Session. Quota or login paused (`PROVIDER_HELD`) is not a thing a release ends. */
-export function stopState(code: string | null, causeState: string | null, mayRelease: boolean | undefined, canRelease?: boolean | null): StopState {
-  if (code === "PROVIDER_HELD") return "provider";
-  // The service refuses to release over an outcome nobody knows.
-  if (causeState === "unknown") return "stuck";
-  if (canRelease === null) return "outdated";
-  // A release is offered only on the service's word that it would do something: it may recover by itself, or that word was not read.
-  if (canRelease !== true) return "unreleasable";
-  return mayRelease === false ? "unpermitted" : "ready";
-}
+import type { StopState } from "../../../shared/waiting";
+export { stopState, type StopState } from "../../../shared/waiting";
 
 export const outdated = "服务版本旧，这里没法让它接着做，请先升级服务";
 

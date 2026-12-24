@@ -11,3 +11,14 @@ export function useTrust(read: Snapshot<unknown>): "fresh" | "old" | "unknown" {
   if (next !== known) setKnown(next);
   return next;
 }
+
+/**
+ * Whether what a press goes by is the service's latest, over all the readings it rests on. `old`: one of them could not be read again or is from
+ * before; `checking`: one is being read. A reading this service or this identity does not have (`404`, forbidden) holds nothing back.
+ */
+export type Current = "current" | "checking" | "old";
+export function useCurrent(first: Snapshot<unknown>, second: Snapshot<unknown>, third: Snapshot<unknown>): Current {
+  const reads = [first, second, third], trust = [useTrust(first), useTrust(second), useTrust(third)];
+  const held = reads.flatMap((read, index) => read.error?.code === "HTTP_404" || read.error?.code === "FORBIDDEN" ? [] : [{ read, trust: trust[index]! }]);
+  return held.some(item => item.trust === "old") ? "old" : held.every(item => item.read.freshness === "current") ? "current" : "checking";
+}
