@@ -54,14 +54,14 @@ function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; word
 /** Why work cannot be set going, when it is not known that nothing is asked. */
 const notClear = { offline: "现在离线，接上以后才能开工", unknown: "还没读到有没有要你答的", old: "没读到最新的，先不能开工" } as const;
 
-export function Before({ situation, detail, asks, current, given, line, owner, trier, writer, leader }: {
+export function Before({ situation, detail, asks, current, given, queue, owner, trier, writer, leader }: {
   situation: Situation; detail: Facts; owner: string | null; trier: string | null;
   /** Whether what is shown here is the service's latest: nothing is said of a Task that may have moved. */
   current: Current;
   /** The Task is in somebody's hands by a personal hand-off, in words; null: it is not. */
   given: string | null;
-  /** The Task's place in a Session's queue, as last read. */
-  line: Pick<SessionLineEntry, "state" | "suspendReason"> | null | undefined;
+  /** The Task's place in a Session's queue, and whether that reading may be gone by. */
+  queue: { trust: "fresh" | "old" | "unknown"; entry: Pick<SessionLineEntry, "state" | "suspendReason"> | null };
   /** Whether something is asked of the person about this Task: work is not set going over an unanswered question, nor before it is known. */
   asks: AsksState;
   /** Who fills in what is not written, and who sets work going; null: there is no such agent to tell. */
@@ -81,9 +81,10 @@ export function Before({ situation, detail, asks, current, given, line, owner, t
   // The page may still stand where it stood, with what is under the person's hand; what is to be pressed goes by what is true now.
   const started = detail.task.state !== "todo" || !!detail.deliveries?.length;
   // In a queue, it is not for the person to set going, unless the queue has stopped for something the lead has to look at.
-  const queued = queuedWords(line);
+  const queued = queue.trust === "fresh" ? queuedWords(queue.entry) : null;
   // Setting work going also waits for the reading of what is asked of the person.
-  const going: Current = current === "old" || asks !== "clear" && asks !== "checking" ? "old" : current === "checking" || asks === "checking" ? "checking" : "current";
+  const going: Current = current === "old" || asks !== "clear" && asks !== "checking" || queue.trust === "old" ? "old"
+    : current === "checking" || asks === "checking" || queue.trust === "unknown" ? "checking" : "current";
   return (
     <div className="flex min-h-full flex-col gap-5">
       <Group title="写清楚了吗" rows={written.length ? written : [{ ok: true, words: "怎样算完成写清了" }]} />
@@ -94,6 +95,8 @@ export function Before({ situation, detail, asks, current, given, line, owner, t
           : lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
           : asks === "asked" ? <p className="flex-1 text-warning">先答上面问你的，再开工</p>
           : queued ? <p role="status" className="flex-1 text-warning">{queued.words}</p>
+            : (asks === "clear" || asks === "checking") && queue.trust === "old" ? <p role="status" className="flex-1 text-warning">没读到开工队伍，还不知道能不能开工</p>
+            : (asks === "clear" || asks === "checking") && queue.trust === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还不知道能不能开工</p>
             : asks === "clear" || asks === "checking" ? <p className="flex-1 text-text-secondary">可以开工了</p>
               : <p role="status" className="flex-1 text-text-secondary">{notClear[asks]}</p>}
         {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`} when={going} situation={situation}>让{leader.to}开工</Told>}

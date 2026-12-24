@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatTarget, CommandOutcome, OperationStanding, Reply } from "../../../shared/bridge";
 import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
-import { DraftBox, writeDraft } from "../../data/draft";
+import { draftText, DraftBox, writeDraft } from "../../data/draft";
 import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
@@ -222,7 +222,8 @@ export function useSettleAsks() {
         if (delivered.has(JSON.stringify([key, text.trim()]))) { writeDraft(spaceId, key, ""); continue; }
         const line = `一个问题上写了一半的话没发出去：${answers.has(id) ? "它已经定了" : late.has(id) ? "它过了时间" : "它现在不问了"}`;
         if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line, words: text })) continue;
-        writeDraft(spaceId, key, "");
+        // Only what was kept is cleared, not what was written while it was being kept.
+        if (await draftText(spaceId, key) === text) writeDraft(spaceId, key, "");
       }
       if (live) for (const key of settled) writeDraft(spaceId, key, "");
       const sent = await ask("draft.under", { spaceId, prefix: askSayKey("") });

@@ -5,7 +5,7 @@
  */
 import type { TaskDetail, TaskRevision } from "@evoloop/contracts";
 import { handInOf } from "./judge";
-import { currentDelivery, phaseOf, placesOf } from "./model";
+import { currentDelivery, mayRecordUse, phaseOf, placesOf } from "./model";
 
 /** Which box: one place of the verdict, how it went in use, an opinion, or one of the two of a hand-off. */
 export type Typed =
@@ -72,7 +72,8 @@ export function whyGone(typed: Typed, detail: TaskDetail, me: string, revisions:
     if (good) return good.actorId === me ? "你已经记过“好用”了" : `${who(good.actorId)}先记了“好用”`;
     if (bad && !detail.completion?.handedOver) return `${who(bad.actorId)}记了“不好用”，退回返工了`;
     if (detail.completion?.liveUse?.plan?.by !== me) return "现在不用你记了";
-    return phaseOf(detail, me) === "done" ? null : "这份交付现在不在等真用";
+    if (detail.deliveries!.some(item => (item.submittedByActorId ?? item.actorId) === me)) return "你交过这件任务，它的真用要别人记";
+    return mayRecordUse(detail, me) && phaseOf(detail, me) === "done" ? null : "这份交付现在不在等真用";
   }
 
   if (typed.box === "opinion" && seen.some(item => item.observer === me && item.result === "used")) return "这份交付的意见已经记过了";

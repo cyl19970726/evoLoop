@@ -205,6 +205,108 @@ for (const box of boxes) test(`words typed and not sent are told when their box 
   });
 });
 
+/** A change to the Task, and the page brought up to it where it stands for what is under the person's hand. */
+async function changed(page: any, task: unknown) {
+  await push(page, resource, read(task));
+  const anew = page.getByRole("button", { name: "看现在的" });
+  if (await anew.waitFor({ timeout: 1_500 }).then(() => true, () => false)) await anew.click();
+}
+/** From now on, keeping what was not sent takes until `letKeep`. */
+const holdKeeping = (page: any) => page.evaluate(() => {
+  const bridge = (window as any).evoloop, request = bridge.request, held: Array<() => void> = (window as any).held = [];
+  bridge.request = (name: string, input: any) => name === "draft.write" && input.key.startsWith("task-lost:")
+    ? new Promise(done => { held.push(() => done(request(name, input))); }) : request(name, input);
+});
+const keeping = (page: any) => page.waitForFunction(() => (window as any).held.length > 0, undefined, { timeout: 5_000 });
+const letKeep = (page: any) => page.evaluate(() => { for (const each of (window as any).held.splice(0)) each(); });
+
+const early = "先写的这句", later = "先写的这句，后来又补的";
+const alerts = (page: any, words: string) => page.getByRole("alert").filter({ hasText: words });
+
+for (const [name, task, label, change] of [["真用", using, "用的时候看到了什么", "别人先记"], ["意见", asking, "你的意见", "别处先记"], ["接手：结果", taken, "结果", "别处先交了"]] as const)
+  test(`words written on after coming back are all kept when the box goes: ${name}`, { skip, timeout: 60_000 }, async t => {
+    assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+    const dist = await pages();
+    const [, gone, why] = boxes.find(box => box.name === name)!.gone.find(item => item[0] === change)!;
+    const { page, sent } = await open(t, dist, scene(task));
+    await toTask(page);
+    const box = page.getByRole("textbox", { name: label });
+    await box.fill(early);
+    await toToday(page);
+    await toTask(page);
+    await box.fill(later);
+    await changed(page, gone.task);
+    await alerts(page, later).filter({ hasText: why }).waitFor({ timeout: 5_000 });
+    assert.equal(await alerts(page, early).count(), 1, "told once, in full");
+    assert.deepEqual(typedKeys(await drafts(sent)), []);
+  });
+
+test("what is written while words are being kept is not cleared with them", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const [, gone] = boxes.find(box => box.name === "真用")!.gone[0]!;
+
+  /** Typed; the box goes and keeping is slow; the box comes back and more is written into it. */
+  const writtenOn = async (t: TestContext) => {
+    const opened = await open(t, dist, scene(using));
+    await toTask(opened.page);
+    const box = opened.page.getByRole("textbox", { name: "用的时候看到了什么" });
+    await box.fill(early);
+    await holdKeeping(opened.page);
+    await changed(opened.page, gone.task);
+    await keeping(opened.page);
+    await changed(opened.page, using);
+    await box.fill(later);
+    return { ...opened, box };
+  };
+
+  await t.test("框还在屏幕上：后写的留在框里，框再没了也说得到", async t => {
+    const { page, sent, box } = await writtenOn(t);
+    await letKeep(page);
+    await alerts(page, early).first().waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.equal(await box.inputValue(), later);
+    assert.equal((await drafts(sent))[`words:${taskId}:${first.id}:use`], later);
+    await changed(page, gone.task);
+    await keeping(page);
+    await letKeep(page);
+    await alerts(page, later).waitFor({ timeout: 5_000 });
+    assert.deepEqual(typedKeys(await drafts(sent)), []);
+  });
+
+  await t.test("框又没了才存好：两回的字都说到", async t => {
+    const { page, sent } = await writtenOn(t);
+    await changed(page, gone.task);
+    await page.waitForFunction(() => (window as any).held.length > 1, undefined, { timeout: 5_000 });
+    await letKeep(page);
+    await alerts(page, later).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "draft.write" && item[1].key.endsWith(":use") && !item[1].text), undefined, { timeout: 5_000 });
+    assert.deepEqual(typedKeys(await drafts(sent)), []);
+  });
+
+  await t.test("验收理由：存的时候改了那一处的话，改后的不清", async t => {
+    const { page, sent } = await open(t, dist, scene(review));
+    await toTask(page);
+    const main = page.locator("main"), reason = page.getByRole("textbox", { name: "第 1 处哪里不对" });
+    await main.getByRole("button", { name: "不对", exact: true }).click();
+    await reason.fill(early);
+    await holdKeeping(page);
+    await changed(page, { ...review, observations: [observation({ observer: other, observerKind: "agent", actorId: other, result: "failed" })] });
+    await keeping(page);
+    await changed(page, review);
+    await stood(page);
+    await main.getByRole("button", { name: "重看第 1 处" }).click();
+    await stood(page);
+    await main.getByRole("button", { name: "不对", exact: true }).click();
+    await reason.fill("换了一句");
+    await letKeep(page);
+    await alerts(page, early).waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.equal(await reason.inputValue(), "换了一句");
+    assert.match((await drafts(sent))[`check:${taskId}`]!, /换了一句/);
+  });
+});
+
 test("words typed and not sent are told when their box is gone: the answer on a question card", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -280,21 +382,29 @@ test("what a person wrote is shown where it is kept: an opinion, a verdict from 
   });
 });
 
-test("a Task that takes no record of use has no box for one", { skip, timeout: 60_000 }, async t => {
+test("there is a box for how it served only where the service would take it", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const good = { id: uuid(600), deliveryId: first.id, actorId: me, result: "good", seen: "对得上", where: plan.where, usedAt: at(10), createdAt: at(10) };
-  const used = (records: unknown[]) => ({ boundary: "used", met: records.length > 0, handedOver: { handedOverAt: at(4) }, liveUse: { plan, records } });
-  // Closing words the Task anew, so the delivery that was used no longer reads as the current one.
-  for (const [name, state, records] of [["办完了", "done", [good]], ["取消了", "cancelled", []], ["重开了", "todo", []]] as const) await t.test(name, async t => {
-    const change = moved(detail({ deliveries: [first], completion: used([...records]) }), state);
-    const { page } = await open(t, dist, scene(change.task, {}, change.history));
+  const record = (result: "good" | "bad") => ({ id: uuid(600), deliveryId: first.id, actorId: result === "good" ? me : other, result, seen: "对得上", where: plan.where, usedAt: at(10), createdAt: at(10) });
+  const served = (records: unknown[], handedOver: unknown = { handedOverAt: at(4) }) => ({ boundary: "used", met: false, handedOver, liveUse: { plan, records } });
+  const box = async (name: string, task: unknown, revisions: unknown[], there: number, records = 0) => t.test(name, async t => {
+    const { page } = await open(t, dist, scene(task, {}, revisions));
     await toTask(page);
     const main = page.locator("main");
-    if (records.length) await main.getByRole("list", { name: "用过的记录" }).getByText("对得上").waitFor({ timeout: 5_000 });
-    assert.equal(await main.getByRole("textbox", { name: "用的时候看到了什么" }).count(), 0);
-    assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), 0);
+    if (records) await main.getByRole("list", { name: "用过的记录" }).getByText("对得上").waitFor({ timeout: 5_000 });
+    assert.equal(await main.getByRole("textbox", { name: "用的时候看到了什么" }).count(), there);
+    assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), there);
   });
+  await box("进行中、交了", detail({ deliveries: [first], completion: served([]) }), begun, 1);
+  // Closing words the Task anew, so the delivery that was used no longer reads as the current one.
+  for (const [name, state, records] of [["办完了", "done", [record("good")]], ["取消了", "cancelled", []], ["重开了", "todo", []]] as const) {
+    const change = moved(detail({ deliveries: [first], completion: served([...records]) }), state);
+    await box(name, change.task, change.history, 0, records.length);
+  }
+  const reworded = moved(detail({ deliveries: [first], completion: served([]) }), "in_progress");
+  await box("交了以后改了任务", reworded.task, reworded.history, 0);
+  await box("记了不好用、退回了", detail({ deliveries: [first], completion: served([record("bad")], null) }), begun, 0);
+  await box("自己交过这件任务", detail({ deliveries: [{ ...first, actorId: me }], completion: served([]) }), begun, 0);
 });
 
 test("a Task in a queue says what it waits for, not that it can be started", { skip, timeout: 120_000 }, async t => {
@@ -310,6 +420,20 @@ test("a Task in a queue says what it waits for, not that it can be started", { s
     ["停在别的事上", { state: "suspended", suspendReason: "CONFIRMATION_TIMEOUT: no answer in time" }, "开工停住了，要统筹处理", 1],
     ["不在队伍里", null, "可以开工了", 1],
   ];
+  // A queue that was not read is not a queue the Task is not in.
+  const unread = (code: string | null) => ({ data: null, readAt: null, freshness: code ? "failed" : "checking", error: code ? { code, message: "读不到" } : null });
+  for (const [name, snapshot, expected, buttons] of [["还在读", unread(null), "还不知道能不能开工", 1], ["读不到", unread("CLIENT_ERROR"), "没读到开工队伍，还不知道能不能开工", 0],
+    ["服务没有队伍这回事", unread("HTTP_404"), "可以开工了", 1]] as const) await t.test(name, async t => {
+    const { page, sent } = await open(t, dist, scene(todo, { resources: { [`resource:taskLine:${taskId}`]: snapshot } }));
+    await toTask(page);
+    const main = page.locator("main");
+    await main.getByText(expected, { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await main.getByText("可以开工了", { exact: true }).count(), expected === "可以开工了" ? 1 : 0);
+    assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), buttons);
+    // Nothing is asked of the lead while it is being read.
+    if (name === "还在读") await main.getByRole("button", { name: "让统筹开工" }).click({ force: true });
+    assert.deepEqual(await sent("chat.send"), []);
+  });
   for (const [name, entry, expected, buttons] of cases) await t.test(name, async t => {
     const { page } = await open(t, dist, scene(todo, line(entry)));
     await toTask(page);

@@ -165,6 +165,8 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
     [`resource:inputs:${sessionId}`]: read([]),
+    // In no Session's queue.
+    [`resource:taskLine:${taskId}`]: read({ entry: null }),
     ...scene.resources,
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };

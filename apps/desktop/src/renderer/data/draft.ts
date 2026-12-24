@@ -6,6 +6,12 @@ export function writeDraft(spaceId: string, key: string, text: string): void {
   if (box) box.type(text); else void ask("draft.write", { spaceId, key, text });
 }
 
+/** A draft as it is now: in its box when one is on screen, which is ahead of what a reading under way brings. */
+export async function draftText(spaceId: string, key: string): Promise<string> {
+  const reply = await ask("draft.read", { spaceId, key });
+  return DraftBox.shown(spaceId, key)?.kept() ?? (reply.ok ? reply.value.text : "");
+}
+
 /** What one input box shows of a draft, and what the person types into it. */
 export class DraftBox {
   /** The boxes on screen, so words put back into a draft from elsewhere appear there. */

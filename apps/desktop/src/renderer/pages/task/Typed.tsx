@@ -4,7 +4,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { withMark, wordsIn } from "../../../shared/task-check";
-import { DraftBox, writeDraft } from "../../data/draft";
+import { draftText, writeDraft } from "../../data/draft";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { notThere } from "../trust";
 import { tellLost } from "./send";
@@ -34,8 +34,15 @@ export function useOnScreen(keys: readonly string[]): void {
 /** A place of the verdict, whose words are kept among the marks of one delivery and revision. */
 export const placeKey = (taskId: string, deliveryId: string, revisionId: string, place: number) => `check:${taskId}:${deliveryId}:${revisionId}:${place}`;
 
-/** Words that are kept, the draft they are in, and the box they were typed into. */
-interface Item { draft: string; words: string; box: Typed; screen: string }
+/** A box that had words kept when the drafts were listed, and the draft they are in. The words are read when they are needed: more may be typed. */
+interface Item { draft: string; box: Typed; screen: string }
+
+/** The words a draft holds for this box; empty: none. */
+function wordsFor(text: string, box: Typed): string {
+  if (box.box !== "check") return text.trim() ? text : "";
+  return wordsIn(text).find(each => each.deliveryId === box.delivery && each.taskRevisionId === box.revision && each.place === box.place)?.words ?? "";
+}
+
 
 const none: never[] = [];
 
@@ -53,13 +60,13 @@ export function TypedKeeper({ at }: { at: string }) {
       for (const { key, text } of typed.value.drafts) {
         const [, taskId, of, what] = key.split(":");
         if (!taskId || of === undefined || !text.trim()) continue;
-        if (what === "use" || what === "opinion") add(taskId, { draft: key, words: text, box: { box: what, delivery: of }, screen: key.toLowerCase() });
-        else if (what === "handoff-return" || what === "handoff-result") add(taskId, { draft: key, words: text, box: { box: what, revision: of }, screen: key.toLowerCase() });
+        if (what === "use" || what === "opinion") add(taskId, { draft: key, box: { box: what, delivery: of }, screen: key.toLowerCase() });
+        else if (what === "handoff-return" || what === "handoff-result") add(taskId, { draft: key, box: { box: what, revision: of }, screen: key.toLowerCase() });
       }
       for (const { key, text } of checks.value.drafts) {
         const taskId = key.slice("check:".length);
-        for (const { deliveryId, taskRevisionId, place, words } of wordsIn(text))
-          add(taskId, { draft: key, words, box: { box: "check", delivery: deliveryId, revision: taskRevisionId, place }, screen: placeKey(taskId, deliveryId, taskRevisionId, place).toLowerCase() });
+        for (const { deliveryId, taskRevisionId, place } of wordsIn(text))
+          add(taskId, { draft: key, box: { box: "check", delivery: deliveryId, revision: taskRevisionId, place }, screen: placeKey(taskId, deliveryId, taskRevisionId, place).toLowerCase() });
       }
       setTasks([...by]);
     });
@@ -92,16 +99,20 @@ function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
     void (async () => {
       for (const [about, found] of lost) {
         const { draft, why } = found[0]!;
-        const reply = await ask("draft.read", { spaceId, key: draft });
-        const text = DraftBox.shown(spaceId, draft)?.kept() ?? (reply.ok ? reply.value.text : "");
+        const text = await draftText(spaceId, draft);
+        const held = found.flatMap(item => { const words = wordsFor(text, item.box); return words ? [{ ...item, words }] : []; });
         // Gone meanwhile: another pass told it, or it was sent.
-        if (!live || !text.trim()) continue;
-        const words = found.map(item => item.box.box === "check" && item.box.place ? `第 ${item.box.place} 处：${item.words}` : item.words).join("\n");
+        if (!live || !held.length) continue;
+        const words = held.map(item => item.box.box === "check" && item.box.place ? `第 ${item.box.place} 处：${item.words}` : item.words).join("\n");
         // By the words too: a box that comes back and goes again does not write over what has not been seen.
         const mark = [...words].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) | 0, 0);
         if (!await tellLost(spaceId, `${mark}:${about}`, { line: `任务${title ? `“${title}”` : ""}上写了一半的话没发出去：${why}`, words })) continue;
-        writeDraft(spaceId, draft, found.reduce((left, item) => item.box.box === "check"
-          ? withMark(left, { taskId, deliveryId: item.box.delivery, taskRevisionId: item.box.revision }, String(item.box.place), null) : "", text));
+        // Only what was kept is cleared: not what was written while it was being kept, and nothing of a box that is back on screen.
+        const now = await draftText(spaceId, draft);
+        const kept = held.filter(item => !up.has(item.screen) && wordsFor(now, item.box) === item.words);
+        if (!kept.length) continue;
+        writeDraft(spaceId, draft, kept.reduce((left, item) => item.box.box === "check"
+          ? withMark(left, { taskId, deliveryId: item.box.delivery, taskRevisionId: item.box.revision }, String(item.box.place), null) : "", now));
       }
     })();
     return () => { live = false; };

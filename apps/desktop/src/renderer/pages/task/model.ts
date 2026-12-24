@@ -131,6 +131,17 @@ export function queuedWords(entry: Pick<SessionLineEntry, "state" | "suspendReas
   return { words: `在等：${lacking.join("、") || "能力"}`, waits: true };
 }
 
+/**
+ * Whether the service takes this person's record of how it served, now: only of a Task under way, on its latest delivery, of the wording it has,
+ * while that one still counts as handed over, from the agreed user who did not deliver it, until somebody has recorded that it served well.
+ */
+export function mayRecordUse(detail: Facts, me: string): boolean {
+  const delivery = currentDelivery(detail), live = detail.completion?.liveUse;
+  return detail.completion?.boundary === "used" && detail.task.state === "in_progress" && !!detail.completion.handedOver && !!delivery
+    && live?.plan?.by === me && !(detail.deliveries ?? []).some(item => (item.submittedByActorId ?? item.actorId) === me)
+    && !(live.records ?? []).some(record => record.result === "good" && record.deliveryId === delivery.id);
+}
+
 /** What others saw of this delivery: not me. */
 export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);

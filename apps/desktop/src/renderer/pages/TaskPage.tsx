@@ -23,10 +23,10 @@ import { Before, type Tell } from "./task/Before";
 import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
-import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
+import { asksMe, currentDelivery, mayRecordUse, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
-import { useCurrent } from "./trust";
+import { notThere, useCurrent, useTrust } from "./trust";
 import { askedOf } from "./today/order";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
@@ -83,7 +83,9 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
   const history = useResource("taskRevisions", taskId), revisions = history.data?.map(item => item.revision) ?? null;
   const assigned = useResource("taskAssignment", taskId), assignment = assigned.data?.assignment ?? null;
-  const queue = useResource("taskLine", taskId).data?.entry;
+  // A queue the service does not have at all holds nothing; one that was not read says nothing.
+  const line = useResource("taskLine", taskId), lineTrust = useTrust(line);
+  const queue = notThere(line) ? { trust: "fresh" as const, entry: null } : { trust: lineTrust, entry: line.data?.entry ?? null };
   // What a press goes by: the Task and how it stands, who has it, and where the goal map puts it.
   const current = useCurrent(useResource("task", taskId), assigned, map), pulls = useResource("taskPullRequests", taskId).data;
 
@@ -179,8 +181,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   // ---- 做完了 ----------------------------------------------------------------------------------------------------------------------------------
   const records = detail.completion?.liveUse?.records ?? [];
   const useful = (detail.completion?.boundary === "used") && (records.length > 0 || !!detail.completion?.handedOver);
-  // The service takes a record of use only of a Task under way: none that is closed, or back to be started anew, has a box for one.
-  const asksUse = useful && task.state === "in_progress" && detail.completion?.liveUse?.plan?.by === me && !records.some(record => record.result === "good" && record.deliveryId === delivery?.id);
+  const asksUse = mayRecordUse(detail, me);
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 
@@ -271,7 +272,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} line={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
