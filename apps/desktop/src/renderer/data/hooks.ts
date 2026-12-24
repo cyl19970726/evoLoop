@@ -5,10 +5,11 @@ import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
+import type { AppView, ChatTarget, Failure, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
 import { marksElsewhere, marksIn, onlyOf, taskCheckKey, withMark, withoutMarks, type DeliveryRef, type PlaceMark, type TaskMarks } from "../../shared/task-check";
 import { DraftBox } from "./draft";
+import { partOf, type SceneRead, type SceneReads } from "../../shared/scene";
 import { ask, topicValue, watchTopic } from "./store";
 
 export { ask } from "./store";
@@ -55,6 +56,46 @@ export function useResourceIf<N extends ObjectName>(name: N, id: string | null):
   const { id: spaceId } = useSpace();
   const topic: Topic | null = id === null ? null : { kind: "resource", spaceId, ref: { name, id } as ResourceRef };
   return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
+}
+
+/** A list that may not be wanted at all: then it is not asked for. */
+export function useListIf<N extends ListName>(name: N, wanted: boolean): Snapshot<ResourceTypes[N]> {
+  const { id: spaceId } = useSpace();
+  const topic: Topic | null = wanted ? { kind: "resource", spaceId, ref: { name } as ResourceRef } : null;
+  return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
+}
+
+/** The service watches a directory only while it is being read: asked again now and then, though nothing was said. */
+const lookAgainMs = 10 * 60_000;
+export interface Reading<T> { /** The last that was read; it stays while it is read again. */ data: T | null; error: Failure | null; reading: boolean }
+
+/** One reading of a session's scene, read again when the service says that part changed. Null: nothing is read. Kept only while it is on screen. */
+export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read: (SceneRead & { name: N }) | null): Reading<SceneReads[N]> {
+  const { id: spaceId } = useSpace(), key = read && JSON.stringify([sessionId, read]);
+  const [state, setState] = useState<Reading<SceneReads[N]> & { key: string | null }>({ key: null, data: null, error: null, reading: false });
+  useEffect(() => {
+    if (!key) return;
+    const [id, wanted] = JSON.parse(key) as [string, SceneRead];
+    let gone = false, busy = false, more = false;
+    const run = async () => {
+      // One at a time: what changes while it is read is read once more after.
+      if (busy) { more = true; return; }
+      busy = true;
+      do {
+        more = false;
+        setState(before => ({ key, data: before.key === key ? before.data : null, error: before.key === key ? before.error : null, reading: true }));
+        const reply = await ask("scene.read", { spaceId, sessionId: id, read: wanted });
+        if (gone) return;
+        setState(before => reply.ok ? { key, data: reply.value as SceneReads[N], error: null, reading: false } : { key, data: before.data, error: reply.error, reading: false });
+      } while (more);
+      busy = false;
+    };
+    const leave = window.evoloop.subscribe({ kind: "scene", spaceId, sessionId: id }, push => { if (push.what?.includes(partOf[wanted.name])) void run(); });
+    const timer = setInterval(() => void run(), lookAgainMs);
+    void run();
+    return () => { gone = true; clearInterval(timer); leave(); };
+  }, [key, spaceId]);
+  return state.key === key ? state : { data: null, error: null, reading: key !== null };
 }
 
 /**
