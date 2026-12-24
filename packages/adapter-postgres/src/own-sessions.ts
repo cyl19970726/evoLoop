@@ -14,6 +14,14 @@ export const teamSessionSql = (project: string, session: string) =>
   `NOT EXISTS (SELECT 1 FROM runtime_session own_run JOIN own_session_role own_role ON own_role.project_id=own_run.project_id
     AND own_role.role_id::text=own_run.role_id WHERE own_run.project_id=${project} AND own_run.session_id=${session})`;
 
+/**
+ * Who reads an own Session: who opened it, by whichever Session its seat has or had. This is the one rule, in SQL for the reads
+ * that pick their own rows; `openerOf` answers the same for the rest.
+ */
+export const openedBySql = (project: string, session: string, actor: string) =>
+  `EXISTS (SELECT 1 FROM own_session opened WHERE opened.project_id=${project} AND opened.owner_actor_id=${actor} AND (opened.session_id=${session}
+    OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=opened.project_id AND had.seat_id=opened.seat_id AND had.session_id=${session})))`;
+
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const record = (r: QueryResultRow): OwnSessionRecord => ({
   projectId: r.project_id, id: r.own_session_id, seatId: r.seat_id, sessionId: r.session_id, roleId: r.role_id,
@@ -37,6 +45,12 @@ export class PgOwnSessions implements OwnSessionStore {
   async list() {
     const r = await this.client.query("SELECT * FROM own_session WHERE project_id=$1 ORDER BY last_at DESC,own_session_id", [this.projectId]);
     return r.rows.map(record);
+  }
+  async openerOf(of: { sessionId: string } | { seatId: string }) {
+    const r = await this.client.query(`SELECT owner_actor_id FROM own_session o WHERE project_id=$1 AND ${"seatId" in of ? "seat_id=$2"
+      : "(session_id=$2 OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=o.project_id AND had.seat_id=o.seat_id AND had.session_id=$2))"} LIMIT 1`,
+    [this.projectId, "seatId" in of ? of.seatId : of.sessionId]);
+    return r.rows[0]?.owner_actor_id as string | undefined ?? null;
   }
   async operation(operationId: string): Promise<OwnSessionOperation | null> {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];

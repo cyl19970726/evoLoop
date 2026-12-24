@@ -637,12 +637,20 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
 };
 const sceneRoot = process.env.EVOLOOP_SCENE_ROOT ?? join(dirname(blobRoot), "scene");
 if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_SCENE_ROOT must be an absolute data directory outside the development checkout.");
+/** The project owner for own Sessions, their terminals, previews and undo; null when the settings name none that can be. */
+async function configuredOwner(projectId: string): Promise<string | null> {
+  const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  const project = current.ownSessions?.projects.find(value => value.projectId === projectId);
+  return ownerFault(projectId, project, await currentIdentity()) ? null : ownSessionOwner(projectId, project, current.projectOwners);
+}
 /**
  * What a Session changes, holds and runs (docs/architecture/session-scene.md). Copies of the working tree, and with them undo, are made only for
- * the Sessions `own` names; until the owner can open their own there are none, and every other Session's Turns start exactly as before.
+ * the owner's own Sessions; every other Session's Turns start exactly as before.
  */
-const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, own: () => null, canWrite: lease.canWrite,
-  isOwner: async (projectId, actorId) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId),
+const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, canWrite: lease.canWrite,
+  own: (projectId, sessionId) => ownSessionSnapshot.sceneOf(projectId, sessionId),
+  isOwner: async (projectId, actorId) => await configuredOwner(projectId) === actorId,
+  terminalPids: sessionId => terminalManager.terminalPids(sessionId),
   lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
 /** One runtime, or one per driven provider behind a router; each Session goes to the runtime it was reserved for. */
 const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
@@ -1433,11 +1441,7 @@ const pagesOriginOf = (url: string | undefined): string | null => { try { return
 const terminalOwnSession = (projectId: string, sessionId: string): Promise<OwnSessionFacts | null> => ownSessions.ownSession(projectId, sessionId);
 const terminalGate: GateDeps = {
   identities: currentIdentity,
-  owner: async projectId => {
-    const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    const project = current.ownSessions?.projects.find(value => value.projectId === projectId);
-    return ownerFault(projectId, project, await currentIdentity()) ? null : ownSessionOwner(projectId, project, current.projectOwners);
-  },
+  owner: configuredOwner,
   settings: async projectId => {
     const own = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions;
     const entry = own?.projects.find(value => value.projectId === projectId);
@@ -1543,7 +1547,9 @@ const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: 
   roots: new MachineCredentialSource().current()?.allowedRoots ?? null,
   nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); },
   hooks: { closeTerminals: (projectId, sessionId, why) => terminalManager.closeSession(projectId, sessionId, why),
-    openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId) } });
+    openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
+    latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
+    warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;

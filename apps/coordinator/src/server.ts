@@ -343,6 +343,18 @@ export async function buildServer(options: {
       return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
     }
   });
+  // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
+  // Workers are held to their own Sessions by their routes.
+  const ownSessions = options.ownSessions;
+  if (ownSessions) app.addHook("preHandler", async (request, reply) => {
+    if (request.method !== "GET" || !request.principal || request.workerIdentity) return;
+    const at = (request.params ?? {}) as { projectId?: string; sessionId?: string; seatId?: string; id?: string; key?: string };
+    const sessionId = at.sessionId ?? (request.routeOptions.url?.includes("/runtime/sessions/:id") ? at.id : /^owned:(.*)$/.exec(at.key ?? "")?.[1]);
+    const of = sessionId ? { sessionId } : at.seatId ? { seatId: at.seatId } : null;
+    // An ID of another shape is for the route to refuse.
+    if (!of || ![at.projectId, sessionId ?? at.seatId].every(id => z.uuid().safeParse(id).success)) return;
+    if (await ownSessions.hiddenFrom(at.projectId!, of, request.principal.actorId)) return reply.code(404).send({ code: "NOT_FOUND", message: "Session was not found" });
+  });
   // Body-aware scope authorization applies to every worker API request, including plugin routes.
   app.addHook("preValidation", async (request, reply) => {
     if (request.workerIdentity && (!options.workers || !await authorizeWorkerRequest(request.workerIdentity,

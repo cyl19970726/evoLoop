@@ -50,7 +50,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   sessionAssignments?: SessionAssignmentReader;
   leaderNoticePackets?: LeaderNoticePacketReader;
   sessionLines?: SessionLineReader;
-  sessionObservation?(scope: string): SessionObservationReader;
+  /** `viewer`: whose own Sessions can also be read by their key. */
+  sessionObservation?(scope: string, viewer?: string): SessionObservationReader;
   allocationRelations?(scope: string): AllocationRelationsReader;
   /** Project-scoped, verified cognition decision and terminal outcome for explicit Task acceptance. */
   getCognitiveClosureFact?(decisionId: string): Promise<CognitiveClosureFact | null>;

@@ -159,6 +159,12 @@ export class OwnSessionService {
     return found ? { id: found.id, state: found.state, ownerActorId: found.owner, cwd: found.cwd } : null;
   }
 
+  /** An own Session, or its seat, that somebody else opened. */
+  async hiddenFrom(projectId: string, of: { sessionId: string } | { seatId: string }, actorId: string): Promise<boolean> {
+    const opener = await this.read(projectId, records => records.openerOf(of));
+    return opener !== null && opener !== actorId;
+  }
+
   private read<T>(projectId: string, action: (records: OwnSessionStore, reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0]) => Promise<T>) {
     return this.deps.uow.read(projectId, reader => action(store(reader), reader));
   }

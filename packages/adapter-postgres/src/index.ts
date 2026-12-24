@@ -183,7 +183,7 @@ export class PgReader implements Reader {
   getPreTurnReviewDecision(id:string){return this.runtime.getPreTurnReviewDecision(id);}
   readonly taskTiming: PgTaskTimingQueries;
   readonly attention: PgTaskAttention;
-  sessionObservation(scope: string) { return new PgSessionObservation(this.client, this.projectId, scope); }
+  sessionObservation(scope: string, viewer?: string) { return new PgSessionObservation(this.client, this.projectId, scope, viewer); }
   allocationRelations(scope: string) { return new PgAllocationRelations(this.client, this.projectId, scope); }
   readonly queue: PgResidentQueue;
   readonly sessionMessages: PgSessionMessages;

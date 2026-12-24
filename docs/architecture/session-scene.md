@@ -2,7 +2,7 @@
 
 这一页回答：一个会话的工作目录里改了什么、有哪些文件、在跑什么、最近一次检查过没过，从哪里读；一轮改坏了怎样退回去，什么时候退不了，会不会退掉使用者自己写的东西。读者是写客户端的人，和要在服务里用到这些的人。
 
-**状态：服务这边已实现，页面还没接。** “撤销本轮”只给使用者自己开的会话。自己开会话这一块还没合入，所以现在没有会话能撤销；读取对所有会话都能用。代码在 `apps/coordinator/src/scene/`，类型在 `packages/contracts/src/scene.ts`（`@evoloop/contracts/scene`）。
+**状态：服务这边已实现，已接上[自己开的会话](own-sessions.md)。** “撤销本轮”只给使用者自己开的会话，读取对所有会话都能用（自开会话只有开的人读得到）。终端“正在干活、干完了”那条线（`terminalActive`）还没接。代码在 `apps/coordinator/src/scene/`，类型在 `packages/contracts/src/scene.ts`（`@evoloop/contracts/scene`）。
 
 ## 1. 接口
 
@@ -164,4 +164,4 @@
 | `servesPort(projectId, sessionId, port)` | 本机预览 |
 | `forget(worktree)` | 会话结束，马上清掉它的快照 |
 
-`main.ts` 里 `createScene` 的 `own` 决定哪些会话存快照、能撤销。它在每次开轮前都会被问，所以必须从内存里答。
+`main.ts` 里 `createScene` 的 `own` 决定哪些会话存快照、能撤销：有工作树的自开会话。它在每次开轮前都会被问，所以从内存里的记录答。
