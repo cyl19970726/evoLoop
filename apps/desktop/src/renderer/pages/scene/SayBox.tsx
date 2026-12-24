@@ -4,13 +4,14 @@ import { Button } from "@evoloop/ui";
 import type { SceneProps } from "../session/slot";
 import { useIO } from "./io";
 
-export function SayBox({ props, inline = false, style }: { props: SceneProps; inline?: boolean; style?: CSSProperties }) {
+/** `focus`: the pick was a press made to say something about it. Words marked by the mouse may be there to be copied, so they keep the cursor. */
+export function SayBox({ props, focus, inline = false, style }: { props: SceneProps; focus: boolean; inline?: boolean; style?: CSSProperties }) {
   const [words, setWords] = useIO().useKept(`scene-say:${props.sessionId}`);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   // Without scrolling to it: what the person was looking at stays put.
-  useEffect(() => { box.current?.focus({ preventScroll: true }); }, [props.pointed]);
+  useEffect(() => { if (focus) box.current?.focus({ preventScroll: true }); }, [props.pointed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async () => {
     const said = words.trim();

@@ -9,7 +9,8 @@ const lineOf = (node: Node | null) => (node instanceof Element ? node : node?.pa
 const read = (element: HTMLElement) => ({ group: element.dataset.group ?? "", line: Number(element.dataset.line) });
 const span = (group: string, a: number, b: number): Range => ({ group, from: Math.min(a, b), to: Math.max(a, b) });
 
-export function useLines(picked: (range: Range) => void) {
+/** `byNumber`: picked by the line numbers, which is for saying something; otherwise words were marked, which may be for copying. */
+export function useLines(picked: (range: Range, byNumber: boolean) => void) {
   const [dragging, setDragging] = useState<Range | null>(null);
   const anchor = useRef<{ group: string; line: number } | null>(null), drag = useRef<Range | null>(null);
   const latest = useRef(picked);
@@ -26,7 +27,7 @@ export function useLines(picked: (range: Range) => void) {
       if (!event.shiftKey || anchor.current?.group !== at.group) anchor.current = at;
       move(span(at.group, anchor.current!.line, at.line));
       // Let go anywhere, also outside the list.
-      window.addEventListener("pointerup", () => { const range = drag.current; drag.current = null; setDragging(null); if (range) latest.current(range); }, { once: true });
+      window.addEventListener("pointerup", () => { const range = drag.current; drag.current = null; setDragging(null); if (range) latest.current(range, true); }, { once: true });
     },
     onPointerOver(event: PointerEvent) {
       if (!drag.current) return;
@@ -44,7 +45,7 @@ export function useLines(picked: (range: Range) => void) {
       const a = read(start), b = read(end);
       if (a.group !== b.group) return;
       anchor.current = a;
-      latest.current(span(a.group, a.line, b.line));
+      latest.current(span(a.group, a.line, b.line), false);
     },
   };
   return { dragging, handlers };
