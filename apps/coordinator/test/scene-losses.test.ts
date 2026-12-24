@@ -215,7 +215,7 @@ test("what runs cannot be told: no undo until it can, and the page hears when to
     const refused = await w.post("undo", { operationId: randomUUID(), turnId: "turn-1", expectedTree: now.tree }); assert.equal(refused.status, 409, name); assert.equal(w.read("a.txt"), "agent\n"); }
   tools.ps = ps; assert.match(await reasonOf(w), runs);
   if (process.platform === "darwin") { for (const body of ["exit 1", "exit 2"]) { tools.lsof = fake("lsof", body); assert.match(await reasonOf(w), UNCLEAR, `lsof ${body}`); } tools.lsof = lsof; }
-  await agent.stop(watch); assert.equal(await reasonOf(w), "available");
+  await agent.stop(watch); await pause(2_100); assert.equal(await reasonOf(w), "available");
   heard.length = 0; tools.ps = fake("ps", "exit 1"); assert.match(await reasonOf(w), UNCLEAR); tools.ps = ps; await pause(3_500); assert.ok(heard.some(what => what.includes("changes")), "said by itself after a while");
 });
 test("stopped just as a command was begun: no undo before it had the time to show", async t => {
