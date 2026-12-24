@@ -14,11 +14,21 @@ import { Story } from "./Spec";
 
 export type Run = (command: { type: PageCommandType; operationId: string } & Record<string, unknown>) => Promise<Reply<CommandOutcome>>;
 
-/** A hand-off that still stands: somebody has the Task, or has handed in and waits to be checked. */
-export const handedTo = (detail: Pick<TaskDetail, "task" | "personalHandoff">) => {
-  const handoff = detail.personalHandoff;
-  return handoff && detail.task.state !== "done" && detail.task.state !== "cancelled" && ["assigned", "accepted", "submitted"].includes(handoff.state) ? handoff : null;
-};
+/**
+ * Whose hands a personal hand-off leaves its Task in, in words; null: in nobody's by it. Every state is here: a new one does not compile until
+ * it is said what it means.
+ */
+export function givenWords({ state, recipientActorId, assignedBy }: NonNullable<TaskDetail["personalHandoff"]>, me: string, name: (id: string) => string): string | null {
+  const mine = recipientActorId === me, who = name(recipientActorId), from = name(assignedBy);
+  switch (state) {
+    case "assigned": return mine ? "等你接手，见上面" : `交给${who}了，还没接`;
+    case "accepted": return mine ? "你接手了，做完在上面交结果" : `${who}接手了`;
+    case "submitted": return mine ? `结果交上去了，等${from}核对` : `${who}交了结果，等${from}核对`;
+    case "returned": return mine ? `已经退回给${from}，等${from}处理` : `${who}退回了，等${from}处理`;
+    // Let go by whoever gave it, or checked and recorded as a delivery.
+    case "released": case "reviewed": return null;
+  }
+}
 
 const main = "h-[34px] flex-none rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50";
 const other = "h-[34px] flex-none rounded-md border border-line-strong px-3.5 text-label font-semibold hover:bg-selected disabled:opacity-50";
@@ -60,7 +70,9 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
   });
   // Every answer writes its own words over the note: what was to be done is in the step that handed it over.
   const history = useResource("taskHandoffs", task.id);
-  const asked = handoff.state === "assigned" ? handoff.note : history.data?.items.find(item => item.state === "assigned" && item.version <= handoff.version)?.note
+  // Only from a history that has this very step: one read before it would give what an earlier hand-off asked for.
+  const steps = history.data?.items.some(item => item.version === handoff.version) ? history.data.items : [];
+  const asked = handoff.state === "assigned" ? handoff.note : steps.find(item => item.state === "assigned" && item.version <= handoff.version)?.note
     ?? (!history.data && history.freshness === "checking" ? undefined : null);
   const [returning, setReturning] = useState(false), [wanted, setWanted] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), settles = useSettles();

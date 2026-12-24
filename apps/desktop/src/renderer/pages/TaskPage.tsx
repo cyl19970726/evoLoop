@@ -20,7 +20,7 @@ import { refusalWords } from "./agent/words";
 import { useHeld } from "./today/held";
 import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
-import { Close, Handoff, handedTo, type Run } from "./task/Mine";
+import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
@@ -202,7 +202,8 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
     deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result } });
 
   // ---- What the Task itself waits for me to do ----------------------------------------------------------------------------------------------------
-  const given = handedTo(detail), personal = detail.personalHandoff;
+  const personal = detail.personalHandoff;
+  const given = personal && task.state !== "done" && task.state !== "cancelled" ? givenWords(personal, me, name) : null;
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
   const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me) === "关闭";
   const accepted = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1)?.reason ?? "验收通过";
@@ -227,7 +228,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
         {age}
       </PageHead>
       <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
-      {given && (given.recipientActorId === me || given.assignedBy === me && given.state === "submitted") || personal?.state === "returned" && task.state !== "done" && task.state !== "cancelled" && (personal.recipientActorId === me || personal.assignedBy === me)
+      {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
         : closing && delivery && <Close key={delivery.id} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
@@ -260,7 +261,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before detail={detail} asks={asks.state} current={current} given={!given ? null : givenWords(given, me, name)} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before detail={detail} asks={asks.state} current={current} given={given} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
@@ -271,13 +272,6 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
       </div>
     </TaskImages>
   );
-}
-
-/** Where a Task stands that somebody has by a personal hand-off. */
-function givenWords({ state, recipientActorId, assignedBy }: NonNullable<TaskDetail["personalHandoff"]>, me: string, name: (id: string) => string): string {
-  if (recipientActorId === me) return state === "assigned" ? "等你接手，见上面" : state === "accepted" ? "你接手了，做完在上面交结果" : `结果交上去了，等${name(assignedBy)}核对`;
-  const who = name(recipientActorId);
-  return state === "assigned" ? `交给${who}了，还没接` : state === "accepted" ? `${who}接手了` : `${who}交了结果，等核对`;
 }
 
 function Bar({ tabs }: { tabs: ReadonlyArray<readonly [string, string]> }) {

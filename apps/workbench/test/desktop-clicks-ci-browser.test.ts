@@ -2155,6 +2155,31 @@ test("the Task page: what only the person can do is said there, only on what is 
     assert.equal(await main.getByText("等你接手，见上面").count(), 0);
   });
 
+  await t.test("turned back to whoever gave it, a Task is not set going; let go, it can be again", async t => {
+    const returned = step("returned", 3, "这两天不在");
+    const { page } = await open(t, dist, scene(detail({ personalHandoff: returned })));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await main.getByText("已经退回给统筹，等统筹处理").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+    assert.equal(await main.getByText("可以开工了").count(), 0);
+    await push(page, resource, read(detail({ personalHandoff: step("released", 4, "先放着") })));
+    await start.waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("a history read before this hand-off does not give what an earlier one asked for", async t => {
+    const earlier = [step("accepted", 3, "接手了"), handoff], now = step("accepted", 6, "接手了");
+    const given = scene(detail({ personalHandoff: now }));
+    given.resources![history] = { ...read({ items: earlier, nextCursor: null }), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } };
+    const { page } = await open(t, dist, given);
+    await toTask(page);
+    const box = page.locator("main").getByRole("region", { name: "你接手的" });
+    await box.getByText("导出对不上").waitFor({ timeout: 5_000 });
+    assert.equal(await box.getByText("给老客打电话，记下怎么说的").count(), 0);
+    await push(page, history, read({ items: [now, step("assigned", 5, "原判据 1：甲\n退回原因：少两位"), ...earlier], nextCursor: null }));
+    await box.getByText("退回原因：少两位").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("nothing is set going or handed in on a Task that could not be read again", async t => {
     const { page } = await open(t, dist, scene(detail()));
     await toTask(page);
