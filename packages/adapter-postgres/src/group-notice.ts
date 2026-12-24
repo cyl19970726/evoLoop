@@ -22,15 +22,23 @@ export function noticeUuid(...parts: string[]): string {
 export class GroupNoticeConflict extends Error {
   constructor(readonly code: "NOTICE_OPERATION_CONFLICT" | "GROUP_NOT_FOUND", message: string) { super(message); }
 }
+/** A message the assistant sent to the gate naming this notice: the gate's verdict and, when it let it through, the send result. */
+export interface GroupNoticeRelay {
+  outboundId: string; verdict: string | null; rules: string[]; sendState: string | null; sentAt: string | null;
+  /** Stopped by the gate (verdict blocked): its first finding. Such a message never reached the group. */
+  blockedBecause: string | null;
+}
 /**
  * One group's delivery and what became of it: `deliveredAt` (the assistant's Session took the message), `handled` (it has handled it: its
- * Turn replied or completed), `relayed` (sent into the group through the gate, naming this notice: the gate's send results), `refusal` (not
- * delivered, and why).
+ * Turn replied or completed), `relayed` (messages sent to the gate naming this notice, with the gate's verdict), `inGroup` (one of them was
+ * let through and sent), `refusal` (not delivered, and why), `told` (the Leader was told it will not arrive), `earlier` (copies delivered to a
+ * Session the group has since left, not handled there; it was posted again to the new Session).
  */
 export interface GroupNoticeDelivery {
   groupId: string; groupLabel: string | null; messageId: string; sessionId: string | null; attempts: number; failures: number;
-  deliveredAt: string | null; handled: boolean; refusal: string | null; refusedAt: string | null;
-  relayed: Array<{ outboundId: string; sendState: string | null; sentAt: string | null }>;
+  deliveredAt: string | null; handled: boolean; refusal: string | null; refusedAt: string | null; told: boolean;
+  relayed: GroupNoticeRelay[]; inGroup: boolean;
+  earlier: Array<{ messageId: string; sessionId: string; deliveredAt: string; note: string }>;
 }
 export interface GroupNotice { noticeId: string; operationId: string; authorActorId: string; text: string; createdAt: string; deliveries: GroupNoticeDelivery[] }
 /** A delivery waiting to be posted, with the group's Session now (null: the group is retired) and whether that Session is ready. */
@@ -90,13 +98,18 @@ export class PgGroupNotices {
       LEFT JOIN message_group g ON g.project_id=d.project_id AND g.group_id=d.group_id
       LEFT JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.message_id
       WHERE d.project_id=$1 AND d.notice_id=$2 ORDER BY g.label, d.group_id`, [this.projectId, noticeId])).rows;
-    const relays = (await this.pool.query(`SELECT r.group_id, r.outbound_id, o.send_state, o.sent_at FROM group_notice_relay r
+    const relays = (await this.pool.query(`SELECT r.group_id, r.outbound_id, o.verdict, o.rules, o.findings, o.send_state, o.sent_at FROM group_notice_relay r
       LEFT JOIN group_outbound o ON o.project_id=r.project_id AND o.outbound_id=r.outbound_id WHERE r.project_id=$1 AND r.notice_id=$2 ORDER BY r.recorded_at`,
       [this.projectId, noticeId])).rows;
     return rows.map(row => ({ groupId: row.group_id, groupLabel: row.label ?? null, messageId: row.message_id, sessionId: row.session_id ?? null,
       attempts: Number(row.attempts), failures: Number(row.failures), deliveredAt: iso(row.posted_at),
       handled: row.message_state === "replied" || row.message_state === "completed_without_reply", refusal: row.refusal ?? null, refusedAt: iso(row.refused_at),
-      relayed: relays.filter(r => r.group_id === row.group_id).map(r => ({ outboundId: r.outbound_id, sendState: r.send_state ?? null, sentAt: iso(r.sent_at) })) }));
+      told: row.told_at != null,
+      relayed: relays.filter(r => r.group_id === row.group_id).map((r): GroupNoticeRelay => ({ outboundId: r.outbound_id, verdict: r.verdict ?? null,
+        rules: Array.isArray(r.rules) ? r.rules : [], sendState: r.send_state ?? null, sentAt: iso(r.sent_at),
+        blockedBecause: r.verdict === "blocked" ? (Array.isArray(r.findings) && r.findings[0]?.message ? String(r.findings[0].message) : "被发送闸拦下") : null })),
+      inGroup: relays.some(r => r.group_id === row.group_id && r.verdict !== "blocked" && r.send_state === "sent"),
+      earlier: Array.isArray(row.earlier) ? row.earlier : [] }));
   }
 
   /**
@@ -122,6 +135,37 @@ export class PgGroupNotices {
     await this.pool.query(`UPDATE group_notice_delivery SET refusal=$4, refused_at=$5 WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND posted_at IS NULL AND refusal IS NULL`,
       [this.projectId, noticeId, groupId, refusal.slice(0, 200), at]);
   }
+  /** The Session a message id was posted to, if it was: a post whose answer was lost is recorded as delivered, not posted elsewhere. */
+  async postedTo(messageId: string): Promise<string | null> {
+    return (await this.pool.query(`SELECT session_id FROM session_message WHERE project_id=$1 AND message_id=$2`, [this.projectId, messageId])).rows[0]?.session_id ?? null;
+  }
+  /**
+   * Copies delivered to a Session the group has since left and not handled there: each is posted again to the group's Session under a new
+   * message id (`nextMessageId`), the earlier copy kept. Returns how many.
+   */
+  async redeliverMoved(nextMessageId: (noticeId: string, groupId: string, round: number) => string): Promise<number> {
+    const moved = (await this.pool.query(`SELECT d.notice_id, d.group_id, d.message_id, d.session_id, d.posted_at, jsonb_array_length(d.earlier) AS round
+      FROM group_notice_delivery d JOIN message_group g ON g.project_id=d.project_id AND g.group_id=d.group_id AND g.state<>'retired'
+      LEFT JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.message_id
+      WHERE d.project_id=$1 AND d.posted_at IS NOT NULL AND d.session_id IS DISTINCT FROM g.session_id
+        AND (m.state IS NULL OR m.state NOT IN ('replied','completed_without_reply'))`, [this.projectId])).rows;
+    for (const row of moved)
+      await this.pool.query(`UPDATE group_notice_delivery SET earlier=earlier || $5::jsonb, message_id=$6, session_id=NULL, posted_at=NULL
+        WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND message_id=$4`, [this.projectId, row.notice_id, row.group_id, row.message_id,
+          JSON.stringify([{ messageId: row.message_id, sessionId: row.session_id, deliveredAt: iso(row.posted_at), note: "送到的是旧会话，没处理" }]),
+          nextMessageId(row.notice_id, row.group_id, Number(row.round) + 1)]);
+    return moved.length;
+  }
+  /** Copies that will not arrive and the Leader was not told yet, with the notice's words. */
+  async untold(): Promise<Array<{ noticeId: string; groupId: string; groupLabel: string | null; refusal: string; authorActorId: string; text: string }>> {
+    return (await this.pool.query(`SELECT d.notice_id, d.group_id, d.refusal, g.label, n.author_actor_id, n.text FROM group_notice_delivery d
+      JOIN group_notice n ON n.project_id=d.project_id AND n.notice_id=d.notice_id LEFT JOIN message_group g ON g.project_id=d.project_id AND g.group_id=d.group_id
+      WHERE d.project_id=$1 AND d.refusal IS NOT NULL AND d.told_at IS NULL ORDER BY d.refused_at, d.notice_id, d.group_id LIMIT 50`, [this.projectId])).rows
+      .map(r => ({ noticeId: r.notice_id, groupId: r.group_id, groupLabel: r.label ?? null, refusal: r.refusal, authorActorId: r.author_actor_id, text: r.text }));
+  }
+  async markTold(noticeId: string, groupId: string, at: string): Promise<void> {
+    await this.pool.query(`UPDATE group_notice_delivery SET told_at=$4 WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND told_at IS NULL`, [this.projectId, noticeId, groupId, at]);
+  }
   /** Refused because the Session was not ready: the next post is a new operation. */
   async countNotReady(noticeId: string, groupId: string): Promise<void> {
     await this.pool.query(`UPDATE group_notice_delivery SET attempts=attempts+1 WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND posted_at IS NULL`, [this.projectId, noticeId, groupId]);
@@ -135,7 +179,7 @@ export class PgGroupNotices {
   }
   /** Deliver again to one group whose delivery was refused: the same message id under a new operation. False: nothing refused there. */
   async retry(noticeId: string, groupId: string): Promise<boolean> {
-    return ((await this.pool.query(`UPDATE group_notice_delivery SET refusal=NULL, refused_at=NULL, failures=0, attempts=attempts+1
+    return ((await this.pool.query(`UPDATE group_notice_delivery SET refusal=NULL, refused_at=NULL, told_at=NULL, failures=0, attempts=attempts+1
       WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND posted_at IS NULL AND refusal IS NOT NULL`, [this.projectId, noticeId, groupId])).rowCount ?? 0) > 0;
   }
   /** A group send that named the notice: recorded when the notice was delivered to that group. Returns whether it was recorded. */

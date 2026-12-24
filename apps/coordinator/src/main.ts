@@ -111,6 +111,7 @@ import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/revi
 import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
+import { principalOf } from "./identity-principal.js";
 import { GroupNoticePump } from "./group-notices/pump.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
@@ -1207,11 +1208,8 @@ const trialReviewPump = new TrialReviewPump({ canWrite: lease.canWrite,
   integrations.staffing?.pollIntervalMs ?? 300000);
 // 群助手 harness (docs/architecture/group-assistant-harness.md): observe each settled group assistant Turn once, count platform rejections on
 // problem cards, and turn the threshold occurrence into a defect Task for the on-duty seat. Off unless the private groupHarness entry is enabled.
-const harnessPrincipal = async (projectId: string, actorId: string): Promise<Principal | null> => {
-  const item = (await currentIdentity()).find(value => value.actorId === actorId && value.projectIds.includes(projectId));
-  return item ? { actorId: item.actorId, projectIds: [...item.projectIds], permissions: [...item.permissions],
-    ...(item.decisions === undefined ? {} : { decisions: item.decisions }), identityKind: item.identityKind ?? "agent" } : null;
-};
+// Its Session list (sessionIds) included: an identity limited to some Sessions never reaches others through a loop acting as it.
+const harnessPrincipal = async (projectId: string, actorId: string): Promise<Principal | null> => principalOf(await currentIdentity(), projectId, actorId);
 const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.canWrite() && runner.nativeAdapter().isReady(),
   entries: groupHarnessWiring.entries,
   store: projectId => new PgGroupHarness(pool, projectId),
@@ -1250,6 +1248,13 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
 const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), projects: () => PgGroupNotices.projectsWaiting(pool),
   store: projectId => new PgGroupNotices(pool, projectId), principal: harnessPrincipal, now: clock.now,
   post: (sender, projectId, sessionId, content, messageId, operationId) => postAttentionMessage(service, sender, projectId, sessionId, content, messageId, operationId),
+  // A copy that will not arrive is told to the Leader's notice Session (leaderResultNotices), as its configured sender.
+  tellLeader: async (projectId, content, messageId, operationId) => {
+    const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
+    if (!target) return null;
+    const sender = target.senderActorId ? await harnessPrincipal(projectId, target.senderActorId) : null;
+    return postAttentionMessage(service, sender, projectId, target.sessionId, content, messageId, operationId);
+  },
   onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,

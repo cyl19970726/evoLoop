@@ -86,3 +86,39 @@ test("what became of each copy: waiting (ready first), delivered, handled, refus
   assert.equal((await notices.waiting()).some(w => w.noticeId === noticeId), false, "given up: no longer waiting");
   assert.ok((await PgGroupNotices.projectsWaiting(pool)).includes(p), "the first notice's copies still wait: the project is listed");
 });
+
+test("a relay the gate stopped is shown as stopped, with its reason, and is not in the group; a copy left on an old Session goes again; refusals wait to be told once", async () => {
+  const noticeId = randomUUID();
+  await notices.create({ noticeId, operationId: randomUUID(), authorActorId: "leader", text: "下周一起换新的出卡流程", groupIds: [groups[0]!, groups[1]!], at: at(20) });
+  const [toA] = (await notices.waiting()).filter(w => w.noticeId === noticeId && w.groupId === groups[0]);
+  // A was posted to its Session and its answer lost: the message is there.
+  await asReplica(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'leader','x','queued',1,$5,$5)`, [p, toA!.messageId, randomUUID(), sessions[0], at(21)]);
+  assert.equal(await notices.postedTo(toA!.messageId), sessions[0]);
+  await notices.markPosted(noticeId, groups[0]!, sessions[0]!, at(21));
+  // The assistant sent it to the gate twice: stopped once, then let through and sent.
+  const stopped = randomUUID(), sent = randomUUID();
+  for (const [id, verdict, state] of [[stopped, "blocked", null], [sent, "pass", "sent"]] as const) {
+    await asReplica(`INSERT INTO group_outbound(project_id,outbound_id,group_id,session_id,text,text_hash,kind,verdict,rules,findings,with_result,is_question,actor_id,created_at,send_state,sent_at,version)
+      VALUES($1,$2,$3,$4,'下周一起换新的出卡流程',$5,'message',$6,$7,$8,false,false,'assistant',$9,$10,$11,1)`, [p, id, groups[0], sessions[0], outboundTextHash("下周一起换新的出卡流程"),
+      verdict, verdict === "blocked" ? "{repeat}" : "{}", JSON.stringify(verdict === "blocked" ? [{ rule: "repeat", message: "跟最近发过的一条几乎一样" }] : []), at(22), state, state ? at(22) : null]);
+    await notices.recordRelay(noticeId, groups[0]!, id, at(22));
+  }
+  let a = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+  assert.deepEqual(a.relayed.map(r => [r.verdict, r.blockedBecause, r.sendState]), [["blocked", "跟最近发过的一条几乎一样", null], ["pass", null, "sent"]]);
+  assert.equal(a.inGroup, true, "the second one reached the group");
+  // The group moves to another Session before its assistant handled the copy: it goes again, the earlier copy kept.
+  await asReplica(`UPDATE message_group SET session_id=$3 WHERE project_id=$1 AND group_id=$2`, [p, groups[0], sessions[2]]);
+  assert.equal(await notices.redeliverMoved((n, g, round) => `${round}` === "1" ? randomUUID() : randomUUID()), 1);
+  a = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+  assert.deepEqual([a.deliveredAt, a.earlier.map(e => [e.sessionId, e.note])], [null, [[sessions[0], "送到的是旧会话，没处理"]]]);
+  assert.notEqual(a.messageId, toA!.messageId, "a new message id for the new Session");
+  assert.ok((await notices.waiting()).some(w => w.noticeId === noticeId && w.groupId === groups[0] && w.currentSessionId === sessions[2]));
+  await asReplica(`UPDATE message_group SET session_id=$3 WHERE project_id=$1 AND group_id=$2`, [p, groups[0], sessions[0]]);
+  // B is refused for good: waiting to be told, once.
+  await notices.markRefused(noticeId, groups[1]!, "MESSAGE_POST_REJECTED:FORBIDDEN", at(23));
+  assert.ok((await notices.untold()).some(u => u.noticeId === noticeId && u.groupId === groups[1] && u.refusal === "MESSAGE_POST_REJECTED:FORBIDDEN"));
+  await notices.markTold(noticeId, groups[1]!, at(24));
+  assert.ok(!(await notices.untold()).some(u => u.noticeId === noticeId && u.groupId === groups[1]));
+  assert.equal((await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[1])!.told, true);
+});

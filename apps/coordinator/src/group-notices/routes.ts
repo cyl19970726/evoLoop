@@ -33,6 +33,10 @@ export function registerGroupNoticeRoutes(app: FastifyInstance, service: Pick<Wo
     const p = z.strictObject({ projectId: uuid }).parse(request.params);
     const body = z.strictObject({ operationId: uuid, text: z.string().trim().min(1).max(4000), groupIds: z.array(uuid).min(1).max(50) }).parse(request.body);
     const who = await manager(request.principal, p.projectId);
+    // The copies are posted as their author, read again from this coordinator's identity file: an identity the Hub signed for one request is
+    // not there, so its notice could never be delivered. Said now, before anything is written.
+    if (who.origin === "hub")
+      throw new DomainError("FORBIDDEN", "A notice written through the Hub cannot be delivered: its copies are posted as their author, and the author must be an identity of this coordinator. Write it with this coordinator's own identity.");
     return conflict(() => notices(p.projectId).create({ noticeId: noticeUuid(p.projectId, body.operationId, "notice"), operationId: body.operationId,
       authorActorId: who.actorId, text: body.text, groupIds: body.groupIds, at: clock.now() }));
   });

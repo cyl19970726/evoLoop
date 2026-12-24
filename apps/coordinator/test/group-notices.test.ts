@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WaitingGroupNoticeDelivery } from "@evoloop/adapter-postgres/group-notice";
 import type { Principal } from "@evoloop/contracts";
-import { GroupNoticePump, groupNoticeText, type GroupNoticeStore } from "../src/group-notices/pump.ts";
+import { GroupNoticePump, groupNoticeText, undeliveredText, type GroupNoticeStore } from "../src/group-notices/pump.ts";
+import { principalOf } from "../src/identity-principal.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401", noticeId = "60000000-0000-4000-8000-000000000001";
 const groupA = "50000000-0000-4000-8000-00000000000a", groupB = "50000000-0000-4000-8000-00000000000b", groupC = "50000000-0000-4000-8000-00000000000c";
@@ -13,15 +14,20 @@ const leader: Principal = { actorId: "leader", projectIds: [projectId], permissi
 function store(deliveries: Array<Partial<WaitingGroupNoticeDelivery> & { groupId: string }>) {
   const rows = deliveries.map(d => ({ noticeId, groupLabel: null, messageId: `m-${d.groupId.slice(-1)}`, attempts: 0, authorActorId: "leader", text: "明天 10 点停机维护半小时",
     createdAt: "2026-12-24T03:00:00.000Z", currentSessionId: `s-${d.groupId.slice(-1)}`, ready: true, ...d }));
-  const outcome = new Map<string, string>(), failures = new Map<string, number>();
+  const outcome = new Map<string, string>(), failures = new Map<string, number>(), told: string[] = [], posted = new Map<string, string>(), moved = { calls: 0 };
   const s: GroupNoticeStore = {
+    postedTo: async messageId => posted.get(messageId) ?? null,
+    redeliverMoved: async () => { moved.calls += 1; return 0; },
+    untold: async () => rows.filter(r => outcome.has(r.groupId) && !outcome.get(r.groupId)!.startsWith("posted") && !told.includes(r.groupId))
+      .map(r => ({ noticeId, groupId: r.groupId, groupLabel: `${r.groupId.slice(-1)} 群`, refusal: outcome.get(r.groupId)!, authorActorId: r.authorActorId, text: r.text })),
+    markTold: async (_n, groupId) => { told.push(groupId); },
     waiting: async () => rows.filter(r => !outcome.has(r.groupId)).sort((x, y) => Number(y.ready && !!y.currentSessionId) - Number(x.ready && !!x.currentSessionId)),
     markPosted: async (_n, groupId, sessionId) => { outcome.set(groupId, `posted ${sessionId}`); },
     markRefused: async (_n, groupId, refusal) => { outcome.set(groupId, refusal); },
     countNotReady: async (_n, groupId) => { rows.find(r => r.groupId === groupId)!.attempts += 1; },
     countFailure: async (_n, groupId, reason) => { const n = (failures.get(groupId) ?? 0) + 1; failures.set(groupId, n); if (n >= 5) outcome.set(groupId, reason); return n >= 5; },
   };
-  return { s, rows, outcome, failures };
+  return { s, rows, outcome, failures, told, posted, moved };
 }
 
 test("the notice reaches each group's assistant once, as written, with how to relay it through the gate", () => {
@@ -84,7 +90,7 @@ test("routes: the Leader writes a notice (management), members read it, the Lead
     notices: async () => [],
     retry: async (_n: string, groupId: string) => groupId === groupA,
   };
-  const principals: Record<string, Principal> = { lead: leader, member: { actorId: "assistant", projectIds: [projectId], permissions: ["task"] } };
+  const principals: Record<string, Principal> = { lead: leader, member: { actorId: "assistant", projectIds: [projectId], permissions: ["task"] }, hub: { ...leader, origin: "hub" } };
   const app = Fastify();
   app.decorateRequest("principal", null);
   app.addHook("onRequest", async request => { request.principal = principals[String(request.headers["x-who"])] ?? null; });
@@ -100,6 +106,8 @@ test("routes: the Leader writes a notice (management), members read it, the Lead
   assert.equal((await write("lead", { operationId, text: "明天停机", groupIds: [groupA, groupB] })).statusCode, 200);
   assert.deepEqual((created[0] as { authorActorId: string; groupIds: string[] }).authorActorId, "leader");
   assert.equal((await write("member", { operationId, text: "明天停机", groupIds: [groupA] })).statusCode, 403, "writing to several groups needs management");
+  assert.equal((await write("hub", { operationId, text: "明天停机", groupIds: [groupA] })).statusCode, 403, "an author the Hub signed for could never be delivered: refused at once");
+  assert.equal(created.length, 1);
   assert.equal((await write("lead", { operationId, text: "x", groupIds: [groupC] })).statusCode, 404, "a group not on the roster");
   assert.equal((await write("lead", { operationId, text: "", groupIds: [groupA] })).statusCode, 400);
   assert.equal((await write("lead", { operationId, text: "x", groupIds: [] })).statusCode, 400);
@@ -110,4 +118,34 @@ test("routes: the Leader writes a notice (management), members read it, the Lead
   assert.equal((await retry("lead", groupB)).statusCode, 404, "nothing refused there");
   assert.equal((await retry("member", groupA)).statusCode, 403);
   await app.close();
+});
+
+test("the author's identity is read again with its Session list: an identity limited to some Sessions never reaches others through the notices", () => {
+  const identities = [{ token: "t".repeat(32), actorId: "leader", projectIds: [projectId], permissions: ["task", "session", "management"] as Array<"task" | "session" | "management">,
+    sessionIds: ["20000000-0000-4000-8000-00000000000a"] }];
+  assert.deepEqual(principalOf(identities as never, projectId, "leader")?.sessionIds, ["20000000-0000-4000-8000-00000000000a"]);
+  assert.equal(principalOf(identities as never, "10000000-0000-4000-8000-000000000999", "leader"), null, "another project");
+  assert.equal(principalOf(identities as never, projectId, "someone"), null);
+});
+
+test("a copy whose post went through but was not recorded is recorded as delivered; a copy that will not arrive is told to the Leader once", async () => {
+  const fixture = store([{ groupId: groupA, currentSessionId: null }, { groupId: groupB }, { groupId: groupC, authorActorId: "someone-gone" }]);
+  fixture.posted.set("m-a", "s-old");   // A's group is retired now, but its copy reached its old Session before
+  const posts: string[] = [], tells: Array<{ content: string; messageId: string }> = [];
+  let leaderTarget = false;
+  const pump = new GroupNoticePump({ canWrite: () => true, projects: async () => [projectId], store: () => fixture.s, principal: async (_p, actor) => actor === "leader" ? leader : null,
+    now: () => "2026-12-24T03:01:00.000Z", onError: error => { throw error; },
+    post: async (_sender, _p, sessionId) => { posts.push(sessionId); return { ok: true }; },
+    tellLeader: async (_p, content, messageId) => { if (!leaderTarget) return null; tells.push({ content, messageId }); return { ok: true }; } });
+  await pump.tick();
+  assert.deepEqual([fixture.outcome.get(groupA), posts], ["posted s-old", ["s-b"]], "A is delivered where it went, not refused as retired");
+  assert.equal(fixture.outcome.get(groupC), "AUTHOR_UNAVAILABLE");
+  assert.equal(fixture.moved.calls, 1, "copies left on an old Session are looked for each round");
+  assert.deepEqual(tells, [], "no Leader notice target: nothing told, the copy waits to be told");
+  leaderTarget = true;
+  await pump.tick(); await pump.tick();
+  assert.equal(tells.length, 1, "told once");
+  assert.match(tells[0]!.content, /通知没送到「c 群」的群助手：写通知的人已经不在身份文件里。/);
+  assert.match(tells[0]!.content, new RegExp(`evoloop group notice-retry ${noticeId} --group ${groupC}`));
+  assert.match(undeliveredText({ groupId: groupA, groupLabel: null, refusal: "ERROR:OPERATION_REUSED", noticeId, text: "x" }), /连续出错五次（OPERATION_REUSED），已经放弃/);
 });

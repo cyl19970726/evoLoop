@@ -95,3 +95,22 @@ test("the assistant relays it through the send gate naming the notice: the gate'
   assert.equal((await outbound(groups[1]!, noticeId)).statusCode, 404, "this notice was not written to that group");
   await app.close();
 });
+
+test("an author whose identity lists only some Sessions cannot reach a group assistant's Session outside that list", async () => {
+  const notices = new PgGroupNotices(pool, projectId);
+  const noticeId = randomUUID();
+  await notices.create({ noticeId, operationId: randomUUID(), authorActorId: "limited-lead", text: "只给一号群的话", groupIds: groups, at: new Date().toISOString() });
+  // The identity file as main.ts reads it: the author may act for group 1's Session only.
+  const { principalOf } = await import("../../apps/coordinator/src/identity-principal.ts");
+  const identities = [{ token: "x".repeat(32), actorId: "limited-lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true, sessionIds: [sessions[0]] }];
+  const pump = new GroupNoticePump({ canWrite: () => true, projects: () => PgGroupNotices.projectsWaiting(pool), store: project => new PgGroupNotices(pool, project),
+    principal: async (project, actor) => principalOf(identities as never, project, actor), now: () => new Date().toISOString(), onError: error => { throw error; },
+    post: (sender, project, sessionId, content, messageId, operation) => postAttentionMessage(workflow, sender, project, sessionId, content, messageId, operation) });
+  await pump.tick();
+  const deliveries = (await notices.notice(noticeId))!.deliveries;
+  const first = deliveries.find(d => d.groupId === groups[0])!, second = deliveries.find(d => d.groupId === groups[1])!;
+  assert.equal(!!first.deliveredAt, true, "its own Session gets it");
+  assert.deepEqual([second.deliveredAt, /FORBIDDEN|NOT_/.test(second.refusal ?? "")], [null, true], `refused outside the list: ${second.refusal}`);
+  const leaked = (await pool.query(`SELECT count(*)::int AS n FROM session_message WHERE project_id=$1 AND session_id=$2 AND content LIKE '%只给一号群的话%'`, [projectId, sessions[1]])).rows[0].n;
+  assert.equal(leaked, 0, "nothing reached the Session outside the list");
+});

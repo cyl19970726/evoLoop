@@ -11,6 +11,10 @@ export interface GroupNoticeStore {
   markRefused(noticeId: string, groupId: string, refusal: string, at: string): Promise<void>;
   countNotReady(noticeId: string, groupId: string): Promise<void>;
   countFailure(noticeId: string, groupId: string, reason: string, at: string): Promise<boolean>;
+  postedTo(messageId: string): Promise<string | null>;
+  redeliverMoved(nextMessageId: (noticeId: string, groupId: string, round: number) => string): Promise<number>;
+  untold(): Promise<Array<{ noticeId: string; groupId: string; groupLabel: string | null; refusal: string; authorActorId: string; text: string }>>;
+  markTold(noticeId: string, groupId: string, at: string): Promise<void>;
 }
 export interface GroupNoticeDeps {
   canWrite(): boolean;
@@ -20,8 +24,21 @@ export interface GroupNoticeDeps {
   /** The author's identity in the project, from the identity file; null: gone. */
   principal(projectId: string, actorId: string): Promise<Principal | null>;
   post(sender: Principal, projectId: string, sessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; definitelyRejected?: boolean; reason?: string }>;
+  /** Tell the Leader (its notice Session) once that a copy will not arrive; null: no Leader notice target is configured for the project. */
+  tellLeader?(projectId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; definitelyRejected?: boolean; reason?: string } | null>;
   now(): string;
   onError(error: unknown, context: string): void;
+}
+
+const REASONS: Record<string, string> = {
+  GROUP_RETIRED: "这个群已经退役", AUTHOR_UNAVAILABLE: "写通知的人已经不在身份文件里",
+};
+/** What the Leader is told when one group's copy will not arrive. */
+export function undeliveredText(copy: { groupId: string; groupLabel: string | null; refusal: string; noticeId: string; text: string }): string {
+  const why = REASONS[copy.refusal] ?? (copy.refusal.startsWith("ERROR:") ? `连续出错五次（${copy.refusal.slice(6)}），已经放弃` : `被拒绝（${copy.refusal}）`);
+  const words = Array.from(copy.text.replace(/\s+/g, " ").trim());
+  return [`通知没送到「${copy.groupLabel ?? copy.groupId}」的群助手：${why}。`, `通知开头：${words.slice(0, 40).join("")}${words.length > 40 ? "…" : ""}`,
+    `要补就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}；先看看原因有没有变。`].join("\n");
 }
 
 /** The words the assistant gets: the notice as the author wrote it, then how to relay it. */
@@ -55,9 +72,14 @@ export class GroupNoticePump {
    */
   async deliver(projectId: string): Promise<void> {
     const store = this.deps.store(projectId);
+    // A copy delivered to a Session the group has since left, and not handled there, goes to the new Session under a new message id.
+    await store.redeliverMoved((noticeId, groupId, round) => noticeUuid(projectId, noticeId, groupId, "message", String(round)));
     for (const delivery of await store.waiting()) {
       if (!this.deps.canWrite()) return;
       const now = this.deps.now();
+      // Posted before, its answer lost: it was delivered there, whatever the group's Session is now.
+      const already = await store.postedTo(delivery.messageId);
+      if (already) { await store.markPosted(delivery.noticeId, delivery.groupId, already, now); continue; }
       if (!delivery.currentSessionId) { await store.markRefused(delivery.noticeId, delivery.groupId, "GROUP_RETIRED", now); continue; }
       if (!delivery.ready) continue;
       try {
@@ -73,6 +95,21 @@ export class GroupNoticePump {
         this.deps.onError(error, `group notice ${delivery.noticeId} ${delivery.groupId}`);
         await store.countFailure(delivery.noticeId, delivery.groupId, `ERROR:${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown"}`, now);
       }
+    }
+    await this.tell(projectId, store);
+  }
+
+  /** Each copy that will not arrive is told to the Leader once (a message id fixed per copy); kept for a later round when it cannot be told now. */
+  private async tell(projectId: string, store: GroupNoticeStore): Promise<void> {
+    if (!this.deps.tellLeader) return;
+    for (const copy of await store.untold()) {
+      if (!this.deps.canWrite()) return;
+      const id = (part: string) => noticeUuid(projectId, copy.noticeId, copy.groupId, "told", part);
+      try {
+        const told = await this.deps.tellLeader(projectId, undeliveredText(copy), id("message"), id("operation"));
+        if (told === null) return;   // no Leader notice target: nothing to tell to
+        if (told.ok || told.definitelyRejected) await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
+      } catch (error) { this.deps.onError(error, `tell the Leader ${copy.noticeId} ${copy.groupId}`); }
     }
   }
 }

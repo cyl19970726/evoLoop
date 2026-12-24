@@ -18,12 +18,15 @@ CREATE TRIGGER group_notice_immutable BEFORE UPDATE OR DELETE ON group_notice FO
 
 -- One delivery per group, its message id fixed: posted to the group's Session at the time, once. `attempts` counts the posts refused because
 -- that Session was not ready, and the retries of a delivery refused for good: each is a new operation, since a refused one stays on record.
--- `failures` counts unexpected errors of this delivery alone; the fifth gives it up with that error as its refusal.
+-- `failures` counts unexpected errors of this delivery alone; the fifth gives it up with that error as its refusal. `told_at`: when the
+-- Leader was told that this copy will not arrive. `earlier`: copies posted before to a Session the group has since left, unhandled there: the
+-- copy is posted again to the group's new Session under a new message id, and the earlier ones are kept here.
 CREATE TABLE group_notice_delivery (
   project_id uuid NOT NULL, notice_id uuid NOT NULL, group_id uuid NOT NULL,
   message_id uuid NOT NULL, session_id uuid,
   attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0), failures integer NOT NULL DEFAULT 0 CHECK(failures >= 0),
-  posted_at timestamptz, refusal text CHECK(refusal IS NULL OR length(refusal) BETWEEN 1 AND 200), refused_at timestamptz,
+  posted_at timestamptz, refusal text CHECK(refusal IS NULL OR length(refusal) BETWEEN 1 AND 200), refused_at timestamptz, told_at timestamptz,
+  earlier jsonb NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(earlier) = 'array'),
   PRIMARY KEY(project_id, notice_id, group_id),
   UNIQUE(project_id, message_id),
   FOREIGN KEY(project_id, notice_id) REFERENCES group_notice(project_id, notice_id),
