@@ -3,6 +3,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { GoalMap } from "../../src/shared/goal-map";
 
 export const projectId = "11111111-1111-4111-8111-111111111111", otherProjectId = "11111111-1111-4111-8111-222222222222";
 export const uuid = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, "0")}`;
@@ -68,6 +69,8 @@ export interface FakeService {
   refuse: { status: number; code: string; currentVersion?: number } | null;
   /** Routes a test adds, by the path after the project. Null: not one of them. */
   routes: ((method: string, path: string, body: Record<string, any> | null) => { status: number; body: unknown } | null) | null;
+  /** Null: a service from before there was one. */
+  goalMap: GoalMap | null;
   head: number;
   /** Positions below this one get a reset. */
   floor: number;
@@ -179,6 +182,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       streams.set(res, id); req.on("close", () => streams.delete(res));
       return;
     }
+    if (path === "/goal-map" && service.goalMap) return answer(200, service.goalMap);
     const added = service.routes?.("GET", path, null);
     if (added) return answer(added.status, added.body);
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
@@ -204,7 +208,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   });
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
-    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null, routes: null,
+    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null, routes: null, goalMap: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },
