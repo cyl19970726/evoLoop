@@ -207,7 +207,7 @@ test("a group assistant's task records its own Session and group; several assist
   assert.deepEqual(unknown.recorded, [], "a message whose sender is not known records nothing");
 });
 
-test("GET and PUT …/tasks/<id>/origin: members read it; setting it needs the task permission, a known sender or a group's Session, and a reason", async () => {
+test("GET and PUT …/tasks/<id>/group-origin: members read it; setting it needs the task permission, a known sender or a group's Session, and a reason", async () => {
   const Fastify = (await import("fastify")).default;
   const { ZodError } = await import("zod");
   const { DomainError } = await import("@evoloop/contracts/ports");
@@ -223,7 +223,7 @@ test("GET and PUT …/tasks/<id>/origin: members read it; setting it needs the t
     return reply.code(500).send({ code: "INTERNAL" });
   });
   registerTaskOriginRoutes(app, { getProject: async () => ({}) as never, getTask: async () => ({}) as never }, () => r.store, { now: () => "2026-12-24T03:00:00.000Z" });
-  const url = `/api/projects/${projectId}/tasks/${taskId}/origin`;
+  const url = `/api/projects/${projectId}/tasks/${taskId}/group-origin`;
   const put = (who: string, payload: unknown) => app.inject({ method: "PUT", url, headers: { "x-who": who }, payload: payload as never });
   assert.deepEqual((await app.inject({ method: "GET", url, headers: { "x-who": "reader" } })).json(), { origin: null, history: [], notices: [] });
   assert.equal((await app.inject({ method: "GET", url, headers: { "x-who": "outsider" } })).statusCode, 403);

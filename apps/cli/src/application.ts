@@ -911,7 +911,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "origin") {
     check(args, 2, ["project", "message", "session", "reason"]);
     const task = uuid(args.words[1], "Task"), message = option(args, "message"), session = option(args, "session"), reason = option(args, "reason");
-    const path = `${prefix}/tasks/${task}/origin`;
+    const path = `${prefix}/tasks/${task}/group-origin`;
     if (message === undefined && session === undefined) {
       if (reason !== undefined) throw new UsageError("--reason goes with --message or --session.");
       return client.get(path);

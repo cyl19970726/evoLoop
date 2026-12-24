@@ -62,7 +62,7 @@ export async function recordCommandOrigin(principal: Principal, command: { type:
     { firstOnly: true });
 }
 
-/** GET …/tasks/:taskId/origin: the current origin, the earlier records and the notices. PUT sets it afterwards, from a message or a Session. */
+/** GET …/tasks/:taskId/group-origin (not …/origin, the task page's own reading of where a task came from): the current origin, the earlier records and the notices. PUT sets it afterwards, from a message or a Session. */
 export function registerTaskOriginRoutes(app: FastifyInstance, service: Pick<WorkflowService, "getProject" | "getTask">, origins: (projectId: string) => TaskOriginStore,
   clock: { now(): string } = { now: () => new Date().toISOString() }): void {
   const params = (raw: unknown) => z.strictObject({ projectId: uuid, taskId: uuid }).parse(raw);
@@ -71,7 +71,7 @@ export function registerTaskOriginRoutes(app: FastifyInstance, service: Pick<Wor
     await service.getProject(principal, projectId);
     return principal;
   };
-  app.get("/api/projects/:projectId/tasks/:taskId/origin", async request => {
+  app.get("/api/projects/:projectId/tasks/:taskId/group-origin", async request => {
     const p = params(request.params);
     const who = await member(request.principal, p.projectId);
     await service.getTask(who, p.projectId, p.taskId);
@@ -87,7 +87,7 @@ export function registerTaskOriginRoutes(app: FastifyInstance, service: Pick<Wor
     if (!group) throw new DomainError("NOT_FOUND", "No group is known for this message: its sender's Session was not recorded, or it is no group assistant's");
     return group;
   });
-  app.put("/api/projects/:projectId/tasks/:taskId/origin", async request => {
+  app.put("/api/projects/:projectId/tasks/:taskId/group-origin", async request => {
     const p = params(request.params);
     const body = z.strictObject({ messageId: uuid.optional(), sessionId: uuid.optional(), reason: z.string().trim().min(1).max(500) })
       .refine(b => (b.messageId === undefined) !== (b.sessionId === undefined), "Give exactly one of messageId or sessionId").parse(request.body);

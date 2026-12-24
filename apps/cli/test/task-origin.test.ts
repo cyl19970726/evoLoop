@@ -45,7 +45,7 @@ test("every request says which Session the caller runs in: the Codex thread firs
 
 test("origin reads a task's origin, or sets it from a message or a Session with a reason that is kept", async () => {
   const read = await invoke(["origin", taskId]);
-  assert.deepEqual([read.seen[0]!.method, read.seen[0]!.path], ["GET", `/api/projects/${projectId}/tasks/${taskId}/origin`]);
+  assert.deepEqual([read.seen[0]!.method, read.seen[0]!.path], ["GET", `/api/projects/${projectId}/tasks/${taskId}/group-origin`]);
   const set = await invoke(["origin", taskId, "--message", messageId, "--reason", "统筹代登记，补记来源"]);
   assert.equal(set.code, 0, set.stderr);
   assert.deepEqual([set.seen[0]!.method, set.seen[0]!.body], ["PUT", { messageId, reason: "统筹代登记，补记来源" }]);
