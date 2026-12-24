@@ -72,6 +72,7 @@ import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
+import { attachTerminalUpgrades, registerTerminalRoutes } from "./terminal/routes.js";
 import { recordSeatSender, registerTaskOriginRoutes } from "./group-harness/origin-routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import { registerGoalMapRoutes } from "./goal-map/routes.js";
@@ -275,6 +276,8 @@ export async function buildServer(options: {
   groupHarnessPool?: Pool;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
   groupNotices?: { store(projectId: string): import("./group-notices/routes.js").GroupNoticeRouteStore; retry: import("./group-notices/routes.js").GroupNoticeRetry };
+  /** The owner's terminals and the preview tunnel (terminal/routes.ts): REST here, the WebSocket upgrades on the same server. */
+  terminals?: import("./terminal/routes.js").TerminalRouteDeps;
   /** The send gate's mode per project (observe unless the enabled groupHarness entry says enforce). */
   groupHarnessSendGate?: SendGateModeOf;
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
@@ -1232,6 +1235,11 @@ export async function buildServer(options: {
         return reply.code(200).header("Content-Type", "text/javascript; charset=utf-8").header("Cache-Control", "no-store").send(staleChunkModule);
       return notFound(request, reply);
     });
+  }
+  if (options.terminals) {
+    registerTerminalRoutes(app, options.terminals);
+    const detach = attachTerminalUpgrades(app.server, options.terminals);
+    app.addHook("onClose", async () => { detach(); });
   }
   return app;
 }

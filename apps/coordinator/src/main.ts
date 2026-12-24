@@ -5,7 +5,7 @@ import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
 import { GitDocumentSource, repositoryRegistrationProblem } from "@evoloop/adapter-git-documents";
 import { mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
@@ -136,6 +136,13 @@ import { CapabilityTrialService } from "./capability-trial/service.js";
 import { capabilitySetup, prepareTrialPlace } from "./capability-trial/place.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { PgGroupAddPlans } from "@evoloop/adapter-postgres/group-add";
+import { PgTerminals } from "@evoloop/adapter-postgres/terminal";
+import { checkAccess, type GateDeps, type OwnSessionFacts } from "./terminal/gate.js";
+import { TerminalManager } from "./terminal/manager.js";
+import { loadPty } from "./terminal/pty.js";
+import { endProcesses, listProcesses } from "./terminal/processes.js";
+import { realPortDeps } from "./terminal/tunnel.js";
+import type { TerminalRouteDeps } from "./terminal/routes.js";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
@@ -1394,6 +1401,33 @@ const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), s
   roots: projectId => [...new Set(integrations.repositories.filter(item => item.projectId === projectId).map(item => item.root))],
   mayReadTask: (principal, projectId, taskId) => service.getTask(principal, projectId, taskId) });
 const pagesOriginOf = (url: string | undefined): string | null => { try { return url ? new URL(url).origin : null; } catch { return null; } };
+// The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
+// on. Which Session the owner opened, and its working directory, come from own Sessions (S1); until that is wired, none is, and every terminal
+// and tunnel request is refused.
+const terminalOwnSession: (projectId: string, sessionId: string) => Promise<OwnSessionFacts | null> = async () => null;
+const terminalGate: GateDeps = {
+  identities: currentIdentity,
+  owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+  settings: async projectId => {
+    const own = ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)) as { ownSessions?: { projects: Array<{ projectId: string; terminal?: boolean }> } }).ownSessions;
+    const entry = own?.projects.find(value => value.projectId === projectId);
+    return entry ? { terminal: entry.terminal === true } : null;
+  },
+  ownSession: terminalOwnSession,
+  hosts: () => [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`],
+  canWrite: lease.canWrite,
+};
+const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,
+  listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets),
+  stillAllowed: async (projectId, sessionId, actorId) => { const access = await checkAccess(terminalGate, "terminal", projectId, sessionId, actorId); return "status" in access ? access.reason : null; },
+  onError: (error, context) => console.error(`Terminal ${context} failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`) });
+const databasePort = (() => { try { return Number(new URL(databaseUrl).port || "5432"); } catch { return 5432; } })();
+const terminals: TerminalRouteDeps = { gate: terminalGate, manager: terminalManager,
+  ports: realPortDeps(() => new Set([port, databasePort, ...(pagesPort !== null ? [pagesPort] : [])])),
+  log: event => console.log(JSON.stringify({ at: clock.now(), ...event })) };
+if (lease.canWrite()) void terminalManager.recoverAfterRestart().then(n => { if (n) console.log(`Terminals: ${n} left open by a stopped service, their processes ended.`); })
+  .catch(error => console.error(`Terminals after restart: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`));
+terminalManager.start();
 const publishedPages = new PublishedPagesService({ store: new PgPublishedPages(pool), canWrite: lease.canWrite, pagesBaseUrl: process.env.EVOLOOP_PAGES_BASE_URL ?? null, originConfigured: pagesPort !== null });
 const unsubscribeChatMedia = runner ? runner.onRuntimeEvent(event => {
   if (!lease.canWrite()) return;
@@ -1491,6 +1525,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  terminals,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
     retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now, author: harnessPrincipal,
       cancel: cancelAsAuthor(service, harnessPrincipal) }, projectId, noticeId, groupId, again) },
@@ -1733,12 +1768,13 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   knowledge: { repositoryForPrincipal, blobsForPrincipal },
   webRoot: fileURLToPath(new URL("../../workbench/dist/", import.meta.url)) });
 // Who may frame a page: the workbench's own origins unless EVOLOOP_PAGES_FRAME_ANCESTORS names others (space-separated origins). Never "*".
+// The owner's terminals end with the service: none is left without anyone to stop it (see recoverAfterRestart for a service that was killed).
 const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.env.EVOLOOP_PAGES_FRAME_ANCESTORS ?? `http://127.0.0.1:${port} http://localhost:${port}`) : null;
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
