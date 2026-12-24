@@ -35,8 +35,8 @@ export interface CapabilityTrialDeps {
   /** Null when a trial may begin now, else what stands in the way, in words. */
   standsInTheWay(): Promise<string | null>;
   projects(): Promise<string[]>;
-  /** Tells the project's Leader; the same id is one message. False: nobody could be told now. */
-  tellLeader?(projectId: string, about: string, words: string): Promise<boolean>;
+  /** Tells the project's Leader; the same `about` once to each Leader, however often it is said. Never throws. */
+  tellLeader?(projectId: string, about: string, words: string): Promise<void>;
   now(): string;
   onError?(error: unknown): void;
 }
@@ -84,7 +84,6 @@ export class CapabilityTrialService {
   private readonly unsaved = new Map<string, End>();
   private readonly halt = new AbortController();
   private readonly startedAt: string;
-  private readonly told = new Set<string>();
   /** Engines whose version could not be read when work asked for them: since when, and when it was last found so. */
   private readonly unreadable = new Map<RuntimeProvider, { since: string; seen: string }>();
   constructor(private readonly deps: CapabilityTrialDeps, private readonly pollMs = 15_000) { this.startedAt = deps.now(); }
@@ -248,11 +247,8 @@ export class CapabilityTrialService {
   private async tell(projectId: string, target: CapabilityTarget, last: CapabilityTrial): Promise<void> {
     const unsure = last.results.find(item => item.outcome === "unsure");
     const since = unsure && await store.obstacleSince(this.deps.pool, projectId, target.provider, unsure.code);
-    if (since) await this.sayOnce(projectId, `${since}:${unsure.code}`, `【能力暂时试不了】${target.provider} 连着 ${failuresBeforeTelling} 次没试成：${unsure.reason}。要先试能力的任务等着，后面不用试的照常做。` +
+    if (since) await this.deps.tellLeader?.(projectId, `${since}:${unsure.code}`, `【能力暂时试不了】${target.provider} 连着 ${failuresBeforeTelling} 次没试成：${unsure.reason}。要先试能力的任务等着，后面不用试的照常做。` +
       "之后一天自动再试一次；引擎因为额度或登录的暂停一放行，也会马上再试。已经修好、不想等，就手动再试。同一个原因只说这一次。");
-  }
-  private async sayOnce(projectId: string, about: string, words: string): Promise<void> {
-    if (!this.told.has(`${projectId}:${about}`) && await this.deps.tellLeader?.(projectId, about, words)) this.told.add(`${projectId}:${about}`);
   }
   /** Work waits for an engine whose version cannot be read, so nothing can be tried or counted. Has it been so for a while? Then it is said, once. */
   private async unreadableFor(projectId: string, { provider }: EngineUnreadable): Promise<boolean> {
@@ -261,7 +257,7 @@ export class CapabilityTrialService {
     const since = known && minutes(known.seen) < unreadableMinutes ? known.since : now;
     this.unreadable.set(provider, { since, seen: now });
     if (minutes(since) < unreadableMinutes) return false;
-    await this.sayOnce(projectId, `engine-version:${provider}:${since}`, `【能力暂时试不了】${provider} 的版本已经 ${unreadableMinutes} 分钟读不到，要先试能力的任务等着，后面不用试的照常做。` +
+    await this.deps.tellLeader?.(projectId, `engine-version:${provider}:${since}`, `【能力暂时试不了】${provider} 的版本已经 ${unreadableMinutes} 分钟读不到，要先试能力的任务等着，后面不用试的照常做。` +
       "看一下这个引擎还在不在用、连没连上；读到以后会自己试，不用逐件处理。");
     return true;
   }

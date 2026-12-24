@@ -188,6 +188,9 @@ test("what cannot be tried just now waits 10, 30 minutes, then a day, lets the w
   assert.deepEqual([(await g.entry(waits)).state, (await g.entry(other)).state], ["queued", "queued"], "nothing was called missing");
   assert.equal(world.told.length, 1, "two Tasks, two Sessions, many tries: one message");
   assert.match(world.told[0]!.words, /codex 连着 3 次没试成：引擎正在限流/);
+  world.leader = "next";
+  await g.round(); await g.round();
+  assert.deepEqual(world.told.map(item => item.to), ["leader", "next"], "whoever takes over while it lasts hears of it too, once");
   const view = await service.view(p.owner, p.projectId, { taskId: waits });
   assert.deepEqual([view.items[2]!.state, view.items[2]!.result!.code, view.retry!.failures, view.waysOut], ["unsure", "RATE_LIMITED", 5, []]);
 

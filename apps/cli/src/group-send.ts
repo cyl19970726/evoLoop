@@ -100,6 +100,8 @@ export interface GroupSendJournal {
    * group assistants may share this journal (one HOME): each records only its own group's sends.
    */
   unrecorded(projectId: string, groupId: string, limit: number): Promise<GroupSendRecord[]>;
+  /** This group's sends relaying one notice that may have reached it (sent, sending, or with no end seen), whether recorded or not. */
+  relayedNotice(projectId: string, groupId: string, noticeId: string): Promise<GroupSendRecord[]>;
   /**
    * Remove what no run needs any more: operations started before `before` whose result the coordinator has, and operations only asked about.
    * A send that is uncertain, or not recorded, stays until it is.
@@ -180,8 +182,12 @@ export class FileGroupSendJournal implements GroupSendJournal {
   }
   async unrecorded(projectId: string, groupId: string, limit: number): Promise<GroupSendRecord[]> {
     return (await this.records()).filter(r => r.projectId === projectId && r.groupId === groupId && r.gate === "unavailable" && !r.resultRecorded && r.gaveUp === undefined
-      && (r.state === "sent" || r.state === "failed"))
+      && (r.state === "sent" || r.state === "failed" || r.state === "uncertain"))
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt)).slice(0, limit);
+  }
+  async relayedNotice(projectId: string, groupId: string, noticeId: string): Promise<GroupSendRecord[]> {
+    return (await this.records()).filter(r => r.projectId === projectId && r.groupId === groupId && r.noticeId === noticeId
+      && (r.state === "sent" || r.state === "sending" || r.state === "uncertain"));
   }
   async prune(before: string): Promise<number> {
     let removed = 0;

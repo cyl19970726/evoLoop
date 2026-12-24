@@ -54,7 +54,7 @@ export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutbou
   app.post("/api/projects/:projectId/group-harness/outbound/:outboundId/late", async request => {
     const p = z.strictObject({ projectId: uuid, outboundId: uuid }).parse(request.params);
     // noticeId: sent with --for-notice while the gate was away; kept so that the late record still counts as that notice possibly in the group.
-    const { noticeId, ...body } = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean(),
+    const { noticeId, ...body } = z.strictObject({ groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"), sent: z.boolean().nullable(),
       detail: z.string().trim().min(1).max(450).nullable().default(null), sentAt: z.iso.datetime({ offset: true }), noticeId: uuid.optional() }).parse(request.body);
     const who = await groupHarnessReader(deps.service, request.principal, p.projectId);
     const store = deps.outbound(p.projectId);
