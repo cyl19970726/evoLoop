@@ -93,10 +93,7 @@ export function useSay(key: string, target: ChatTarget | null) {
   const { id: spaceId } = useSpace();
   const [kept, keep] = useKept(key), [taken, take] = useKept(takenFor(key));
   const [wrong, setWrong] = useState<{ key: string; words: string } | null>(null);
-  // The answer was lost, and the client can send the very same operation once more.
-  const [again, setAgain] = useState<string | null>(null);
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
-    setAgain(standing.state === "pending" && standing.again ? kept!.operationId : null);
     const fate = heard(key, kept, standing, keep, take);
     if (fate === "refused" && standing.state === "refused") setWrong({ key, words: refusalWords(standing.error) });
     else if (fate === "unsure") setWrong({ key, words: "发出去没有不清楚，到对话里看一眼" });
@@ -109,14 +106,7 @@ export function useSay(key: string, target: ChatTarget | null) {
   }, [target, kept, key, keep, spaceId]);
   // Said before this window was opened: the record of it says so.
   const state = taken ? "told" as const : taken === undefined ? "reading" as const : sayState(key, kept);
-  const resend = !kept || again !== kept.operationId ? null : async () => {
-    setAgain(null); setWrong(null);
-    const answer = await ask("chat.retry", { spaceId, operationId: kept.operationId });
-    // Taken by the client: from here on it is heard of like words it took the first time.
-    if (answer.ok) keep({ operationId: kept.operationId, said: [kept.said[0]!, "handed"] });
-    else setWrong({ key, words: refusalWords(answer.error) });
-  };
-  return { state, trouble: wrong?.key === key ? wrong.words : null, send, resend };
+  return { state, trouble: wrong?.key === key ? wrong.words : null, send };
 }
 
 /** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */

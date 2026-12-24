@@ -291,7 +291,7 @@ test("the message itself was lost: it says so and goes again only when asked, as
   const reply = await send("路上丢了", "queue") as { ok: true; value: { operationId: string } };
   await chat.until(() => outgoing(chat)[0]?.state === "unconfirmed");
   const standing = await request("operation.look", { spaceId, operationId: reply.value.operationId, kind: "chat" });
-  assert.deepEqual(standing, { ok: true, value: { state: "pending", unconfirmed: true, again: true } }, "what asks after it is told that nothing has confirmed it, and that the same one can go again");
+  assert.deepEqual(standing, { ok: true, value: { state: "pending", unconfirmed: true } }, "what asks after it is told that nothing has confirmed it");
   await new Promise(done => setTimeout(done, 120));
   assert.equal(from.written.length, 0, "looking it up does not send it");
   assert.equal(outgoing(chat)[0]!.state, "unconfirmed", "not found is not a no");

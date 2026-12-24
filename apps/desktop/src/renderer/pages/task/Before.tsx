@@ -22,8 +22,7 @@ function Told({ tell, id, words, hold, children }: { tell: Tell; id: string; wor
     <span ref={settles} className="flex flex-none items-center gap-2">
       {say.trouble && <span role="alert" className="text-label text-warning">{say.trouble}</span>}
       {say.state === "told" ? <span role="status" className="text-label text-text-secondary">已跟{tell.to}说</span>
-        : say.state === "waiting" ? <><span role="status" className="text-label text-text-secondary">还没确认{tell.to}收到</span>
-          {say.resend && hold !== "gone" && <button type="button" disabled={hold === "wait"} onClick={() => void say.resend!()} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</>
+        : say.state === "waiting" ? <span role="status" className="text-label text-text-secondary">还没确认{tell.to}收到</span>
           : hold !== "gone" && <button type="button" disabled={say.state === "reading" || hold === "wait"} onClick={() => void say.send(words)} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
     </span>
   );
