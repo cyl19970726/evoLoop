@@ -151,8 +151,8 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
 }
 
 /** What this schema has: a schema migrated only part of the way is read without Flows (migration 188) or live use (migration 200). */
-interface Schema { flows: boolean; liveUse: boolean }
-async function readSchema(db: Database): Promise<Schema> {
+export interface Schema { flows: boolean; liveUse: boolean }
+export async function readSchema(db: Database): Promise<Schema> {
   const row = (await db.query(`SELECT to_regprocedure('flow_delivery_steps(uuid,uuid)') IS NOT NULL AS flows,
     to_regprocedure('task_handed_over_delivery(uuid,uuid)') IS NOT NULL AS live_use`)).rows[0];
   return { flows: row?.flows === true, liveUse: row?.live_use === true };
@@ -1230,7 +1230,7 @@ export async function readTimingEvents(db: Database, projectId: string, taskIds:
   return result;
 }
 
-async function withReadSnapshot<T>(db: Database, action: (snapshot: Database) => Promise<T>): Promise<T> {
+export async function withReadSnapshot<T>(db: Database, action: (snapshot: Database) => Promise<T>): Promise<T> {
   if (!(db instanceof pg.Pool)) return action(db);
   const client = await db.connect();
   try {
@@ -1296,24 +1296,9 @@ async function changedSinceAccepted(snapshot: Database, projectId: string, rows:
   return changed;
 }
 
-export async function readLeaderWorkTasks(db: Database, projectId: string, query: LeaderWorkQuery,
-  observedAtOverride?: string): Promise<LeaderWorkPage<LeaderWorkTask>> {
-  return withReadSnapshot(db, async snapshot => {
-    const sequence = await currentChangeSequence(snapshot, projectId);
-    const cursor = decodeCursor(query.cursor, "tasks") as SnapshotCursor | null;
-    assertSnapshot(cursor, "tasks", projectId, query.includeClosed === true, sequence, query.taskId);
-    const offset = cursor?.offset ?? 0;
-    const schema = await readSchema(snapshot);
-    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, schema, query.taskId ? 2 : undefined)}
-      SELECT count(*)::int AS total,
-        ${Object.keys(phaseOrder).map(phase =>
-          `count(*) FILTER (WHERE phase='${phase}')::int AS ${phase}`).join(",")},
-        count(*) FILTER (WHERE review_decision='acknowledged')::int AS review_acknowledged,
-        count(*) FILTER (WHERE review_decision='deferred')::int AS review_deferred
-      FROM facts`, query.taskId ? [projectId, query.taskId] : [projectId]);
-    const total = int(summary.rows[0]?.total ?? 0);
-    if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
-    const pageResult = await snapshot.query(`${taskFactsSql(query.includeClosed === true, schema, query.taskId ? 4 : undefined)}
+/** The task list's own rows, one per Task in list order, for `leaderWorkTaskFromRow`: `$1` project, `$2` limit, `$3` offset, `$4` one Task. */
+export function taskPageSql(includeClosed: boolean, schema: Schema, taskParam?: 4): string {
+  return `${taskFactsSql(includeClosed, schema, taskParam)}
       SELECT facts.*,proposal.consumer,proposal.use_required,
         proposal.acceptance_target,proposal.acceptance_precondition,proposal.acceptance_mode,proposal.acceptance_purpose,task_body.body AS content,
         EXISTS(SELECT 1 FROM task_acceptance_precondition_mark pm WHERE pm.project_id=facts.project_id
@@ -1426,7 +1411,28 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
         FROM task_dependency d JOIN task dt ON dt.project_id=d.project_id AND dt.task_id=d.depends_on_task_id
         WHERE d.project_id=facts.project_id AND d.task_id=facts.task_id) dependencies ON true
       ORDER BY ${taskOrderSql}
-      LIMIT $2 OFFSET $3`, query.taskId ? [projectId, query.limit, offset, query.taskId] : [projectId, query.limit, offset]);
+      LIMIT $2 OFFSET $3`;
+}
+
+export async function readLeaderWorkTasks(db: Database, projectId: string, query: LeaderWorkQuery,
+  observedAtOverride?: string): Promise<LeaderWorkPage<LeaderWorkTask>> {
+  return withReadSnapshot(db, async snapshot => {
+    const sequence = await currentChangeSequence(snapshot, projectId);
+    const cursor = decodeCursor(query.cursor, "tasks") as SnapshotCursor | null;
+    assertSnapshot(cursor, "tasks", projectId, query.includeClosed === true, sequence, query.taskId);
+    const offset = cursor?.offset ?? 0;
+    const schema = await readSchema(snapshot);
+    const summary = await snapshot.query(`${taskFactsSql(query.includeClosed === true, schema, query.taskId ? 2 : undefined)}
+      SELECT count(*)::int AS total,
+        ${Object.keys(phaseOrder).map(phase =>
+          `count(*) FILTER (WHERE phase='${phase}')::int AS ${phase}`).join(",")},
+        count(*) FILTER (WHERE review_decision='acknowledged')::int AS review_acknowledged,
+        count(*) FILTER (WHERE review_decision='deferred')::int AS review_deferred
+      FROM facts`, query.taskId ? [projectId, query.taskId] : [projectId]);
+    const total = int(summary.rows[0]?.total ?? 0);
+    if (offset > total) throw new DomainError("INVALID_CURSOR", "待处理工作分页位置超出当前快照");
+    const pageResult = await snapshot.query(taskPageSql(query.includeClosed === true, schema, query.taskId ? 4 : undefined),
+      query.taskId ? [projectId, query.limit, offset, query.taskId] : [projectId, query.limit, offset]);
     const observedAt = observedAtOverride ?? new Date().toISOString();
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);

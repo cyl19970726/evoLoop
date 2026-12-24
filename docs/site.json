@@ -265,6 +265,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/goal-map.md",
+      "title": "目标与任务的汇总读取",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",
