@@ -28,9 +28,10 @@ export function waitingTasks<T extends Counted>(map: { tasks: T[] } | null | und
  * from before the answer. So a Task is added only when the decisions are not being read and the map is the newest; until then what was
  * listed stays, less what is listed as a decision now. The first list waits for both to be read or to be known not to be. Null: not yet.
  */
-export function settledTasks<T extends Counted>(before: readonly string[] | undefined, decisions: Reading<DecisionsForMe>, map: Reading<{ tasks: T[] }>): T[] | null {
+export function settledTasks<T extends Counted>(before: readonly string[] | undefined, decisions: Reading<DecisionsForMe & { unconfirmed?: boolean }>, map: Reading<{ tasks: T[] }>): T[] | null {
   const all = waitingTasks(map.data, decisions.data);
-  if (decisions.freshness !== "checking" && (before ? map.freshness === "current" : map.freshness !== "checking")) return all;
+  // `unconfirmed` (see `countable`): the Task of what was taken off is not waiting until the service says so.
+  if (decisions.freshness !== "checking" && !decisions.data?.unconfirmed && (before ? map.freshness === "current" : map.freshness !== "checking")) return all;
   return before ? all.filter(task => before.includes(task.id)) : null;
 }
 
@@ -38,8 +39,9 @@ export function settledTasks<T extends Counted>(before: readonly string[] | unde
  * Whether a number may be given of what waits: all of it was read. A service that has no goal map is counted as before it had one.
  * `tasks`: null while the first list is not there yet.
  */
-export function countable(decisions: DecisionsForMe | null, tasks: readonly unknown[] | null, map: { data: { truncated: boolean } | null; error?: Missing }, old: { decisions: boolean; map: boolean }): boolean {
-  if (!decisions || old.decisions || !tasks) return false;
+export function countable(decisions: (DecisionsForMe & { unconfirmed?: boolean }) | null, tasks: readonly unknown[] | null, map: { data: { truncated: boolean } | null; error?: Missing }, old: { decisions: boolean; map: boolean }): boolean {
+  // `unconfirmed`: one was taken off here because its time is over by this computer's clock, and the service has not said so.
+  if (!decisions || decisions.unconfirmed || old.decisions || !tasks) return false;
   return map.data ? !old.map && !map.data.truncated : map.error?.code === "HTTP_404" || map.error?.code === "FORBIDDEN";
 }
 

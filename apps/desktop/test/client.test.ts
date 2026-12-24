@@ -256,6 +256,12 @@ test("a request whose time has passed no longer waits, without the service sayin
   await seen.until(item => item.waiting[spaceId] === 2);
   await seeLink(app, spaceId).until(item => item.state === "online");
   from.broken.set("/decisions-for-me", { status: 503, code: "RESULT_UNCONFIRMED" });
+  const decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" });
+  await decisions.until(item => item.data?.items.length === 1);
+  // It is off the list, and how many are left is not said until the service says it.
+  await seen.until(item => !(spaceId in item.waiting));
+  from.decisions = [from.decisions[1]!];
+  from.broken.delete("/decisions-for-me");
   await seen.until(item => item.waiting[spaceId] === 1);
 });
 
@@ -325,17 +331,20 @@ test("a request whose time is over on this computer takes the map of goals out o
   await map.until(item => item.freshness === "current");
   await decisions.until(item => item.freshness === "current");
   from.broken.set("/goal-map", { status: 503, code: "RESULT_UNCONFIRMED" });
-  await seen.until(item => item.waiting[spaceId] === 1);
-  assert.notEqual(map.last!.freshness, "current");
+  await decisions.until(item => item.data?.items.length === 1);
+  await seen.until(item => !(spaceId in item.waiting));
+  await map.until(item => item.freshness !== "current");
+  assert.ok(decisions.all.every(item => item.data?.items.length !== 1 || item.freshness !== "current"), "never said to be the newest without it");
 });
 
 test("a request the service still has as waiting, over only by this computer's clock, is not asked about without end", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir);
   from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() - 1000).toISOString() }, from.decisions[1]!];
   const spaceId = await signedIn(app, from), seen = seeApp(app);
-  await seen.until(item => item.waiting[spaceId] === 1);
+  await see<DecisionsForMe>(app, spaceId, { name: "decisions" }).until(item => item.data?.items.length === 1);
   await seeLink(app, spaceId).until(item => item.state === "online");
   await new Promise(done => setTimeout(done, 300));
+  assert.equal(seen.last!.waiting[spaceId], undefined);
   const asked = () => from.requests.filter(item => item.includes("/decisions-for-me")).length, before = asked();
   await new Promise(done => setTimeout(done, 300));
   assert.equal(asked(), before);

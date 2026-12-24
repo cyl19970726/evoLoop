@@ -101,3 +101,39 @@ test("what the person settles here is off the number at once, and no number is g
   await seen.until(item => !(spaceId in item.waiting), "offline: no number, and none from before");
   assert.equal(totals.at(-1), 0);
 });
+
+test("a request over only by this computer's clock: its Task does not come up as waiting, and no number is given", async t => {
+  const from = await waits(t), app = client(t, tempDir(t), testCipher, tuned(5)), seen = seeApp(app);
+  from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() - 1000).toISOString() }, from.decisions[1]!];
+  const spaceId = await signedIn(app, from);
+  const decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" }), map = see<GoalMap>(app, spaceId, { name: "goalMap" });
+  await seeLink(app, spaceId).until(item => item.state === "online");
+  await pause(400);
+  assert.equal(seen.last!.waiting[spaceId], undefined, JSON.stringify(seen.last!.waiting));
+  // What a page holds last is what was taken off here, said to be on its way: not the answer as it came.
+  assert.deepEqual(decisions.last!.data!.items.map(item => item.id), [from.decisions[1]!.id]);
+  assert.equal(decisions.last!.freshness, "checking");
+  assert.equal(settledTasks(undefined, decisions.last!, map.last!), null);
+  assert.equal(todayCount(decisions.last!.data, settledTasks(undefined, decisions.last!, map.last!), map.last!, { decisions: false, map: false }, 0), null);
+});
+
+test("a project that is opened keeps its number while its map is read", async t => {
+  const from = await waits(t), app = client(t, tempDir(t), testCipher, tuned(5)), seen = seeApp(app);
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId];
+  await signedIn(app, from);
+  const second = app.view().spaces[1]!.id;
+  await seen.until(item => item.waiting[second] === all);
+  let release = () => undefined as void;
+  from.hold.set("/goal-map", new Promise<void>(done => { release = done; }));
+  const before = seen.all.length, map = see<GoalMap>(app, second, { name: "goalMap" });
+  assert.ok((await app.select(second)).ok);
+  await pause(50);
+  // Something changes while the page is still waiting for its first answer.
+  changed(from, otherProjectId);
+  await pause(100);
+  assert.deepEqual(seen.all.slice(before).map(item => item.waiting[second]).filter(value => value !== all), []);
+  release();
+  await map.until(item => item.freshness === "current");
+  await pause(50);
+  assert.equal(seen.last!.waiting[second], all);
+});
