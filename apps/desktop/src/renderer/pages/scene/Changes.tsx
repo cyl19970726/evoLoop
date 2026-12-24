@@ -187,13 +187,6 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     const soon = setTimeout(ask, soonMs), timer = setInterval(ask, askAgainMs);
     return () => { clearTimeout(soon); clearInterval(timer); };
   }, [passes, again]);
-  // Said of a Turn that is over, after a stop above all: it was read before the service had written the end down, and nothing says so again.
-  const overtaken = !!reason?.startsWith("这一轮还在跑") && own?.activity !== "working";
-  useEffect(() => {
-    if (!overtaken) return;
-    const timer = setTimeout(again, 2000);
-    return () => clearTimeout(timer);
-  }, [overtaken, again, data]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
   const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); } };
