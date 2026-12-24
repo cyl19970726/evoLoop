@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,8 +35,8 @@ test("only what listens from inside this working tree is its own", async t => {
   for (const dir of ["wt/web", "wt-2", "wt/inner/.git"]) mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(join(root, "serve.mjs"), "import{createServer}from'node:http';const s=createServer();s.listen(0,'127.0.0.1',()=>console.log(s.address().port));");
   // Through a shell that goes away at once, as an engine's command does: the service's parent is then nobody it knows.
-  const serve = async (cwd: string, direct = false) => {
-    const child = direct ? spawn(process.execPath, [join(root, "serve.mjs")], { cwd, stdio: ["ignore", "pipe", "ignore"] }) : spawn("/bin/sh", ["-c", `"${process.execPath}" "${join(root, "serve.mjs")}" & wait`], { cwd, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  const serve = async (cwd: string, direct = false, script = "serve.mjs") => {
+    const child = direct ? spawn(process.execPath, [join(root, script)], { cwd, stdio: ["ignore", "pipe", "ignore"] }) : spawn("/bin/sh", ["-c", `"${process.execPath}" "${join(root, script)}" & wait`], { cwd, stdio: ["ignore", "pipe", "ignore"], detached: true });
     if (!direct) t.after(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } });
     children.push(child); return Number(String((await once(child.stdout!, "data"))[0]));
   };
@@ -45,4 +45,10 @@ test("only what listens from inside this working tree is its own", async t => {
   if (!found) return t.skip("no lsof here");
   assert.deepEqual(found.map(s => [s.port, s.name, s.by]), [[own, "serve", "session"]]);
   assert.ok(Math.abs(Date.now() - Date.parse(found[0]!.since)) < 60_000);
+  // As a service without LANG sees it: the directory's name must come back as it is, not as \xe5….
+  const saved = ["LANG", "LC_ALL", "LC_CTYPE"].map(name => [name, process.env[name]] as const); for (const [name] of saved) delete process.env[name];
+  t.after(() => { for (const [name, value] of saved) if (value !== undefined) process.env[name] = value; });
+  mkdirSync(join(root, "工作 树/网页"), { recursive: true }); writeFileSync(join(root, "预览.mjs"), readFileSync(join(root, "serve.mjs")));
+  const port = await serve(join(root, "工作 树/网页"), false, "预览.mjs");
+  assert.deepEqual((await listServices(join(root, "工作 树")))!.map(s => [s.port, s.name]), [[port, "预览"]]);
 });

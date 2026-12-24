@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import Fastify from "fastify";
@@ -188,6 +188,7 @@ test("what is compared with the branch it came from, renames, binaries and names
   assert.ok(took < 1_000, `${took} ms`); assert.equal(body.files.length, 200); assert.equal(body.truncated, true); t.diagnostic(`203 files: ${Math.round(took)} ms`);
   const by = new Map(body.files.map(f => [f.path, f]));
   assert.deepEqual([by.get("big.txt")!.patch, by.get("big.txt")!.patchTruncated, by.get("big.txt")!.added], [null, true, 1]); assert.match(by.get("pic.bin")!.patch!, /Binary files/);
+  assert.match(body.files.find(f => f.path.startsWith("src/目录 1/"))!.patch!, /目录 1/, "a name is not written as \\345…");
   const some = by.get('src/目录 0/文件 "0".txt')!; assert.deepEqual([some.added, some.removed], [1, 0]); assert.match(some.patch!, /\+多一行/);
   for (const path of Object.keys(files)) rmSync(join(w.wt, path)); w.git("checkout", "-q", "--", "src");
   const few = (await w.get<SceneChanges>("changes?range=uncommitted")).body, moved = few.files.find(f => f.path === "新名.txt")!;
@@ -195,6 +196,15 @@ test("what is compared with the branch it came from, renames, binaries and names
   w.git("add", "-A"); w.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "on the branch"); w.put("extra.txt", "x\n");
   const branch = (await w.get<SceneChanges>("changes?range=branch")).body; assert.deepEqual([branch.base, branch.branch, branch.files.length], ["main", "work", 4]);
   assert.deepEqual((await w.get<SceneChanges>("changes?range=uncommitted")).body.files.map(f => f.path), ["extra.txt"]);
+});
+test("names in any script in the tree, in what is undone and in a worktree whose own path has them", async t => {
+  const w = await world(t, { "说明/读我.md": "旧\n", "说明/别动.md": "旧\n" });
+  const turnId = await w.turn(() => { w.put("说明/读我.md", "新\n"); w.put("说明/多的 文件.md", "新\n"); });
+  assert.deepEqual((await w.get<SceneTree>(`tree?path=${encodeURIComponent("说明")}`)).body.items.map(i => [i.name, i.change]).sort(), [["别动.md", null], ["多的 文件.md", "added"], ["读我.md", "modified"]].sort());
+  const { tree } = (await w.get<SceneChanges>("changes")).body, done = await w.post<{ undone: string[] }>("undo", { operationId: randomUUID(), turnId, expectedTree: tree });
+  assert.deepEqual(done.body.undone.sort(), ["说明/多的 文件.md", "说明/读我.md"].sort()); assert.equal(w.read("说明/读我.md"), "旧\n");
+  const elsewhere = join(w.root, "..", "中文 目录"); w.git("worktree", "add", "-q", "-b", "other", elsewhere); await w.state.scene.warm(elsewhere);
+  writeFileSync(join(elsewhere, "说明/别动.md"), "改了\n"); assert.equal((await w.state.scene.uncommitted(elsewhere)).files, 1); assert.deepEqual(w.notes, []);
 });
 test("one level of the tree; nothing outside the working directory, by .. or by a link", async t => {
   const w = await world(t, { "src/a.ts": "a\n", "src/deep/b.ts": "b\n", "gone/c.ts": "c\n", ".gitignore": "built/\n*.log\n", "readme.md": "r\n" });

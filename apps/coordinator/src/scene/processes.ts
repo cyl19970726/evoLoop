@@ -5,8 +5,10 @@ import { basename, dirname, join } from "node:path";
 import type { SceneService } from "@evoloop/contracts/scene";
 
 const lsof = ["/usr/sbin/lsof", "/usr/bin/lsof"].find(path => existsSync(path));
+// In the C locale they write a name in another script as \xe5…, which matches no path. Only the characters: dates stay as `known` reads them.
+const utf8 = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
 const run = (file: string, args: string[]) => new Promise<string>((resolve, reject) => {
-  execFile(file, args, { timeout: 5_000, maxBuffer: 16 * 1024 * 1024, env: { LC_ALL: "C", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } }, (error, out) => {
+  execFile(file, args, { timeout: 5_000, maxBuffer: 16 * 1024 * 1024, env: { LC_CTYPE: utf8, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } }, (error, out) => {
     // lsof and ps end with 1 when there is nothing, or when one of the asked processes is gone.
     if (error && (error as { code?: unknown }).code !== 1) reject(error); else resolve(out);
   });
