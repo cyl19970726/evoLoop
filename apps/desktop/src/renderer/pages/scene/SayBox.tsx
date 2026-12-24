@@ -1,0 +1,46 @@
+/** The small box by what was picked: one sentence about it. Enter sends, Esc lets the pick go; words that did not get through stay. */
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { Button } from "@evoloop/ui";
+import type { SceneProps } from "../session/slot";
+import { useIO } from "./io";
+
+export function SayBox({ props, inline = false, style }: { props: SceneProps; inline?: boolean; style?: CSSProperties }) {
+  const [words, setWords] = useIO().useKept(`scene-say:${props.sessionId}`);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Without scrolling to it: what the person was looking at stays put.
+  useEffect(() => { box.current?.focus({ preventScroll: true }); }, [props.pointed]);
+
+  const send = async () => {
+    const said = words.trim();
+    if (!said || busy || props.sayBlocked) return;
+    setBusy(true);
+    const failure = await props.say(said);
+    setBusy(false);
+    setTrouble(failure);
+    if (failure === null) setWords("");
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    // 229 is the key the input method takes while a word is being chosen.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") { event.preventDefault(); props.point(null); }
+    else if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
+  };
+  const why = props.sayBlocked ?? trouble;
+  const field = <textarea ref={box} rows={inline ? 1 : 2} value={words} onChange={event => setWords(event.target.value)} onKeyDown={onKeyDown}
+    aria-label="对选中的说一句" placeholder="对这一处说一句" className={`${inline ? "min-w-0 flex-1" : "block w-full"} resize-none bg-transparent leading-6 outline-none`} />;
+  const buttons = <>
+    <Button variant="primary" size="compact" onClick={() => void send()} disabled={!words.trim() || busy || !!props.sayBlocked}>发送</Button>
+    <Button variant="ghost" size="compact" onClick={() => props.point(null)}>取消</Button>
+  </>;
+  return (
+    <div role="group" aria-label="对选中的说一句" data-takes-keys="" style={style}
+      // A press in the box is not a pick of lines under it.
+      onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()}
+      className={`box-border rounded-lg border border-line-strong bg-raised font-sans text-small ${inline ? "mx-4 my-1.5" : "w-[292px] p-3 shadow-lg"}`}>
+      {inline ? <div className="flex h-11 items-center gap-2 pl-3 pr-2">{field}{why && <span role="alert" title={why} className="max-w-[40%] truncate text-label text-warning">{why}</span>}{buttons}</div>
+        : <>{field}{why && <p role="alert" className="pb-1.5 text-label text-warning">{why}</p>}<div className="flex items-center gap-2 pt-1.5">{buttons}</div></>}
+    </div>
+  );
+}
