@@ -4,7 +4,8 @@
  * revision of the Task: what was ticked for one says nothing about another.
  */
 /** By place: the condition's number from 1, as `conditionResults` has it, or a name of the page's own. */
-export type PlaceMark = { seen: true } | { seen: false; /** Empty while the person has not written anything yet. */ words: string };
+export type PlaceMark = { seen: true } | { seen: false; /** Empty while the person has not written anything yet. */ words: string;
+  /** The person has said it of the place. Without it the words are a draft, still in their box: leaving and coming back says nothing. */ said?: true };
 export type TaskMarks = Readonly<Record<string, PlaceMark>>;
 export interface DeliveryRef { taskId: string; deliveryId: string; taskRevisionId: string }
 
@@ -15,7 +16,8 @@ type Kept = Record<string, Record<string, PlaceMark>>;
 const partOf = ({ deliveryId, taskRevisionId }: DeliveryRef): string => `${deliveryId}:${taskRevisionId}`.toLowerCase();
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const markOf = (value: unknown): PlaceMark | null => !isRecord(value) ? null : value.seen === true ? { seen: true } : value.seen === false && typeof value.words === "string" ? { seen: false, words: value.words } : null;
+const markOf = (value: unknown): PlaceMark | null => !isRecord(value) ? null : value.seen === true ? { seen: true }
+  : value.seen === false && typeof value.words === "string" ? { seen: false, words: value.words, ...value.said === true ? { said: true as const } : {} } : null;
 /** What cannot be read as marks is left out; it was written by another version. */
 function parse(text: string): Kept {
   let value: unknown;

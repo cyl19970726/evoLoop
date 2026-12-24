@@ -134,13 +134,31 @@ export function finished(key: string, kept: Kept, standing: OperationStanding, p
 }
 
 /** Words that did not get through and that no page will say so about: which Task and why, and the words themselves. Told until the person has seen it. */
-export interface Lost { line: string; words: string }
+export interface Lost { line: string; words: string;
+  /** Words of typed boxes, by place (0: the box has none), so that what is told later of the same box is put together with them. */ places?: Array<[place: number, words: string]> }
 export const lostKey = (operationId: string) => `task-lost:${operationId}`;
 export function readLost(text: string): Lost | null {
   try {
-    const { line, words } = JSON.parse(text) as Partial<Lost>;
-    return typeof line === "string" && typeof words === "string" ? { line, words } : null;
+    const { line, words, places } = JSON.parse(text) as Partial<Lost>;
+    if (typeof line !== "string" || typeof words !== "string") return null;
+    const read = Array.isArray(places) && places.every(item => Array.isArray(item) && typeof item[0] === "number" && typeof item[1] === "string");
+    return { line, words, ...read ? { places } : {} };
   } catch { return null; }
+}
+
+/**
+ * One note for one box: what is told later takes the place of what was told before, place by place. Words that have grown are told once, as they
+ * now are; words that share nothing with what was told of the place were written afresh, and neither is dropped.
+ */
+export function toldTogether(before: Lost | null, line: string, now: ReadonlyArray<[place: number, words: string]>): Lost {
+  const all = [...before?.places ?? []];
+  for (const [place, words] of now) {
+    const at = all.findIndex(([of, said]) => of === place && (words.includes(said) || said.includes(words)));
+    if (at < 0) all.push([place, words]);
+    else if (words.includes(all[at]![1])) all[at] = [place, words];
+  }
+  all.sort((a, b) => a[0] - b[0]);
+  return { line, words: all.map(([place, words]) => place ? `第 ${place} 处：${words}` : words).join("\n"), places: all };
 }
 
 /** What was sent from the Task's page: the verdict on a delivery, how it went in use, an opinion, or words to an agent by a button. */

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { handInOf } from "../src/renderer/pages/task/judge";
+import { toldTogether } from "../src/renderer/pages/task/kept";
 import { fateOfWords, finished, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
 import type { Place } from "../src/renderer/pages/task/model";
 import type { OperationStanding } from "../src/shared/bridge";
@@ -150,11 +151,23 @@ test("what did not get through is told as which Task, why and which words; what 
 
 test("words written for a place and not yet said to be wrong stop the hand-in, instead of being left out of it", () => {
   const places: Place[] = [1, 2, 3].map(number => ({ number, how: `第 ${number} 处`, expect: null, mine: null, said: null }));
-  const marks = { "1": { seen: false as const, words: "说明没换" }, "2": { seen: false as const, words: "按钮没了" } };
-  const writing = handInOf(places, marks, 2);
+  const said = { seen: false as const, words: "说明没换", said: true as const }, draft = { seen: false as const, words: "按钮没了" };
+  const writing = handInOf(places, { "1": said, "2": draft });
   assert.deepEqual([writing.unsaid, writing.said], [[2], [{ number: 1, wrong: "说明没换" }]]);
-  const after = handInOf(places, marks, null);
+  assert.equal(writing.looked[1]!.state, null, "words not said of a place say nothing of it, whoever reads them later");
+  const after = handInOf(places, { "1": said, "2": { ...draft, said: true } });
   assert.deepEqual([after.unsaid, after.said.map(item => item.number)], [[], [1, 2]]);
   // Nothing typed yet: nothing to lose.
-  assert.deepEqual(handInOf(places, { "2": { seen: false, words: "  " } }, 2).unsaid, []);
+  assert.deepEqual(handInOf(places, { "2": { seen: false, words: "  " } }).unsaid, []);
+});
+
+test("what is told of one box is one note: later takes the place of earlier, place by place, and nothing written afresh is dropped", () => {
+  const first = toldTogether(null, "一", [[2, "乙处"], [1, "甲处"]]);
+  assert.deepEqual([first.line, first.words], ["一", "第 1 处：甲处\n第 2 处：乙处"]);
+  const grown = toldTogether(first, "二", [[1, "甲处，又写长了"]]);
+  assert.deepEqual([grown.line, grown.words], ["二", "第 1 处：甲处，又写长了\n第 2 处：乙处"]);
+  assert.equal(toldTogether(grown, "二", [[1, "甲处"]]).words, grown.words, "a shorter beginning of it says nothing new");
+  assert.equal(toldTogether(first, "二", [[2, "另写的"]]).words, "第 1 处：甲处\n第 2 处：乙处\n第 2 处：另写的");
+  assert.deepEqual(readLost(JSON.stringify(grown)), grown);
+  assert.equal(toldTogether(null, "一", [[0, "没有处的框"]]).words, "没有处的框");
 });

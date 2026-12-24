@@ -7,6 +7,7 @@ import { withMark, wordsIn } from "../../../shared/task-check";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { notThere } from "../trust";
+import { lostKey, readLost, toldTogether } from "./kept";
 import { tellLost } from "./send";
 import { whyGone, type Typed } from "./why-gone";
 
@@ -34,15 +35,21 @@ export function useOnScreen(keys: readonly string[]): void {
 /** A place of the verdict, whose words are kept among the marks of one delivery and revision. */
 export const placeKey = (taskId: string, deliveryId: string, revisionId: string, place: number) => `check:${taskId}:${deliveryId}:${revisionId}:${place}`;
 
-/** A box that had words kept when the drafts were listed, and the draft they are in. The words are read when they are needed: more may be typed. */
-interface Item { draft: string; box: Typed; screen: string }
+/**
+ * A draft that had words kept when the drafts were listed, and what they were typed into. A verdict's places are one: whatever is written of the
+ * places of one delivery and wording is one draft and is told in one note. The words are read when they are needed: more may be typed.
+ */
+interface Item { draft: string; of: Exclude<Typed, { box: "check" }> | { box: "check"; delivery: string; revision: string } }
 
-/** The words a draft holds for this box; empty: none. */
-function wordsFor(text: string, box: Typed): string {
-  if (box.box !== "check") return text.trim() ? text : "";
-  return wordsIn(text).find(each => each.deliveryId === box.delivery && each.taskRevisionId === box.revision && each.place === box.place)?.words ?? "";
+/** The boxes of this draft that hold words now, each with the name it is on screen by. */
+function heldIn(taskId: string, text: string, { draft, of }: Item): Array<{ box: Typed; screen: string; words: string }> {
+  if (of.box !== "check") return text.trim() ? [{ box: of, screen: draft.toLowerCase(), words: text }] : [];
+  return wordsIn(text).filter(each => each.deliveryId === of.delivery && each.taskRevisionId === of.revision)
+    .map(each => ({ box: { ...of, place: each.place }, screen: placeKey(taskId, of.delivery, of.revision, each.place).toLowerCase(), words: each.words }));
 }
 
+/** One telling at a time: each reads the draft and the note as the one before it left them. */
+let telling: Promise<unknown> = Promise.resolve();
 
 const none: never[] = [];
 
@@ -60,13 +67,13 @@ export function TypedKeeper({ at }: { at: string }) {
       for (const { key, text } of typed.value.drafts) {
         const [, taskId, of, what] = key.split(":");
         if (!taskId || of === undefined || !text.trim()) continue;
-        if (what === "use" || what === "opinion") add(taskId, { draft: key, box: { box: what, delivery: of }, screen: key.toLowerCase() });
-        else if (what === "handoff-return" || what === "handoff-result") add(taskId, { draft: key, box: { box: what, revision: of }, screen: key.toLowerCase() });
+        if (what === "use" || what === "opinion") add(taskId, { draft: key, of: { box: what, delivery: of } });
+        else if (what === "handoff-return" || what === "handoff-result") add(taskId, { draft: key, of: { box: what, revision: of } });
       }
       for (const { key, text } of checks.value.drafts) {
         const taskId = key.slice("check:".length);
-        for (const { deliveryId, taskRevisionId, place } of wordsIn(text))
-          add(taskId, { draft: key, box: { box: "check", delivery: deliveryId, revision: taskRevisionId, place }, screen: placeKey(taskId, deliveryId, taskRevisionId, place).toLowerCase() });
+        for (const of of new Map(wordsIn(text).map(each => [`${each.deliveryId}:${each.taskRevisionId}`, { delivery: each.deliveryId, revision: each.taskRevisionId }])).values())
+          add(taskId, { draft: key, of: { box: "check", ...of } });
       }
       setTasks([...by]);
     });
@@ -86,35 +93,30 @@ function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
     if (!online || !gone && (!detail || read.freshness !== "current")) return undefined;
     let live = true;
     const name = (id: string) => members?.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
-    const lost = new Map<string, Array<Item & { why: string }>>();
-    for (const item of items) {
-      if (up.has(item.screen)) continue;
-      const why = gone ? "这件任务现在看不到了" : whyGone(item.box, detail!, me, revisions, name);
-      // One note for the places of one delivery that went for one reason.
-      const about = item.box.box === "check" ? `${item.draft}:${item.box.delivery}:${why}` : item.draft;
-      if (why) lost.set(about, [...lost.get(about) ?? [], { ...item, why }]);
-    }
-    if (!lost.size) return undefined;
+    const why = (box: Typed) => gone ? "这件任务现在看不到了" : whyGone(box, detail!, me, revisions, name);
     const title = detail?.task.title;
-    void (async () => {
-      for (const [about, found] of lost) {
-        const { draft, why } = found[0]!;
-        const text = await draftText(spaceId, draft);
-        const held = found.flatMap(item => { const words = wordsFor(text, item.box); return words ? [{ ...item, words }] : []; });
-        // Gone meanwhile: another pass told it, or it was sent.
-        if (!live || !held.length) continue;
-        const words = held.map(item => item.box.box === "check" && item.box.place ? `第 ${item.box.place} 处：${item.words}` : item.words).join("\n");
-        // By the words too: a box that comes back and goes again does not write over what has not been seen.
-        const mark = [...words].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) | 0, 0);
-        if (!await tellLost(spaceId, `${mark}:${about}`, { line: `任务${title ? `“${title}”` : ""}上写了一半的话没发出去：${why}`, words })) continue;
-        // Only what was kept is cleared: not what was written while it was being kept, and nothing of a box that is back on screen.
-        const now = await draftText(spaceId, draft);
-        const kept = held.filter(item => !up.has(item.screen) && wordsFor(now, item.box) === item.words);
-        if (!kept.length) continue;
-        writeDraft(spaceId, draft, kept.reduce((left, item) => item.box.box === "check"
-          ? withMark(left, { taskId, deliveryId: item.box.delivery, taskRevisionId: item.box.revision }, String(item.box.place), null) : "", now));
-      }
-    })();
+    const tell = async (item: Item) => {
+      const { draft, of } = item;
+      if (!live) return;
+      const text = await draftText(spaceId, draft);
+      // Gone meanwhile: another pass told it, or it was sent. Under the person's hand, or where nothing says it is gone, it stays.
+      const lost = heldIn(taskId, text, item).flatMap(held => { const reason = up.has(held.screen) ? null : why(held.box); return reason ? [{ ...held, reason }] : []; });
+      if (!live || !lost.length) return;
+      const about = of.box === "check" ? `check:${taskId}:${of.delivery}:${of.revision}` : draft;
+      const before = await ask("draft.read", { spaceId, key: lostKey(about).slice(0, 200) });
+      if (!before.ok) return;
+      const note = toldTogether(readLost(before.value.text), `任务${title ? `“${title}”` : ""}上写了一半的话没发出去：${[...new Set(lost.map(each => each.reason))].join("；")}`,
+        lost.map(each => [each.box.box === "check" ? each.box.place : 0, each.words]));
+      if (!await tellLost(spaceId, about, note)) return;
+      // Only what was kept is cleared: not what was written while it was being kept, and nothing of a box that is back on screen.
+      const now = await draftText(spaceId, draft);
+      const held = heldIn(taskId, now, item);
+      const kept = lost.filter(each => !up.has(each.screen) && held.some(it => it.screen === each.screen && it.words === each.words));
+      if (!kept.length) return;
+      writeDraft(spaceId, draft, kept.reduce((left, { box }) => box.box === "check"
+        ? withMark(left, { taskId, deliveryId: box.delivery, taskRevisionId: box.revision }, String(box.place), null) : "", now));
+    };
+    for (const item of items) telling = telling.then(() => tell(item)).catch(() => undefined);
     return () => { live = false; };
   }, [spaceId, taskId, me, online, shown, items, detail, gone, read.freshness, revisions, members]);
   return null;
