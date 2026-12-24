@@ -362,6 +362,29 @@ test("the Task page: what was handed in opens, the times are the ones that happe
   });
 });
 
+test("the way to a Task's page by the pointer: a press as the list comes up goes nowhere, one a moment later opens it", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const { detail, scene } = taskKit();
+  const { page } = await open(t, dist, scene(detail(), { clock: now() }));
+  // The page's clock stands still from before the list is there, so that no time passes for it but what the test gives.
+  await page.clock.pauseAt(Date.now() + 1_000);
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+  const list = page.getByRole("button", { name: "列表", exact: true });
+  await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+  if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+  const row = page.locator("main li button").filter({ hasText: "把导出改对" }).first();
+  const there = page.getByRole("region", { name: "说明和验收" });
+  await row.waitFor({ timeout: 5_000 });
+  await row.click();
+  await pass(page, 100);
+  assert.equal(await there.count(), 0);
+  assert.equal(await row.count(), 1);
+  await pass(page, 500);
+  await row.click();
+  await there.waitFor({ timeout: 5_000 });
+});
+
 test("the Task page: a press held over a reading is done only if nothing it goes by has changed, as it was at the press", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
