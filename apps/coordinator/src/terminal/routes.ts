@@ -25,7 +25,30 @@ export const MAX_TUNNELS = 64;
 const BASE = "/api/projects/:projectId/sessions/:sessionId/terminals";
 const statusOf: Record<TerminalRefused["code"], number> = { TERMINAL_UNAVAILABLE: 503, TERMINAL_LIMIT: 409, NOT_FOUND: 404, OPERATION_CONFLICT: 409, SESSION_UNAVAILABLE: 409 };
 
-export interface TerminalRouteDeps { gate: GateDeps; manager: TerminalManager; ports: PortDeps; log(event: Record<string, unknown>): void }
+export interface TerminalRouteDeps {
+  gate: GateDeps; manager: TerminalManager; ports: PortDeps; log(event: Record<string, unknown>): void;
+  /** How often the service pings, and how long a connection may stay silent before it is let go (tests shorten them). */
+  heartbeat?: { everyMs: number; silentMs: number };
+}
+export const HEARTBEAT_MS = 15_000, SILENT_MS = 45_000;
+
+/**
+ * A connection nothing is heard from (no frame, no pong: the network dropped without a word, the laptop slept) is let go after `silentMs`,
+ * so it holds nothing and the client knows to connect again. The service pings every `everyMs`; a client's pings are answered.
+ */
+function keepAlive(ws: WebSocket, deps: TerminalRouteDeps, onSilent: () => void): () => void {
+  const { everyMs, silentMs } = deps.heartbeat ?? { everyMs: HEARTBEAT_MS, silentMs: SILENT_MS };
+  let heard = Date.now();
+  const alive = () => { heard = Date.now(); };
+  ws.on("message", alive); ws.on("pong", alive); ws.on("ping", alive);
+  const timer = setInterval(() => {
+    if (ws.readyState !== ws.OPEN) return;
+    if (Date.now() - heard >= silentMs) { onSilent(); ws.terminate(); return; }
+    try { ws.ping(); } catch { /* closing */ }
+  }, Math.min(everyMs, silentMs / 3));
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 /** The REST side: the caller is already authenticated by the server's hook; Hub-signed identities are refused like on the WebSocket. */
 export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRouteDeps): void {
@@ -152,7 +175,8 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
           })().catch(() => {});
         }, SWEEP_MS);
         recheck.unref();
-        ws.once("close", () => { clearInterval(recheck); target.destroy(); });
+        const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "tunnel.silent", projectId, sessionId, port, actorId: allowed.principal.actorId }));
+        ws.once("close", () => { clearInterval(recheck); stopBeat(); target.destroy(); });
       });
     })().catch(error => { deps.log({ event: "terminal.upgrade.error", message: (error as Error).message }); refuseUpgrade(socket, 503, "出错了，没连上"); });
   };
@@ -184,9 +208,13 @@ function terminalConnection(ws: WebSocket, deps: TerminalRouteDeps, projectId: s
   ws.on("message", (data, binary) => {
     const bytes = Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data as ArrayBuffer)]);
     if (binary) { link.input(bytes); return; }
-    try { const frame = terminalClientFrame.parse(JSON.parse(bytes.toString("utf8"))); link.resize(frame.cols, frame.rows); }
-    catch { /* a control frame it does not understand is ignored */ }
+    try {
+      const frame = terminalClientFrame.parse(JSON.parse(bytes.toString("utf8")));
+      if (frame.type === "ping") { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "pong", id: frame.id })); }
+      else link.resize(frame.cols, frame.rows);
+    } catch { /* a control frame it does not understand is ignored */ }
   });
+  const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "terminal.silent", projectId, sessionId, terminalId, actorId }));
   const recheck = setInterval(() => {
     void (async () => {
       if (await stillSigned(deps.gate, authorization, actorId)) return;
@@ -195,5 +223,5 @@ function terminalConnection(ws: WebSocket, deps: TerminalRouteDeps, projectId: s
     })().catch(() => {});
   }, SWEEP_MS);
   recheck.unref();
-  ws.once("close", () => { clearInterval(recheck); link.detach(); });
+  ws.once("close", () => { clearInterval(recheck); stopBeat(); link.detach(); });
 }

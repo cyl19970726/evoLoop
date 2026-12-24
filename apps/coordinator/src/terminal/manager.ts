@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
-import { cleanEnvironment, exitMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
+import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
 import { leftByExitedShell, terminalProcesses, type ProcessFact } from "./processes.js";
 
 /** Processes from two lists, each once (by pid and start time). */
@@ -174,32 +174,40 @@ export class TerminalManager {
     live.kept.push(bytes); live.keptBytes += bytes.length;
     while (live.keptBytes > REPLAY_BYTES && live.kept.length > 1) { live.keptBytes -= live.kept.shift()!.length; live.dropped = true; }
     if (live.keptBytes > REPLAY_BYTES) { const only = live.kept[0]!; live.kept[0] = only.subarray(only.length - REPLAY_BYTES); live.keptBytes = REPLAY_BYTES; live.dropped = true; }
+    const seen = live.tail + data;
     if (live.command !== null && live.commandExit === null) {
-      const seen = live.tail + data;
       const code = exitMarker(seen, live.nonce);
       if (code !== null) { live.commandExit = code; live.attachment?.sendText({ type: "commandExit", code }); }
-      live.tail = seen.slice(-256);
     }
+    if (live.state === "open") {
+      const code = shellEndMarker(seen, live.nonce);
+      if (code !== null) void this.exited(live, code, "held");
+    }
+    live.tail = seen.slice(-256);
     live.attachment?.sendBinary(bytes);
   }
 
-  private async exited(live: Live, exitCode: number): Promise<void> {
+  /**
+   * The shell exited. Normally the holding `sh` says so ("held") and is still there, holding the device: everything on the device or under
+   * it, started since the terminal opened, is this terminal's, a job let go with nohup included; those are ended, then the holder. When the
+   * holder itself went ("gone": killed from outside), the device may already be someone else's: only what was seen as this terminal's, by
+   * pid and start time.
+   */
+  private async exited(live: Live, exitCode: number, how: "held" | "gone" = "gone"): Promise<void> {
     if (live.state !== "open") return;
     live.state = "exited"; live.exitCode = exitCode; live.exitedAt = Date.now();
     live.attachment?.sendText({ type: "exit", code: exitCode, signal: null });
-    // The shell is gone; what it left running on this terminal goes with it, found now while the device is still this terminal's. After
-    // this the device and the shell's pid are no longer its own: the next terminal often gets the same device, and the pid goes to someone
-    // else; closing this one later must reach neither.
-    // The shell is dead, so its children are no longer linked to it: what was seen of them at the last look (a job that ignores SIGHUP,
-    // started with nohup, included) is ended by pid and start time, with anything still on the device.
-    // Only what it can be tied to: started before it exited, and descending from it or from what was seen as its (a device the system gives
-    // to a new terminal window meanwhile is not enough). What it started and detached from the terminal in its last moments, before any
-    // look, is not found: see the document.
-    const exitedAt = Date.now();
+    const holder = live.shell, handle = live.pty, exitedAt = Date.now();
     const all = await this.deps.listProcesses().catch(() => null);
-    const left = all && live.shell ? leftByExitedShell(all, live.shell, live.seen, live.openedAt, exitedAt) : [];
-    await this.deps.endProcesses(union(left, live.seen)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    // Held: the device is still this terminal's, so all on it or under the holder. Gone: only what can be tied to the holder (seen as its,
+    // or descending from it or from those, started before it went); a device the system gave to a new window meanwhile is not enough.
+    const found = !all || !holder ? [] : how === "held" ? terminalProcesses(all, holder, live.tty, live.openedAt) : leftByExitedShell(all, holder, live.seen, live.openedAt, exitedAt);
+    await this.deps.endProcesses(union(found, live.seen).filter(p => p.pid !== holder?.pid)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    // Then the holder, through our own handle (it is waiting; the device goes back to the system with it).
+    if (how === "held" && handle) try { handle.kill("SIGKILL"); } catch { /* already gone */ }
     this.calm(live);
+    // After this the device and the holder's pid are no longer this terminal's: the next terminal often gets the same device, and the pid
+    // goes to someone else; closing this one later reaches neither.
     live.tty = null; live.shell = null; live.pty = null; live.seen = [];
     if (live.keptBytes > EXITED_KEEP_BYTES) { const all = Buffer.concat(live.kept); live.kept = [all.subarray(all.length - EXITED_KEEP_BYTES)]; live.keptBytes = EXITED_KEEP_BYTES; live.dropped = true; }
     live.closedAt = this.deps.now();

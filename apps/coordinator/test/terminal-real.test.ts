@@ -143,7 +143,6 @@ test("a job that ignores SIGHUP (nohup, disowned) is ended both when the termina
       let up = false;
       for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await new Promise(r => setTimeout(r, 100)); }
       assert.ok(up, "the server is up");
-      await (m as { watch?: () => Promise<void> }).watch?.();
       if (how === "close") await m.close(projectId, t.id, "closed");
       else { link.input(Buffer.from("exit\r")); await until(() => m.openTerminals(projectId, sessionId).length === 0); await new Promise(r => setTimeout(r, 200)); }
       let free = false;
