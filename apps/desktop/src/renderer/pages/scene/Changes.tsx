@@ -144,7 +144,7 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
 
 const why = { mixed: "分不清是它改的还是你改的", later: "这一轮结束后又被改过", unsaved: "没有原样可退" } as const;
 /** As the scene service says it; the shared contract here does not have the last three fields yet. */
-type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[]; moved?: { from: string; to: string }[] };
+type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[]; moved?: { from: string; to: string }[]; unlisted?: string };
 type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId: string; files: number } | null };
 /** The reasons that pass by themselves and need not be pushed when they do: while one is on screen it is asked again, this often. Each asking takes
  * a picture of the whole directory, so no other reason is asked about. */
@@ -218,7 +218,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {reason && <p role="status" className="px-4 pt-2 text-small">{reason}</p>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
-          <p className="pb-1.5 text-small">会退回这些文件。这一轮期间变过的，包括你自己在这段时间改的。</p>
+          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部。" : "会退回这些文件。"}这一轮期间变过的，包括你自己在这段时间改的。</p>
+          {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
+          {asked.unlisted && <p role="alert" className="pb-1.5 text-small text-warning">{asked.unlisted}</p>}
           <div className="max-h-48 overflow-y-auto">
             <ul aria-label="会退回的文件">{lines.map(line => (
               <li key={line.label} className="py-0.5 text-small" title={line.label}>

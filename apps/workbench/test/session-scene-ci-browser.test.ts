@@ -498,6 +498,24 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   assert.equal(await half.count(), 1, "an Enter that was thrown away ended it");
 });
 
+test("changes: when new and changed files cannot be told apart the box says so and where, and counts only what goes back", { skip, timeout: 60_000 }, async t => {
+  const unlisted = "开轮前目录里的文件超过 5 万个，最多的在 data/cache，记不全，分不清哪些是新建的，新加和改过的文件都留着。不处理的话每一轮都会这样";
+  const kept = [{ path: "src/new.ts", why: "unsaved" }, { path: "src/changed.ts", why: "unsaved" }];
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page);
+  await asked.getByRole("alert").filter({ hasText: unlisted }).waitFor();
+  await asked.getByText("只退下面这些，不是全部。").waitFor();
+  assert.deepEqual(await listed(page), ["src/gone.ts"]);
+  await asked.getByRole("button", { name: "撤销这 1 个" }).click();
+  await until(async () => (await calls(page, "undo")).length === 1, "not undone");
+  // Without it nothing of the kind is said.
+  await changed(page, offered);
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await asked.getByText("会退回这些文件。").first().waitFor();
+  assert.equal(await asked.getByText("不是全部").count(), 0);
+});
+
 test("changes: a list exchanged after a refusal keeps what was unticked, marks what is new, and waits to be looked at", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 3, paths: [...offered.paths, "src/gone.ts"] } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
