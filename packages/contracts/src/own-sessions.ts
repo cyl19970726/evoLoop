@@ -66,9 +66,12 @@ export const ownSessionActionRequest = z.strictObject({ operationId: id });
 export const ownSessionRenameRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
   title: z.string().trim().min(1).max(100) });
 /** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):
- * edits made since then refuse the request, so the owner looks again. */
+ * edits made since then refuse the request, so the owner looks again. Edits made after it was accepted, while the Session
+ * stops, put it back to `open` with a `problem`. With `discard` and `plain`, `dropUnsent` names the words `ending` listed
+ * as not sent, which are then taken back; a different list refuses the request. With `pull_request` they are said first. */
 export const ownSessionEndRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
-  expectedTree: z.string().min(1).max(64).nullable(), how: z.enum(["pull_request", "keep", "discard", "plain"]) });
+  expectedTree: z.string().min(1).max(64).nullable(), how: z.enum(["pull_request", "keep", "discard", "plain"]),
+  dropUnsent: z.array(id).max(500).optional() });
 export type OwnSessionCreateRequest = z.infer<typeof ownSessionCreateRequest>;
 export type OwnSessionActionRequest = z.infer<typeof ownSessionActionRequest>;
 export type OwnSessionRenameRequest = z.infer<typeof ownSessionRenameRequest>;
@@ -77,8 +80,15 @@ export type OwnSessionEndRequest = z.infer<typeof ownSessionEndRequest>;
 /** What the dialog before ending shows. */
 export interface OwnSessionEnding {
   changes: OwnSessionChanges | null;
-  /** Commits on the branch that the remote does not have. */
+  /** Commits the remote does not have: on the branch, or for a detached checkout those on no branch at all. */
   unpushed: number;
+  /** Commits on no branch: the worktree was what pointed at them. They are kept under `refs/evoloop/commits/`. */
+  unbranched: number;
+  /** Words said that no Turn has taken yet. Ending takes them back (see `dropUnsent`). */
+  unsent: Array<{ messageId: string; text: string }>;
+  /** Ignored files and directories that appeared or changed since the worktree was made. They go with it and are not saved.
+   * A directory ends in `/` and stands for what is in it. `more` counts those not listed. */
+  ignored: { names: string[]; more: number };
   checks: SceneCheck | null;
   services: Array<Pick<SceneService, "pid" | "name" | "port">>;
   terminals: Array<{ id: string; title: string }>;

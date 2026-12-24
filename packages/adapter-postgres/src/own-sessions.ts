@@ -1,5 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
@@ -23,7 +23,7 @@ const record = (r: QueryResultRow): OwnSessionRecord => ({
   runtime: r.runtime_provider, state: r.state, problem: r.problem, endHow: r.end_how, prepared: r.prepared,
   firstMessageId: r.first_message_id, owner: r.owner_actor_id, pullRequestMessageId: r.pull_request_message_id,
   pullRequest: r.pull_request_number ? { number: r.pull_request_number, url: r.pull_request_url, state: r.pull_request_state } : null,
-  attempts: r.attempts, version: r.version, createdAt: iso(r.created_at), lastAt: iso(r.last_at),
+  attempts: r.attempts, version: r.version, createdAt: iso(r.created_at), lastAt: iso(r.last_at), endTree: r.end_tree, removing: r.removing,
 });
 
 export class PgOwnSessions implements OwnSessionStore {
@@ -64,11 +64,24 @@ export class PgOwnSessions implements OwnSessionStore {
     return r.rows[0].waiting as boolean;
   }
 
+  async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {
+    const r = await this.client.query(`SELECT * FROM (
+        SELECT message_id::text AS message_id,content,NULL::text AS session_message_id,version,ordered_at AS at FROM agent_seat_message
+          WHERE project_id=$1 AND seat_id=$2 AND state='held'
+        UNION ALL
+        SELECT coalesce(s.message_id,m.message_id)::text,coalesce(s.content,m.content),m.message_id::text,m.version,m.created_at
+          FROM session_message m LEFT JOIN agent_seat_message s
+            ON s.project_id=m.project_id AND s.session_message_id=m.message_id AND s.state='sent'
+          WHERE m.project_id=$1 AND m.session_id=$3 AND m.target_kind='owned' AND m.state IN ('queued','manual_pending')
+      ) waiting ORDER BY at,message_id`, [this.projectId, seatId, sessionId]);
+    return r.rows.map(row => ({ messageId: row.message_id, text: row.content, sessionMessageId: row.session_message_id, version: row.version }));
+  }
+
   private values(v: OwnSessionRecord) {
     return [v.projectId, v.id, v.seatId, v.sessionId, v.roleId, v.title, v.mode, v.repository?.id ?? null, v.repository?.name ?? null,
       v.repository?.path ?? null, v.branch, v.baseRef, v.baseCommit, v.cwd, v.model, v.modelName, v.runtime, v.state, v.problem, v.endHow,
       v.prepared, v.firstMessageId, v.owner, v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null,
-      v.pullRequest?.state ?? null, v.attempts, v.version, v.createdAt, v.lastAt];
+      v.pullRequest?.state ?? null, v.attempts, v.version, v.createdAt, v.lastAt, v.endTree, v.removing];
   }
   async insert(v: OwnSessionRecord) {
     this.scope(v.projectId);
@@ -76,17 +89,17 @@ export class PgOwnSessions implements OwnSessionStore {
       VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7,$8,'own')`, [v.projectId, v.seatId, v.roleId, `own ${v.id}`, v.seatId, "使用者自己开的会话", v.owner, v.createdAt]);
     await this.client.query(`INSERT INTO own_session(project_id,own_session_id,seat_id,session_id,role_id,title,mode,repository_id,repository_name,
       repository_path,branch,base_ref,base_commit,cwd,model,model_name,runtime_provider,state,problem,end_how,prepared,first_message_id,
-      owner_actor_id,pull_request_message_id,pull_request_number,pull_request_url,pull_request_state,attempts,version,created_at,last_at)
-      VALUES(${Array.from({ length: 31 }, (_, n) => `$${n + 1}`).join(",")})`, this.values(v));
+      owner_actor_id,pull_request_message_id,pull_request_number,pull_request_url,pull_request_state,attempts,version,created_at,last_at,end_tree,removing)
+      VALUES(${Array.from({ length: 33 }, (_, n) => `$${n + 1}`).join(",")})`, this.values(v));
   }
   async update(v: OwnSessionRecord) {
     this.scope(v.projectId);
     const r = await this.client.query(`UPDATE own_session SET session_id=$3,title=$4,branch=$5,base_ref=$6,base_commit=$7,state=$8,problem=$9,
       end_how=$10,prepared=$11,pull_request_message_id=$12,pull_request_number=$13,pull_request_url=$14,pull_request_state=$15,attempts=$16,
-      version=$17,last_at=$18 WHERE project_id=$1 AND own_session_id=$2 AND version=$17-1`,
+      version=$17,last_at=$18,end_tree=$19,removing=$20 WHERE project_id=$1 AND own_session_id=$2 AND version=$17-1`,
       [v.projectId, v.id, v.sessionId, v.title, v.branch, v.baseRef, v.baseCommit, v.state, v.problem, v.endHow, v.prepared,
         v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null, v.pullRequest?.state ?? null, v.attempts,
-        v.version, v.lastAt]);
+        v.version, v.lastAt, v.endTree, v.removing]);
     return r.rowCount === 1;
   }
   async addOperation(v: OwnSessionOperation) {

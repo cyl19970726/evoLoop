@@ -39,6 +39,10 @@ CREATE TABLE own_session (
   problem text,
   -- How it is being ended, so that a restart carries on.
   end_how text CHECK (end_how IN ('pull_request','discard','plain')),
+  -- What the working tree held when the owner chose it; anything written after that stops the ending.
+  end_tree text,
+  -- The worktree is being taken away: what was to be kept is kept, and is not saved a second time.
+  removing boolean NOT NULL DEFAULT false,
   -- The working tree and branch are made and `prepare` has run.
   prepared boolean NOT NULL DEFAULT false,
   first_message_id uuid NOT NULL,

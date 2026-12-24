@@ -1487,6 +1487,7 @@ const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: 
   identities: currentIdentity,
   execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
   say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
+  unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
   refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
   providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],
   roots: new MachineCredentialSource().current()?.allowedRoots ?? null,

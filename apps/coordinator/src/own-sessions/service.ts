@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
-import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore } from "@evoloop/contracts/own-session-store";
+import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
+  type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionCreateRequest, type OwnSessionEndRequest,
   type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -40,6 +41,8 @@ export interface OwnSessionServiceDeps {
   identities(): Promise<AuthConfig>;
   execute(principal: Principal, command: Record<string, unknown>): Promise<CommandResult>;
   say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
+  /** Takes back words still held at a seat. */
+  unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
   /** Reads the records again, so that the authorizations made from them are current. */
   refresh(): Promise<void>;
   /** Projects' records that still need work. */
@@ -77,6 +80,8 @@ export class OwnSessionService {
   private stopped = false;
   private readonly halt = new AbortController();
   private cleanedAt = 0;
+  /** Sessions whose close was refused: the next try is a new operation, or the same refusal would be replayed for ever. */
+  private readonly refused = new Map<string, { count: number; at: number }>();
   constructor(private readonly deps: OwnSessionServiceDeps) {}
 
   start(intervalMs = 2000): void {
@@ -157,7 +162,7 @@ export class OwnSessionService {
       activity: await records.activity(record.sessionId), waiting: await records.waiting(record.sessionId),
       first: await reader.seats?.message(record.firstMessageId), lastSaid: await records.lastSaid(record.seatId) }));
     let changes: OwnSession["changes"] = null;
-    if (record.repository && record.prepared && record.state !== "ended" && await repo.directoryExists(record.cwd))
+    if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
     const starting = record.state === "preparing" && facts.activity !== "working";
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
@@ -272,7 +277,8 @@ export class OwnSessionService {
         sessionId: stepId("own-session", projectId, request.id), roleId, title: titleOf(request.text), mode: request.mode,
         repository: repository ? { id: repository.id, name: repository.name, path: repository.path } : null, branch, baseRef, baseCommit,
         cwd: join(root, request.id), model: model.model, modelName: model.name, runtime: model.runtime, state: "preparing", problem: null,
-        endHow: null, prepared: false, firstMessageId: request.messageId, owner: principal.actorId, pullRequestMessageId: null,
+        endHow: null, endTree: null, removing: false, prepared: false, firstMessageId: request.messageId, owner: principal.actorId,
+        pullRequestMessageId: null,
         pullRequest: null, attempts: 0, version: 1, createdAt: at, lastAt: at };
       await records.insert(record);
       await records.addOperation({ operationId: request.operationId, ownSessionId: request.id, action: "create", requestHash, createdAt: at });
@@ -321,13 +327,24 @@ export class OwnSessionService {
     return this.get(principal, projectId, id);
   }
 
+  /** The worktree is there and whole, so it can be read. */
+  private async readable(record: OwnSessionRecord): Promise<boolean> {
+    return !!record.repository && record.prepared && !record.removing && await repo.directoryExists(record.cwd);
+  }
+  private unsent(record: OwnSessionRecord): Promise<OwnSessionWord[]> {
+    return this.read(record.projectId, records => records.unsent(record.seatId, record.sessionId));
+  }
+
   async ending(principal: Principal, projectId: string, id: string): Promise<OwnSessionEnding> {
     const record = await this.own(principal, projectId, id);
-    const made = record.repository && record.prepared && await repo.directoryExists(record.cwd);
+    const made = await this.readable(record);
     const state = made ? await repo.workingState(record.cwd) : null;
     const hooks = this.deps.hooks ?? {};
-    return { changes: state?.changes ?? null, tree: state?.tree ?? null,
+    return { changes: state?.changes ?? null, tree: state?.mark ?? null,
       unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
+      unbranched: made ? await repo.unbranched(record.cwd) : 0,
+      unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
+      ignored: made ? await repo.newIgnored(record.cwd) : { names: [], more: 0 },
       checks: await hooks.latestCheck?.(projectId, record.sessionId) ?? null,
       services: await hooks.services?.(projectId, record.sessionId) ?? [],
       terminals: await hooks.openTerminals?.(projectId, record.sessionId) ?? [] };
@@ -337,12 +354,17 @@ export class OwnSessionService {
     this.requireWrite();
     const before = await this.own(principal, projectId, id);
     const repeat = await this.read(projectId, records => records.operation(request.operationId));
-    let state: repo.WorkingState | null = null;
     if (!repeat && request.how !== "keep") {
-      if (before.repository && before.prepared && await repo.directoryExists(before.cwd)) state = await repo.workingState(before.cwd);
-      if (request.expectedTree !== (state?.tree ?? null)) fail("CHANGES_MOVED", "改动在你看的时候又变了，再看一眼。");
+      const state = await this.readable(before) ? await repo.workingState(before.cwd) : null;
+      if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", "改动在你看的时候又变了，再看一眼。");
       if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
       if (request.how === "pull_request" && !before.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+      // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
+      if (request.how !== "pull_request") {
+        const waiting = await this.unsent(before);
+        if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
+          fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+      }
     }
     const messageId = stepId("own-pull-request", projectId, id, request.operationId);
     await this.apply(projectId, id, request.operationId, "end", request, async record => {
@@ -350,10 +372,10 @@ export class OwnSessionService {
       if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
       if (request.how === "keep") {
         if (record.state !== "open" && record.state !== "kept") fail("INVALID_STATE", "这个会话现在只能结束，留不下来。");
-        return { ...record, state: "kept", endHow: null, problem: null, pullRequestMessageId: null };
+        return { ...record, state: "kept", endHow: null, endTree: null, problem: null, pullRequestMessageId: null };
       }
       if (request.how === "pull_request" && record.state === "failed") fail("INVALID_STATE", "这个会话没建起来，建不了 PR。");
-      return { ...record, state: "ending", endHow: request.how, problem: null,
+      return { ...record, state: "ending", endHow: request.how, endTree: request.expectedTree, problem: null,
         pullRequestMessageId: request.how === "pull_request" ? messageId : null };
     });
     if (request.how === "keep") await this.deps.hooks?.closeTerminals?.(projectId, before.sessionId, "kept");
@@ -434,6 +456,7 @@ export class OwnSessionService {
           branch: record.branch, baseCommit: record.baseCommit });
         const prepare = config.repositories.find(value => value.id === record.repository?.id)?.prepare;
         if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare, this.halt.signal);
+        if (record.repository) await repo.rememberIgnored(record.cwd);
       } catch (error) {
         // Cut off by the service stopping: nothing failed.
         if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
@@ -468,7 +491,8 @@ export class OwnSessionService {
         const role = await tx.getRole(record.roleId);
         await tx.addSessionBinding({ projectId: record.projectId, id: this.deps.newId(), roleId: record.roleId, sessionId: record.sessionId,
           roleRevisionId: role!.currentRevisionId, actorId: record.owner, note: "使用者自己开的会话", createdAtUtc: this.deps.now() });
-        if (!await store(tx).update({ ...record, state: "open", problem: null, version: record.version + 1 }))
+        // A problem already on the record says why this Session replaced another; it stays for the owner to read.
+        if (!await store(tx).update({ ...record, state: "open", version: record.version + 1 }))
           throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
       });
       this.deps.nudge();
@@ -499,17 +523,40 @@ export class OwnSessionService {
     }
     if (turn === "waiting") return;
     const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
-    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null });
+    // Ending after it: what was found committed is what may be taken away.
+    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
+      ...(record.state === "ending" ? { endTree: facts.mark } : {}) });
     else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 
-  /** Ends a Session: stop its Turn, close its terminals and itself, then take the worktree away. Nothing is lost on the way. */
+  /** A problem the owner should see, written once however often it recurs. */
+  private async trouble(record: OwnSessionRecord, problem: string, change: Partial<OwnSessionRecord> = {}): Promise<void> {
+    if (record.problem !== problem || Object.keys(change).length) await this.move(record, { ...change, problem });
+  }
+
+  /** Takes back the words no Turn has taken: a Session with any waiting cannot be closed. The owner was told of them. */
+  private async takeBack(record: OwnSessionRecord, principal: Principal): Promise<void> {
+    for (const word of await this.unsent(record)) {
+      if (word.sessionMessageId) await this.deps.execute(principal, { type: "session.message.cancel", projectId: record.projectId,
+        operationId: stepId("own-drop", record.projectId, word.sessionMessageId, String(word.version)), messageId: word.sessionMessageId,
+        expectedVersion: word.version, reason: "使用者结束了这个会话" });
+      // Refused when it went out meanwhile: then it is in the queue, and taken back on the next pass.
+      else await this.deps.unsay(principal, record.projectId, record.seatId, word.messageId, { expectedVersion: word.version })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Ends a Session: stop its Turn, close its terminals and itself, then take the worktree away. Nothing is lost on the way:
+   * what was written after the owner looked puts it back, and what goes with the worktree is kept first.
+   */
   private async finish(record: OwnSessionRecord): Promise<void> {
     if (record.pullRequestMessageId) { await this.checkPullRequest(record); return; }
     const principal = await this.principal(record);
     if (!principal) return;
     await this.deps.hooks?.closeTerminals?.(record.projectId, record.sessionId, "session_ended");
+    await this.takeBack(record, principal);
     const facts = await this.read(record.projectId, async (records, reader) => ({
       session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
       turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
@@ -524,19 +571,60 @@ export class OwnSessionService {
       }
       return;
     }
-    if (facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown") {
-      if (facts.session.state === "ready") await this.deps.execute(principal, { type: "runtime.session.close", projectId: record.projectId,
-        operationId: stepId("own-close", record.projectId, record.sessionId, String(facts.session.version)), sessionId: record.sessionId,
-        expectedVersion: facts.session.version, reason: "使用者结束了这个会话" });
-      this.deps.nudge();
-      return;
+    const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
+    if (session && session.state !== "ready") { this.deps.nudge(); return; }
+    const state = await this.readable(record) ? await repo.workingState(record.cwd) : null;
+    if (state && record.endTree !== null && state.mark !== record.endTree) { await this.reopen(record, !!session); return; }
+    if (session) { await this.close(record, principal, session.version); return; }
+    await this.takeAway(record, state);
+  }
+
+  /** The working tree is no longer the one the owner chose to end: nothing is removed. A closed Session gets a successor. */
+  private async reopen(record: OwnSessionRecord, stillOpen: boolean): Promise<void> {
+    const change = { endHow: null, endTree: null, problem: "结束前工作目录又变了，什么都没删。看过新的改动再结束。" };
+    if (stillOpen) { await this.move(record, { ...change, state: "open" }); return; }
+    const attempts = record.attempts + 1;
+    await this.move(record, { ...change, state: "preparing", attempts,
+      sessionId: stepId("own-session", record.projectId, record.id, String(attempts)) });
+  }
+
+  private async close(record: OwnSessionRecord, principal: Principal, version: number): Promise<void> {
+    const refused = this.refused.get(record.sessionId);
+    if (refused && refused.count > 1 && Date.now() - refused.at < 30_000) return;
+    const result = await this.deps.execute(principal, { type: "runtime.session.close", projectId: record.projectId,
+      operationId: stepId("own-close", record.projectId, record.sessionId, String(version), String(refused?.count ?? 0)),
+      sessionId: record.sessionId, expectedVersion: version, reason: "使用者结束了这个会话" });
+    if (result.status !== "applied") {
+      this.refused.set(record.sessionId, { count: (refused?.count ?? 0) + 1, at: Date.now() });
+      await this.trouble(record, `会话还没关上：${result.message.slice(0, 500)}`);
     }
-    if (record.repository && await repo.directoryExists(record.cwd)) {
-      // A worktree that was never finished holds nothing of the user's.
-      const state = record.prepared ? await repo.workingState(record.cwd) : null;
-      if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
-      await repo.removeWorkingCopy(record.repository.path, record.cwd, state ? state.dirty : true);
-    } else if (!record.repository) await repo.removeWorkingCopy(null, record.cwd, false);
+    this.deps.nudge();
+  }
+
+  private async takeAway(input: OwnSessionRecord, state: repo.WorkingState | null): Promise<void> {
+    let record = input;
+    const repository = input.repository?.path;
+    if (repository) {
+      const there = await repo.directoryExists(record.cwd);
+      // Saved once, while the worktree is whole: a second look at a half-removed one would save the deletions over it.
+      if (!record.removing && there) {
+        // A worktree that was never finished holds nothing of the user's.
+        if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
+        if (state?.nested.length) await repo.keepNested(record.cwd, record.id, state.nested);
+        if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
+        record = await this.move(record, { removing: true });
+      }
+      try { await repo.removeWorkingCopy(repository, record.cwd, !record.prepared); }
+      catch (error) {
+        // Only with the repository itself gone is there nothing left to take away.
+        if (there || await repo.directoryExists(repository)) {
+          // A locked worktree is untouched, so what is in it may still change and is saved anew when it goes.
+          await this.trouble(record, `工作树没删掉：${said(error)}`, /locked/i.test(said(error)) && record.removing ? { removing: false } : {});
+          return;
+        }
+      }
+    } else await repo.removeWorkingCopy(null, record.cwd);
+    this.refused.delete(record.sessionId);
     this.deps.hooks?.forget?.(record.cwd);
     await this.move(record, { state: "ended", problem: null, lastAt: this.deps.now() });
     await this.deps.refresh();

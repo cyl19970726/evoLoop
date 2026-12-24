@@ -19,6 +19,10 @@ export interface OwnSessionRecord {
   cwd: string; model: string; modelName: string; runtime: RuntimeProvider;
   state: OwnSessionState; problem: string | null; endHow: OwnSessionEndHow | null;
   prepared: boolean; firstMessageId: string; owner: string;
+  /** While ending: what the owner saw when they chose it, so that anything written after stops the ending. Null without a worktree. */
+  endTree: string | null;
+  /** The worktree is being taken away: what was to be kept is kept, and is not saved a second time. */
+  removing: boolean;
   pullRequestMessageId: string | null; pullRequest: OwnSessionPullRequest | null;
   /** Native Sessions that could not be created so far. */
   attempts: number;
@@ -27,6 +31,14 @@ export interface OwnSessionRecord {
 export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request";
 export interface OwnSessionOperation { operationId: string; ownSessionId: string; action: OwnSessionAction; requestHash: string; createdAt: string }
 
+/** Words said in an own Session that no Turn has taken: still at the seat, or waiting in the Session's queue. */
+export interface OwnSessionWord {
+  /** The seat message's ID where there is one: it is what the timeline shows. */
+  messageId: string; text: string;
+  /** The queued Session message; null while the words are held at the seat. */
+  sessionMessageId: string | null;
+  version: number;
+}
 export interface OwnSessionReader {
   get(id: string): Promise<OwnSessionRecord | null>;
   list(): Promise<OwnSessionRecord[]>;
@@ -41,6 +53,7 @@ export interface OwnSessionReader {
   waiting(sessionId: string): Promise<boolean>;
 }
 export interface OwnSessionStore extends OwnSessionReader {
+  unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]>;
   /** The seat (kind `own`) and its record together. */
   insert(value: OwnSessionRecord): Promise<void>;
   /** Writes `value` over the row at `value.version - 1`; false when someone else wrote it first. */

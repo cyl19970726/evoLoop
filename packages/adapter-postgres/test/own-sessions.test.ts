@@ -3,7 +3,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -51,7 +51,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 const repository = join(directory, "repo");
 const config = ownSessionsConfigurationSchema.parse({ projects: [{ projectId, actorId: "receiver", root: join(directory, "trees"),
   repositories: [{ id: "app", name: "示例", path: repository, defaultBranch: "main" }],
-  models: [{ model: "gpt-6-sol", name: "Sol", runtime: "codex" }] }] });
+  models: [{ model: "gpt-6-sol", name: "Sol", runtime: "codex" }], maxOpen: 50 }] });
 
 const uow = new PostgresUnitOfWork(pool);
 const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomUUID },
@@ -66,6 +66,7 @@ const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: ran
   configuration: async () => ({ ownSessions: config, ownSessionsError: null, projectOwners: [{ projectId, actorId: "owner" }], messages: true, inputs: true }),
   identities: async () => identities, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
   say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
+  unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
   records: () => liveOwnSessions(pool), providers: ["codex"], roots: null };
 let service = new OwnSessionService(deps);
 
@@ -204,10 +205,14 @@ test("ending loses nothing: a later change is seen again, discarded work is kept
   assert.equal((await end("keep", seen.tree)).state, "kept");
   assert.equal((await service.resume(owner, projectId, view.id, randomUUID())).state, "open");
 
-  await end("discard", (await service.ending(owner, projectId, view.id)).tree);
+  // Nothing here ever runs the first words, so ending takes them back, and says so first.
+  const waiting = await service.ending(owner, projectId, view.id);
+  assert.deepEqual(waiting.unsent.map(word => word.text), ["改一行"]);
+  await assert.rejects(end("discard", waiting.tree), code("WORDS_UNSENT"));
+  await service.end(owner, projectId, view.id, { operationId: randomUUID(), expectedVersion: (await service.get(owner, projectId, view.id)).version,
+    expectedTree: waiting.tree, how: "discard", dropUnsent: waiting.unsent.map(word => word.messageId) });
   await service.kick(projectId, view.id);
-  // The runner's part of closing.
-  await pool.query("UPDATE runtime_session SET state='closed',version=version+1 WHERE project_id=$1 AND session_id=$2", [projectId, view.sessionId]);
+  await nativeClosed(view.sessionId);
   await service.kick(projectId, view.id);
   assert.equal((await service.get(owner, projectId, view.id)).state, "ended");
   assert.equal(existsSync(tree), false);
@@ -307,7 +312,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
   fields(renamed, session);
   const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
-  fields(ending, { changes: 1, unpushed: 1, checks: 1, services: 1, terminals: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
   const kept = await call<OwnSession>("POST", `/${made.id}/end`,
     { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
   fields(kept, session);
@@ -316,4 +321,290 @@ test("each route answers with the contract's shape; the two lists are bare array
   await pool.query("UPDATE own_session SET state='failed',pull_request_message_id=NULL,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, made.id]);
   fields(await call<OwnSession>("POST", `/${made.id}/retry`, { operationId: randomUUID() }), session);
   await app.close();
+});
+
+// ---- ending loses nothing and never gets stuck ----
+
+/** A Turn under way in the Session: it is working. */
+async function working(sessionId: string) {
+  const messageId = randomUUID();
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,'owned',$4,'owner','忙着','processing',1,now() - interval '1 minute',now())`, [projectId, messageId, randomUUID(), sessionId]);
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','running',$6,$7,1,now(),now())`,
+    [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+}
+/** The runner stops the Turn that was asked to stop. */
+async function turnsStop(sessionId: string) {
+  await pool.query(`UPDATE session_message_processing SET state='failed',failure='stopped',version=version+1
+    WHERE project_id=$1 AND session_id=$2 AND state='running' AND interrupt_operation_id IS NOT NULL`, [projectId, sessionId]);
+  await pool.query(`UPDATE session_message m SET state='failed',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='processing'
+    AND NOT EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=m.project_id AND p.message_id=m.message_id AND p.state='running')`,
+    [projectId, sessionId]);
+}
+const sessionState = async (sessionId: string) => (await pool.query("SELECT state FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0]?.state as string | undefined;
+const nativeClosed = (sessionId: string) => pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, sessionId]);
+/** The background work and the runner's part, until the ending is over one way or another. */
+async function drive(id: string, hooks: { beforeStop?: () => void; beforeClosed?: () => void } = {}, rounds = 8) {
+  for (let round = 0; round < rounds; round++) {
+    await service.kick(projectId, id);
+    const view = await service.get(owner, projectId, id);
+    if (view.state !== "ending") return view;
+    if (hooks.beforeStop) { hooks.beforeStop(); delete hooks.beforeStop; }
+    await turnsStop(view.sessionId);
+    if (await sessionState(view.sessionId) === "closing") {
+      if (hooks.beforeClosed) { hooks.beforeClosed(); delete hooks.beforeClosed; }
+      await nativeClosed(view.sessionId);
+    }
+  }
+  return service.get(owner, projectId, id);
+}
+async function started(text: string, over: Record<string, unknown> = {}) {
+  const made = await service.create(owner, projectId, request(text, over));
+  const view = await open({ id: made.id, sessionId: made.sessionId });
+  assert.equal(view.state, "open");
+  // The first words are no longer waiting (nothing here answers them).
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, view.sessionId]);
+  return { view, tree: join(directory, "trees", view.id) };
+}
+async function finishWith(id: string, how: "discard" | "plain" | "pull_request", extra: Record<string, unknown> = {}) {
+  const [view, seen] = [await service.get(owner, projectId, id), await service.ending(owner, projectId, id)];
+  return service.end(owner, projectId, id, { operationId: randomUUID(), expectedVersion: view.version, expectedTree: seen.tree, how, ...extra });
+}
+const refs = () => git(repository, "for-each-ref", "--format=%(refname)", "refs/evoloop");
+
+test("1 words still waiting do not keep the Session from ending: the owner is told and chooses", async () => {
+  const { view, tree } = await started("干活时再排一句");
+  await working(view.sessionId);
+  const second = randomUUID();
+  await seats.send(owner, projectId, view.seatId, { operationId: randomUUID(), messageId: second, content: "排着的这句", whenBusy: "queue" });
+  writeFileSync(join(tree, "README.md"), "改到一半\n");
+  await finishWith(view.id, "discard", { dropUnsent: [second] });
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal((await pool.query("SELECT state FROM session_message WHERE project_id=$1 AND message_id=$2", [projectId, second])).rows[0].state, "cancelled");
+});
+
+test("2 a removal cut off halfway does not write over what was saved", async () => {
+  const { view, tree } = await started("删到一半");
+  writeFileSync(join(tree, "README.md"), "要留底\n");
+  // A git that is killed halfway through `worktree remove`, for as long as the flag is there.
+  const bin = join(directory, "bin"), flag = join(directory, "cut"), real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+case "$*" in *"worktree remove"*) if [ -f '${flag}' ]; then rm -f '${join(tree, "README.md")}'; exit 137; fi ;; esac
+exec '${real}' "$@"
+`, { mode: 0o755 });
+  writeFileSync(flag, "");
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  const saved = () => { try { return git(repository, "show", `refs/evoloop/discarded/${view.id}:README.md`); } catch { return "(not in what was saved)"; } };
+  try {
+    await finishWith(view.id, "discard");
+    await drive(view.id);
+    assert.equal(saved(), "要留底");
+    await drive(view.id);
+    assert.equal(saved(), "要留底", "what was saved was written over");
+    rmSync(flag);
+    assert.equal((await drive(view.id)).state, "ended");
+  } finally { process.env.PATH = path; }
+  assert.equal(existsSync(tree), false, "the half-removed directory is still there");
+  assert.ok(!git(repository, "worktree", "list").includes(`/trees/${view.id} `), "the worktree is still registered");
+  assert.equal(saved(), "要留底");
+});
+
+test("3 what is written after the owner looked is not thrown away unsaid: before the Turn stops, and after the Session closed", async () => {
+  const early = await started("停下前又写");
+  await working(early.view.sessionId);
+  await finishWith(early.view.id, "plain");
+  let view = await drive(early.view.id, { beforeStop: () => writeFileSync(join(early.tree, "late.txt"), "停下前写的\n") });
+  assert.equal(view.state, "open");
+  assert.match(view.problem!, /又变了/);
+  assert.ok(existsSync(join(early.tree, "late.txt")));
+
+  const late = await started("关了以后又写");
+  await finishWith(late.view.id, "plain");
+  view = await drive(late.view.id, { beforeClosed: () => writeFileSync(join(late.tree, "late.txt"), "关了以后写的\n") });
+  // The Session had closed, so the worktree gets another one.
+  await service.kick(projectId, late.view.id);
+  view = await service.get(owner, projectId, late.view.id);
+  await nativeReady(view.sessionId);
+  await service.kick(projectId, late.view.id);
+  view = await service.get(owner, projectId, late.view.id);
+  assert.equal(view.state, "open");
+  assert.match(view.problem!, /又变了/);
+  assert.notEqual(view.sessionId, late.view.sessionId);
+  assert.ok(existsSync(join(late.tree, "late.txt")));
+});
+
+test("4 commits on no branch are shown and kept under a ref", async () => {
+  const { view, tree } = await started("只看但提交了", { mode: "look" });
+  writeFileSync(join(tree, "README.md"), "看的时候改的\n");
+  git(tree, "commit", "-am", "在游离检出里提交");
+  const commit = git(tree, "rev-parse", "HEAD");
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.equal(seen.changes!.files, 0);
+  assert.equal(seen.unpushed, 1);
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.ok(refs().split("\n").some(ref => git(repository, "rev-parse", ref) === commit), "no ref points at the commit");
+});
+
+test("5 the repository's hooks do not run, and prepare sees none of the service's secrets", async () => {
+  const hooked = join(directory, "hooked"), seenByPrepare = join(directory, "prepare.env");
+  writeFileSync(join(repository, ".git", "hooks", "post-checkout"), `#!/bin/sh\nenv > '${hooked}'\n`, { mode: 0o755 });
+  process.env.EVOLOOP_DATABASE_URL = "postgres://secret"; process.env.EVOLOOP_AUTH_FILE = "/secret"; process.env.GH_TOKEN = "secret-token";
+  process.env.SOME_API_KEY = "secret-key";
+  const project = config.projects[0]!, before = service;
+  service = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(), ownSessions: { projects: [{ ...project,
+    repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", `env > '${seenByPrepare}'`] }] }] } }) });
+  try { await started("看看环境"); }
+  finally {
+    service = before;
+    delete process.env.EVOLOOP_DATABASE_URL; delete process.env.EVOLOOP_AUTH_FILE; delete process.env.GH_TOKEN; delete process.env.SOME_API_KEY;
+    rmSync(join(repository, ".git", "hooks", "post-checkout"));
+  }
+  // Names only: a failure must not print anybody's values.
+  const names = readFileSync(seenByPrepare, "utf8").split("\n").flatMap(row => /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(row)?.[1] ?? []);
+  assert.ok(names.includes("PATH"));
+  assert.deepEqual(names.filter(name => /^EVOLOOP_|TOKEN|KEY|SECRET|PASSWORD/i.test(name)), []);
+  assert.equal(existsSync(hooked), false, "a hook of the repository ran");
+});
+
+test("a close that is refused is asked again as a new operation, and says why meanwhile", async () => {
+  const { view } = await started("关会话时正好又来一句");
+  let slipped: string | undefined;
+  const before = service;
+  service = new OwnSessionService({ ...deps, execute: async (principal, command) => {
+    if (command.type === "runtime.session.close" && !slipped) {
+      // Words that reach the queue between taking the others back and closing: the close is refused.
+      slipped = randomUUID();
+      await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,
+        created_at,updated_at) VALUES($1,$2,$3,'owned',$4,'owner','插进来的','queued',1,now(),now())`, [projectId, slipped, randomUUID(), view.sessionId]);
+    }
+    return deps.execute(principal, command);
+  } });
+  try {
+    await finishWith(view.id, "plain");
+    await service.kick(projectId, view.id);
+    assert.match((await service.get(owner, projectId, view.id)).problem!, /会话还没关上/);
+    assert.equal((await drive(view.id)).state, "ended");
+  } finally { service = before; }
+});
+
+test("nothing more can be said into a Session that is ending or ended", async () => {
+  const { view } = await started("结束中不能再说");
+  await finishWith(view.id, "plain");
+  const say = () => seats.send(owner, projectId, view.seatId, { operationId: randomUUID(), messageId: randomUUID(), content: "还有一句", whenBusy: "queue" });
+  await assert.rejects(say(), code("INVALID_STATE"));
+  assert.equal((await drive(view.id)).state, "ended");
+  await assert.rejects(say(), code("INVALID_STATE"));
+});
+
+test("6 ignored files that appeared or changed since the worktree was made are named before it goes", async () => {
+  writeFileSync(join(repository, ".git", "info", "exclude"), "*.env\nnode_modules/\n");
+  const project = config.projects[0]!, before = service;
+  service = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(), ownSessions: { projects: [{ ...project,
+    repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", "echo a > made.env; echo b > kept.env"] }] }] } }) });
+  try {
+    const { view, tree } = await started("写了本地配置");
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0 });
+    writeFileSync(join(tree, "made.env"), "改过了\n");
+    writeFileSync(join(tree, ".env"), "新的\n");
+    mkdirSync(join(tree, "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(tree, "node_modules", "pkg", "index.js"), "1\n");
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(seen.ignored, { names: [".env", "made.env", "node_modules/"], more: 0 });
+    assert.equal(seen.changes!.files, 0);
+    await finishWith(view.id, "plain");
+    assert.equal((await drive(view.id)).state, "ended");
+  } finally { service = before; rmSync(join(repository, ".git", "info", "exclude")); }
+});
+
+test("7 edits inside a submodule are seen and saved, and a worktree with one can be removed", async () => {
+  const library = join(directory, "library");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n");
+  git(library, "add", "-A");
+  git(library, "commit", "-m", "lib");
+  const withSubmodule = async (text: string) => {
+    const made = await started(text);
+    git(made.tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub");
+    git(made.tree, "commit", "-am", "带子模块");
+    return made;
+  };
+
+  const clean = await withSubmodule("子模块没改");
+  await finishWith(clean.view.id, "plain");
+  assert.equal((await drive(clean.view.id)).state, "ended");
+  assert.equal(existsSync(clean.tree), false);
+
+  const { view, tree } = await withSubmodule("改子模块里面");
+  writeFileSync(join(tree, "sub", "lib.txt"), "第一版\n");
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.equal(seen.changes!.files, 1);
+  writeFileSync(join(tree, "sub", "lib.txt"), "第二版\n");
+  const end = (how: "plain" | "discard", expectedTree: string | null) => service.get(owner, projectId, view.id)
+    .then(now => service.end(owner, projectId, view.id, { operationId: randomUUID(), expectedVersion: now.version, expectedTree, how,
+      dropUnsent: [] }));
+  await assert.rejects(end("discard", seen.tree), code("CHANGES_MOVED"));
+  const again = await service.ending(owner, projectId, view.id);
+  await assert.rejects(end("plain", again.tree), code("UNCOMMITTED_CHANGES"));
+  await end("discard", again.tree);
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal(existsSync(tree), false);
+  const bundle = join(repository, ".git", "evoloop-discarded", view.id, "sub.bundle"), back = join(directory, "back");
+  git(directory, "clone", library, "back");
+  git(back, "fetch", bundle, "refs/evoloop/discarded");
+  assert.equal(git(back, "show", "FETCH_HEAD:lib.txt"), "第二版");
+});
+
+test("8 a worktree of the user's that was moved away stays registered", async () => {
+  const theirs = join(directory, "users-tree");
+  git(repository, "worktree", "add", "-b", "users/kept", theirs, "main");
+  renameSync(theirs, `${theirs}-moved`);
+  const { view } = await started("不清别人的登记");
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.ok(git(repository, "worktree", "list", "--porcelain").includes(`worktree ${theirs}\n`));
+});
+
+test("9 stopping the service ends what prepare started", async () => {
+  const project = config.projects[0]!, pidFile = join(directory, "child.pid");
+  const slow = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(), ownSessions: { projects: [{ ...project,
+    repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", `sleep 60 & echo $! > '${pidFile}'; wait`] }] }] } }) });
+  const made = await slow.create(owner, projectId, request("准备命令又开了子进程"));
+  void slow.kick(projectId, made.id);
+  for (let n = 0; n < 100 && !(existsSync(pidFile) && readFileSync(pidFile, "utf8").trim()); n++) await new Promise(resolve => setTimeout(resolve, 100));
+  const child = Number(readFileSync(pidFile, "utf8"));
+  await slow.stop();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.throws(() => process.kill(child, 0), "the child of prepare is still running");
+});
+
+test("3b what is written after the pull request was found stops the ending too", async () => {
+  const { view, tree } = await started("建完 PR 又写");
+  const bin = join(directory, "gh-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '[{"number":7,"url":"https://example.invalid/pull/7","state":"OPEN"}]'\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    await finishWith(view.id, "pull_request");
+    // The agent's part: commit, push, and the Turn that was asked for is over.
+    git(tree, "commit", "--allow-empty", "-m", "改好了");
+    git(tree, "push", "origin", view.branch!);
+    const messageId = (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, view.sessionId])).rows[0].message_id;
+    await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+      native_turn_id,read_only_policy_fingerprint,failure,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','failed',$6,$7,'done',1,now(),now())`,
+      [projectId, randomUUID(), messageId, view.sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+    await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, messageId]);
+    await service.kick(projectId, view.id);
+    assert.equal((await service.get(owner, projectId, view.id)).pullRequest?.number, 7);
+    writeFileSync(join(tree, "after.txt"), "PR 建完又写的\n");
+    const after = await drive(view.id);
+    assert.equal(after.state, "open");
+    assert.match(after.problem!, /又变了/);
+    assert.ok(existsSync(join(tree, "after.txt")));
+  } finally { process.env.PATH = path; }
 });

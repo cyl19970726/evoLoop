@@ -312,6 +312,12 @@ export class SeatService {
           prior.context?.taskId !== request.context?.taskId || prior.context?.taskRevisionId !== request.context?.taskRevisionId) conflict();
         return { row: prior, fresh: false };
       }
+      if (seat.kind === "own") {
+        // While it ends, only the words that ask for its pull request still go in; anything else would be lost with it.
+        const own = (await tx.ownSessions?.list())?.find(value => value.seatId === seatId);
+        if (own && (own.state === "ended" || own.state === "ending" && own.pullRequestMessageId !== request.messageId))
+          throw new DomainError("INVALID_STATE", own.state === "ended" ? "这个会话已经结束了。" : "这个会话正在结束，发不进去了。");
+      }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
       if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("这个任务版本");
       const at = this.deps.now();
