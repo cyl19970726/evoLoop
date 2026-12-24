@@ -779,6 +779,22 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     assert.equal(await doing.getByRole("listitem").count(), 8);
   });
 
+  await t.test("today: many Tasks answering one message after another, as after a restart, stay within React's limits", async t => {
+    const task = (n: number, state: string) => ({ id: uuid(3000 + n), title: `重读 ${n + 1}`, state, owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
+    const doing = Array.from({ length: 8 }, (_, n) => task(n, "in_progress")), finished = Array.from({ length: 24 }, (_, n) => task(8 + n, "done"));
+    const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
+    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks: doing, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    await toToday(page);
+    await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 32, undefined, { timeout: 3_000 });
+    const messages = ["checking", "current"].flatMap(freshness => [...doing, ...finished].map(item => [`resource:task:${item.id}`,
+      { data: { task: item, revision: { id: "r1" }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }, readAt: at(1), freshness, error: null }]));
+    // Each in its own turn of the page, with the drawing between them and nothing else: as messages queued from the main process are.
+    await page.evaluate(async (queued: Array<[string, unknown]>) => {
+      for (const [key, message] of queued) { (window as any).push(key, message); await new Promise<void>(resolve => queueMicrotask(resolve)); }
+    }, messages);
+    await page.getByRole("region", { name: "今天办完的" }).getByText("重读 9", { exact: true }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("words just sent stay at the end when the new Turn is something else's, or began before them", async t => {
     const messageId = uuid(73), going = { operationId: messageId, messageId, content: "看一下导出", createdAt: at(30), state: "waiting", error: null };
     const before = [words("q", "看一下"), step(1)];
@@ -2061,6 +2077,66 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     for (const box of others) assert.ok(box.x >= views.x + views.width || box.y >= views.y + views.height || box.x + box.width <= views.x || box.y + box.height <= views.y, JSON.stringify({ views, box }));
     for (const box of [views, ...others]) assert.ok(box.x >= 0 && box.x + box.width <= 760, JSON.stringify(box));
     await page.getByRole("button", { name: "列表", exact: true }).click({ timeout: 2_000 });
+  });
+
+  await t.test("a goal's squares are one stop for Tab, and the keyboard comes back from a goal and from a Task", async t => {
+    const { page } = await onGoals(t, dist, 1440, 900);
+    await stood(page);
+    const goal = page.locator("section", { has: page.getByRole("button", { name: /^看这个目标：/ }) }).first(), squares = goal.locator(".goal-square");
+    const count = await squares.count();
+    assert.ok(count > 2, `${count}`);
+    assert.equal(await goal.locator('.goal-square[tabindex="0"]').count(), 1);
+    const at = () => squares.evaluateAll((list: Element[]) => list.indexOf(document.activeElement!));
+    await goal.getByRole("button", { name: /^看这个目标：/ }).focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await at(), 0);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await at(), 2);
+    await page.keyboard.press("End");
+    assert.equal(await at(), count - 1);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    // Out of this goal in one press, and back onto the one last on.
+    await page.keyboard.press("Tab");
+    assert.equal(await at(), -1);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await at(), 1);
+
+    // Into the goal and out again: on the goal.
+    const name = goal.getByRole("button", { name: /^看这个目标：/ }), label = await name.getAttribute("aria-label");
+    await name.press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape");
+    await page.getByText("停在哪", { exact: true }).waitFor({ timeout: 3_000 });
+    await page.waitForFunction((words: string) => document.activeElement?.getAttribute("aria-label") === words, label, { timeout: 3_000 });
+
+    // To a Task's page and back: on the button that opened it; from the list, on its row.
+    await squares.first().press("Enter");
+    const open = page.getByRole("button", { name: "打开任务" });
+    await open.press("Enter");
+    await open.waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.hasAttribute("data-open"), undefined, { timeout: 3_000 });
+    await page.getByRole("button", { name: "列表", exact: true }).press("Enter");
+    const row = page.getByRole("main").locator("button[data-task]").nth(2), id = await row.getAttribute("data-task");
+    await row.press("Enter");
+    await row.waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction((task: string) => document.activeElement?.getAttribute("data-task") === task, id, { timeout: 3_000 });
+
+    // Gone by the time of coming back: nothing is waited for, and it does not take the keyboard when it is listed again.
+    const all = projectOf(600);
+    await row.press("Enter");
+    await row.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "resource:goalMap", read({ ...all, tasks: all.tasks.filter(task => task.id !== id) }));
+    await page.keyboard.press("Escape");
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
+    const back = page.locator(`main button[data-task="${id}"]`);
+    assert.equal(await back.count(), 0);
+    await push(page, "resource:goalMap", read(all));
+    await back.waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).tag, "BODY");
   });
 
   await t.test("in a narrow window the whole stays readable, 卡住的 opens from the head, and 看全图 follows the window", async t => {

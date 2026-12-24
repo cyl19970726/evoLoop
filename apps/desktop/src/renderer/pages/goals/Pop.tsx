@@ -37,7 +37,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
         {doer && <Fact name="谁做的">{doer}</Fact>}
       </dl>
       <div className="flex flex-none flex-wrap gap-2">
-        <button type="button" onClick={onOpen} className="flex h-[30px] items-center rounded-md bg-ink px-3 text-label font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">打开任务</button>
+        <button type="button" data-open="" onClick={onOpen} className="flex h-[30px] items-center rounded-md bg-ink px-3 text-label font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">打开任务</button>
         {task.pullRequest && <button type="button" onClick={() => void ask("external.open", { url: task.pullRequest! })} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">看改动{change && ` #${change}`}</button>}
       </div>
     </section>
