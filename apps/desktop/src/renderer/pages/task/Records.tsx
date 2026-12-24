@@ -1,11 +1,21 @@
 /** 记录: what happened, in the order it happened. */
+import type { TaskRevision } from "@evoloop/contracts";
 import type { Facts } from "./model";
 
 const result = { used: "试过，通过", failed: "试过，没通过", notUsed: "试过，还有没核到的" } as const;
 
-export function Records({ detail, name, day }: { detail: Facts; name: (id: string) => string; day: (at: string) => string }) {
+/** What a wording did to the Task, by the one before it. Null: it is told elsewhere (办完了). */
+const written = (item: TaskRevision, before: TaskRevision | undefined): string | null =>
+  item.state === "done" && before?.state !== "done" ? null : item.state === "cancelled" ? "取消了"
+    : !before ? "写下任务" : before.state === "todo" && item.state === "in_progress" ? "开工" : "改了任务";
+
+export function Records({ detail, revisions, name, day }: { detail: Facts; revisions: readonly TaskRevision[] | null; name: (id: string) => string; day: (at: string) => string }) {
   const lines = [
-    { id: detail.revision.id, at: detail.revision.createdAt, who: name(detail.revision.actorId), what: "改成现在这样", why: detail.revision.reason },
+    // Every wording when they are read; until then the current one, which is in the detail.
+    ...revisions?.length ? revisions.flatMap((item, index) => {
+      const what = written(item, revisions[index - 1]);
+      return what ? [{ id: item.id, at: item.createdAt, who: name(item.actorId), what, why: item.reason }] : [];
+    }) : [{ id: detail.revision.id, at: detail.revision.createdAt, who: name(detail.revision.actorId), what: "改成现在这样", why: detail.revision.reason }],
     ...(detail.deliveries ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: item.technicalResult === "passed" ? "交付了" : "交付了，检查没过", why: item.technicalEvidence })),
     ...(detail.observations ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.observer), what: result[item.result], why: item.reason })),
     ...(detail.closures ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: "办完了", why: item.reason })),

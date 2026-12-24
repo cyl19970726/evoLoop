@@ -123,7 +123,8 @@ export class Outbox {
   /** What became of it: by what is still here, else by what the service recorded under this operation ID. Words leave here once the service has them. */
   async fate(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> {
     const row = this.find(operationId), { api, projectId } = this.deps;
-    if (row) return { ok: true, value: row.state === "refused" ? { state: "refused", error: row.error! } : { state: row.state === "waiting" ? "applied" : "pending" } };
+    if (row) return { ok: true, value: row.state === "refused" ? { state: "refused", error: row.error! } : row.state === "waiting" ? { state: "applied" }
+      : { state: "pending", ...row.state === "unconfirmed" ? { unconfirmed: true as const } : {} } };
     if (kind === "chat") return { ok: true, value: { state: "applied" } };
     try {
       const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${operationId}`));

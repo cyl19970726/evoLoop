@@ -1,5 +1,5 @@
 /** A Task that asks for an opinion has one question and no checklist. */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -17,6 +17,7 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
   const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "opinion");
   const [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`);
   const words = kept ? kept.said[0]! : typed, locked = busy || kept !== null;
+  const box = useRef<HTMLTextAreaElement>(null), [wanted, setWanted] = useState(false);
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
     if (standing.state !== "applied") writeDraft(spaceId, at, words);
@@ -25,7 +26,8 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const say = async () => {
-    if (locked || !typed.trim()) return;
+    if (locked || !online) return;
+    if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     setBusy(true); setTrouble(null);
     const sent = typed.trim();
     await keptThenSent([sent], record => { keep(record); setTyped(""); }, async operationId => {
@@ -46,9 +48,10 @@ export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSa
       <p className="select-text font-semibold">{question.question}</p>
       {said ? <p role="status" className="font-semibold">好了</p>
         : waitingFor ? <p role="status" className="text-warning">等{waitingFor}后才能给意见</p> : <>
-        <textarea aria-label="你的意见" value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => { setTrouble(null); setTyped(event.target.value); }}
-          className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        <button type="button" disabled={!words.trim() || locked || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
+        <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
+          className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+        {!online && <p role="status" className="text-warning">现在离线，接上以后再发</p>}
+        <button type="button" disabled={locked || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
       </>}
       {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
