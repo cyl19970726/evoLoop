@@ -190,7 +190,7 @@ export class Client {
   private open(info: SpaceInfo, inFront: boolean): void {
     this.unopened.delete(info.id);
     try { this.build(info, inFront); }
-    catch (error) { console.error("打不开一个项目的本机副本：", error); if (!this.live.has(info.id)) this.unopened.add(info.id); }
+    catch (error) { console.error("打不开一个项目的本机副本：", error instanceof Error ? error.name : typeof error); if (!this.live.has(info.id)) this.unopened.add(info.id); }
   }
   private build(info: SpaceInfo, inFront: boolean): void {
     const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
