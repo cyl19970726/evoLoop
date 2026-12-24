@@ -389,6 +389,11 @@
       "group": "架构 · 运行"
     },
     {
+      "path": "docs/architecture/terminal-and-preview.md",
+      "title": "终端和预览隧道",
+      "group": "架构 · 运行"
+    },
+    {
       "path": "docs/architecture/hub.md",
       "title": "Hub",
       "group": "架构 · 运行",
