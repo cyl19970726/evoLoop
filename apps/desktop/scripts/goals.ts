@@ -24,14 +24,15 @@ try {
   page = await Page.open(data);
   await page.until("登录 evoLoop");
   await page.type("input:not([type=password])", service.origin); await page.type("input[type=password]", "fixture-owner-token"); await page.press("登录");
-  await page.until("群助手"); await page.press("目标与任务"); await page.until("等你验收");
+  await page.until("群助手"); await page.press("目标与任务"); await page.until("没开始");
   console.log(`sidebar: ${await side()}`);
   await page.picture(join(out, "1-目标与任务.png"));
   const first = map.tasks.find(task => task.place === "waiting_you")!;
+  await page.press("列表"); await wait(600);
   await page.press(first.title); await page.until("在做");
   console.log(`on a Task: ${await side()}; the head says ${JSON.stringify(await page.read("document.querySelector('main header').innerText"))}`);
   await page.picture(join(out, "2-任务.png"));
-  await page.press("回到目标与任务"); await page.until("等你验收");
+  await page.press("回到目标与任务"); await page.until("没开始");
   console.log(`back: ${await side()}`);
 
   service.broken.set("/goal-map", { status: 403, code: "FORBIDDEN" });
@@ -42,7 +43,7 @@ try {
   await page.until("服务版本旧"); console.log(`old service: ${await side()}`);
   await page.picture(join(out, "4-服务版本旧.png"));
   service.goalMap = map; service.drop();
-  await page.until("等你验收"); console.log(`the service is newer: ${await side()}`);
+  await page.until("没开始"); console.log(`the service is newer: ${await side()}`);
 
   await wait(300); await service.close(); await page.until("内容截至");
   await page.picture(join(out, "5-离线.png"));
