@@ -2,11 +2,9 @@
  * What is sent from a Task's page is written down first, under the operation ID it goes with. Left, reopened or with the answer lost, the page
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
-import type { TaskDetail } from "@evoloop/contracts";
 import type { OperationStanding } from "../../../shared/bridge";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { refusalWords } from "../agent/words";
-import { currentDelivery } from "./model";
 
 export interface Kept { operationId: string; said: string[] }
 
@@ -21,25 +19,6 @@ export const takenFor = (key: string) => key.replace(/^task-out:/, taskTakenPref
 /** A list that was kept among what was said: the ids read before a press, or what was marked. */
 export function readList<T>(text: string | undefined): T[] {
   try { const value: unknown = JSON.parse(text ?? "[]"); return Array.isArray(value) ? value as T[] : []; } catch { return []; }
-}
-
-/** One of mine is there that was not when this was said (`before`: the ids kept with it). */
-export const newSince = (mine: readonly string[], before: string | undefined): boolean => { const known = readList<string>(before); return mine.some(id => !known.includes(id)); };
-
-/**
- * Nothing waits for a record of what was taken any more (`key`: `task-done:<task>:<of>:<what>`): the Task as read has what was said, or has
- * gone past what it was said of. The second is only believed from a reading that is the latest (`current`).
- */
-export function isOver(key: string, said: string[], detail: TaskDetail, me: string, current: boolean): boolean {
-  const [, , of, what] = key.split(":");
-  const observed = () => (detail.observations ?? []).filter(item => item.deliveryId === of && item.observer === me).map(item => item.id);
-  const used = () => (detail.completion?.liveUse?.records ?? []).filter(item => item.deliveryId === of && item.actorId === me).map(item => item.id);
-  const back = what === "opinion" ? newSince(observed(), said[1]) : what === "check" ? newSince(observed(), said[2]) : what === "use" ? newSince(used(), said[2])
-    : what === "close" ? detail.task.state === "done" : what === "handoff" ? (detail.personalHandoff?.version ?? 0) > Number(said[2]) : false;
-  if (back || !current) return back;
-  if (of !== detail.revision.id && of !== currentDelivery(detail)?.id) return true;
-  // A closed Task offers none of these boxes again, but for the one that says how it served.
-  return what !== "use" && (detail.task.state === "done" || detail.task.state === "cancelled");
 }
 
 export function readKept(text: string | undefined): Kept | null {

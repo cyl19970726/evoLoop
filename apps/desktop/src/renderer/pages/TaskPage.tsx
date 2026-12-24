@@ -24,7 +24,7 @@ import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Handed } from "./task/Handed";
 import { observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
-import { keptThenSent, newSince, readKept, readList, takenKey, type Kept } from "./task/kept";
+import { keptThenSent, readKept, readList, takenKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { useCurrent } from "./trust";
 import { askedOf } from "./today/order";
@@ -145,7 +145,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const [handing, setHanding] = useState(false), [handTrouble, setHandTrouble] = useState<string | null>(null);
   // What I have on record of this delivery. One that the service took is waited for among them, and nothing more is handed in until then.
   const mine = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me).map(item => item.id);
-  const [sentCheck, tookCheck] = useTaken(takenKey(taskId, delivery?.id ?? "none", "check"), said => newSince(mine, said[2]));
+  const [sentCheck, tookCheck] = useTaken(takenKey(taskId, delivery?.id ?? "none", "check"), said => { const known = readList<string>(said[2]); return mine.some(id => !known.includes(id)); });
   const taken = sentCheck ? new Map(readList<Said>(sentCheck.said[3]).map(item => [item.number, item.wrong] as const)) : null;
   const settle = (kept: Kept) => {
     if (!delivery) return;

@@ -4,7 +4,6 @@ import { useResource } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
-import { SweepTaken } from "../pages/task/Sweep";
 import { useSettleAsks, useSettleKept } from "../pages/task/send";
 import { TodayPage } from "../pages/TodayPage";
 import { places, type Place } from "./places";
@@ -32,8 +31,6 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     <div className="flex h-full">
       <Sidebar app={app} place={place} onPlace={setPlace} onAdd={onAdd} />
       <main className="flex min-w-0 flex-1 flex-col bg-background">{page()}</main>
-      {/* The open page sees to its own Task. */}
-      {place.kind !== "task" && <SweepTaken />}
     </div>
   );
 }
