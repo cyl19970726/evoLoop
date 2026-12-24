@@ -20,11 +20,19 @@ export const terminalOpenRequest = z.strictObject({ operationId: z.uuid(), cols,
   command: z.string().trim().min(1).max(2000).regex(/^[^\u0000-\u001f\u007f]+$/, "one line, no control characters").optional() });
 export type TerminalOpenRequest = z.infer<typeof terminalOpenRequest>;
 
-/** Text frames of `.../terminals/:id/io` are control; binary frames are the bytes themselves. */
-export const terminalClientFrame = z.strictObject({ type: z.literal("resize"), cols, rows });
+/**
+ * Text frames of `.../terminals/:id/io` are control; binary frames are the bytes themselves. `ping` is the client's heartbeat: answered at
+ * once with a `pong` carrying the same id. (WebSocket protocol pings are answered too.) The service pings every 15 seconds and lets go of a
+ * connection it has heard nothing from (no frame, no pong) for 45 seconds.
+ */
+export const terminalClientFrame = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("resize"), cols, rows }),
+  z.strictObject({ type: z.literal("ping"), id: z.string().min(1).max(64) }),
+]);
 export type TerminalClientFrame = z.infer<typeof terminalClientFrame>;
 export type TerminalServerFrame =
   | { type: "ready"; replayed: number }
   | { type: "exit"; code: number | null; signal: string | null }
   | { type: "commandExit"; code: number }
-  | { type: "closed"; reason: string };
+  | { type: "closed"; reason: string }
+  | { type: "pong"; id: string };

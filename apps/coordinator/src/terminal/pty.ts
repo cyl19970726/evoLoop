@@ -56,17 +56,31 @@ export function cleanEnvironment(from: NodeJS.ProcessEnv): Record<string, string
   return env;
 }
 
+/** A word for `sh`, quoted as it is. */
+const quoted = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`;
+
 /**
- * The program and arguments a terminal starts. Plain: the owner's login shell, interactive. With a command (a re-run): the login shell runs
+ * The program and arguments a terminal starts, always under a small `sh` that holds the terminal (it is the session leader) and outlives the
+ * shell: when the shell exits it prints a marker carrying `nonce` and waits. Until the service has ended what the shell left behind, the
+ * terminal device is still this terminal's, so a job the shell let go (`nohup … & disown`: no longer its child, its session unknown to
+ * macOS's ps) is still found on it, and no new terminal window can have the same device yet. Inside: plain, the owner's login shell,
+ * interactive. With a command (a re-run): the login shell runs
  * it as typed, prints its exit code and an invisible marker carrying `nonce` (so a command's own output cannot pass for it), then becomes the
  * interactive shell in the same terminal. The command goes in through the environment, never into the script's text.
  */
 export function shellLaunch(shell: string | undefined, command: string | null, nonce: string): { file: string; args: string[]; extraEnv: Record<string, string> } {
   const owner = shell && shell.startsWith("/") ? shell : "/bin/zsh";
-  if (command === null) return { file: owner, args: ["-l", "-i"], extraEnv: {} };
+  const hold = (inner: string) => `${inner}; __evoloop_s=$?; printf '\\033]777;evoloop-shell;${nonce};%d\\007' "$__evoloop_s"; exec /bin/sleep 86400`;
+  if (command === null) return { file: "/bin/sh", args: ["-c", hold(`${quoted(owner)} -l -i`)], extraEnv: {} };
   const driver = POSIX_SHELLS.has(basename(owner)) ? owner : "/bin/zsh";
   const script = `eval "$EVOLOOP_RUN"; __evoloop_e=$?; unset EVOLOOP_RUN; printf '\\n退出码 %d\\n\\033]777;evoloop-exit;${nonce};%d\\007' "$__evoloop_e" "$__evoloop_e"; exec ${JSON.stringify(owner)} -l -i`;
-  return { file: driver, args: ["-l", "-c", script], extraEnv: { EVOLOOP_RUN: command } };
+  return { file: "/bin/sh", args: ["-c", hold(`${quoted(driver)} -l -c ${quoted(script)}`)], extraEnv: { EVOLOOP_RUN: command } };
+}
+
+/** The shell's own exit (under the holding `sh`), with its code, when the marker with this terminal's nonce is there. */
+export function shellEndMarker(output: string, nonce: string): number | null {
+  const found = new RegExp(`\\u001b\\]777;evoloop-shell;${nonce};(\\d{1,3})\\u0007`).exec(output);
+  return found ? Number(found[1]) : null;
 }
 
 /** A re-run's exit code in a terminal's output, when the marker with this terminal's nonce is there. */

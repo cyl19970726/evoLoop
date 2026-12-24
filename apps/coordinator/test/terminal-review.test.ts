@@ -339,3 +339,78 @@ test("second review 5: when ps fails, closing a terminal still signals its shell
     assert.equal(pty.made[0]!.killed, 1);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("third review A: a client reset while its permission is still being checked never takes a preview slot", async t => {
+  const { MAX_TUNNELS } = await import("../src/terminal/routes.ts");
+  const { realpath } = await import("node:fs/promises");
+  const { createServer } = await import("node:net");
+  const echo = createServer(socket => socket.pipe(socket));
+  await new Promise<void>(r => echo.listen(0, "127.0.0.1", () => r()));
+  t.after(() => echo.close());
+  const echoPort = (echo.address() as { port: number }).port;
+  const { m } = manager();
+  const cwd = await mkdtemp(join(tmpdir(), "term-review-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const real = await realpath(cwd);
+  // The permission check is slow (the identity file is read): the client resets (RST) before it is done.
+  const gate: GateDeps = { identities: async () => { await delay(60); return [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never; },
+    owner: async () => "owner", settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd }), canWrite: () => true };
+  const deps = { gate, manager: m, ports: { listeners: async () => [process.pid], cwdOf: async () => real, denied: () => new Set<number>() }, log: () => {} };
+  const app = Fastify();
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const detach = attachTerminalUpgrades(app.server, deps);
+  t.after(async () => { detach(); await app.close(); });
+  const port = (app.server.address() as { port: number }).port;
+  const path = `/api/projects/${projectId}/sessions/${sessionId}/scene/ports/${echoPort}/tunnel`;
+  for (let i = 0; i < MAX_TUNNELS + 6; i++) {
+    const socket = connect({ host: "127.0.0.1", port });
+    await new Promise(r => socket.once("connect", r));
+    socket.on("error", () => {});
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n`
+      + `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer ${token}\r\n\r\n`);
+    await delay(10);
+    socket.resetAndDestroy();
+  }
+  await delay(300);
+  const status = await new Promise<number>(resolve => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } });
+    ws.once("open", () => { ws.close(); resolve(101); });
+    ws.once("unexpected-response", (_q, res) => resolve(res.statusCode ?? 0));
+  });
+  assert.equal(status, 101, "no slot kept by a client reset before it was allowed");
+});
+
+test("heartbeat: a client's ping is answered; a connection silent past the limit is let go, one that answers pings is kept", async t => {
+  const { m } = manager();
+  const cwd = await mkdtemp(join(tmpdir(), "term-review-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const gate: GateDeps = { identities: async () => [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never, owner: async () => "owner",
+    settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd }), canWrite: () => true };
+  const app = Fastify();
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const detach = attachTerminalUpgrades(app.server, { gate, manager: m, ports: { listeners: async () => [], cwdOf: async () => null, denied: () => new Set<number>() }, log: () => {},
+    heartbeat: { everyMs: 50, silentMs: 300 } });
+  t.after(async () => { detach(); await m.stopAll(); await app.close(); });
+  const opened = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000301", cols: 80, rows: 24 });
+  const url = `ws://127.0.0.1:${(app.server.address() as { port: number }).port}/api/projects/${projectId}/sessions/${sessionId}/terminals/${opened.id}/io`;
+  const connectTo = (autoPong: boolean) => new Promise<{ ws: WebSocket; texts: unknown[]; closed: Promise<number> }>((resolve, reject) => {
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, autoPong });
+    const texts: unknown[] = [];
+    ws.on("message", (d, binary) => { if (!binary) texts.push(JSON.parse(d.toString())); });
+    const closed = new Promise<number>(r => ws.once("close", code => r(code)));
+    ws.once("open", () => resolve({ ws, texts, closed }));
+    ws.once("error", reject);
+  });
+  const answering = await connectTo(true);
+  answering.ws.send(JSON.stringify({ type: "ping", id: "beat-1" }));
+  await delay(700);
+  assert.ok(answering.texts.some(f => JSON.stringify(f) === JSON.stringify({ type: "pong", id: "beat-1" })), "the ping is answered");
+  assert.equal(answering.ws.readyState, WebSocket.OPEN, "answering protocol pings keeps it, with nothing else said for longer than the limit");
+  answering.ws.close();
+  await answering.closed;
+  const silent = await connectTo(false);
+  const at = Date.now();
+  const code = await Promise.race([silent.closed, delay(3000).then(() => -1)]);
+  assert.notEqual(code, -1, "the silent connection was let go");
+  assert.ok(Date.now() - at < 1500, `let go after ${Date.now() - at} ms`);
+});
