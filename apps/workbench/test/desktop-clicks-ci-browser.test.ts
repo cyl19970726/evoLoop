@@ -140,7 +140,7 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
     "resource:me": read({ mayRelease: true, mayMessage: true }),
-    // Read where the pages count what waits.
+    // Read where the pages count what waits. Today lists the Tasks that wait from here too, and gives no number before it is read.
     "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: [], truncated: false }),
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
