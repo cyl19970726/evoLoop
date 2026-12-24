@@ -22,6 +22,8 @@ import { liveOwnSessions } from "../src/own-sessions.ts";
 import { PgSeats } from "../src/seats.ts";
 import { readWorkBoard } from "../src/work-board.ts";
 import { workingState } from "../../../apps/coordinator/src/own-sessions/git.ts";
+import { ownSessionEntries } from "../../../apps/coordinator/src/own-sessions/composition.ts";
+import { loadIntegrations } from "../../../apps/coordinator/src/configuration.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
 import { registerOwnSessionRoutes } from "../../../apps/coordinator/src/own-sessions/routes.ts";
@@ -697,6 +699,48 @@ test("12 a listed ignored file that changes again after the owner looked refuses
     await assert.rejects(endWith(view.id, "plain", seen), code("CHANGES_MOVED"));
     assert.notEqual((await service.ending(owner, projectId, view.id)).tree, seen.tree);
   });
+});
+
+test("13 with no projectOwners the entry's ownerActorId owns them, from opening to the end; it must be a person who may decide", async () => {
+  const usual = service, entry = config.projects[0]!;
+  const named = (ownerActorId: string | null, over: Partial<OwnSessionServiceDeps> = {}) => new OwnSessionService({ ...deps, ...over,
+    configuration: async () => ({ ...await deps.configuration(), projectOwners: [],
+      ownSessions: { projects: [{ ...entry, ...ownerActorId ? { ownerActorId } : {} }] } }) });
+  try {
+    assert.equal((await named(null).options(owner, projectId)).allowed, false);
+    service = named("owner");
+    const { view } = await started("只写了 ownerActorId");
+    assert.deepEqual(await posted("只写了 ownerActorId"), [{ session_id: view.sessionId }]);
+    await assert.rejects(service.get(other, projectId, view.id), code("FORBIDDEN"));
+    // The rights of the Session itself come from the same owner.
+    const granted = await ownSessionEntries({ config: { projects: [{ ...entry, ownerActorId: "owner" }] }, projectOwners: [],
+      sessions: await liveOwnSessions(pool), roots: null });
+    assert.ok(granted.messages.some(grant => grant.sessionId === view.sessionId && grant.senderActorId === "owner"));
+    await finishWith(view.id, "plain");
+    assert.equal((await drive(view.id)).state, "ended");
+    // Named but not fit: an agent, or a person one of whose tokens may not decide.
+    for (const change of [{ identityKind: "agent" }, { decisions: false, identityKind: "agent" }, { permissions: ["task", "document", "session"] }]) {
+      const odd = named("owner", { identities: async () => identities.map(value => value.actorId === "owner" ? { ...value, ...change } as AuthConfig[number] : value) });
+      const options = await odd.options(owner, projectId);
+      assert.equal(options.allowed, false);
+      assert.match(options.reason!, /ownerActorId/);
+    }
+  } finally { service = usual; }
+});
+
+test("13b projectOwners and ownerActorId naming two people turns only this feature off", async () => {
+  const file = join(directory, "integrations.json"), entry = config.projects[0]!;
+  const load = async (ownerActorId: string) => {
+    writeFileSync(file, JSON.stringify({ projectOwners: [{ projectId, actorId: "owner" }], ownSessions: { projects: [{ ...entry, ownerActorId }] } }));
+    return loadIntegrations(file, { allowedRoots: null });
+  };
+  const same = await load("owner");
+  assert.equal(same.ownSessionsError, null);
+  assert.equal(same.ownSessions!.projects[0]!.ownerActorId, "owner");
+  const two = await load("other");
+  assert.match(two.ownSessionsError!, /ownerActorId/);
+  assert.equal(two.ownSessions, undefined);
+  assert.deepEqual(two.projectOwners, [{ projectId, actorId: "owner" }]);
 });
 
 test("10 what was not read is said to be not read, and never looks like nothing", async () => {

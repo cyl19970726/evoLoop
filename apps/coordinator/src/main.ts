@@ -169,6 +169,7 @@ import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFr
 import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "./own-sessions/service.js";
+import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
@@ -1421,9 +1422,13 @@ const pagesOriginOf = (url: string | undefined): string | null => { try { return
 const terminalOwnSession = (projectId: string, sessionId: string): Promise<OwnSessionFacts | null> => ownSessions.ownSession(projectId, sessionId);
 const terminalGate: GateDeps = {
   identities: currentIdentity,
-  owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+  owner: async projectId => {
+    const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    const project = current.ownSessions?.projects.find(value => value.projectId === projectId);
+    return ownerFault(projectId, project, await currentIdentity()) ? null : ownSessionOwner(projectId, project, current.projectOwners);
+  },
   settings: async projectId => {
-    const own = ((await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)) as { ownSessions?: { projects: Array<{ projectId: string; terminal?: boolean }> } }).ownSessions;
+    const own = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions;
     const entry = own?.projects.find(value => value.projectId === projectId);
     return entry ? { terminal: entry.terminal === true } : null;
   },

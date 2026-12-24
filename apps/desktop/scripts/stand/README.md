@@ -19,6 +19,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 - 一个不属于任何工作树的服务，用来试“别的端口不许连”。
 - `bin/gh`：假的 `gh`，PR 记在 `gh/prs.json`，每次调用记在 `gh/calls.log`。只认 `pr list|view|create|merge|close` 和 `auth status`，别的直接报错。
 - `bin/prepare`：给仓库配置的 `prepare` 用的命令。
+- 自己开会话：大项目开着（仓库就是上面那个，带终端）。没有写 `projectOwners`，所有者是这一段里的 `ownerActorId`。
 
 ## 场面
 
@@ -69,7 +70,7 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gat
 ## 现在试不到的
 
 - 只假了 Codex，没有假 Claude。
-- 服务还没有的接口，试场也没有。`--own` 现在不写 `ownSessions` 配置，接口合进主线后再接。
+- 服务还没有的接口，试场也没有。
 
 ## 写接口的人注意
 

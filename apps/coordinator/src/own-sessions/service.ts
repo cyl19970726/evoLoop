@@ -13,6 +13,7 @@ import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
+import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 
 /**
@@ -108,7 +109,9 @@ export class OwnSessionService {
     if (configured.ownSessionsError) return no("开会话的配置写错了，功能先关着。");
     const project = configured.ownSessions?.projects.find(value => value.projectId === projectId);
     if (!project) return no("这个实例没有给本项目开这个功能。");
-    if (configured.projectOwners.find(value => value.projectId === projectId)?.actorId !== principal.actorId) return no("只有项目所有者能开自己的会话。");
+    const fault = ownerFault(projectId, project, await this.deps.identities());
+    if (fault) return no(fault);
+    if (ownSessionOwner(projectId, project, configured.projectOwners) !== principal.actorId) return no("只有项目所有者能开自己的会话。");
     if (principal.origin === "hub") return no("经 Hub 进来的暂时开不了，请在本机打开。");
     if (!hasDecisionAuthority(principal, projectId, "session") || !hasDecisionAuthority(principal, projectId, "management") || principal.sessionIds?.length)
       return no("你的身份缺少本项目的会话或管理决定权限。");

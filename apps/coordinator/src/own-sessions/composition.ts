@@ -1,6 +1,7 @@
 import { ownSessionScope, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import { realPathInsideRoots } from "../hub/roots.js";
 import type { OwnSessionsConfiguration } from "./config.js";
+import { ownSessionOwner } from "./owner.js";
 
 /**
  * The authorizations of own Sessions, made from their records each time the private file is read. Every entry names one
@@ -25,7 +26,7 @@ export async function ownSessionEntries(input: {
   for (const session of input.sessions) {
     const project = input.config?.projects.find(value => value.projectId === session.projectId);
     // A project that stopped offering own Sessions, or changed owner, keeps none of these rights.
-    if (!project || input.projectOwners.find(value => value.projectId === session.projectId)?.actorId !== session.owner) continue;
+    if (!project || ownSessionOwner(session.projectId, project, input.projectOwners) !== session.owner) continue;
     // Checked here rather than with the file's own directories: a worktree that is gone or outside the machine's roots
     // loses its entries, and the rest of the configuration still loads.
     if (input.roots && !await realPathInsideRoots(input.roots, session.cwd)) continue;

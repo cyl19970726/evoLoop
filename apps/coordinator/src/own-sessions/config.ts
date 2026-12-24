@@ -21,6 +21,12 @@ const project = z.strictObject({
   projectId: z.uuid(),
   /** The identity that receives the owner's words in these Sessions: one of the identity file, not the owner. */
   actorId: z.string().trim().min(1).max(100),
+  /**
+   * The owner, for a project `projectOwners` does not name: a person of the identity file who may decide on Sessions and management.
+   * It counts for Sessions of one's own, their terminals and their preview tunnel, and nowhere else. Where `projectOwners` names the
+   * project too, both must name the same identity.
+   */
+  ownerActorId: z.string().trim().min(1).max(100).optional(),
   /** Where the service makes worktrees; not inside any repository. */
   root: absolute,
   repositories: z.array(repository).max(50).refine(values => unique(values, v => v.id), "repository ids must be unique"),

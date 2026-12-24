@@ -13,6 +13,7 @@ import { credentialGrants, type AuthConfig } from "./auth.js";
 import { MachineCredentialSource } from "./hub/credentials.js";
 import { realPathInsideRoots } from "./hub/roots.js";
 import { ownSessionsConfigurationSchema } from "./own-sessions/config.js";
+import { ownerConflict } from "./own-sessions/owner.js";
 import { ownSessionEntries } from "./own-sessions/composition.js";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 
@@ -442,8 +443,9 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     }
   }
   const offered = parsed.ownSessions === undefined ? null : ownSessionsConfigurationSchema.safeParse(parsed.ownSessions);
-  const ownSessions = offered?.success ? offered.data : undefined;
-  const ownSessionsError = offered && !offered.success
+  const conflict = offered?.success ? ownerConflict(offered.data, configuration.projectOwners) : null;
+  const ownSessions = offered?.success && !conflict ? offered.data : undefined;
+  const ownSessionsError = conflict ? conflict : offered && !offered.success
     ? `Invalid ownSessions configuration, own Sessions are off: ${offered.error.issues.slice(0, 5).map(issue => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ")}`.slice(0, 1000) : null;
   const own = await ownSessionEntries({ config: ownSessions, projectOwners: configuration.projectOwners, sessions: ownSessionRecords(), roots });
   const runtime = configuration.runtime?.enabled && own.runtime.length ? { ...configuration.runtime,
