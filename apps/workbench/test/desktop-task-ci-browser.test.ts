@@ -102,7 +102,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
-    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page } = await open(t, dist, scene(used));
     await toTask(page);
@@ -169,7 +169,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
   });
 
   await t.test("what was seen, half typed, is there after leaving; what was typed of an earlier delivery is told", async t => {
-    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+    const used = detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
       completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(used, { drafts: { [`words:${taskId}:${uuid(301)}:use`]: "上一版第三列不对" } }));
     await toTask(page);
@@ -319,7 +319,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
   });
 
   await t.test("used with nothing written: the buttons take the press and show which box is wanted", async t => {
-    const done = detail({ task: { id: taskId, title, state: "done", owner: uuid(100), content: "做好了", currentRevisionId: "rev", version: 4 },
+    const done = detail({ task: { id: taskId, title, state: "in_progress", owner: uuid(100), content: "做好了", currentRevisionId: "rev", version: 4 },
       completion: { boundary: "used", met: false, handedOver: { deliveryId: "d1", handedOverAt: at(7) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
     const { page, sent } = await open(t, dist, scene(done));
     await toTask(page);
@@ -423,7 +423,6 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     ["somebody recorded how it served", { completion: { ...was.completion, liveUse: { ...was.completion.liveUse, records: [record] } } }, "刚有人记了用得怎样"],
     ["another verdict of the person's own was recorded elsewhere", { observations: [saw(501, "owner", "used"), saw(502, "owner", "used")] }, "这份交付刚有人交过验收或意见"],
     ["the hand-off moved on", { personalHandoff: { ...handoff, recipientActorId: uuid(100), state: "released", version: 4 } }, "交接变了"],
-    ["the Task was closed", { task: { ...was.task, state: "done" } }, "任务的状态变了"],
     ["the Task moved on a version", { task: { ...was.task, version: 9 } }, "任务刚有改动"],
   ] as const) await t.test(`not sent: ${name}`, async () => {
     const { page, sent, main, box, good } = await use();
@@ -432,6 +431,16 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await notSent(page, sent);
     await main.getByText(`${said}，没有发。看一眼再点。`).waitFor({ timeout: 5_000 });
     assert.equal(await box.inputValue(), "对得上");
+  });
+
+  await t.test("not sent: the Task was closed, and its box goes with it; the words are told", async () => {
+    const { page, sent, main, box, good } = await use();
+    await overAReading(page, accepted, () => good.click());
+    await push(page, resource, read({ ...(accepted as object), task: { ...was.task, state: "done" } }));
+    await page.getByRole("alert").filter({ hasText: "任务已经关了" }).filter({ hasText: "对得上" }).waitFor({ timeout: 5_000 });
+    await notSent(page, sent);
+    assert.equal(await box.count(), 0);
+    assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), 0);
   });
 
   await t.test("not sent: another delivery came while a result was about to be handed in", async () => {

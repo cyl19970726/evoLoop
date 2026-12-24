@@ -4,6 +4,7 @@
  */
 import { acceptanceConditions, sendsNothingBack, taskOpinionReason, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
 import { capabilityName } from "@evoloop/contracts/capability-names";
+import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 
@@ -114,7 +115,7 @@ export const unwritten = (detail: Facts): Array<{ number: number; missing: "how"
   ]);
 
 /** A page with one box fills the other field of the record with its own sentence: the service's for an opinion, the web page's for an acceptance. */
-const filled = new Set([taskOpinionReason, "指定使用者本人登记本次固定交付的实际使用情况。"]);
+const filled = new Set([taskOpinionReason, taskAcceptanceReason]);
 /** What whoever made the record wrote. */
 export const wordsOf = (item: Pick<ConsumerObservation, "reason" | "evidence">): string => filled.has(item.reason) ? item.evidence : item.reason;
 

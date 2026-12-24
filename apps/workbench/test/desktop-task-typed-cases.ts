@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { taskOpinionReason } from "@evoloop/contracts";
+import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, words, turn, chatOf, type Scene, stood, open, pages, push, request, decided, toToday } from "./desktop-pages-harness";
 
 const me = "owner", other = uuid(100), title = "把导出改对", question = uuid(400), said = "第三列还是英文";
@@ -240,7 +241,7 @@ test("words typed and not sent are told when their box is gone: the answer on a 
 test("what a person wrote is shown where it is kept: an opinion, a verdict from the web page, one from here", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const web = "指定使用者本人登记本次固定交付的实际使用情况。", here = "在客户端任务页逐处看的";
+  const web = taskAcceptanceReason, here = "在客户端任务页逐处看的";
 
   await t.test("意见：服务把 reason 换成固定的一句，人写的在 evidence", async t => {
     const answered = { ...asking, observations: [observation({ reason: taskOpinionReason, evidence: "放右上角" })] };
@@ -276,6 +277,23 @@ test("what a person wrote is shown where it is kept: an opinion, a verdict from 
     const { page } = await open(t, dist, scene(returned));
     await toTask(page);
     await page.getByRole("region", { name: "你交过的" }).getByText("第 1 处：第三列是英文").waitFor({ timeout: 5_000 });
+  });
+});
+
+test("a Task that takes no record of use has no box for one", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const good = { id: uuid(600), deliveryId: first.id, actorId: me, result: "good", seen: "对得上", where: plan.where, usedAt: at(10), createdAt: at(10) };
+  const used = (records: unknown[]) => ({ boundary: "used", met: records.length > 0, handedOver: { handedOverAt: at(4) }, liveUse: { plan, records } });
+  // Closing words the Task anew, so the delivery that was used no longer reads as the current one.
+  for (const [name, state, records] of [["办完了", "done", [good]], ["取消了", "cancelled", []], ["重开了", "todo", []]] as const) await t.test(name, async t => {
+    const change = moved(detail({ deliveries: [first], completion: used([...records]) }), state);
+    const { page } = await open(t, dist, scene(change.task, {}, change.history));
+    await toTask(page);
+    const main = page.locator("main");
+    if (records.length) await main.getByRole("list", { name: "用过的记录" }).getByText("对得上").waitFor({ timeout: 5_000 });
+    assert.equal(await main.getByRole("textbox", { name: "用的时候看到了什么" }).count(), 0);
+    assert.equal(await main.getByRole("button", { name: "好用", exact: true }).count(), 0);
   });
 });
 

@@ -179,7 +179,8 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   // ---- 做完了 ----------------------------------------------------------------------------------------------------------------------------------
   const records = detail.completion?.liveUse?.records ?? [];
   const useful = (detail.completion?.boundary === "used") && (records.length > 0 || !!detail.completion?.handedOver);
-  const asksUse = useful && detail.completion?.liveUse?.plan?.by === me && !records.some(record => record.result === "good" && record.deliveryId === delivery?.id);
+  // The service takes a record of use only of a Task under way: none that is closed, or back to be started anew, has a box for one.
+  const asksUse = useful && task.state === "in_progress" && detail.completion?.liveUse?.plan?.by === me && !records.some(record => record.result === "good" && record.deliveryId === delivery?.id);
 
   const acceptanceCount = proposal?.acceptanceItems?.length ?? conditions.length;
 

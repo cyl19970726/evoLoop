@@ -11,6 +11,7 @@
     "./stage-projection": "./dist/stage-projection.js",
     "./run-actual": "./dist/run-actual.js",
     "./runtime-handoff": "./dist/runtime-handoff.js",
+    "./task-acceptance-words": "./dist/task-acceptance-words.js",
     "./sources": "./dist/sources.js",
     "./knowledge": "./dist/knowledge.js",
     "./collaboration": "./dist/collaboration.js",
