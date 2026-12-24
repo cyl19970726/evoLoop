@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CodexAppServerAdapter } from "../src/index.js";
+import { CodexAppServerAdapter, RuntimeServerError, RuntimeUnknownError } from "../src/index.js";
 
 type Message = Record<string, unknown>;
 /** An adapter whose App Server is this script: after turn/start it plays the messages, and keeps what the adapter answers to them. */
-function connected(script: Message[]) {
+function connected(script: Message[], acknowledge: () => Promise<Message> = async () => ({ turn: { id: "t" } })) {
   const adapter = new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.166.0-alpha.6" });
   const internals = adapter as unknown as Record<string, unknown> & { receive(line: string): void };
   const requests: { method: string; params: Message }[] = [], replies: Message[] = [];
@@ -14,7 +14,7 @@ function connected(script: Message[]) {
     requests.push({ method, params });
     if (method === "thread/start") return { thread: { id: "trial-thread" } };
     if (method === "turn/start") setImmediate(() => { for (const message of script) internals.receive(JSON.stringify(message)); });
-    return method === "turn/start" ? { turn: { id: "t" } } : {};
+    return method === "turn/start" ? acknowledge() : {};
   };
   return { adapter, requests, replies };
 }
@@ -63,4 +63,34 @@ test("a spent quota, a lost connection and silence are not answers", async () =>
   setTimeout(() => { for (const listener of (lost.adapter as unknown as { disconnects: Set<(reason: string) => void> }).disconnects) listener("gone"); }, 10);
   const result = await waiting;
   assert.match(result.outcome === "error" ? result.detail : "", /connection .* lost/);
+});
+
+test("no answer to turn/start: the Turn may be working, so it is stopped as soon as its thread names it", async () => {
+  const late = connected([], () => Promise.reject(new RuntimeUnknownError("turn/start", 3, "response timeout")));
+  assert.equal((await late.adapter.trialTurn(spec)).outcome, "error");
+  assert.deepEqual(late.requests.map(r => r.method), ["thread/start", "turn/start"], "nothing to stop it by yet; the thread is kept");
+  const inside = late.adapter as unknown as { receive(line: string): void; trials: Map<string, unknown> };
+  inside.receive(JSON.stringify(notice("turn/started", { turn: { id: "late", status: "inProgress" } })));
+  assert.deepEqual(late.requests.slice(2), [{ method: "turn/interrupt", params: { threadId: "trial-thread", turnId: "late" } }, { method: "thread/unsubscribe", params: { threadId: "trial-thread" } }]);
+  assert.equal(inside.trials.size, 0);
+  // The thread had already named it before the answer was given up.
+  const named = connected([notice("turn/started", { turn: { id: "early", status: "inProgress" } })],
+    () => new Promise((_done, fail) => setTimeout(() => fail(new RuntimeUnknownError("turn/start", 3, "response timeout")), 30)));
+  await named.adapter.trialTurn(spec);
+  assert.deepEqual(named.requests[2], { method: "turn/interrupt", params: { threadId: "trial-thread", turnId: "early" } });
+  // Refused by the App Server: there is no Turn to stop.
+  const refused = connected([], () => Promise.reject(new RuntimeServerError("turn/start", -32600, "no")));
+  await refused.adapter.trialTurn(spec);
+  assert.deepEqual(refused.requests.map(r => r.method), ["thread/start", "turn/start", "thread/unsubscribe"]);
+});
+
+test("told to stop, a trial ends at once and its Turn with it", async () => {
+  const { adapter, requests } = connected([]), halt = new AbortController();
+  const waiting = adapter.trialTurn({ ...spec, signal: halt.signal });
+  setTimeout(() => halt.abort(), 20);
+  const result = await waiting;
+  assert.match(result.outcome === "error" ? result.detail : "", /stopped/);
+  assert.deepEqual(requests.slice(-2).map(r => r.method), ["turn/interrupt", "thread/unsubscribe"]);
+  assert.equal((await adapter.trialTurn({ ...spec, signal: halt.signal })).outcome, "error");
+  assert.equal(requests.length, 4, "one that is stopped before it begins asks nothing");
 });

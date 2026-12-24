@@ -45,7 +45,7 @@ export type CapabilityOutcome = "has" | "lacks" | "unsure";
 export interface CapabilityResult {
   capability: Capability;
   outcome: CapabilityOutcome;
-  /** Why, as a code: PASSED, WRONG_ANSWER, NO_ANSWER, SAID_CANNOT, NO_BROWSER_SKILL, ASK_IN_TURN_OFF, or what stood in the way. */
+  /** Why, as a code: PASSED, WRONG_ANSWER, NO_ANSWER, SAID_CANNOT, NO_BROWSER_SKILL, ASK_IN_TURN_OFF, NO_ASK_IN_TURN, or what stood in the way. */
   code: string;
   /** The same in words, for a person. */
   reason: string;

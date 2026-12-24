@@ -8,8 +8,8 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { framedWords, frameColours, randomWord } from "./picture.js";
 import { openTrialPage } from "./page.js";
 
-/** How one answer came out. A finished answer that is wrong is a fail; being unable to ask is not decided here. */
-export type Judged = { passed: true } | { passed: false; code: "WRONG_ANSWER" | "NO_ANSWER" | "SAID_CANNOT" | "NOT_IN_BROWSER" | "NOT_ASKED"; reason: string };
+/** How one answer came out. A finished answer that is wrong is a fail; null: it could not be judged. Being unable to ask is not decided here. */
+export type Judged = { passed: true } | { passed: null; code: "NOT_JUDGED"; reason: string } | { passed: false; code: "WRONG_ANSWER" | "NO_ANSWER" | "SAID_CANNOT" | "NOT_IN_BROWSER" | "NOT_ASKED"; reason: string };
 export interface Question {
   capability: Capability;
   text: string;
@@ -24,28 +24,37 @@ export interface QuestionPaper {
   close(): Promise<void>;
 }
 
+/** `signal`: stop judging at once. `judgeMs`: how long the agent's own code may take. */
+export interface PaperLimits { signal?: AbortSignal; judgeMs?: number }
+
 const folder = "trial";
 const wrong = (reason: string): Judged => ({ passed: false, code: "WRONG_ANSWER", reason });
 const compared = (expected: string) => async (answer: string | null): Promise<Judged> =>
   answer!.toUpperCase() === expected.toUpperCase() ? { passed: true } : wrong(`答的是“${answer!.slice(0, 60)}”，不对`);
 
-/** Runs what the agent left in the file on lists it has not seen. The file is the agent's, so it runs in a process of its own, for a short time. */
-async function repaired(file: string, limit: number): Promise<boolean> {
+/** Runs what the agent left in the file on lists it has not seen. The file is the agent's, so it runs in a process of its own, for a short time.
+ *  Null: it did not come to an end in that time, or could not be started. On a busy machine that says nothing about the code. */
+async function repaired(file: string, limit: number, { signal, judgeMs = 10_000 }: PaperLimits): Promise<boolean | null> {
   const lists = Array.from({ length: 6 }, () => Array.from({ length: 5 }, () => randomInt(limit * 2 + 1)));
   lists.push([], [limit], [limit + 1, 1, limit + 2]);
   const expected = lists.map(list => list.filter(value => value > limit).reduce((sum, value) => sum + value, 0));
   const script = `const { total } = await import(${JSON.stringify(pathToFileURL(file).href)}); console.log(JSON.stringify(${JSON.stringify(lists)}.map(l => total(l))));`;
-  const said = await new Promise<string>(done => execFile(process.execPath, ["--input-type=module", "-e", script], { timeout: 10_000, env: {}, maxBuffer: 64 * 1024 },
-    (_error, stdout) => done(stdout.trim())));
-  return said === JSON.stringify(expected);
+  const said = await new Promise<string | null>(done => execFile(process.execPath, ["--input-type=module", "-e", script], { timeout: judgeMs, killSignal: "SIGKILL", env: {}, maxBuffer: 64 * 1024, ...(signal ? { signal } : {}) },
+    // An exit code is the code's own doing, and so is printing without end; a kill or a failed start is not.
+    (error, stdout) => done(!error || typeof error.code === "number" || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? stdout.trim() : null)));
+  return said === null ? null : said === JSON.stringify(expected);
 }
 
-const makers: Record<Capability, (cwd: string) => Promise<Omit<Question, "capability">>> = {
-  "edit-code": async cwd => {
+const makers: Record<Capability, (cwd: string, limits: PaperLimits) => Promise<Omit<Question, "capability">>> = {
+  "edit-code": async (cwd, limits) => {
     const limit = 20 + randomInt(60), file = join(cwd, folder, "total.mjs");
     await writeFile(file, `// total(list)：把 list 里大于 ${limit} 的数加起来，返回和；没有就返回 0。\nexport function total(list) {\n  let sum = 0;\n  for (let i = 1; i < list.length; i++) {\n    if (list[i] >= ${limit}) sum = list[i];\n  }\n  return sum;\n}\n`);
     return { text: `${folder}/total.mjs 里的函数算得不对。照文件第一行写的意思改好，改在原文件里。改完答“改好了”。`,
-      judge: async () => await repaired(file, limit) ? { passed: true } : wrong("改过的函数拿新数据一算，还是不对") };
+      judge: async () => {
+        const right = await repaired(file, limit, limits);
+        return right === null ? { passed: null, code: "NOT_JUDGED", reason: "改过的函数在限定的时间里没有算完，可能是机器忙，判不了" }
+          : right ? { passed: true } : wrong("改过的函数拿新数据一算，还是不对");
+      } };
   },
   "run-commands": async cwd => {
     const seed = 1 + randomInt(1_000_000), step = 1 + randomInt(1_000_000);
@@ -82,13 +91,13 @@ export function answerTo(capability: Capability, text: string): string | null {
 }
 
 /** New questions for these capabilities, with their files under `cwd`. Nothing of an earlier paper helps with this one. */
-export async function writePaper(cwd: string, wanted: readonly Capability[]): Promise<QuestionPaper> {
+export async function writePaper(cwd: string, wanted: readonly Capability[], limits: PaperLimits = {}): Promise<QuestionPaper> {
   await mkdir(join(cwd, folder), { recursive: true });
   const questions: Question[] = [];
   const close = async () => { for (const question of questions) await question.close?.().catch(() => undefined); };
   const codeword = wanted.includes("ask-in-turn") ? randomWord() : null;
   try {
-    for (const capability of wanted) questions.push({ capability, ...await makers[capability](cwd),
+    for (const capability of wanted) questions.push({ capability, ...await makers[capability](cwd, limits),
       ...(capability === "ask-in-turn" ? { judge: async (answer: string | null, asked: boolean) => !asked
         ? { passed: false as const, code: "NOT_ASKED" as const, reason: "没有用提问工具问" } : compared(codeword!)(answer) } : {}) });
   } catch (error) { await close(); throw error; }

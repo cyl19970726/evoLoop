@@ -14,7 +14,7 @@ import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
-import { signalGroup, spawnClaudeProcess } from "./process.js";
+import { endGroup, signalGroup, spawnClaudeProcess } from "./process.js";
 
 export { classifyResult, thinkingTokensOf, turnCost, turnThinking, usageOf } from "./classify.js";
 export { CLAUDE_BUILTIN_PLUGIN_SKILLS, MAX_INSTRUCTION_BYTES, planSkillsOf, skillPlanHash, skillPluginManifest, skillSettingsOf,
@@ -173,6 +173,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   private readonly childEnv: Record<string, string>;
   private readonly bindings = new Map<string, RuntimeBinding>();
   private readonly live = new Map<string, LiveTurn>();
+  /** Trial Turns under way; `gone` says whether the process really ended. */
+  private readonly trials = new Set<{ stop(): void; gone: Promise<boolean> }>();
   private readonly attempted = new Set<string>();
   /** Fresh ordinary-conversation admissions, keyed like live Turns; consumed by the next start. */
   private readonly conversationQualifications = new Map<string, { fingerprint: string; observedAt: number }>();
@@ -995,10 +997,16 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
    */
   async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
+    if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
     let timedOut = false, assistantError: string | null = null;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const stop = () => controller.abort();
+    spec.signal?.addEventListener("abort", stop, { once: true });
+    let gone!: (ended: boolean) => void;
+    const own = { stop, gone: new Promise<boolean>(done => { gone = done; }) };
+    this.trials.add(own);
     const plan = spec.skills.claudePlan;
     try {
       const trial = query({ prompt: spec.prompt, options: {
@@ -1023,11 +1031,15 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       }
       return { outcome: "error", detail: "the trial ended without a result", usage: null };
     } catch {
-      return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : "Claude process failed during the trial", usage: null };
+      return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : controller.signal.aborted ? "the trial was stopped" : "Claude process failed during the trial", usage: null };
     } finally {
       clearTimeout(timer);
+      spec.signal?.removeEventListener("abort", stop);
       controller.abort();
-      if (spawned.child) signalGroup(spawned.child, "SIGTERM");
+      // It has a Session's full rights: the trial is over only when its process is.
+      const ended = spawned.child ? await endGroup(spawned.child) : true;
+      this.trials.delete(own);
+      gone(ended);
     }
   }
 
@@ -1037,8 +1049,13 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     this.closed = true;
     const turns = [...this.live.values()];
     for (const live of turns) { live.closing = true; live.blocked = true; live.release(); live.controller.abort(); }
+    const trials = [...this.trials];
+    for (const trial of trials) trial.stop();
     if (!await settledWithin(Promise.allSettled(turns.map(live => live.done)), 3_000))
       for (const live of turns) if (live.child) signalGroup(live.child, "SIGKILL");
+    // The caller gives up the instance after this. A trial that is still running then must keep it from doing so.
+    const left = (await Promise.all(trials.map(trial => trial.gone))).includes(false);
     if (wasReady) for (const listener of this.disconnects) { try { listener("adapter closed"); } catch { /* teardown continues */ } }
+    if (left) throw new RuntimeUnknownError("close", null, "a trial's process did not exit");
   }
 }
