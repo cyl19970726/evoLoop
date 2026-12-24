@@ -5,12 +5,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
-import { ask, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
-import { justMade } from "./made";
+import { justMade, notSent } from "./made";
 
 const draftKey = "new-session";
 /** The words were taken: they leave the box, unless something else is in it by now. Asked of the draft itself, which the page may not have read yet. */
@@ -49,9 +49,13 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const sent = choices?.sent ?? null, made = !!sent && !sending && !!list.data?.some(item => item.id === sent.ids.id);
   useEffect(() => {
     if (!made || !sent) return;
-    taken(spaceId, sent.body.text);
-    keep({ sent: null, branch: null });
-    setTrouble(null);
+    void draftText(spaceId, draftKey).then(kept => {
+      // Changed since: they are still to be sent, and sending them as they are would make a second one without a word.
+      if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
+      writeDraft(spaceId, draftKey, "");
+      void keep({ sent: null, branch: null });
+      setTrouble(null);
+    });
   }, [made, sent, spaceId, keep]);
 
   const send = async () => {
@@ -60,18 +64,42 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (words.length > 16_000) return setTrouble("太长了，删短一点");
     if (mode === "branch_existing" && !branch) return setTrouble("先选一条分支");
     const body: Body = { text: words, mode, model: model.model, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
-    // The same request again goes under the same numbers: whatever became of the first, there is one session.
-    const ids = sent && same(sent.body, body) ? sent.ids : { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     going.current = true; setSending(true); setTrouble(null);
-    keep({ sent: { ids, body } });
+    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); };
+    const open = (session: OwnSession) => {
+      going.current = false; setSending(false);
+      justMade.set(session.id, session);
+      void keep({ sent: null, branch: null });
+      // Gone to another page meanwhile: it is in the sidebar, and nobody is pulled away.
+      if (here.current) onOpenSession(session.id);
+    };
+    // The same request again goes under the same numbers: whatever became of the first, there is one session.
+    const again = sent && same(sent.body, body) ? sent.ids : null;
+    // Another one now, and the one before was never answered: if it was made all the same, this would be a second for the same work.
+    if (sent && !again) {
+      const before = await ask("own.find", { spaceId, id: sent.ids.id });
+      if (!before.ok) return stop("上一次建没建还查不到，先不发。");
+      if (before.value) {
+        if (sent.body.text !== words) {
+          // They go to its own box, after anything already there; one with no box leaves them where they are.
+          const box = before.value.state === "open" || before.value.state === "preparing";
+          if (box) {
+            const key = chatDraftKey({ seatId: before.value.seatId }), there = await draftText(spaceId, key);
+            writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
+            writeDraft(spaceId, draftKey, "");
+          }
+          notSent.set(before.value.id, box ? "box" : "new");
+        }
+        return open(before.value);
+      }
+    }
+    const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
+    // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
+    if (!await keep({ sent: { ids, body } })) return stop("这次请求没能记在这台电脑上，先不发。");
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
-    going.current = false; setSending(false);
-    if (!reply.ok) return setTrouble(reply.error.code === "UNREACHABLE" ? "没收到回话，不知道建没建。再按一次发送，不会建出两个。" : reply.error.message);
-    justMade.set(reply.value.id, reply.value);
+    if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话，不知道建没建。再按一次发送，不会建出两个。" : reply.error.message);
     taken(spaceId, words);
-    keep({ sent: null, branch: null });
-    // Gone to another page meanwhile: it is in the sidebar, and nobody is pulled away.
-    if (here.current) onOpenSession(reply.value.id);
+    open(reply.value);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     // 229 is the key the input method takes while a word is being chosen.
@@ -162,21 +190,25 @@ function Modes({ spaceId, repositoryId, mode, branch, onMode }: { spaceId: strin
 }
 
 function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: string; repositoryId: string; chosen: string | null; back: () => void; onPick: (name: string) => void }) {
-  const [q, setQ] = useState(""), [read, setRead] = useState<{ items: OwnSessionBranch[] } | { trouble: string } | null>(null);
-  const zone = useZone();
+  const [q, setQ] = useState(""), [read, setRead] = useState<{ items: OwnSessionBranch[] } | { trouble: string } | null>(null), [tries, setTries] = useState(0);
+  const zone = useZone(), rows = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let gone = false;
     void ask("own.branches", { spaceId, repository: repositoryId, q }).then(reply => { if (!gone) setRead(reply.ok ? { items: reply.value } : { trouble: reply.error.message }); });
     return () => { gone = true; };
-  }, [spaceId, repositoryId, q]);
+  }, [spaceId, repositoryId, q, tries]);
   return (
     <>
       <DropdownMenuItem onSelect={event => { event.preventDefault(); back(); }}><ChevronLeft size={13} aria-hidden="true" />{modeNames.branch_existing}</DropdownMenuItem>
       <DropdownMenuSeparator />
       {/* The menu takes letters for jumping between its rows; in this box they are what is searched for. */}
-      <input aria-label="找分支" placeholder="找分支" value={q} autoFocus onChange={event => setQ(event.target.value)} onKeyDown={event => { if (event.key !== "Escape" && event.key !== "ArrowDown") event.stopPropagation(); }}
+      <input aria-label="找分支" placeholder="找分支" value={q} autoFocus onChange={event => setQ(event.target.value)} onKeyDown={event => {
+        if (event.key !== "Escape") event.stopPropagation();
+        // The menu moves between its rows only from one of them.
+        if (event.key === "ArrowDown") { event.preventDefault(); rows.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus(); }
+      }}
         className="mx-1 mb-1 h-8 w-[calc(100%-8px)] rounded-md border border-line-strong bg-transparent px-2 text-small outline-none" />
-      <div className="max-h-[260px] overflow-y-auto">
+      <div ref={rows} className="max-h-[260px] overflow-y-auto">
         {read && "items" in read && read.items.map(item => (
           <DropdownMenuItem key={item.name} disabled={!!item.checkedOutAt} onSelect={() => onPick(item.name)}>
             <span className="flex w-4 flex-none justify-center">{item.name === chosen && <Check size={13} aria-label="已选" />}</span>
@@ -187,6 +219,7 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
         <p role="status" className="px-2.5 py-1 text-label text-text-secondary">
           {!read ? "正在读" : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
         </p>
+        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>再读一次</DropdownMenuItem>}
       </div>
     </>
   );

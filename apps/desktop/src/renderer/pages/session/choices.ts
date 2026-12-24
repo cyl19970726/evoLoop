@@ -24,8 +24,8 @@ function reread(text: string | null): Choices {
   } catch { return unused; }
 }
 
-/** Null until what was written down has been read, so that nothing is put over it before. */
-export function useChoices(): [Choices | null, (more: Partial<Choices>) => void] {
+/** Null until what was written down has been read, so that nothing is put over it before. Writing says whether it is written down. */
+export function useChoices(): [Choices | null, (more: Partial<Choices>) => Promise<boolean>] {
   const { id: spaceId } = useSpace();
   const [choices, setChoices] = useState(() => window_.get(spaceId) ?? null);
   useEffect(() => {
@@ -43,7 +43,7 @@ export function useChoices(): [Choices | null, (more: Partial<Choices>) => void]
     const next = { ...window_.get(spaceId) ?? unused, ...more };
     window_.set(spaceId, next);
     setChoices(next);
-    void ask("place.write", { spaceId, page: "new-session", text: JSON.stringify(next) });
+    return ask("place.write", { spaceId, page: "new-session", text: JSON.stringify(next) }).then(reply => reply.ok);
   }, [spaceId]);
   return [choices, change];
 }

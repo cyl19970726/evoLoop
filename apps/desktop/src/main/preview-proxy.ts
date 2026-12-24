@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
+import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { BlockList, connect, isIP, isIPv4, type Socket } from "node:net";
 import { pipeline, type Duplex } from "node:stream";
 
@@ -32,8 +32,6 @@ for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::"
 export const isPrivate = (address: string): boolean => inside.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");
 
 const onward = (headers: IncomingHttpHeaders): IncomingHttpHeaders => Object.fromEntries(Object.entries(headers).filter(([name]) => !name.startsWith("proxy-")));
-/** A page in a sandbox without `allow-modals` cannot open the print dialog, and neither can a frame inside it. Nothing else is taken from it. */
-const sealed = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-orientation-lock allow-presentation allow-downloads allow-top-navigation allow-storage-access-by-user-activation";
 const escape = (text: string) => text.replace(/[&<>]/g, mark => mark === "&" ? "&amp;" : mark === "<" ? "&lt;" : "&gt;");
 
 export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
@@ -52,11 +50,8 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   const forward = (incoming: IncomingMessage, response: ServerResponse, to: URL, again: boolean) => {
     const bodiless = incoming.method === "GET" || incoming.method === "HEAD";
     const out = send({ agent, host: "localhost", port: Number(to.port || 80), method: incoming.method, path: to.pathname + to.search, headers: onward(incoming.headers), setHost: false }, answer => {
-      const own = answer.headers["content-security-policy"];
-      // Two lines of it: a page is bound by both, its own and ours.
-      const headers = { ...answer.headers, "content-security-policy": own === undefined ? sealed : [own, sealed] } as OutgoingHttpHeaders;
       // What a server says may not be sayable again (a status of two digits): that is its failure, not ours.
-      try { response.writeHead(answer.statusCode!, headers); }
+      try { response.writeHead(answer.statusCode!, answer.headers); }
       catch { answer.destroy(); return refuse(response, `${to.host} 回的内容读不懂，没有显示。`); }
       // A server that goes away in the middle ends the page's answer too, or the page would wait for the rest for good.
       pipeline(answer, response, () => undefined);
