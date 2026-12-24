@@ -5,11 +5,22 @@ import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-ma
 import { pullRequestUrl } from "@evoloop/contracts";
 import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
 
-export interface GoalMapReader { actorId: string; canReview: boolean }
+/** `canAccept` and `human` are what `work acceptance mine` asks of a reader before it lists a delivery for them. */
+export interface GoalMapReader { actorId: string; canReview: boolean; canAccept: boolean; human: boolean }
 
 const personPhases = new Set(["awaiting_acceptance", "awaiting_close"]);
 const stuckPhases = new Set(["awaiting_prerequisite", "awaiting_release", "blocked", "unknown"]);
 const personKinds = new Set(["user", "consumer", "leader", "publisher"]);
+/** Why the declared consumer is not asked to use the current delivery yet, or any more. */
+const notDueReasons = new Set(["waiting-on-task", "handled", "not-passed", "old-revision"]);
+
+/** The delivery is not up for acceptance: its declared precondition is unmarked, or `judgeMyDelivery` holds it back from its own consumer. */
+function notDue(task: GoalMapTaskFacts["task"]): boolean {
+  // The mark is asked for whoever accepts; `judgeMyDelivery` only hears of it where a person does.
+  if (task.acceptanceConvention?.readiness === "waiting_precondition") return true;
+  const judged = judgeMyDelivery(task, task.delivery?.consumer ?? "");
+  return judged.kind === "none" && notDueReasons.has(judged.reason);
+}
 
 export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, lookup: {
   name: (id: string) => string; role: (id: string) => string | null; session: (id: string) => string | null; title: (id: string) => string | null;
@@ -22,11 +33,15 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
 
   // Whether what the Task waits for is this reader.
   const named = personKinds.has(responsible.kind) && responsible.id === reader.actorId;
+  const held = phase === "awaiting_acceptance" && notDue(task);
   let mine = named;
   if (phase === "awaiting_acceptance") {
-    const judged = judgeMyDelivery(task, reader.actorId);
-    mine = judged.kind === "waiting" || judged.kind === "check-own" && facts.myResult !== "used" && facts.myResult !== "failed" ||
-      named && judged.kind !== "used";
+    const judged = judgeMyDelivery(task, reader.actorId), spoken = facts.myResult === "used" || facts.myResult === "failed";
+    const settled = judged.kind === "used" || judged.kind === "failed" || judged.kind === "check-own" && spoken;
+    const mayAnswer = reader.canAccept && (task.acceptanceConvention?.acceptanceTarget !== "human" || reader.human);
+    // A signature the service asks for again (`work acceptance mine` lists it too).
+    const resign = task.delivery?.resignConsumer === reader.actorId;
+    mine = !held && mayAnswer && (resign || !settled && (judged.kind !== "none" || named));
   }
   if (facts.ask?.mine) mine = true;
 
@@ -52,6 +67,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
   else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
   else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
+  // Nothing says who will mark the precondition or put the delivery right: the Task's owner, not the consumer the list names.
+  else if (held) waitingOn = task.owner ? lookup.role(task.owner) : null;
   else if (responsible.kind === "role") waitingOn = responsible.id ? lookup.role(responsible.id) : null;
   else if (responsible.kind === "session") waitingOn = responsible.id ? lookup.session(responsible.id) : null;
   else if (personKinds.has(responsible.kind)) waitingOn = person(responsible.id, responsible.kind);

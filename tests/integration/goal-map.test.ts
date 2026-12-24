@@ -16,6 +16,8 @@ import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgLeaderWorkWriter, readLeaderWorkTasks } from "../../packages/adapter-postgres/src/work-index.ts";
 import { seedSealingWorkerSubmission } from "../../packages/adapter-postgres/test/signed-worker-fixture.js";
 import { readGoalMap, registerGoalMapRoutes } from "../../apps/coordinator/src/goal-map/routes.ts";
+import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.ts";
+import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -201,7 +203,9 @@ before(async () => {
   await raw.connect();
   await raw.query("SET session_replication_role = replica");
   const ask = async (taskId: string, answered: boolean) => {
-    const discussionId = randomUUID(), documentId = randomUUID(), questionId = randomUUID();
+    const discussionId = randomUUID(), questionId = randomUUID();
+    // The Task's own body Document: the 今天 page's reading joins it for the title.
+    const documentId = (await raw.query("SELECT content_document_id FROM task_revision WHERE project_id=$1 AND task_id=$2 ORDER BY version DESC LIMIT 1", [projectId, taskId])).rows[0].content_document_id as string;
     await raw.query(`INSERT INTO discussion(project_id,discussion_id,version,kind,status,document_id,prepared_document_revision_id,current_document_revision_id,
         question,options,authorization_boundary,target_session_label,actor_id,created_at,updated_at,task_id,task_revision_id,
         collaboration_run_id,collaboration_session_id,collaboration_issuer_actor_id,collaboration_recipient_actor_id)
@@ -356,6 +360,46 @@ test("one reading: how long it takes and how many statements it sends", async ()
   assert.ok(sent.length < 40, `${sent.length} statements`);
   console.log(`goal map, ${total} Tasks: median ${times[2]!.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times[4]!.toFixed(0)}), ${sent.length} statements`);
 });
+
+test("an unmarked precondition keeps a delivery out of 等你 until it is marked", async () => {
+  const held = [] as Array<{ taskId: string; deliveryId: string }>;
+  // One a person accepts and one an agent does: only the first gives the list a reading of its own.
+  for (const extra of [{ consumer: person.actorId, acceptanceTarget: "human", acceptancePurpose: "acceptance" }, { consumer: lead.actorId }]) {
+    const taskId = await create("held", "waiting_other", "waiting_other", { ...extra, acceptancePrecondition: "release",
+      // A `used` Task may not wait for a release before it is accepted.
+      completionBoundary: "delivered" });
+    held.push({ taskId, deliveryId: await deliver(taskId) });
+  }
+  const seen = async (as: "person" | "lead") => { const map = await read(as); return held.map(({ taskId }) => map.tasks.find(task => task.id === taskId)!); };
+  for (const as of ["person", "lead"] as const)
+    for (const task of await seen(as)) assert.deepEqual([task.place, task.forYou, task.waitingOn], ["waiting_other", false, "开发"], as);
+  await sameAsTheOtherLists();
+
+  for (const { taskId, deliveryId } of held) await apply({ type: "task.acceptancePrecondition.mark", taskId, deliveryId,
+    evidence: "Released", satisfiedAt: new Date().toISOString() });
+  assert.deepEqual((await seen("person")).map(task => task.place), ["waiting_you", "waiting_other"]);
+  assert.deepEqual((await seen("lead")).map(task => task.place), ["waiting_other", "waiting_you"]);
+  await sameAsTheOtherLists();
+});
+
+/**
+ * The server's two other lists of what waits for a reader: the decisions the 今天 page reads, and `work acceptance mine`
+ * (only what is ready). The goal map's `waiting_you` is the same Tasks, except those a `rework` place comes before.
+ */
+async function sameAsTheOtherLists() {
+  const relay = new AcceptanceRelayService({ pool, workflow } as never);
+  for (const [as, principal] of [["person", person], ["lead", lead]] as const) {
+    const map = await read(as), rework = new Set(map.tasks.filter(task => task.place === "rework").map(task => task.id));
+    const decisions = await readDecisionsForMe(pool, projectId, principal, true);
+    const acceptance = await relay.mineDirect(principal, projectId);
+    assert.equal(acceptance.complete, true);
+    const elsewhere = new Set([
+      ...decisions.items.flatMap(item => "taskId" in item && item.taskId ? [item.taskId] : []),
+      ...(acceptance.items as Array<{ taskId: string; readiness: string }>).filter(item => item.readiness === "ready").map(item => item.taskId),
+    ].filter(id => !rework.has(id)));
+    assert.deepEqual(map.tasks.filter(task => task.place === "waiting_you").map(task => task.id).sort(), [...elsewhere].sort(), as);
+  }
+}
 
 test("past the limit the reading says it is not all of them", async () => {
   const cut = await readGoalMap(pool, projectId, person, "UTC", 10);
