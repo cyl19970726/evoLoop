@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
@@ -237,11 +237,10 @@ test("stopped just as a command was begun: no undo before it had the time to sho
 test("a program of the system's that nobody may ask where it is at work does not keep the undo away for good", async t => {
   const w = await world(t, { "a.txt": "1\n" }), agent = await hands(t), { lsof } = tools; t.after(() => { tools.lsof = lsof; });
   // Linux tells nobody about a program that cannot be read, as it does about those with more rights. Elsewhere lsof is made to leave it out.
-  const mac = process.platform === "darwin", program = mac ? "/bin/sleep" : join(w.root, "..", "unreadable"), time = `600.${process.pid}`; if (!mac) { copyFileSync("/bin/sleep", program); chmodSync(program, 0o111); }
+  const mac = process.platform === "darwin", program = mac ? "/bin/sleep" : join(w.root, "..", "sleep"), number = join(w.root, "..", "number"); if (!mac) { copyFileSync("/bin/sleep", program); chmodSync(program, 0o111); }
   let pid = 0; t.after(() => { if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
-  const find = () => Number(execFileSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).split("\n").map(line => line.trim().split(/\s+/)).find(([, , name, last]) => name === program && last === time)?.[0] ?? 0);
-  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); await agent.start(w.wt, "/bin/sh", "-c", `"${program}" ${time} > /dev/null 2>&1 &`); await pause(500); }); }, "startTurn", randomUUID(), true);
-  pid = find(); assert.ok(pid);
+  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); await agent.start(w.wt, "/bin/sh", "-c", `"${program}" 600 > /dev/null 2>&1 & echo $! > "${number}"`); await pause(500); }); }, "startTurn", randomUUID(), true);
+  pid = Number(readFileSync(number, "utf8")); process.kill(pid, 0); if (!mac && process.getuid!() !== 0) assert.throws(() => readlinkSync(`/proc/${pid}/cwd`), { code: "EACCES" });
   if (mac) { const path = join(w.root, "..", "lsof"); writeFileSync(path, `#!/bin/sh\n${lsof} "$@" | /usr/bin/awk '/^p/ { out = $0 == "p${pid}" } !out'\n`, { mode: 0o755 }); tools.lsof = path; }
   assert.equal(await reasonOf(w), "available");
 });
