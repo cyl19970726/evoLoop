@@ -141,7 +141,10 @@ test("from a plan to a registered group and a team member: asked once, each step
   assert.equal(again.statusCode, 409, "nothing left for evoLoop to do: refused, saying what is next");
   assert.match((again.json() as { message: string }).message, /先做“群助手配置”/);
   assert.equal(sent.length, 4, "a second apply sends nothing");
-  assert.equal((await call("GET", `/${plan.planId}`)).undo.length, 3);
+  // How to undo: what evoLoop did (team, group, Session) and the private lines a person added (taken out by a person).
+  const undo = (await call("GET", `/${plan.planId}`)).undo;
+  for (const what of [/团队：去掉成员 group-b/, /改成 retired/, /会话：关掉/, /runtime\.grants/, /门铃：去掉群/])
+    assert.ok(undo.some(line => what.test(line)), `how to undo: ${what}`);
 });
 
 test("a group whose assistant's Session already runs: no Session opened; registered against it and added to the team like the template, through real core", async () => {
