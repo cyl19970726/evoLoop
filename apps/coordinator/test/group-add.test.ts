@@ -25,7 +25,7 @@ const team: Team = {
 };
 const input = (more: Partial<GroupAddInput> = {}): GroupAddInput => ({ like: templateGroup, shortName: "b", conversationId: "b@chatroom", label: "乙群",
   conversationKind: "group", ownerLabels: ["王经理"], ...more });
-const facts = { projectId, planId: "50000000-0000-4000-8000-000000000001", creator: "lead", roster: [group()],
+const facts = { projectId, planId: "50000000-0000-4000-8000-000000000001", creator: "lead", roster: [group()], templateSessionId: templateSession, existingSession: null,
   templateSession: { roleId, cwd: "/work/groups/a", authorizationScope: "project", model: "gpt-x", reasoningEffort: "high" },
   team: { version: 3, spec: team }, harnessActorId: "harness" };
 
@@ -35,7 +35,7 @@ test("the plan copies the template: Role, identity, model, directory beside it, 
   assert.equal(plan.sessionId, planUuid(projectId, facts.planId, "session"));
   assert.deepEqual([plan.group.provider, plan.group.connectionId, plan.group.wake, plan.group.reporterActorId, plan.group.state, plan.group.audience, plan.group.connectionLabel],
     ["wechat", "wx-main", "doorbell", "doorbell", "trial", "customer", "主号"], "the doorbell that reports health is the template's: the superior is a team channel, not the reporter");
-  const spec = plan.team.spec;
+  const spec = plan.team!.spec;
   assert.deepEqual(spec.members.at(-1), { name: "group-b", roleId, actorId: "assistant", sessionId: plan.sessionId });
   assert.deepEqual(spec.routes, [...team.routes, { from: "group-b", to: "lead", via: "direct" }]);
   assert.deepEqual(spec.channels, [
@@ -44,7 +44,7 @@ test("the plan copies the template: Role, identity, model, directory beside it, 
     { from: ["harness"], to: "group-b", steer: false, start: false },             // harness→it, copied
     { from: ["lead"], to: "group-b", steer: false, start: false },                // superior→it, added
   ]);
-  assert.equal(plan.team.expectedVersion, 3);
+  assert.equal(plan.team!.expectedVersion, 3);
   assert.match(approvalQuestion(plan, "lead"), /照「甲群」的样子加一个群「乙群」[\s\S]*目录 \/work\/groups\/b[\s\S]*act/);
   assert.deepEqual([APPROVE, DECLINE], ["同意照这份做", "先不加"]);
 });
@@ -59,9 +59,39 @@ test("the plan is refused, nothing written, when the group is already on the ros
   refused({ cwd: "/work/groups" });
   refused({}, { ...facts, creator: "someone-else" });   // the writer is not a member: name the superior
   refused({}, { ...facts, team: { version: 0, spec: null as never } });
+  refused({ shortName: undefined });   // a new Session needs a short name
   assert.deepEqual(plannedCwd("/work/groups/a", "b", "/work/groups/sub/b"), { cwd: "/work/groups/sub/b", base: "/work/groups" });
   assert.match(workOutPlan(input({ label: "甲群", shortName: "c" }), facts).notes[0]!, /已经有一个叫「甲群」的群/);
   assert.equal(workOutPlan(input({ connectionId: "wx-other" }), facts).group.connectionLabel, null);
+});
+
+test("a template group not registered yet: its assistant's Session is the template, the group's own fields are filled in, the reporter is never guessed", () => {
+  const unregistered = { ...facts, roster: [] };
+  const filled = input({ like: undefined, likeSession: templateSession, provider: "wechat", connectionId: "wx-main", audience: "agency" });
+  assert.throws(() => workOutPlan(filled, unregistered), (error: Error) => /--reporter/.test(error.message), "no template group to copy the reporter from: must be given");
+  const plan = workOutPlan({ ...filled, reporter: "doorbell-b" }, unregistered);
+  assert.deepEqual([plan.templateGroupId, plan.group.reporterActorId, plan.group.wake, plan.group.ownerActorId, plan.group.replyLimitMinutes, plan.group.connectionLabel],
+    [null, "doorbell-b", "doorbell", "lead", 10, null]);
+  assert.match(plan.notes[0]!, /群自己还没登记[\s\S]*不替它登记/);
+  assert.equal(plan.team!.spec.members.at(-1)!.actorId, "assistant", "Role and identity still come from the template's team member");
+  assert.match(approvalQuestion(plan, "lead"), /照群助手会话 \S+（它的群还没登记）的样子[\s\S]*由 doorbell-b 报健康/);
+  assert.throws(() => workOutPlan({ ...filled, provider: undefined, reporter: "d" }, unregistered), (error: Error) => /--provider/.test(error.message));
+  assert.equal(workOutPlan(input({ reporter: "doorbell-own" }), facts).group.reporterActorId, "doorbell-own", "given: used instead of the template's");
+});
+
+test("a group whose assistant's Session exists: nothing opened, the team unchanged when the Session is a member already, added like its template when not", () => {
+  const sessionB = "30000000-0000-4000-8000-0000000000bb";
+  const existing = { roleId, cwd: "/work/groups/b-old", authorizationScope: "project", model: "gpt-x", reasoningEffort: null, state: "ready" };
+  const inTeam = { ...team, members: [...team.members, { name: "group-b-old", roleId, actorId: "assistant", sessionId: sessionB }] };
+  const own = workOutPlan(input({ like: undefined, session: sessionB, shortName: undefined, reporter: "doorbell-b", provider: "wechat", connectionId: "wx-main", audience: "customer" }),
+    { ...facts, roster: [], templateSessionId: sessionB, existingSession: existing, team: { version: 3, spec: inTeam } });
+  assert.deepEqual([own.existingSession, own.sessionId, own.team, own.memberName, own.cwd, own.session.cwd], [true, sessionB, null, "group-b-old", "/work/groups/b-old", "/work/groups/b-old"]);
+  assert.match(approvalQuestion(own, "lead"), /用这个群现有的群助手会话[\s\S]*团队不用改/);
+  const added = workOutPlan(input({ session: sessionB }), { ...facts, existingSession: existing });
+  assert.deepEqual([added.sessionId, added.team!.spec.members.at(-1)], [sessionB, { name: "group-b", roleId, actorId: "assistant", sessionId: sessionB }]);
+  assert.throws(() => workOutPlan(input({ like: undefined, session: sessionB, reporter: "d", provider: "wechat", connectionId: "c", audience: "agency" }),
+    { ...facts, roster: [], templateSessionId: sessionB, existingSession: existing }), (error: Error) => /不在团队里/.test(error.message), "not a member and no template to copy");
+  assert.throws(() => workOutPlan(input({ session: templateSession }), { ...facts, existingSession: existing }), (error: Error) => /已经在服务群/.test(error.message));
 });
 
 // A store in memory and the facts the routes look at.
@@ -177,7 +207,7 @@ test("a team changed after the plan voids it; the people's steps are looked at a
   f.state.team = { version: 5, spec: team };
   commands.length = 0;
   let view = (await call("lead", "POST", `/${planId}/apply`)).body;
-  assert.deepEqual(commands, [], "not sent against another team");
+  assert.equal(commands.length, 0, "not sent against another team");
   assert.match(view.steps.find(s => s.key === "team")!.detail, /团队在出清单以后改过（版本 3 → 5），这份清单作废/);
   const people = () => Object.fromEntries(view.steps.filter(s => s.by === "person").map(s => [s.key, s.status]));
   f.state.session = null;
@@ -193,4 +223,28 @@ test("a team changed after the plan voids it; the people's steps are looked at a
   f.state.session = { state: "ready", ready: true }; f.state.signer = "someone-else";
   view = (await call("lead", "GET", `/${planId}`)).body;
   assert.match(view.steps.find(s => s.key === "identity")!.detail, /会话签名的身份是 someone-else，不是 assistant/);
+});
+
+test("with the group's existing Session nothing is reserved and the undo never closes it; the doorbell counts only this group's health from the plan's reporter", async () => {
+  const f = fixture(), { commands, call } = await server(f);
+  const sessionB = "30000000-0000-4000-8000-0000000000bb";
+  const planId = (await call("lead", "POST", "", { operationId, input: input({ session: sessionB, shortName: undefined, member: "group-b" }) })).body.planId;
+  f.state.approval = { state: "answered", answer: APPROVE };
+  commands.length = 0;
+  let view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.equal(commands.length, 0, "its Session is not there: nothing is sent, nothing opened");
+  assert.match(view.steps.find(s => s.key === "session")!.detail, /现有会话 .* 不在了/);
+  f.state.session = { state: "ready", ready: true };
+  view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.deepEqual(commands.map(c => c.type), ["message.group.register", "team.configure"], "no runtime.session.reserve");
+  assert.equal((commands[0] as { sessionId?: string }).sessionId, sessionB);
+  assert.equal(view.steps.find(s => s.key === "grant")!.status, "done");
+  f.state.group = { state: "trial", version: 1, healthReportedAt: "2026-12-24T09:00:00.000Z", healthReportedBy: "doorbell-of-another-group" };
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  const doorbell = view.steps.find(s => s.key === "doorbell")!;
+  assert.deepEqual([doorbell.status, /不是清单里的 doorbell/.test(doorbell.detail)], ["todo", true]);
+  f.state.group = { ...f.state.group, healthReportedBy: "doorbell" };
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.equal(view.steps.find(s => s.key === "doorbell")!.status, "done");
+  assert.ok(!view.undo.some(line => line.includes("关掉")), "an existing Session is never closed by an undo");
 });

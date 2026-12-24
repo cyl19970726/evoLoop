@@ -404,7 +404,13 @@ test("group plan sends what was filled in, owner labels only: the sender ids sta
   assert.match(shown.steps[0]!.lines[0]!, /"senderId":"wxid_abc"/, "it is put into the printed line");
   await groupCommand(args(["plan"], options), c, projectId);
   assert.equal((calls[1]![2] as { operationId: string }).operationId, (body as { operationId: string }).operationId, "the same KEY is the same plan");
-  for (const bad of [{ ...options, like: "not-a-uuid" }, { ...options, owners: "王经理=has space" }, { ...options, audience: "vip" }, { like, short: "b", label: "乙群", operation: "k" }])
+  const session = "30000000-0000-4000-8000-0000000000bb", existing = client();
+  await groupCommand(args(["plan"], { session, conversation: "c@chatroom", label: "丙群", operation: "add-c", reporter: "doorbell-c", provider: "wechat", connection: "wx", wake: "doorbell" }), existing, projectId);
+  assert.deepEqual((existing.calls[0]![2] as { input: unknown }).input, { session, conversationId: "c@chatroom", label: "丙群", conversationKind: "group", ownerLabels: [],
+    reporter: "doorbell-c", provider: "wechat", connectionId: "wx", wake: "doorbell" });
+  const { like: _like, ...noTemplate } = options;
+  for (const bad of [{ ...options, like: "not-a-uuid" }, { ...options, owners: "王经理=has space" }, { ...options, audience: "vip" }, { like, short: "b", label: "乙群", operation: "k" },
+    noTemplate, { ...options, wake: "bell" }, { ...options, "like-session": "nope" }])
     await assert.rejects(groupCommand(args(["plan"], bad), client(), projectId), GroupUsageError);
   const reads = client();
   await groupCommand(args(["plan", plan]), reads, projectId);

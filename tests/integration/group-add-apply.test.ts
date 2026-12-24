@@ -131,3 +131,36 @@ test("from a plan to a registered group and a team member: asked once, each step
   assert.equal(sent.length, 4, "a second apply sends nothing");
   assert.equal((await call("GET", `/${plan.planId}`)).undo.length, 3);
 });
+
+test("a group whose assistant's Session already runs: no Session opened; registered against it and added to the team like the template, through real core", async () => {
+  const existing = randomUUID();
+  await apply(lead, { type: "runtime.session.reserve", sessionId: existing, roleId, cwd: "/work/groups/c", authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" });
+  await bind(existing, "assistant");
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { request.principal = request.headers.authorization === "Bearer lead" ? lead : null; });
+  const sent: string[] = [];
+  app.post("/api/commands", async (request, reply) => {
+    sent.push((request.body as { type: string }).type);
+    const result = await workflow.execute(request.principal!, request.body as never).catch(error => ({ status: "rejected", code: (error as { code?: string }).code ?? "ERROR", message: String(error) }));
+    return reply.code(result.status === "rejected" ? 409 : 200).send(result);
+  });
+  // The owner writes this one: no question to ask.
+  registerGroupAddRoutes(app, { service: workflow, store: project => new PgGroupAddPlans(pool, project), roster: async project => (await readMessageGroupRoster(pool, project)).items,
+    teamNow: project => uow.read(project, async reader => await reader.team?.current() ?? null), owner: async () => "lead", harness: async () => null,
+    runtimeGranted: async () => false, directory: async () => "missing", identitySessions: async () => null,
+    signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, now: () => new Date().toISOString() });
+  const call = async (method: "GET" | "POST", path: string, payload?: unknown) => {
+    const response = await app.inject({ method, url: `/api/projects/${projectId}/group-plans${path}`, headers: { authorization: "Bearer lead" }, ...(payload ? { payload } : {}) });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json() as GroupAddView;
+  };
+  const plan = await call("POST", "", { operationId: randomUUID(), input: { like: templateGroup, session: existing, member: "group-c", conversationId: "c@chatroom", label: "丙群" } });
+  assert.deepEqual([plan.approval.state, plan.plan.existingSession, plan.plan.sessionId], ["approved", true, existing]);
+  const view = await call("POST", `/${plan.planId}/apply`);
+  assert.deepEqual(sent, ["message.group.register", "team.configure"], "no reserve, no decision request");
+  assert.deepEqual(view.steps.filter(s => s.by === "evoLoop").map(s => s.status), ["done", "done", "done"]);
+  const team = (await uow.read(projectId, reader => reader.team!.current()))!;
+  assert.deepEqual(team.spec!.members.find(m => m.name === "group-c"), { name: "group-c", roleId, actorId: "assistant", sessionId: existing });
+  assert.ok(!view.undo.some(line => line.includes("关掉")), "the group's own Session is never closed by an undo");
+});

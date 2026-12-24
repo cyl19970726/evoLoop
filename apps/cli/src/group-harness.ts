@@ -59,13 +59,13 @@ export const groupHelp = [
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
-  "group plan --project UUID --like GROUP_UUID --short NAME --conversation ID --label NAME --operation KEY [--private] [--audience agency|customer|internal] [--owner ACTOR] [--owners NAME=SENDER_ID,...] [--reply-minutes N] [--connection ID] [--superior MEMBER] [--member NAME] [--cwd PATH] (add a group like an existing one: the seven steps, and one question to the project owner; nothing else is written. Sender ids stay in the lines printed here, never sent)",
+  "group plan --project UUID (--like GROUP_UUID | --like-session SESSION_UUID | --session SESSION_UUID) --conversation ID --label NAME --operation KEY [--short NAME (a new Session)] [--session SESSION_UUID (the group already has its assistant's Session: none is opened)] [--private] [--audience agency|customer|internal] [--owner ACTOR] [--owners NAME=SENDER_ID,...] [--reply-minutes N] [--provider NAME] [--connection ID] [--wake doorbell|connector] [--reporter ACTOR (who reports its health; needed when the template group is not registered)] [--superior MEMBER] [--member NAME] [--cwd PATH] (add a group like an existing one: the seven steps, and one question to the project owner; nothing else is written. Sender ids stay in the lines printed here, never sent)",
   "group plan PLAN_UUID --project UUID (the plan, each step looked at again now: what is done, what waits, the lines to add, how to undo)",
   "group plans --project UUID [--limit N]",
   "group apply PLAN_UUID --project UUID (once the owner agreed: open the Session, register the group, add the member and its channels; each as your own command, done ones skipped)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["like", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
+export const groupValueOptions = ["like", "like-session", "wake", "reporter", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
 export const groupSwitches = ["all", "every-group", "daily-todo", "private"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
@@ -142,9 +142,15 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     if (minutes !== undefined && !/^\d{1,4}$/.test(minutes)) throw new GroupUsageError("--reply-minutes is a whole number of minutes.");
     const audience = args.option("audience");
     if (audience !== undefined && !["agency", "customer", "internal"].includes(audience)) throw new GroupUsageError("--audience is agency, customer or internal.");
-    const input = { like: uuid(required("like"), "--like"), shortName: required("short"), conversationId: required("conversation"), label: required("label"),
+    const like = args.option("like"), likeSession = args.option("like-session"), session = args.option("session");
+    if (!like && !likeSession && !session) throw new GroupUsageError("group plan needs a template: --like GROUP, --like-session SESSION, or --session for a group whose Session exists.");
+    const wake = args.option("wake");
+    if (wake !== undefined && !["doorbell", "connector"].includes(wake)) throw new GroupUsageError("--wake is doorbell or connector.");
+    const input = { conversationId: required("conversation"), label: required("label"),
       conversationKind: args.has("private") ? "private" : "group", ownerLabels: owners.map(o => o.label),
-      ...Object.fromEntries(([["audience", audience], ["ownerActorId", args.option("owner")], ["connectionId", args.option("connection")], ["superior", args.option("superior")],
+      ...(like ? { like: uuid(like, "--like") } : {}), ...(likeSession ? { likeSession: uuid(likeSession, "--like-session") } : {}), ...(session ? { session: uuid(session, "--session") } : {}),
+      ...Object.fromEntries(([["shortName", args.option("short")], ["audience", audience], ["ownerActorId", args.option("owner")], ["provider", args.option("provider")],
+        ["connectionId", args.option("connection")], ["wake", wake], ["reporter", args.option("reporter")], ["superior", args.option("superior")],
         ["member", args.option("member")], ["cwd", args.option("cwd")]] as const).filter(([, value]) => value !== undefined)),
       ...(minutes !== undefined ? { replyLimitMinutes: Number(minutes) } : {}) };
     return withSenderIds(await client.post(plans, { operationId: groupSendOperationId(projectId, "group-plan", key), input }), owners);

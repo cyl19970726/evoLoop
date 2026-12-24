@@ -13,7 +13,7 @@ export type GroupAddStepKey = "session" | "group" | "team";
 
 export interface GroupAddPlanRecord {
   planId: string; operationId: string; createdBy: string; createdAt: string;
-  templateGroupId: string; groupId: string; sessionId: string; teamVersion: number;
+  templateGroupId: string | null; templateSessionId: string; groupId: string; sessionId: string; teamVersion: number;
   input: Record<string, unknown>; plan: Record<string, unknown>; approvalRequestId: string | null;
 }
 export interface GroupAddStepRecord { step: GroupAddStepKey; attempts: number; state: "applied" | "refused"; operationId: string; refusal: string | null; actorId: string; at: string }
@@ -24,7 +24,7 @@ export class GroupAddConflict extends Error {
 
 const iso = (value: unknown) => value == null ? null : new Date(value as string).toISOString();
 const planOf = (r: Record<string, unknown>): GroupAddPlanRecord => ({ planId: r.plan_id as string, operationId: r.operation_id as string, createdBy: r.created_by as string,
-  createdAt: iso(r.created_at)!, templateGroupId: r.template_group_id as string, groupId: r.group_id as string, sessionId: r.session_id as string,
+  createdAt: iso(r.created_at)!, templateGroupId: (r.template_group_id as string | null) ?? null, templateSessionId: r.template_session_id as string, groupId: r.group_id as string, sessionId: r.session_id as string,
   teamVersion: Number(r.team_version), input: r.input as Record<string, unknown>, plan: r.plan as Record<string, unknown>,
   approvalRequestId: (r.approval_request_id as string | null) ?? null });
 /** Key order does not matter when two inputs are compared. */
@@ -36,10 +36,10 @@ export class PgGroupAddPlans {
 
   /** Written once per operation: the same operation with the same input reads the plan back; with another input it is refused. */
   async create(plan: GroupAddPlanRecord): Promise<GroupAddPlanRecord> {
-    await this.pool.query(`INSERT INTO group_add_plan(project_id,plan_id,operation_id,created_by,created_at,template_group_id,group_id,session_id,team_version,input,plan,approval_request_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+    await this.pool.query(`INSERT INTO group_add_plan(project_id,plan_id,operation_id,created_by,created_at,template_group_id,template_session_id,group_id,session_id,team_version,input,plan,approval_request_id)
+      VALUES($1,$2,$3,$4,$5,$6,$13,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
       [this.projectId, plan.planId, plan.operationId, plan.createdBy, plan.createdAt, plan.templateGroupId, plan.groupId, plan.sessionId, plan.teamVersion,
-        JSON.stringify(plan.input), JSON.stringify(plan.plan), plan.approvalRequestId]);
+        JSON.stringify(plan.input), JSON.stringify(plan.plan), plan.approvalRequestId, plan.templateSessionId]);
     const found = (await this.pool.query(`SELECT * FROM group_add_plan WHERE project_id=$1 AND operation_id=$2`, [this.projectId, plan.operationId])).rows[0];
     if (!found || canonical(found.input) !== canonical(plan.input) || found.created_by !== plan.createdBy)
       throw new GroupAddConflict("PLAN_OPERATION_CONFLICT", "This operation already wrote another plan");
