@@ -1559,9 +1559,13 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
   });
 
   await t.test("in a narrow window the whole stays readable, 卡住的 opens from the head, and 看全图 follows the window", async t => {
-    for (const width of [1024, 1108, 1280]) {
+    for (const width of [1024, 1108, 1248, 1280, 1440]) {
       const { page } = await onGoals(t, dist, width, 700);
       await zoomed(page, percent => percent >= 80, `the whole at ${width}`);
+      // Where the Tasks stand is all there, not behind the list or past the edge.
+      const beside = page.getByRole("complementary", { name: "卡住的" }), edge = await beside.count() ? (await beside.boundingBox())!.x : width;
+      const place = (await page.getByRole("region", { name: /^等别人 / }).boundingBox())!;
+      assert.ok(place.x + place.width <= edge, `at ${width}: ${JSON.stringify({ place, edge })}`);
     }
     const { page } = await onGoals(t, dist, 1024, 700);
     const stuck = page.getByRole("button", { name: /^卡住的/ }), list = page.getByRole("complementary", { name: "卡住的" });

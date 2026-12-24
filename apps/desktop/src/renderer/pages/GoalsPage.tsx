@@ -26,8 +26,10 @@ import { keep, recall, recalled, type Where } from "./goals/where";
 import { Whole } from "./goals/Whole";
 import { Age, NothingYet } from "./ReadState";
 
-/** Narrower than this, 卡住的 is opened over the canvas instead of standing beside it. */
-const besideFrom = 860;
+/** Narrower than this, 卡住的 is opened over the canvas instead of standing beside it: what is left beside it has to hold the whole at `leastWhole`. */
+const besideFrom = 1000;
+/** On a canvas narrower than this the small map would lie over too much of the whole. */
+const miniFrom = 900;
 /** Made this large, and at least twice as large as it fits, the whole becomes the goal under the pointer; made this much smaller than it fits, a goal becomes the whole. */
 const intoAt = 1.6, outAt = .72;
 /** A goal is opened at a size its cards can be read in, even when not all of them are in the window then. */
@@ -203,7 +205,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
       {size && (
         <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeAll} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
           anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle}
-          onWhole={() => { if (one) toWhole(true); else { askedAll.current = true; mover.current?.home(); } }} small={!one && size.w < besideFrom}
+          onWhole={() => { if (one) toWhole(true); else { askedAll.current = true; mover.current?.home(); } }} small={!one && size.w < miniFrom}
           show={task && box ? { anchor: chosen!, box, right: popRoom } : null}>
           {one ? <One drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
             : <Whole drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onList={toList} onHover={onHover} />}
