@@ -7,9 +7,10 @@ import { refusalWords } from "../agent/words";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
-import { useWhenCurrent, type Current } from "../trust";
+import type { Current } from "../trust";
+import { useWhenCurrent, type Situation } from "./held";
 
-export function Opinion({ taskId, deliveryId, revisionId, question, mine, online, current, waitingFor, onSay }: { taskId: string; deliveryId: string; revisionId: string; question: { context: string; question: string }; online: boolean;
+export function Opinion({ situation, taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { situation: Situation; taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
   /** What the person has on record of this delivery. */
   mine: readonly string[]; current: Current;
   /** What has to happen before an opinion is taken, or null. */
@@ -31,11 +32,9 @@ export function Opinion({ taskId, deliveryId, revisionId, question, mine, online
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
-  const say = async () => {
+  const say = async (sent: string) => {
     if (locked || !online || current !== "current") return;
-    if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     setBusy(true); setTrouble(null);
-    const sent = typed.trim();
     await keptThenSent([sent, JSON.stringify(mine)], record => { keep(record); setTyped(""); }, async operationId => {
       const answer = await onSay(sent, operationId);
       // Unknown yet: what is kept stays, and is asked about.
@@ -48,7 +47,12 @@ export function Opinion({ taskId, deliveryId, revisionId, question, mine, online
     });
     setBusy(false);
   };
-  const [note, press] = useWhenCurrent<void>(current, `${deliveryId}:${revisionId}`, () => void say());
+  const hold = useWhenCurrent<string>(current, situation, sent => void say(sent));
+  const press = () => {
+    if (locked || !online) return;
+    if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
+    hold.press(typed.trim());
+  };
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-heading">请你给意见</h2>
@@ -57,12 +61,12 @@ export function Opinion({ taskId, deliveryId, revisionId, question, mine, online
       {taken ? <><p role="status" className="text-text-secondary">{readingBack}</p><p className="select-text whitespace-pre-wrap">{taken.said[0]}</p></>
         : said ? <p role="status" className="font-semibold">好了</p>
         : waitingFor ? <p role="status" className="text-warning">等{waitingFor}后才能给意见</p> : <>
-        <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
+        <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
           className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {!online && <p role="status" className="text-warning">现在离线，接上以后再发</p>}
         {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能发</p>}
-        {note && <p role="status" className="text-label text-text-secondary">{note}</p>}
-        <button type="button" disabled={locked || !online || current === "old"} onClick={() => press()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
+        {hold.note && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
+        <button type="button" disabled={locked || !online || current === "old" || hold.holding} onClick={press} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
       </>}
       {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}

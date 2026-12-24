@@ -2,7 +2,7 @@
  * One Task (canvas boards TaskStates to TaskFields). Where the work has got to is at the head; on the left is what that step asks for, on the
  * right what it is, what was said about it and what happened. Something that is not there takes no room.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, pullRequestUrl, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
@@ -36,6 +36,7 @@ import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
 import { Use } from "./task/Use";
 import { Yours } from "./task/Yours";
+import { situationOf } from "./task/held";
 
 type Back = { name: string; go: () => void };
 
@@ -183,7 +184,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
 
   // With nothing recorded of its use and nobody here asked to use it, that side would be empty: what the Task is stands there instead.
   const lead: "review" | "use" | "spec" = shown === "review" && delivery && asksMe(detail, me) ? "review" : shown === "done" && useful && (asksUse || records.length > 0) ? "use" : "spec";
-  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} />;
+  const yours = <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
     ...lead !== "spec" ? [["spec", "说明"] as [string, string]] : [],
@@ -210,6 +211,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   // Where the goal map says it waits for me, the record says for what: the words 今天 puts on its card.
   const closing = standing?.place === "waiting_you" && task.state !== "done" && task.state !== "cancelled" && !given && askedOf(detail, me) === "关闭";
   const accepted = (detail.observations ?? []).filter(item => item.deliveryId === delivery?.id && item.result === "used").at(-1)?.reason ?? "验收通过";
+  const situation = useMemo(() => situationOf(detail), [detail]);
   const run: Run = command => ask("command.run", { spaceId, command });
 
   const column = "min-h-0 flex-1 overflow-y-auto px-5 py-5";
@@ -232,22 +234,22 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
       </PageHead>
       <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
-        ? <Handoff key={taskId} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
-        : closing && delivery && <Close key={delivery.id} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
+        ? <Handoff key={taskId} situation={situation} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
+        : closing && delivery && <Close key={delivery.id} situation={situation} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
-              {opinion ? <Opinion key={delivery!.id} taskId={taskId} deliveryId={delivery!.id} revisionId={detail.revision.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
+              {opinion ? <Opinion key={delivery!.id} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
                   deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } } })} />
-                : <Review key={delivery!.id} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
+                : <Review key={delivery!.id} situation={situation} check={marks} places={asked} others={others} online={online} current={current} waitingFor={waitingFor} busy={handing} out={!!out}
                     back={sentCheck !== null} taken={taken} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
               {opinion && yours}
             </div>
           ) : lead === "use" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {yours}
-              <Use key={delivery?.id ?? ""} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
+              <Use key={delivery?.id ?? ""} situation={situation} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} mine={records.filter(record => record.actorId === me && record.deliveryId === delivery?.id).map(record => record.id)}
                 asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} current={current} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
@@ -266,7 +268,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before detail={detail} asks={asks.state} current={current} given={given} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>

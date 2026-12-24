@@ -8,7 +8,8 @@ import type { CommandOutcome, PageCommandType, Reply } from "../../../shared/bri
 import { writeDraft } from "../../data/draft";
 import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
-import { useWhenCurrent, type Current } from "../trust";
+import type { Current } from "../trust";
+import { useWhenCurrent, type Situation } from "./held";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
 
@@ -56,8 +57,8 @@ function Asked({ words, detail }: { words: string | null | undefined; detail: Ta
   return words === null ? <div className="max-h-32 flex-none overflow-y-auto"><Story detail={detail} /></div> : <p className="select-text whitespace-pre-wrap">{words}</p>;
 }
 
-export function Handoff({ detail, me, name, online, current, may, run }: {
-  detail: TaskDetail; me: string; name: (id: string) => string; online: boolean; current: Current;
+export function Handoff({ situation, detail, me, name, online, current, may, run }: {
+  situation: Situation; detail: TaskDetail; me: string; name: (id: string) => string; online: boolean; current: Current;
   /** The service lets this identity answer a hand-off. */
   may: boolean; run: Run;
 }) {
@@ -79,15 +80,16 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
   const box = useRef<HTMLTextAreaElement>(null), settles = useSettles();
   const stale = handoff.taskRevisionId !== task.currentRevisionId, why = held(online, current);
   const off = press.locked || !!why;
+  // Held: what was pressed is fixed until it is done or let go.
   const taking = handoff.state === "assigned", refusing = taking || stale, boxed = !taking || returning || stale;
   const sent = press.out ?? press.taken;
   const typed = sent && sent.said[0] !== "accept" ? sent.said[1]! : refusing ? reason : result;
-  const send = (action: "accept" | "return" | "submit", evidence: string) => void press.press([action, evidence, String(handoff.version), action === "accept" ? reason : ""],
+  const send = (action: "accept" | "return" | "submit", evidence: string, aside: string) => void press.press([action, evidence, String(handoff.version), aside],
     operationId => run({ type: "task.handoff.respond", operationId, taskId: task.id, expectedVersion: handoff.version, action, evidence }),
     // Once written down with its operation the box is emptied: it comes back only if this does not get through.
     () => (action === "submit" ? setResult : setReason)(""));
-  const [note, whenCurrent] = useWhenCurrent<["accept" | "return" | "submit", string]>(current, `${task.currentRevisionId}:${handoff.version}:${handoff.state}:${typed}`, ([action, evidence]) => send(action, evidence));
-  const answer = (action: "accept" | "return" | "submit", evidence: string) => whenCurrent([action, evidence]);
+  const hold = useWhenCurrent<["accept" | "return" | "submit", string, string]>(current, situation, args => send(...args));
+  const answer = (action: "accept" | "return" | "submit", evidence: string) => hold.press([action, evidence, action === "accept" ? reason : ""]);
   const written = (action: "return" | "submit") => {
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     answer(action, typed.trim());
@@ -115,25 +117,25 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
         : taking && <p className="text-text-secondary">点“接过来”就算你接手，做完回到这里交结果。</p>}
       {!may ? <p className="text-warning">这个身份办不了，请用接手人的身份在网页工作台上办。</p> : (
         <div ref={settles} className="flex flex-col gap-2">
-          {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
+          {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked || hold.holding} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
             placeholder={refusing ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); (refusing ? setReason : setResult)(event.target.value); }}
             className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-warning focus-visible:shadow-[var(--focus-ring)]" />}
           <span className="flex gap-2">
-            {taking && !stale && !returning && <button type="button" className={main} disabled={off} onClick={() => answer("accept", "接手了")}>接过来</button>}
-            {!taking && !stale && <button type="button" className={main} disabled={off} onClick={() => written("submit")}>交结果</button>}
-            {taking && !stale && !returning && <button type="button" className={other} disabled={press.locked} onClick={() => setReturning(true)}>接不了</button>}
-            {(returning || stale) && <button type="button" className={other} disabled={off} onClick={() => written("return")}>退回给{from}</button>}
-            {returning && !stale && <button type="button" className={other} onClick={() => { setReturning(false); setWanted(false); }}>不退了</button>}
+            {taking && !stale && !returning && <button type="button" className={main} disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</button>}
+            {!taking && !stale && <button type="button" className={main} disabled={off || hold.holding} onClick={() => written("submit")}>交结果</button>}
+            {taking && !stale && !returning && <button type="button" className={other} disabled={press.locked || hold.holding} onClick={() => setReturning(true)}>接不了</button>}
+            {(returning || stale) && <button type="button" className={other} disabled={off || hold.holding} onClick={() => written("return")}>退回给{from}</button>}
+            {returning && !stale && <button type="button" className={other} disabled={hold.holding} onClick={() => { setReturning(false); setWanted(false); }}>不退了</button>}
           </span>
         </div>
       )}
-      <State press={press} why={may ? why : null} note={note} />
+      <State press={press} why={may ? why : null} note={hold.note} />
     </Box>
   );
 }
 
-export function Close({ detail, deliveryId, accepted, online, current, may, run }: {
-  detail: TaskDetail; deliveryId: string;
+export function Close({ situation, detail, deliveryId, accepted, online, current, may, run }: {
+  situation: Situation; detail: TaskDetail; deliveryId: string;
   /** What the one asked to accept wrote of it. */
   accepted: string; online: boolean; current: Current;
   /** The service lets this identity close a Task. */
@@ -141,17 +143,17 @@ export function Close({ detail, deliveryId, accepted, online, current, may, run 
 }) {
   const { task } = detail, settles = useSettles(), why = held(online, current);
   const press = usePress(`task-out:${task.id}:${deliveryId}:close`, () => task.state === "done");
-  const [note, close] = useWhenCurrent<void>(current, `${task.currentRevisionId}:${deliveryId}:${accepted}`, () => void press.press([accepted], operationId => run({ type: "task.close", operationId, taskId: task.id,
+  const hold = useWhenCurrent<string>(current, situation, accepted => void press.press([accepted], operationId => run({ type: "task.close", operationId, taskId: task.id,
     expectedVersion: task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" })));
   return (
     <Box label="等你收尾">
       <h2 className="text-heading">验收过了，等你收尾</h2>
       {may ? <>
         <p className="text-text-secondary">看一眼交来的东西，没有要改的就关掉这件任务。</p>
-        <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why}
-          onClick={() => close()}>关掉这件任务</button></span>
+        <span ref={settles}><button type="button" className={main} disabled={press.locked || !!why || hold.holding}
+          onClick={() => hold.press(accepted)}>关掉这件任务</button></span>
       </> : <p className="text-warning">这个身份关不了，请项目所有者在网页工作台这件任务的页上关。</p>}
-      <State press={press} why={may ? why : null} note={note} />
+      <State press={press} why={may ? why : null} note={hold.note} />
     </Box>
   );
 }
