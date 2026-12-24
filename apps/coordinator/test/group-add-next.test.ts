@@ -46,6 +46,7 @@ export const table: Array<[string, Partial<Situation>, string, string | null, Re
   ["the member is in, signing not set up: not done", { identity: false }, "person", null, /^先做“群助手身份和签名”/],
   ["a member already, signing as someone else: not done", { existingSession: true, team: "not-needed", signs: false }, "person", null, /^先做“群助手身份和签名”/],
   ["the Session closed", { session: "closed", group: "none" }, "leader", null, /已经关了/],
+  ["the Session closed, the group registered: retire it first", { session: "closed" }, "leader", null, /已经关了[\s\S]*先让这个群退役[\s\S]*再重新出一份清单/],
   ["the Session unknown", { session: "unknown", group: "none" }, "leader", null, /状态未知[\s\S]*先查清/],
   ["doorbell not rung", { doorbell: false }, "person", null, /^先做“门铃”/],
 ];
@@ -83,6 +84,10 @@ test("next step, every combination: no apply without the owner's yes; 'all done'
     if (next.run === "team") assert.ok(s.session === "ready" && s.team === "none" && s.identity && s.signs === true && s.group === "registered" && !s.groupDiff.length && !s.teamChanged,
       `apply would add the member when it should not: ${where}`);
     assert.equal(/evoloop group apply/.test(next.say), next.run !== null, `told to apply exactly when apply has its step: ${where}`);
+    if (s.modeChanged?.now === "act" && s.modeChanged.told !== "act" && s.group === "none")
+      assert.equal(next.run, null, `turned to act before registering: nothing registered, nothing opened: ${where}`);
+    if ((s.session === "closed" || s.session === "gone") && s.group === "registered" && /会话(已经关了|不在了)/.test(next.say))
+      assert.match(next.say, /先让这个群退役/, `a registered group on a dead Session: retire it first: ${where}`);
   };
   walk(0, {});
   assert.ok(seen > 1_000_000, `combinations looked at: ${seen}`);

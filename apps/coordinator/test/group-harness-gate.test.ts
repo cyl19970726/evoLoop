@@ -386,13 +386,16 @@ test("POST …/outbound/<id>/late: only the group's own assistant or a manager r
     if (error instanceof ZodError) return reply.code(400).send({ code: "INVALID_INPUT" });
     return reply.code(500).send({ code: "INTERNAL" });
   });
-  registerLateOutboundRoute(app, { service: { getProject: async () => ({}) as never }, outbound: () => store, practices: async () => [], now: () => "2026-12-22T03:00:00.000Z" });
+  const relays: string[] = [];
+  registerLateOutboundRoute(app, { service: { getProject: async () => ({}) as never }, outbound: () => store, practices: async () => [], now: () => "2026-12-22T03:00:00.000Z",
+    relay: async (_p, noticeId, _g, outboundId) => { relays.push(`${noticeId} ${outboundId}`); return noticeId === "60000000-0000-4000-8000-000000000001"; } });
   const late = (who: string, id: string, body: Record<string, unknown> = {}) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/outbound/${id}/late`,
     headers: { "x-who": who }, payload: { groupId, text: "A-1 已出卡，尾号 4421", sent: true, detail: "ok", sentAt: "2026-12-22T02:30:00.000Z", ...body } });
   const id = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
 
-  const ok = await late("a", id(1));
+  const ok = await late("a", id(1), { noticeId: "60000000-0000-4000-8000-000000000001" });
   assert.equal(ok.statusCode, 200);
+  assert.deepEqual(relays, [`60000000-0000-4000-8000-000000000001 ${id(1)}`], "a late send that relayed a notice is recorded against it");
   assert.deepEqual([ok.json().sendState, ok.json().sendDetail, ok.json().actorId], ["sent", "闸门不可用时发出：ok", "assistant-a"]);
   assert.equal((await late("b", id(2))).statusCode, 403, "another group's assistant cannot record for this group");
   assert.equal((await late("outsider", id(2))).statusCode, 403, "not a member of the project");

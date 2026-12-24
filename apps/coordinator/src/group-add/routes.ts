@@ -162,7 +162,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       const voided = (await store.plan(resume.planId))!;
       const asked = voided.approvalRequestId ? await store.approval(voided.approvalRequestId) : null;
       if (asked?.state === "open") {
-        const withdrawn = await command(request, { type: "decision.request.withdraw", projectId: p.projectId, operationId: planUuid(p.projectId, voided.planId, "approval", "withdraw"),
+        const withdrawn = await command(request, { type: "decision.request.withdraw", projectId: p.projectId, operationId: planUuid(p.projectId, voided.planId, "approval", "withdraw", String(asked.version)),
           requestId: voided.approvalRequestId, expectedVersion: asked.version, reason: `清单 ${voided.planId} 作废，接着做的清单另问` });
         if (!withdrawn.ok) throw new DomainError("CONFLICT", `作废清单的那条决定请求没能撤回（${withdrawn.code}）：${withdrawn.message}`);
       }

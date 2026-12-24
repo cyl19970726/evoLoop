@@ -94,7 +94,7 @@ async function recordSendResult(client: GroupClient, base: string, journal: Grou
   try {
     const recorded = entry.gate === "unavailable"
       ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "sent",
-        detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt })
+        detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt, ...(entry.noticeId ? { noticeId: entry.noticeId } : {}) })
       : await client.post(`${base}/outbound/${entry.outboundId}/result`, { sent: entry.state === "sent", detail: entry.detail });
     await journal.update(entry.outboundId, { resultRecorded: true });
     return { recorded };
@@ -286,13 +286,14 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     await journal.prune(new Date(Date.parse(now()) - GROUP_SEND_JOURNAL_DAYS * 86_400_000).toISOString()).catch(() => 0);
     // Written before the gate is asked: a later run that finds the coordinator holding this operation, pending, with no such entry here, cannot
     // tell whether a run on another machine (or before this journal was cleared) sent it.
-    if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
-      resultRecorded: false, startedAt: now(), endedAt: null }));
-
-    let judged: Judged | null = null, gateError: string | null = null;
     // --for-notice: this message relays a group notice this group's assistant was given; its send then counts as that notice reaching the group.
+    // Kept in the journal from the start, so a send made while the gate was away is recorded later against the notice too.
     const forNotice = args.option("for-notice");
     const noticeId = forNotice === undefined ? undefined : uuid(forNotice, "Notice");
+    if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
+      resultRecorded: false, startedAt: now(), endedAt: null, ...(noticeId ? { noticeId } : {}) }));
+
+    let judged: Judged | null = null, gateError: string | null = null;
     try { judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind, ...(noticeId ? { noticeId } : {}) }) as Judged; }
     catch (error) {
       if (gateTimedOut(error))

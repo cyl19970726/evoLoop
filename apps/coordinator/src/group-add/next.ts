@@ -63,8 +63,10 @@ function decide(s: Situation): Next {
   if (s.approval === "withdrawn") return { who: "leader", run: null, say: `问所有者的那条请求撤回了：${resumeHint(s)}` };
   if (s.group === "retired") return { who: "leader", run: null, say: "群已经退役（终态）：这份清单不再往下做；还要加这个群就重新出一份清单" };
   if (s.groupDiff.length) return { who: "leader", run: null, say: `登记的群和清单不一样（${s.groupDiff.join("；")}）：不往下做，先查清是不是同一个群` };
-  if (s.session === "gone") return { who: "leader", run: null, say: "这个群现有的会话不在了：这份清单用不了，重新出一份" };
-  if (s.session === "closed") return { who: "leader", run: null, say: "这份清单的会话已经关了：不再往下做，重新出一份清单" };
+  // A group registered on a Session that is gone stays on the roster: a new plan for the same conversation is refused until it is retired.
+  const retireFirst = s.group === "registered" ? "先让这个群退役（message.group.update，state retired，写明原因），再" : "";
+  if (s.session === "gone") return { who: "leader", run: null, say: `这个群现有的会话不在了：这份清单用不了，${retireFirst}重新出一份` };
+  if (s.session === "closed") return { who: "leader", run: null, say: `这份清单的会话已经关了：不再往下做，${retireFirst}重新出一份清单` };
   if (s.session === "unknown") return { who: "leader", run: null, say: "这份清单的会话状态未知（执行服务认不出它了）：先查清这个会话，再决定接着做还是重出清单" };
   // Void, whether or not the owner has answered: said at once, never left waiting for an answer that no longer counts. The open question is
   // withdrawn when the plan that carries on is written.

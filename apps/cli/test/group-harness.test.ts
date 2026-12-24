@@ -190,7 +190,8 @@ test("group send: the gate judges first; a message it lets through runs the send
     // The gate cannot be reached (no connection, a server error): sent only where the gate's last word here, within a day, was observe.
     const away = coordinator();
     away.fail.judge = away.fail.late = new CliApiError(503, "HTTP_503", null, true);
-    const open = await send(away, { operation: op(9) }) as Record<string, unknown>;
+    // Sent relaying a group notice while the gate is away: the journal keeps the notice, so the late record names it.
+    const open = await send(away, { operation: op(9), "for-notice": "60000000-0000-4000-8000-000000000001" }) as Record<string, unknown>;
     assert.deepEqual([open.sendState, open.gate, open.resultRecorded, runs.at(-1)!.conversationId], ["sent", "unavailable", false, "123@chatroom"]);
     assert.equal(runs.length, 8);
     await assert.rejects(send(away, { operation: "closed-1" }, [{ exitCode: 0 }, { onGateError: "closed" }]), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /closed/.test(e.message));
@@ -209,6 +210,8 @@ test("group send: the gate judges first; a message it lets through runs the send
     const next = await send(away, { operation: "after-1" }, [{ exitCode: 0 }, { body: async () => "A-2 进度：等出卡" }]) as Record<string, unknown>;
     assert.equal(next.lateRecorded, 1);
     assert.deepEqual([away.records.get(op(9))!.sendState, away.records.get(op(9))!.late], ["sent", true]);
+    const late = away.calls.find(([tail]) => tail === `outbound/${op(9)}/late`)![1] as { noticeId?: string };
+    assert.equal(late.noticeId, "60000000-0000-4000-8000-000000000001", "recorded late, still counted as that notice possibly in the group");
     assert.equal((await journal.get(op(9)))!.resultRecorded, true);
 
     await assert.rejects(send(c, { operation: "x-1" }, [{ exitCode: 0 }, { onGateError: "maybe" }]), GroupUsageError);

@@ -560,3 +560,32 @@ test("fifth review: voided while the owner is asked, the plan says so at once; c
   await call("lead", "POST", "", { operationId: "60000000-0000-4000-8000-0000000000d2", input: input({ resume: first.planId }) });
   assert.deepEqual(commands.map(c => [c.type, c.requestId === first.approval.requestId]), [["decision.request.withdraw", true], ["decision.request.create", false]]);
 });
+
+test("sixth review: the situation is read right: a closed or unknown Session, and an existing Session that left the team", async () => {
+  const f = fixture(), { call, commands } = await server(f);
+  const planId = (await call("lead", "POST", "", { operationId, input: input() })).body.planId;
+  f.state.approval = { state: "answered", answer: APPROVE };
+  f.state.session = { state: "closed", ready: false };
+  commands.length = 0;
+  assert.match((await call("lead", "POST", `/${planId}/apply`)).body.message!, /会话已经关了[\s\S]*重新出一份清单/);
+  assert.equal(commands.length, 0, "nothing registered on a closed Session");
+  f.state.group = { state: "trial", version: 1, healthReportedAt: null, healthReportedBy: null };
+  assert.match((await call("lead", "GET", `/${planId}`)).body.next, /先让这个群退役/, "registered there already: retire the group first");
+  f.state.group = null;
+  f.state.session = { state: "unknown", ready: false };
+  assert.match((await call("lead", "GET", `/${planId}`)).body.next, /状态未知[\s\S]*先查清/);
+  // A group whose existing Session was a member: removed from the team since, the plan is not 'all done' and says so.
+  const g = fixture(), other = await server(g);
+  const sessionB = "30000000-0000-4000-8000-0000000000bb";
+  const member = { name: "group-b-old", roleId, actorId: "assistant", sessionId: sessionB };
+  g.state.team = { version: 3, spec: { ...team, members: [...team.members, member] } };
+  const plan = (await other.call("lead", "POST", "", { operationId, input: input({ session: sessionB, shortName: undefined }) })).body;
+  assert.equal(plan.plan.team, null, "a member already: the team is not changed");
+  g.state.approval = { state: "answered", answer: APPROVE };
+  g.state.session = { state: "ready", ready: true }; g.state.signer = "assistant";
+  g.state.group = { state: "trial", version: 1, healthReportedAt: "2026-12-24T09:00:00.000Z", healthReportedBy: "doorbell" };
+  g.state.harness = { actorId: "harness", enabled: true, mode: "record", groups: [{ groupId: plan.plan.groupId, owners: [{ label: "王经理" }] }] };
+  assert.match((await other.call("lead", "GET", `/${plan.planId}`)).body.next, /^都好了/);
+  g.state.team = { version: 4, spec: team };   // removed
+  assert.match((await other.call("lead", "GET", `/${plan.planId}`)).body.next, /现在不是了/);
+});
