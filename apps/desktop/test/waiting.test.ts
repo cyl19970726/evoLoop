@@ -137,3 +137,86 @@ test("a project that is opened keeps its number while its map is read", async t 
   await pause(50);
   assert.equal(seen.last!.waiting[second], all);
 });
+
+// Passing between looked at and not, and between connected and not. Each ends with the three places giving what the service says.
+async function two(t: TestContext) {
+  const from = await waits(t), totals: number[] = [];
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId];
+  const app = client(t, tempDir(t), testCipher, { ...tuned(300), onWaiting: total => totals.push(total) }), seen = seeApp(app);
+  const first = await signedIn(app, from), second = app.view().spaces[1]!.id;
+  await seen.until(item => item.waiting[first] === all && item.waiting[second] === all, "both at the start");
+  /** The page of the goals, open on the project that is in front. */
+  const look = async (spaceId: string) => { assert.ok((await app.select(spaceId)).ok); return see<GoalMap>(app, spaceId, { name: "goalMap" }); };
+  /** One Task fewer waits, in both. */
+  const accept = () => { from.goalMap = { ...from.goalMap!, tasks: from.goalMap!.tasks.filter(task => task.id !== uuid(702)) }; };
+  const held = () => { let release = () => undefined as void; from.late.set("/goal-map", new Promise<void>(done => { release = done; })); return () => { from.late.delete("/goal-map"); release(); }; };
+  const asked = async (project: string, more: number) => { const until = maps(from, project) + more; while (maps(from, project) < until) await pause(5); };
+  const settled = async (current: string, number: number) => {
+    await seen.until(item => item.waiting[first] === number && item.waiting[second] === number, `${number} in both, of the menu`);
+    assert.equal(totals.at(-1), 2 * number, "the icon");
+    assert.equal(await beside(app, current), number, "beside 今天");
+    // And it stays: nothing late takes it back.
+    await pause(450);
+    assert.deepEqual([seen.last!.waiting[first], seen.last!.waiting[second], totals.at(-1)], [number, number, 2 * number]);
+  };
+  return { from, app, seen, first, second, look, accept, held, asked, settled };
+}
+
+test("a project opened while its map is being read for the number", async t => {
+  const at = await two(t), release = at.held();
+  changed(at.from, otherProjectId);
+  await at.asked(otherProjectId, 1);
+  // Accepted after that reading was asked for.
+  at.accept(); changed(at.from, otherProjectId); changed(at.from);
+  await at.look(at.second);
+  release();
+  await at.settled(at.second, all - 1);
+});
+
+test("a project left while its map is being read for its page", async t => {
+  const at = await two(t), map = await at.look(at.second);
+  await map.until(item => item.freshness === "current");
+  const release = at.held();
+  changed(at.from, otherProjectId);
+  await at.asked(otherProjectId, 1);
+  at.accept(); changed(at.from, otherProjectId); changed(at.from);
+  map.leave();
+  assert.ok((await at.app.select(at.first)).ok);
+  release();
+  await at.settled(at.first, all - 1);
+});
+
+test("a project opened without a connection, its map unchanged or not, and connected again", async t => {
+  for (const meanwhile of [false, true]) {
+    const at = await two(t);
+    // Looked at once before, so there is a copy of it on this computer.
+    const before = await at.look(at.second);
+    await before.until(item => item.freshness === "current");
+    before.leave();
+    assert.ok((await at.app.select(at.first)).ok);
+    at.from.stranger = { status: 503, body: "" };
+    at.from.drop();
+    await seeLink(at.app, at.second).until(item => item.state !== "online");
+    await at.seen.until(item => !(at.second in item.waiting), "no number without a connection");
+    await at.look(at.second);
+    if (meanwhile) { at.accept(); changed(at.from, otherProjectId); changed(at.from); }
+    at.from.stranger = null;
+    await at.settled(at.second, meanwhile ? all - 1 : all);
+  }
+});
+
+test("answered, and gone to the other project before it is done", async t => {
+  const at = await two(t), map = await at.look(at.first);
+  await map.until(item => item.freshness === "current");
+  // Its map is being read when the answer is given.
+  const release = at.held();
+  changed(at.from);
+  await at.asked(projectId, 1);
+  at.accept(); changed(at.from, otherProjectId);
+  const done = at.app.opened(at.first)!.engine.run({ type: "task.observation.record", operationId: uuid(900) });
+  map.leave();
+  assert.ok((await at.app.select(at.second)).ok);
+  release();
+  await done;
+  await at.settled(at.second, all - 1);
+});

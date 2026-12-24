@@ -2,11 +2,10 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type OperationStanding, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo, type TaskPictures } from "../shared/bridge";
-import type { GoalMap } from "../shared/goal-map";
+import type { GoalMap, GoalMapTask } from "../shared/goal-map";
 import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
 import { stillWaiting, type TeamView } from "../shared/team";
-import { settledTasks, sinceStop, stateOfStop, todayCount, type Counted } from "../shared/waiting";
-import { Tally, tallied } from "./tally";
+import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
 import { Again } from "./again";
@@ -33,8 +32,10 @@ interface Open {
   timer: ReturnType<typeof setTimeout> | null;
   due: number;
   lastReadAt: number;
-  /** A reading of it has come to an end since it was opened. */
-  answered?: boolean;
+  /** Something that is not held back changed while it was being read: it is read again right after. */
+  soon?: boolean;
+  /** What is held is not the copy on this computer's: nobody was looking when it was read. */
+  unsaved?: boolean;
   retry: Again;
 }
 export interface SpaceDeps {
@@ -64,19 +65,22 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
-  /** While no page looks at it, the goal map is read for the number no more often than this. */
+  /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
   /** How long until a request is asked about again that was over by this computer's clock and still came from the service. */
   overAgainMs?: number;
   /** How much of one conversation stays in memory. */
   inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
 }
-/** How long after the person's own command what it changes is read for the number without being held back. */
-const hurryMs = 15_000;
 /** What the number is made of: a change of one of these is counted again. */
 const counts: ReadonlySet<ResourceRef["name"]> = new Set(["decisions", "team", "goalMap", "recovery", "me"]);
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
+/**
+ * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
+ * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
+ */
+const mapRef: ResourceRef = { name: "goalMap" };
 /** Nobody looks at a project in the background: a few seconds later is soon enough. */
 const backgroundSpacingMs = 5000;
 
@@ -97,18 +101,14 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
-  /** For the number, while no page looks at the goal map. */
-  private readonly tally: Tally;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
   private listed: readonly string[] | undefined;
-  /** As the pages' `useTrust`: the last try failed, or there is no connection, and it stays so while it is tried again. */
-  private readonly old = { decisions: false, map: false };
+  /** As the pages' `useTrust`: the last try failed, or there is no connection, and it stays so while it is tried again. So it starts: nothing was read yet. */
+  private readonly old = { decisions: true, map: true };
   /** The reasons of the stops the number looks at, by Session, and who the person is. */
   private readonly reasons = new Map<string, () => void>();
   private meWatched = false;
   private telling = false;
-  private hurryUntil = 0;
-  private linked = false;
   /** Requests that were over by this computer's clock and have been asked about again. */
   private readonly askedOver = new Set<string>();
   /** Turns the event stream says are running now, by Session. The stored state follows a second later. */
@@ -139,10 +139,8 @@ export class Space {
       ...Object.fromEntries((["gatherMs", "spacingMs", "frameMs", "saveMs", "againMs"] as const).flatMap(name => deps[name] === undefined ? [] : [[name, deps[name]]])) });
     this.seats = new SeatChats({ api, projectId: info.projectId, me: info.actorId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
-    // Which day it is decides nothing here, so the project's time zone is not asked for first.
-    this.tally = new Tally({ read: () => api.read<GoalMap>(projectPath(info.projectId, "/goal-map?timeZone=UTC")), link: () => this.link.view, mayRead: () => this.mayRead(), changed: () => this.tell(), onUnauthenticated,
-      everyMs: () => this.inFront ? deps.spacingMs ?? 1000 : deps.tallyMs ?? 60_000, gatherMs: deps.gatherMs ?? 100, againMs: deps.againMs });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
+    this.item(mapRef);
   }
   /** The person opened this project, or went to another. The connection stays. */
   setInFront(inFront: boolean): void {
@@ -161,7 +159,6 @@ export class Space {
     if (deleting) this.chats.abandon(); else this.chats.close();
     this.outbox.close();
     this.seats.close();
-    this.tally.close();
     this.closed = true;
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
@@ -205,7 +202,6 @@ export class Space {
       case "reset":
         store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
         for (const item of this.open.values()) this.touched(item.ref);
-        this.tally.stale();
         return;
       case "closed":
         if (frame.code === "PERMISSIONS_CHANGED") this.deps.onPermissionsChanged();
@@ -218,7 +214,6 @@ export class Space {
     const { store } = this.deps, touched: ResourceRef[] = [];
     for (const { ref, version } of affectedBy(event)) {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
-      if (ref.name === "goalMap") this.tally.stale(Date.now() < this.hurryUntil);
     }
     if (event.kind === "session.state") {
       const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
@@ -231,9 +226,6 @@ export class Space {
   private linkChanged(view: LinkView): void {
     if (this.closed) return;
     if (view.state !== "online") this.running.clear();
-    const linked = view.state === "online" || view.state === "stopped";
-    if (!linked) this.tally.lost(); else if (!this.linked) this.tally.stale(true);
-    this.linked = linked;
     this.deps.onLink(view);
     this.chats.linkChanged();
     for (const item of this.open.values()) {
@@ -249,6 +241,23 @@ export class Space {
 
   /** Calls `listener` with the present value before it returns, then with every change. */
   watch(ref: ResourceRef, listener: (snapshot: Snapshot<unknown>) => void): () => void {
+    const key = keyOf(ref), found = this.item(ref);
+    // Looked at now: what is held goes to this computer as well.
+    if (found.unsaved && found.held) {
+      this.deps.store.putResource(ref.name, refKey(ref), { body: found.held.data, version: null, stale: found.held.stale });
+      found.unsaved = false;
+    }
+    found.listeners.add(listener);
+    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
+    listener(this.snapshot(found));
+    return () => {
+      found.listeners.delete(listener);
+      if (found.listeners.size || this.open.get(key) !== found || ref.name === mapRef.name) return;
+      if (found.timer) clearTimeout(found.timer);
+      this.open.delete(key);
+    };
+  }
+  private item(ref: ResourceRef): Open {
     const key = keyOf(ref);
     let item = this.open.get(key);
     if (!item) {
@@ -256,20 +265,8 @@ export class Space {
       this.open.set(key, item);
       this.load(item);
       this.deps.store.touchResource(ref.name, refKey(ref));
-      if (ref.name === "goalMap") this.tally.rest();
     }
-    const found = item;
-    found.listeners.add(listener);
-    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
-    listener(this.snapshot(found));
-    return () => {
-      found.listeners.delete(listener);
-      if (found.listeners.size || this.open.get(key) !== found) return;
-      const latest = found.held && !found.held.stale && !found.error && !found.reading && !found.timer && this.link.view.state === "online";
-      if (found.timer) clearTimeout(found.timer);
-      this.open.delete(key);
-      if (ref.name === "goalMap" && !this.closed) this.tally.wake(latest ? tallied(found.held!.data as GoalMap) : null);
-    };
+    return item;
   }
   refresh(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item && this.mayRead()) this.schedule(item, 0); }
 
@@ -298,7 +295,7 @@ export class Space {
     const item = this.open.get(keyOf(ref));
     if (!item) return;
     if (item.held) item.held.stale = true;
-    if (item.reading) item.again = true;
+    if (item.reading) { item.again = true; if (!wait) item.soon = true; }
     else if (this.mayRead()) this.schedule(item, wait);
     this.emit(item);
   }
@@ -306,7 +303,8 @@ export class Space {
   private schedule(item: Open, wait: number, retry = false): void {
     if (item.reading) return;
     // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
-    const spacing = this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
+    const unlooked = !item.listeners.size && !this.inFront;
+    const spacing = unlooked ? this.deps.tallyMs ?? 60_000 : this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
     if (item.timer) { if (item.due <= due) return; clearTimeout(item.timer); }
     item.due = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
@@ -316,7 +314,7 @@ export class Space {
   private async read(item: Open): Promise<void> {
     const { store, api, info } = this.deps, { ref } = item, id = refKey(ref), source = sources[ref.name as ResourceName];
     const live = () => !this.closed && this.open.get(keyOf(ref)) === item;
-    item.reading = true; item.again = false; item.lastReadAt = Date.now();
+    item.reading = true; item.again = false; item.soon = false; item.lastReadAt = Date.now();
     this.emit(item);
     let failure: Failure | null = null, final = false;
     try {
@@ -324,7 +322,8 @@ export class Space {
       if (this.closed) return;
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
-      const readAt = store.putResource(ref.name, id, { body, version, stale });
+      item.unsaved = ref.name === mapRef.name && !item.listeners.size;
+      const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };
     } catch (error) {
       if (this.closed) return;
@@ -337,11 +336,11 @@ export class Space {
         if (error.status === 403 || error.status === 404) { store.deleteResource(ref.name, id); item.held = null; }
       }
     }
-    item.reading = false; item.error = failure; item.answered = true;
+    item.reading = false; item.error = failure;
     if (!live()) return;
     const partial = !failure && source.partial?.(item.held!.data as never) === true;
     if (partial) this.schedule(item, item.retry.next(), true);
-    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
+    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
     else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
   }
@@ -375,11 +374,12 @@ export class Space {
         const wait = over.every(id => this.askedOver.has(id)) ? this.deps.overAgainMs ?? 15_000 : undefined;
         for (const id of over) this.askedOver.add(id);
         this.deps.store.markStale("goalMap", "", null);
-        this.tally.stale();
-        this.touched({ name: "goalMap" }, wait);
+        this.touched(mapRef, wait);
         // Taken off and marked as being read again in one step: no page is told in between that this is the newest.
         const shown = { ...left, unconfirmed: true }, item = this.open.get("decisions:");
         this.deps.store.patchResource("decisions", "", shown);
+        // The copy too: closed now and opened again, it is asked for before anything is made of it.
+        this.deps.store.markStale("decisions", "", null);
         if (item?.held) item.held = { ...item.held, data: shown };
         this.touched({ name: "decisions" }, wait); return;
       }
@@ -399,10 +399,10 @@ export class Space {
   private number(): void {
     const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
     if (!decisions) return;
-    // A page that has just opened the map shows the copy, or nothing, until it is read: what was held for the number serves until then.
-    const page = this.open.get("goalMap:"), map: Snapshot<{ tasks: Counted[]; truncated: boolean }> = page && (page.answered || !this.tally.has) ? this.snapshot(page) as Snapshot<GoalMap> : this.tally.snapshot();
+    const map = this.reading<GoalMap>(mapRef);
+    if (!map) return;
     for (const [name, read] of [["decisions", decisions], ["map", map]] as const) if (read.freshness !== "checking") this.old[name] = read.freshness !== "current";
-    const asked = settledTasks<Counted>(this.listed, decisions, map);
+    const asked = settledTasks<GoalMapTask>(this.listed, decisions, map);
     if (asked) this.listed = asked.map(task => task.id);
     // The reason of a stop, and who the person is, are read only while somebody is stopped whom the person could set going.
     const stopped = (this.team()?.members ?? []).filter(member => member.state === "blocked" && member.sessionId && member.chat);
@@ -487,10 +487,9 @@ export class Space {
   }
   async run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> {
     const reply = await this.outbox.run(command);
-    // The person's own doing: the number follows at once, also when they have gone to another project meanwhile.
-    this.hurryUntil = Date.now() + hurryMs;
-    this.refresh({ name: "decisions" });
-    this.tally.stale(true);
+    // The person's own doing: what the number is made of is read at once, also when they have gone to another project meanwhile.
+    this.touched({ name: "decisions" }, 0);
+    this.touched(mapRef, 0);
     return reply;
   }
   look(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> { return this.outbox.fate(operationId, kind); }

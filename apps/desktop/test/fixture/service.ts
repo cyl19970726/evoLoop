@@ -182,7 +182,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       streams.set(res, id); req.on("close", () => streams.delete(res));
       return;
     }
-    if (path === "/goal-map" && service.goalMap) return answer(200, service.goalMap);
+    if (path === "/goal-map" && service.goalMap) { const map = service.goalMap; await service.late.get(path); return answer(200, map); }
     const added = service.routes?.("GET", path, null);
     if (added) return answer(added.status, added.body);
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
