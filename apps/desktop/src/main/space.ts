@@ -244,7 +244,7 @@ export class Space {
     const key = keyOf(ref), found = this.item(ref);
     // Looked at now: what is held goes to this computer as well.
     if (found.unsaved && found.held) {
-      this.deps.store.putResource(ref.name, refKey(ref), { body: found.held.data, version: null, stale: found.held.stale });
+      this.deps.store.putResource(ref.name, refKey(ref), { body: found.held.data, version: null, stale: found.held.stale, readAt: found.held.readAt });
       found.unsaved = false;
     }
     found.listeners.add(listener);

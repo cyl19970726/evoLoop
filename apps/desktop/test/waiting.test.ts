@@ -60,6 +60,11 @@ test("the icon, the project menu and the number beside 今天 are one number, op
     const db = new DatabaseSync(join(dir, "spaces", name), { readOnly: true }), found = db.prepare("SELECT count(*) AS n FROM resource WHERE name = 'goalMap'").get()!.n; db.close(); return found;
   });
   assert.deepEqual(stored(), [0, 0]);
+  // Written when a page looks, under the time it was read, not the time it was looked at.
+  await pause(20);
+  const looked = new Date().toISOString();
+  see<GoalMap>(app, first, { name: "goalMap" });
+  assert.ok(app.opened(first)!.store.resource("goalMap", "")!.readAt < looked);
   assert.equal(await beside(app, first), all);
   await pause(50);
   assert.equal(seen.last!.waiting[first], all);
