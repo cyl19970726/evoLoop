@@ -68,8 +68,9 @@ export const sameStart = (a: string, b: string) => Math.abs(Date.parse(a) - Date
 
 /**
  * A terminal's processes: its shell, every descendant of it (a background job sits in a process group of its own, so a process group alone
- * misses it), and anything else on its device; only those started after the terminal opened (a device the system gave to someone else later
- * is never theirs).
+ * misses it), and anything else on its device started after the terminal opened (a device the system gave to someone else later is never
+ * theirs). A descendant's start time is not asked: the parent link of a shell known by pid and start is proof, and Linux's ps may show a
+ * start up to 2 s early, which hid the owner's shell from the look for good.
  */
 export function terminalProcesses(all: ProcessFact[], shell: { pid: number; startedAt: string }, tty: string | null, openedAt: string): ProcessFact[] {
   const since = Date.parse(openedAt) - 1500;
@@ -79,7 +80,7 @@ export function terminalProcesses(all: ProcessFact[], shell: { pid: number; star
     found.set(root.pid, root);
     for (let grew = true; grew;) {
       grew = false;
-      for (const p of all) if (!found.has(p.pid) && found.has(p.ppid) && Date.parse(p.startedAt) >= since) { found.set(p.pid, p); grew = true; }
+      for (const p of all) if (!found.has(p.pid) && found.has(p.ppid)) { found.set(p.pid, p); grew = true; }
     }
   }
   if (tty) for (const p of all) if (p.tty === tty && Date.parse(p.startedAt) >= since) found.set(p.pid, p);
