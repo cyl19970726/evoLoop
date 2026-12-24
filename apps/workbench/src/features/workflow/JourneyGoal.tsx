@@ -8,6 +8,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { isRoleOwnerId } from "../../shared/ownerRole";
 import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { RoleName } from "../../shared/ui/RecordName";
+import { formColumn } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
 import { dayNumber, type JourneyMilestone } from "../stages";
 import { GoalGaps } from "./JourneyGoalGaps";
@@ -37,8 +38,8 @@ export function GoalCard({ context, active, goal, paused, today, milestones, pro
           <p className="m-0 text-small text-text-secondary">第 {goal.version} 版 · 谁会使用：{goal.consumer} · 承接：{isRoleOwnerId(goal.owner) ? <RoleName projectId={projectId} roleId={goal.owner} /> : goal.owner}</p>
           <div className="flex flex-col gap-2">{(["constraints", "authority", "scope"] as const).map(key => <div key={key} className="flex flex-col gap-0.5">
             <p className={cn(muted, "m-0")}>{goalFieldLabels[key]}</p><p className="m-0 whitespace-pre-wrap text-small text-foreground [overflow-wrap:anywhere]">{goal[key]}</p></div>)}</div>
-          <Disclosure summary="修订目标"><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
-          <Disclosure summary="为这个目标提出里程碑"><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></Disclosure>
+          <Disclosure summary="修订目标"><div className={formColumn}><GoalReviseForm key={goal.id} context={context} goal={goal} paused={paused} /></div></Disclosure>
+          <Disclosure summary="为这个目标提出里程碑"><div className={formColumn}><StageProposeForm key={goal.id} context={context} goal={goal} paused={paused} /></div></Disclosure>
           <RevisionHistory projectId={projectId} summary="目标改动记录" queryKey={["goal", goal.id, "revisions", goal.version]}
             read={async () => (await api().goalRevisions(projectId, goal.id)).map((revision: GoalRevision) => ({
               key: String(revision.version), title: `第 ${revision.version} 版`, body: [revision.outcome, `谁会使用：${revision.consumer}`, `约束：${revision.constraints}`, `授权：${revision.authority}`, `范围：${revision.scope}`],
@@ -84,7 +85,7 @@ export function OtherGoals({ context, goals, shown, milestones, paused, complete
     })}
     <Disclosure summary={goals.length ? "建立一个目标" : complete ? "还没有目标：建立一个目标" : "已读范围内没有目标：建立一个目标"} defaultOpen={!goals.length}>
       {!goals.length && <p className={cn(muted, "m-0 mb-3")}>先写下想达成的结果、谁会使用成果和授权范围，再提出里程碑。这里不会自动创建示例数据。</p>}
-      <GoalCreateForm context={context} paused={paused} />
+      <div className={formColumn}><GoalCreateForm context={context} paused={paused} /></div>
     </Disclosure>
   </section>;
 }

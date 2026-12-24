@@ -32,6 +32,7 @@ import { TimedTasksSection } from "./TimedTasksSection";
 import { DispatchFacts, TriggerList, useScheduleDispatch } from "./ScheduleDispatch";
 import { triggerRows } from "./dispatch";
 import { timingFromPath } from "./timedTasks";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 // Times of the schedule itself (rule instants, planned times, watermark, expiry) are said in the schedule's own zone,
 // with the reader's clock added when it differs; record and read times are the reader's local time, as everywhere else.
@@ -152,7 +153,7 @@ export function SchedulingPanel({ context, refresh }: { context: MutationContext
   const createForm = status && status.grants.length > 0
     ? <>{!fresh && <p className="text-small text-text-secondary">以下为上次读回的授权；重新核对完成前不可提交。</p>}{bounded("创建日程表单", <ActionForm context={{ ...formContext, draftScope: "schedule:create", draftBaseline: JSON.stringify(status.grants.map(grant => grantKey(grant)).sort()) }} requiredPermissions={["management"]} title="创建日程" fields={withMemberChoice(scheduleFields(status.grants, names, undefined, fresh).filter(field => field.name !== "state"), context.projectId)} build={v => ({ type: "schedule.create", scheduleId: crypto.randomUUID(), revisionId: crypto.randomUUID(), watermarkUtc: new Date().toISOString(), ...scheduleCommandValues({ ...v, state: "active" }, context.principal.actorId, status.grants), state: "active" })} />)}</>
     : <p className="text-small text-text-secondary">{loading ? "正在核对当前身份的创建授权。" : <ScheduleGrantHelp />}</p>;
-  return <div data-ui="" className="schedule-page mx-auto flex w-full max-w-[980px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
+  return <div data-ui="" className={cn(pageWidth, "schedule-page flex flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7")}>
     {schedules.length > 0 && <ContextRailContent>
       <nav aria-label="日程" className="flex flex-col gap-0.5 pt-2">
         <span className="px-3 pb-1.5 pt-2 text-caption text-muted-foreground">日程 · {schedules.length}</span>

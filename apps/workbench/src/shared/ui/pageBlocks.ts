@@ -2,6 +2,15 @@
 // raised panel whose rows are split by hairlines. One definition, so the pages read as one product and a change of spacing lands on all of them.
 import { cardSurface, cn } from "@evoloop/ui";
 
+/**
+ * How wide a page's column is. Every page takes one of the two, so enlarging the window widens them all together (使用者 12-23: 一放大就只占中间一小部分).
+ * `pageWidth` is for lists and boards: rows, tiles and tables take the room, up to a cap only a very wide screen reaches.
+ * `readingWidth` is for what is read or filled in line by line: a task, a document, a form, settings.
+ */
+export const pageWidth = "mx-auto w-full max-w-[1760px]";
+export const readingWidth = "mx-auto w-full max-w-[1200px]";
+/** A form on a `pageWidth` page: its fields stay a length one can read across. */
+export const formColumn = "w-full max-w-[880px]";
 /** A section heading: 16px, semibold. A count or a time range after it takes `pageCount`. */
 export const pageHeading = "m-0 text-body font-semibold text-foreground";
 /** A smaller heading over a figure inside a page's column (the task page's 谁交给谁, 现在和目标): 14px, semibold, secondary. */

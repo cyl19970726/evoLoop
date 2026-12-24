@@ -24,6 +24,7 @@ import { MilestonesSection, type ChosenMilestone } from "./JourneyMilestones";
 import { link, muted, readState } from "./journeyParts";
 import { defaultJourneyGoal, defaultSelection, goalTree } from "./journeyPresentation";
 import { journeyKey, useGoals, useStageWork, useStages } from "./journeyRead";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 type Selection = { stageId: string; review: boolean } | { goalId: string };
 
@@ -175,7 +176,7 @@ export function JourneyPage({ context, active, propose }: { context: MutationCon
     </>;
   return <DraftsContext.Provider value={drafts}>
     {rail}
-    <div data-ui="" className="mx-auto flex w-full max-w-[1120px] flex-col gap-8 px-4 py-6 compact:px-6 compact:py-10" data-journey="">
+    <div data-ui="" className={cn(pageWidth, "flex flex-col gap-8 px-4 py-6 compact:px-6 compact:py-10")} data-journey="">
       {center}
     </div>
   </DraftsContext.Provider>;

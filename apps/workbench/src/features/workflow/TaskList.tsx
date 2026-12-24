@@ -22,7 +22,7 @@ import { taskObservationHref } from "../../shared/taskNavigation";
 import { useMinuteNow } from "../../shared/useMinuteNow";
 import { OriginChip } from "../../shared/ui/OriginChip";
 import { readReportTaskFacts, type ReportTaskFacts } from "../../shared/taskFacts";
-import { pageLink, pageMuted, pagePanel } from "../../shared/ui/pageBlocks";
+import { pageLink, pageMuted, pagePanel, pageWidth } from "../../shared/ui/pageBlocks";
 import { href } from "../../shared/ui/shared";
 import { phaseStatus } from "../../shared/taskStatus";
 import { cognitionSummary } from "../../shared/workStatusPresentation";
@@ -169,7 +169,7 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
   const labelOf = (group: RowGroup) => group === "state" ? stateGroupLabel(view.filter) : rowGroupLabels[group];
   const empty = !list.loading && !list.firstError && !list.searching && !list.awaitingAssignments && !list.searchError && !shown;
 
-  return <div data-ui="" data-task-list="" className="mx-auto flex w-full max-w-[1168px] flex-col gap-7 px-6 pb-16 pt-10 max-compact:gap-6 max-compact:px-4 max-compact:pt-6">
+  return <div data-ui="" data-task-list="" className={cn(pageWidth, "flex flex-col gap-7 px-6 pb-16 pt-10 max-compact:gap-6 max-compact:px-4 max-compact:pt-6")}>
     <header className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex flex-auto flex-wrap items-baseline gap-x-3">
@@ -192,9 +192,9 @@ export function TaskList({ projectId, list, view, onView, linkFor, listHref, act
       </p>}
       {shown > 0 && <>
         <div aria-hidden="true" className="flex gap-6 px-4 text-caption text-muted-foreground max-compact:hidden compact:px-4.5">
-          <span className="flex-[999_1_300px]">任务</span>
-          <span className="flex-[1_1_240px]">现在卡在谁手里</span>
-          <span className="flex-[0_0_140px]">谁在做</span>
+          <span className="flex-[3_1_300px]">任务</span>
+          <span className="flex-[2_1_240px]">现在卡在谁手里</span>
+          <span className="flex-[0_0_180px]">谁在做</span>
           <span className="flex-[0_0_100px] text-right">最近一次变化</span>
         </div>
         <div className={cn(pagePanel, "pb-1.5")} data-task-groups="">
@@ -363,7 +363,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
   const toFollow = followCounts?.get(task.id) ?? 0;
   return <li data-task-row={task.id} data-selected={selected === task.id ? "" : undefined}
     className={cn("flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1.5 py-3 text-small [overflow-wrap:anywhere]", selected === task.id && "-mx-2 rounded-md bg-selected px-2")}>
-    <div className="flex min-w-0 flex-[999_1_300px] flex-col gap-1">
+    <div className="flex min-w-0 flex-[3_1_300px] flex-col gap-1">
       <a className={cn(pageLink, "text-figure font-medium")} href={linkFor(task.id)} data-row-title="">{title || "任务名称未登记"}</a>
       <span className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground" data-row-meta="">
         {stage ? <a className="rounded-sm text-text-secondary outline-none hover:underline focus-visible:shadow-[var(--focus-ring)]" data-task-milestone="stage"
@@ -374,7 +374,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
         {group === "cognition" && <span>判断与接续记录</span>}
       </span>
     </div>
-    <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5" data-current-line="" role="group" aria-label="现在卡在谁手里">
+    <div className="flex min-w-0 flex-[2_1_240px] flex-col gap-1.5" data-current-line="" role="group" aria-label="现在卡在谁手里">
       <span className="text-foreground">{closed ? closedTaskLine(task.state as "done" | "cancelled", item?.timing)
         : item ? <TaskCurrentResponsibility projectId={projectId} leader={item} reader={reader} me={actorId} />
         : "正在核对当前进展…"}</span>
@@ -388,7 +388,7 @@ function TaskRow({ row, group, projectId, actorId, canRespond, facts, isHuman, l
       {(reader?.kind === "opinion" || reader?.kind === "acceptance") && reader.consumer === actorId && !canRespond &&
         <span className="text-text-secondary">当前账号只有查看权限</span>}
     </div>
-    <span className="min-w-0 flex-[0_0_140px] text-label" data-owner-cell="">
+    <span className="min-w-0 flex-[0_0_180px] text-label" data-owner-cell="">
       {item?.personalHandoff?.reviewBy ? <TaskActor projectId={projectId} actor={item.personalHandoff.reviewBy} me={actorId} />
         : person ? person.stale ? "原交接已过期" : <TaskActor projectId={projectId} actor={person.recipientActorId} me={actorId} />
         : key ? <a className={pageLink} href={sessionHref(projectId, key, tableOrigin(projectId, actorId, undefined, { id: task.id, title: task.title }))}>

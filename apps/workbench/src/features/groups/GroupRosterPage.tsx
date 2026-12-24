@@ -8,7 +8,7 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { errorText } from "../../shared/api";
 import { queryKeys } from "../../shared/query";
 import { href } from "../../shared/routes";
-import { pageCount, pageHeading, pageLink, pageMuted, pageSection } from "../../shared/ui/pageBlocks";
+import { pageCount, pageHeading, pageLink, pageMuted, pageSection, pageWidth } from "../../shared/ui/pageBlocks";
 import { AudienceChip, ChannelMark, GroupAvatar, GroupState, OwnerCell, ownerText } from "./GroupParts";
 import {
   audienceText, audiences, byAttention, channelText, clock, countGroups, filterGroups, flaggedWords, groupLine, groupRowsShown, minutesText, monthDay, readGroup,
@@ -28,7 +28,7 @@ export function GroupRosterPage({ context }: { context: MutationContext }) {
   const [state, setState] = React.useState<StateFilter>("all");
   const [query, setQuery] = React.useState("");
 
-  const frame = (body: React.ReactNode, meta?: React.ReactNode) => <div data-ui="" data-groups-page="" className="mx-auto flex w-full max-w-[1168px] min-w-0 flex-col gap-6 px-4 py-6 compact:gap-8 compact:px-6 compact:py-10">
+  const frame = (body: React.ReactNode, meta?: React.ReactNode) => <div data-ui="" data-groups-page="" className={cn(pageWidth, "flex min-w-0 flex-col gap-6 px-4 py-6 compact:gap-8 compact:px-6 compact:py-10")}>
     <nav aria-label="位置" className="flex items-center gap-1.5 text-caption text-muted-foreground">
       <a href={href(projectId, "team")} className={cn(pageLink, "text-muted-foreground")}>团队</a><span aria-hidden="true">/</span><span className="text-text-secondary">群名册</span>
     </nav>

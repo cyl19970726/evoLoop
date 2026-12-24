@@ -34,6 +34,7 @@ import { BusinessLayer, NowCards, SystemLayer, type UsageRead } from "./TeamLaye
 import { usageTodayBySession } from "./teamNowPresentation";
 import { useAgentStatusOf } from "./useAgentStatusOf";
 import { useUsageRead } from "./UsageBudgetPanel";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 // 动态 is its own chunk, loaded by the app and passed in (a feature does not import the app): the other pages, and 安排 itself, do not carry it.
 type View = "board" | "flow";
@@ -115,7 +116,7 @@ export function ArrangementPage({ context, refresh, flow, operations }: { contex
   const dueReviews = duties.roles ? reviewDueCount(duties.roles, Date.now()) : null;
   // The same rows the right column lists; null while Tasks are not read, so the button never shows a count the box cannot back.
   const riskCount = board && tasksShown ? riskRows({ board, tasksShown, dueReviews, milestones, status }).listed : null;
-  return <div data-ui="" className="arrangement-page mx-auto flex w-full max-w-[1012px] flex-col gap-[22px] px-4 py-5 compact:px-9 compact:py-[26px]">
+  return <div data-ui="" className={cn(pageWidth, "arrangement-page flex flex-col gap-[22px] px-4 py-5 compact:px-9 compact:py-[26px]")}>
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1 className="m-0 text-title font-semibold leading-(--leading-tight) text-foreground" tabIndex={-1}>统筹安排</h1>

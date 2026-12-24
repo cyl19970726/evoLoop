@@ -21,6 +21,7 @@ import { RoleTemplates } from "./RoleTemplates";
 import { buildProposal, proposalFields } from "./roleForms";
 import { roleClassText, roleGroups, roleStateText, roleTarget, targetNotice, targetState } from "./rolePresentation";
 import { maxAutoPages, useRoleList } from "./useRoleList";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 const stamp = (value: Date) => value.toLocaleString("zh-CN", { hour12: false });
 
@@ -78,7 +79,7 @@ export function RolesView({ context, refresh }: { context: MutationContext; refr
         : <Chip tone={standing === "active" ? "ink" : "idle"} data-role-trial={standing}>{trialStandingText[standing]}</Chip>;
   };
   const showProposal = proposing || !list.loading && !list.error && roles.length === 0;
-  return <div data-ui="" className="team-roles mx-auto flex w-full max-w-[980px] flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7" ref={detailRef}>
+  return <div data-ui="" className={cn(pageWidth, "team-roles flex flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7")} ref={detailRef}>
     {returnTo && <div className="flex flex-wrap items-center gap-2"><ReturnLink projectId={projectId} href={returnTo.href} place={returnTo.place} label={returnTo.label} /></div>}
     {!selected && <ContextRailContent>
       <nav aria-label="职责目录" className="flex flex-col gap-0.5 pt-1">
