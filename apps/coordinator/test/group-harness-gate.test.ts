@@ -127,6 +127,10 @@ test("the observer remembers the newest group message each group assistant read"
   const listed = parse({ groups: [{ groupId, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }] });
   await new GroupHarnessPump(deps).observe(listed);
   assert.deepEqual((seen[1] as unknown[])[3], { keepText: true });
+  // Listed without owners: the gate cannot tell the asked side from ours there, so its text is never needed and never stored.
+  observed = false;
+  await new GroupHarnessPump(deps).observe(parse({ groups: [{ groupId }] }));
+  assert.deepEqual((seen[2] as unknown[])[3], { keepText: false }, "a listed group without owners: only its cursor moves");
 
   // Stored messages are deleted after incomingRetentionDays, checked at most hourly.
   const pruned: string[] = [];
@@ -260,7 +264,7 @@ test("without an enabled groupHarness entry that says enforce, the gate only obs
   const { sendGateModeOf, submitOutbound } = await import("../src/group-harness/outbound.ts");
   const { outboundTextHash } = await import("@evoloop/adapter-postgres/group-harness");
   const projectId = "10000000-0000-4000-8000-000000000401", other = "10000000-0000-4000-8000-000000000402";
-  const entry = (more: Record<string, unknown>) => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
+  const entry = (more: Record<string, unknown>) => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
   assert.equal(entry({}).sendGate, "observe", "the default");
   assert.equal(sendGateModeOf([], projectId), "observe", "no groupHarness entry");
   assert.equal(sendGateModeOf([entry({ sendGate: "enforce" })], other), "observe", "another project's entry");

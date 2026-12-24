@@ -64,7 +64,7 @@ const readItem = (readAt: number | null, events: Array<[number, string, string]>
   aggregatedOutput: JSON.stringify({ events: events.map(([cursor, sender, text]) => ({ cursor, direction: "incoming", kind: "message_observed", message: { sender, text } })) }) });
 
 test("a message the assistant read before asking, stored when that Turn settled, does not answer the question; one read after it does", async () => {
-  const entry = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "harness", sendGate: "enforce", defect: { owner: "dev" },
+  const entry = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "harness", sendGate: "enforce", defect: { owner: "dev" },
     quietStart: false, groups: [{ groupId, owners: [{ senderId: "wxid_boss", label: "老王" }] }] }])[0]!;
   const itemsOf = new Map<string, unknown[]>();
   const errors: string[] = [];

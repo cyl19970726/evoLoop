@@ -8,7 +8,7 @@ import { GroupHarnessPump, defectTaskCommand, type GroupHarnessDeps, type GroupH
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const command = (cmd: string, output: string) => ({ type: "commandExecution", id: "item", command: cmd, aggregatedOutput: output, exitCode: 1, status: "completed" });
-const entry = (more: Partial<GroupHarnessEntry> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "ops-harness",
+const entry = (more: Partial<GroupHarnessEntry> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "ops-harness",
   defect: { owner: "20000000-0000-4000-8000-000000000403", dispatchTo: "tte-duty" }, ...more }])[0]!;
 
 test("the standard platform line is read field by field; a malformed or codeless rejection is not guessed", () => {
