@@ -53,7 +53,7 @@ function unsentTo(store: Store): string[] {
   return namesOf((store.resource("team", "")?.body as TeamView | undefined)?.members ?? [], store.unsentKeys());
 }
 
-
+const keychainRefused: Failure = { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" };
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
 export class Client {
   private saved: Saved;
@@ -115,12 +115,17 @@ export class Client {
       if (this.live.has(spaceId)) return false;
       const path = this.storePath(spaceId);
       if (!hasStoreFiles(path)) return false;
-      const store = new Store(path), some = store.keepOnlyOwnWords();
-      store.close();
+      const some = this.onlyOwnWords(path);
       if (!some) deleteStoreFiles(path);
       return some;
     });
     if (kept.length !== before.length) { this.saved.kept = kept; this.writeSaved(); }
+  }
+  /** Takes what came from the service out of a copy nobody has open. False: nothing of the person's own is left in it, and it can go. */
+  private onlyOwnWords(path: string): boolean {
+    // One copy that cannot be dealt with stops neither a sign-out nor a start: it is left as it is, and seen to at the next one.
+    try { const store = new Store(path), some = store.keepOnlyOwnWords(); store.close(); return some; }
+    catch (error) { console.error("整理一个本机副本失败：", error instanceof Error ? error.name : typeof error); return true; }
   }
   /** Lets go of what was not used for long, and of the oldest when there is too much. One at a time, so nothing waits for it. */
   async tidy(): Promise<void> {
@@ -195,7 +200,7 @@ export class Client {
     const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
     // Without the directory the copy cannot be opened either, and says so.
     try { mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 }); } catch { /* see above */ }
-    const store = new Store(this.storePath(info.id), { onTrouble: () => { if (this.live.get(info.id)?.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs, typedMs: this.deps.tuning?.typedMs }), before = store.permissions();
+    const store = new Store(this.storePath(info.id), { onTrouble: () => { const held = this.live.get(info.id); if (held && held.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs, typedMs: this.deps.tuning?.typedMs }), before = store.permissions();
     // Less than before: what is stored goes. More: all of it is read again.
     let engine: Space;
     try {
@@ -220,8 +225,9 @@ export class Client {
     } catch (error) { store.close(); throw error; }
     this.live.set(info.id, { info, identityId: identity.id, engine, store });
     for (const watcher of this.watchers.values()) this.join(watcher, info.id);
-    // Signed in already, with a new project: its token is at hand.
+    // Signed in already, with a new project: its token is at hand. Or the keychain said no already, and this one has to be told too.
     if (this.tokens.get(identity.id) === "had") void this.authorize(identity.id);
+    else if (this.tokens.get(identity.id) === "refused") engine.halt(keychainRefused);
   }
   private counted(): void {
     this.deps.onWaiting?.([...this.waiting.values()].reduce((sum, count) => sum + count, 0));
@@ -239,7 +245,7 @@ export class Client {
     const refused = typeof found === "string";
     this.tokens.set(identityId, refused ? "refused" : "had");
     for (const space of this.live.values()) if (space.identityId === identityId) {
-      if (refused) space.engine.halt({ code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" });
+      if (refused) space.engine.halt(keychainRefused);
       else space.engine.start(found.token);
     }
   }
@@ -305,11 +311,7 @@ export class Client {
       if (keep.some(item => item.id === project.id)) continue;
       const spaceId = spaceIdOf(identity.origin, project.id, identity.actorId), path = this.storePath(spaceId);
       this.closeSpace(spaceId, true);
-      if (keepWords && hasStoreFiles(path)) {
-        const store = new Store(path), some = store.keepOnlyOwnWords();
-        store.close();
-        if (some) { this.saved.kept = [...(this.saved.kept ?? []).filter(item => item.spaceId !== spaceId), { identityId: identity.id, spaceId }]; continue; }
-      }
+      if (keepWords && hasStoreFiles(path) && this.onlyOwnWords(path)) { this.saved.kept = [...(this.saved.kept ?? []).filter(item => item.spaceId !== spaceId), { identityId: identity.id, spaceId }]; continue; }
       deleteStoreFiles(path);
     }
   }

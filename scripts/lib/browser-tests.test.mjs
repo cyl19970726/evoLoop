@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { LEGACY, assertValidList, listBrowserTests, repoRoot } from "./browser-tests.mjs";
+import { LEGACY, assertValidList, listBrowserTests, readTimes, repoRoot, selectShard, splitBrowserTests } from "./browser-tests.mjs";
 
 // The set CI ran before discovery existed (the old one-line list in package.json); it must not change.
 const BEFORE = [
@@ -66,4 +66,54 @@ test("package.json test:browser asks discovery instead of listing files", () => 
   const script = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).scripts["test:browser"];
   assert.match(script, /scripts\/lib\/browser-tests\.mjs/);
   assert.doesNotMatch(script, /\.test\.ts\s+\S*\.test\.ts/, "the files must not be listed back on one line");
+});
+
+test("however many groups, every file is in exactly one of them, and each job computes the same ones", () => {
+  const files = listBrowserTests(), seconds = readTimes();
+  // A file added since the times were recorded, and a recorded time whose file is gone.
+  const grown = [...files, "apps/workbench/test/not-yet-timed-ci-browser.test.ts"];
+  for (const list of [files, grown, files.slice(1)])
+    for (let count = 1; count <= 8; count++) {
+      const groups = splitBrowserTests(list, count, seconds);
+      assert.equal(groups.length, count);
+      assert.ok(groups.every(group => group.length), `an empty group at ${count}`);
+      assert.deepEqual(groups.flat().sort(), [...list].sort(), `${count} groups`);
+      assert.deepEqual(splitBrowserTests([...list].reverse(), count, seconds), groups);
+    }
+});
+
+test("groups are balanced by recorded time, not by number of files", () => {
+  const groups = splitBrowserTests(["a", "b", "c", "d", "e"], 2, { a: 9, b: 3, c: 3, d: 2 });
+  // e has no time and counts as the median, 3.
+  assert.deepEqual(groups, [["a", "d"], ["b", "c", "e"]]);
+});
+
+test("the command line keeps one group, and refuses a request it cannot read", () => {
+  const script = join(repoRoot, "scripts/lib/browser-tests.mjs");
+  const list = args => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  const groups = [0, 1, 2].map(index => list(["--shard-index", String(index), "--shard-count", "3"]));
+  assert.ok(groups.every(run => run.status === 0), groups.map(run => run.stderr).join(""));
+  assert.deepEqual(groups.flatMap(run => run.stdout.trim().split("\n")).sort(), listBrowserTests());
+  for (const args of [["--shard-index", "0"], ["--shard-count", "3"], ["--shard-index", "3", "--shard-count", "3"],
+    ["--shard-index", "", "--shard-count", "3"], ["--shard-index", "0", "--shard-count", "1000"]]) {
+    const run = list(args);
+    assert.notEqual(run.status, 0, args.join(" "));
+    assert.equal(run.stdout, "");
+  }
+  assert.throws(() => selectShard(["a"], ["--shard-index", "-1", "--shard-count", "1"], {}), /together/);
+});
+
+test("CI runs every group, and `browser` is green only when all of them are", () => {
+  const workflow = readFileSync(join(repoRoot, ".github/workflows/app.yml"), "utf8");
+  const job = name => new RegExp(`^  ${name}:\\n((?:    .*\\n|\\n|  #.*\\n)*)`, "m").exec(workflow)?.[1] ?? "";
+  const groups = job("browser-shard"), summary = job("browser"), app = job("app");
+  // Taken from the matrix itself, so the number of jobs and the number of groups cannot differ.
+  assert.match(groups, /npm run test:browser -- --shard-index \$\{\{ strategy\.job-index \}\} --shard-count \$\{\{ strategy\.job-total \}\}/);
+  assert.match(groups, /fail-fast: false/);
+  assert.doesNotMatch(groups, /continue-on-error|include:|exclude:/);
+  assert.match(summary, /if: \$\{\{ always\(\) \}\}/, "a skipped check passes branch protection");
+  assert.match(summary, /needs: \[browser-shard\]/);
+  assert.match(summary, /RESULT: \$\{\{ needs\.browser-shard\.result \}\}/);
+  assert.match(summary, /\[ "\$RESULT" = "success" \]/);
+  assert.match(app, /needs: \[unit, integration, browser\]/);
 });

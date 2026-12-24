@@ -134,6 +134,8 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
     "resource:me": read({ mayRelease: true, mayMessage: true }),
+    // Read where the pages count what waits.
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: [], truncated: false }),
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
     [`resource:inputs:${sessionId}`]: read([]),
@@ -1503,5 +1505,111 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     await toToday(page);
     await push(page, "resource:me", none);
     await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“让它接着做”。").waitFor({ timeout: 2_000 });
+  });
+});
+
+/** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
+function projectOf(count: number) {
+  const now = Date.parse(at(0)), shares: Array<[string, number]> = [["used", 38], ["handed_over", 24], ["waiting_you", 6], ["waiting_other", 9], ["rework", 4], ["doing", 7], ["not_started", 8], ["cancelled", 4]];
+  const places = shares.flatMap(([place, share]) => Array.from({ length: share }, () => place));
+  const goals = Array.from({ length: 6 }, (_, n) => ({ id: uuid(6000 + n), outcome: `第 ${n + 1} 个目标：来的人自己就能办完`, measure: null }));
+  const stages = Array.from({ length: 30 }, (_, n) => ({ id: uuid(7000 + n), goalId: goals[n % 6]!.id, name: `第 ${n + 1} 个阶段`, dueOn: new Date(now + (n - 9) * 86_400_000).toISOString().slice(0, 10),
+    // The first stage of every goal is past its day, and this person looks back on it.
+    ...n < 6 ? { status: "overdue_awaiting_review", statusLabel: "到期待回看" } : { status: "in_progress", statusLabel: "进行中" }, current: n < 6, reviewForYou: n < 6 }));
+  const tasks = Array.from({ length: count }, (_, n) => {
+    // 37 and 100 have no common divisor: every hundred Tasks hold each place exactly as often as its share says.
+    const place = places[n * 37 % 100]!, stage = n % 23 === 7 ? null : stages[n * 7 % 30]!;
+    return { id: uuid(100_000 + n), title: `第 ${n + 1} 件要办的事`, goalId: stage?.goalId ?? null, stageId: stage?.id ?? null, place, since: new Date(now - (n * 53 % 300 + 1) * 3_600_000).toISOString(),
+      waitingOn: place === "waiting_other" ? "开发甲" : null, waitingTaskId: null, owner: null, forYou: place === "waiting_you", closed: place === "used", useDueAt: null, sessionId: null, pullRequest: null };
+  });
+  return { asOf: at(0), today: at(0).slice(0, 10), timeZone: "UTC", goals, stages, tasks, truncated: false };
+}
+
+/** 目标与任务 with a project of real size, in a window of this size. */
+async function onGoals(t: TestContext, dist: string, width: number, height: number) {
+  const opening = await open(t, dist, { chat: chatOf([], []), resources: { "resource:goalMap": read(projectOf(600)) } }), { page } = opening;
+  await page.setViewportSize({ width, height });
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+  await page.getByText("停在哪", { exact: true }).waitFor({ timeout: 5_000 });
+  return opening;
+}
+const zoomOf = async (page: any) => Number(/(\d+)%/.exec(await page.getByRole("toolbar", { name: "缩放" }).innerText())![1]);
+const focused = (page: any): Promise<{ tag: string; words: string; task: boolean; canvas: boolean }> => page.evaluate(() => {
+  const on = document.activeElement as HTMLElement;
+  return { tag: on.tagName, words: on.innerText ?? "", task: !!on.dataset.task, canvas: !!on.closest(".goal-canvas") };
+});
+/** The zoom comes to stand: it gets there with a short way. */
+const zoomed = async (page: any, fits: (percent: number) => boolean, what: string) => {
+  let percent = 0;
+  for (const until = Date.now() + 3_000; Date.now() < until; await page.waitForTimeout(50)) if (fits(percent = await zoomOf(page))) return percent;
+  assert.fail(`${what}: ${percent}%`);
+};
+
+test("the goals page: what there is more of, and a narrow window", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  await t.test("还有 N 件 lists the whole place, as many as the card said, and the keyboard goes along", async t => {
+    const { page } = await onGoals(t, dist, 1440, 900);
+    const card = page.locator("section", { has: page.getByRole("button", { name: "在列表里看全部等别人" }) }).last();
+    const count = Number(/(\d+) 件$/.exec((await card.getAttribute("aria-label"))!)![1]);
+    const listed = await card.getByRole("button").count() - 1, more = Number(/(\d+)/.exec(await page.getByRole("button", { name: "在列表里看全部等别人" }).innerText())![1]);
+    assert.equal(listed + more, count);
+    await page.getByRole("button", { name: "在列表里看全部等别人" }).press("Enter");
+    const list = page.getByRole("region", { name: "等别人" });
+    await list.waitFor({ timeout: 3_000 });
+    assert.equal(await list.getByRole("listitem").count(), count);
+    assert.equal(await page.getByRole("main").getByRole("heading", { level: 2 }).count(), 1);
+    assert.equal((await focused(page)).words, "看全部任务");
+
+    // The search box keeps the keyboard when what is found runs out and comes back.
+    await page.getByRole("button", { name: /搜索|查找|找任务/ }).first().click();
+    await page.keyboard.type("没有这种事");
+    await page.getByText("没有这样的任务").waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).tag, "INPUT");
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "看全部任务" }).press("Enter");
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).task, true);
+  });
+
+  await t.test("in a narrow window the whole stays readable, 卡住的 opens from the head, and 看全图 follows the window", async t => {
+    for (const width of [1024, 1108, 1248, 1280, 1440]) {
+      const { page } = await onGoals(t, dist, width, 700);
+      await zoomed(page, percent => percent >= 80, `the whole at ${width}`);
+      // Where the Tasks stand is all there, not behind the list or past the edge.
+      const beside = page.getByRole("complementary", { name: "卡住的" }), edge = await beside.count() ? (await beside.boundingBox())!.x : width;
+      const place = (await page.getByRole("region", { name: /^等别人 / }).boundingBox())!;
+      assert.ok(place.x + place.width <= edge, `at ${width}: ${JSON.stringify({ place, edge })}`);
+    }
+    const { page } = await onGoals(t, dist, 1024, 700);
+    const stuck = page.getByRole("button", { name: /^卡住的/ }), list = page.getByRole("complementary", { name: "卡住的" });
+    assert.equal(await list.count(), 0);
+    await stuck.click();
+    await list.waitFor({ timeout: 3_000 });
+    await stood(page);
+
+    // What is lit is in the window, beside the list.
+    await list.getByRole("button", { name: /件等你(?!去)/ }).click();
+    await zoomed(page, percent => percent < 80, "all of it, for what is lit");
+    await page.waitForTimeout(400);
+    const edge = (await list.boundingBox())!.x, lit = await page.locator(".goal-square[data-on]").all();
+    assert.ok(lit.length > 0);
+    for (const item of lit) { const box = (await item.boundingBox())!; assert.ok(box.x + box.width <= edge && box.y + box.height <= 700, JSON.stringify(box)); }
+
+    // By keyboard to the goal a review is of: the keyboard is on the drawing it leads to.
+    await list.getByRole("button", { name: /回看/ }).first().press("Enter");
+    await page.getByText("等你回看").first().waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).canvas, true);
+    await page.keyboard.press("Escape");
+
+    await stuck.click();
+    await list.waitFor({ state: "detached", timeout: 3_000 });
+    const toWhole = page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: /看全图/ });
+    await toWhole.click();
+    const small = await zoomed(page, percent => percent < 80, "看全图 is all of it");
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await zoomed(page, percent => percent > small, "a wider window shows all of it larger");
   });
 });
