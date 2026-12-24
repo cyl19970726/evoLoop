@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ListItemsOptions, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimeUsage, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
-import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
+import { UNREADABLE_THREAD, ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
@@ -1729,7 +1729,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       return {available:true,reason:terminalFailedTurn?
         'Owned full-profile Thread has a confirmed failed terminal Turn; recheck it after exact full resume before the next Turn':
         'Owned full-profile Thread has no active Turn; exact full policy is confirmed on resume and sent on the Turn',fingerprint};
-    }catch{return unavailable('Owned native Thread could not be read');}
+    }catch{return unavailable(UNREADABLE_THREAD);}
   }
 
   /** Caller first persists the ordinary message dispatch; one operation gets one native start. */
@@ -2010,6 +2010,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (thread?.name !== null && thread?.name !== undefined && typeof thread?.name !== "string")
       throw new RuntimeProtocolError("native Thread name is invalid");
     return typeof thread?.name === "string" ? thread.name : null;
+  }
+
+  /**
+   * Codex writes a Thread to disk with its first Turn: one that never had a Turn is gone after a restart, and nothing can be said
+   * into its Session. Naming it writes it (seen on 0.170.0). The business name, where there is one, replaces this one later.
+   */
+  async persistThread(binding: RuntimeBinding): Promise<void> {
+    if (this.features.modern) await this.setThreadName(binding, `evoLoop ${binding.sessionId.slice(0, 8)}`);
   }
 
   async setThreadName(binding: RuntimeBinding, name: string): Promise<void> {

@@ -73,6 +73,7 @@ const titleOf = (text: string) => {
   return first.length > 40 ? `${first.slice(0, 39)}…` : first;
 };
 const ACTIVE_TURN = ["dispatching", "running", "unknown"];
+const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 
 export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
@@ -411,7 +412,7 @@ export class OwnSessionService {
     if (this.stopped || !this.deps.canWrite()) return;
     try {
       const records = await this.deps.records();
-      for (const record of records) if (record.state === "preparing" || record.state === "ending" || record.pullRequestMessageId)
+      for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)
         this.kick(record.projectId, record.id);
       if (Date.now() - this.cleanedAt > 3_600_000) {
         this.cleanedAt = Date.now();
@@ -442,7 +443,29 @@ export class OwnSessionService {
     const record = await this.record(projectId, id);
     if (record.state === "preparing") await this.prepare(record);
     else if (record.state === "ending") await this.finish(record);
+    else if (record.state === "open" && await this.rescue(record)) return;
     else if (record.pullRequestMessageId) await this.checkPullRequest(record);
+  }
+
+  /**
+   * Words wait because the native conversation cannot be read, as after a restart before its first Turn. With no Turn there is
+   * no history to lose: another Session is made and the seat carries the words over to it. With one, the owner is told.
+   */
+  private async rescue(record: OwnSessionRecord): Promise<boolean> {
+    const found = await this.read(record.projectId, records => records.unreadable(record.sessionId));
+    if (!found.stuck) {
+      if (record.problem !== HISTORY_LOST) return false;
+      await this.move(record, { problem: null });
+    } else if (found.hadTurn || record.attempts >= 3) {
+      // Three replacements that could not be read either is not something another one puts right.
+      if (record.problem === HISTORY_LOST) return false;
+      await this.move(record, { problem: HISTORY_LOST });
+    } else {
+      const attempts = record.attempts + 1;
+      await this.move(record, { state: "preparing", problem: null, attempts,
+        sessionId: stepId("own-session", record.projectId, record.id, String(attempts)) });
+    }
+    return true;
   }
 
   private async prepare(input: OwnSessionRecord): Promise<void> {

@@ -608,3 +608,38 @@ test("3b what is written after the pull request was found stops the ending too",
     assert.ok(existsSync(join(tree, "after.txt")));
   } finally { process.env.PATH = path; }
 });
+
+/** What the message pump leaves on a queued message when the native conversation is gone. */
+const unreadable = (sessionId: string) => pool.query(`UPDATE session_message SET blocked_reason='Owned native Thread could not be read',version=version+1
+  WHERE project_id=$1 AND session_id=$2 AND state='queued'`, [projectId, sessionId]);
+
+test("a Session that never had a Turn and cannot be read is replaced, and the words go to the new one once", async () => {
+  const made = await service.create(owner, projectId, request("第一句还没开轮就重启"));
+  const view = await open({ id: made.id, sessionId: made.sessionId });
+  await unreadable(view.sessionId);
+  await service.kick(projectId, view.id);
+  let now = await service.get(owner, projectId, view.id);
+  assert.notEqual(now.sessionId, view.sessionId);
+  now = await open({ id: now.id, sessionId: now.sessionId });
+  assert.equal(now.state, "open");
+  assert.equal(now.problem, null);
+  const waiting = async (sessionId: string) => (await pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, sessionId])).rows;
+  assert.deepEqual((await waiting(view.sessionId)).length, 0, "the old Session still has the words");
+  assert.deepEqual((await waiting(now.sessionId)).map(row => row.content), ["第一句还没开轮就重启"]);
+});
+
+test("a Session that had a Turn and cannot be read says so instead of being replaced", async () => {
+  const { view } = await started("开过轮以后读不到");
+  await working(view.sessionId);
+  await turnsStop(view.sessionId);
+  await pool.query("UPDATE session_message_processing SET state='failed',failure='done',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId]);
+  await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='processing'", [projectId, view.sessionId]);
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,
+    created_at,updated_at) VALUES($1,$2,$3,'owned',$4,'owner','接着说','queued',1,now(),now())`, [projectId, randomUUID(), randomUUID(), view.sessionId]);
+  assert.equal((await unreadable(view.sessionId)).rowCount, 1);
+  await service.kick(projectId, view.id);
+  const now = await service.get(owner, projectId, view.id);
+  assert.equal(now.sessionId, view.sessionId);
+  assert.equal(now.state, "open");
+  assert.match(now.problem!, /读不到/);
+});

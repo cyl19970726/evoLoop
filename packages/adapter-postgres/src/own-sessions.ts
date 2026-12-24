@@ -2,7 +2,7 @@ import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
-import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 
 /**
  * SQL that leaves the owner's own Sessions out of what lists or judges the team's: by the Role a `runtime_session` row
@@ -75,6 +75,14 @@ export class PgOwnSessions implements OwnSessionStore {
           WHERE m.project_id=$1 AND m.session_id=$3 AND m.target_kind='owned' AND m.state IN ('queued','manual_pending')
       ) waiting ORDER BY at,message_id`, [this.projectId, seatId, sessionId]);
     return r.rows.map(row => ({ messageId: row.message_id, text: row.content, sessionMessageId: row.session_message_id, version: row.version }));
+  }
+
+  async unreadable(sessionId: string) {
+    const r = await this.client.query(`SELECT
+      EXISTS(SELECT 1 FROM session_message WHERE project_id=$1 AND session_id=$2 AND target_kind='owned' AND state='queued' AND blocked_reason=$3) AS stuck,
+      EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND native_turn_id IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM runtime_run WHERE project_id=$1 AND session_id=$2) AS had_turn`, [this.projectId, sessionId, UNREADABLE_THREAD]);
+    return { stuck: r.rows[0].stuck as boolean, hadTurn: r.rows[0].had_turn as boolean };
   }
 
   private values(v: OwnSessionRecord) {

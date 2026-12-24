@@ -54,6 +54,8 @@ export interface OwnSessionReader {
 }
 export interface OwnSessionStore extends OwnSessionReader {
   unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]>;
+  /** Whether words wait because the Session's native conversation cannot be read, and whether it ever had a Turn. */
+  unreadable(sessionId: string): Promise<{ stuck: boolean; hadTurn: boolean }>;
   /** The seat (kind `own`) and its record together. */
   insert(value: OwnSessionRecord): Promise<void>;
   /** Writes `value` over the row at `value.version - 1`; false when someone else wrote it first. */
