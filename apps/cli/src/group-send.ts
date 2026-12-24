@@ -16,14 +16,23 @@ const lastLine = (text: string): string | null => text.split(/\r?\n/).map(line =
 
 export interface GroupSendRun { exitCode: number | null; detail: string | null; /** The command was stopped at the deadline: it may have sent. */ timedOut?: boolean }
 
-export function runGroupSendCommand(command: string, target: { conversationId: string; groupId: string }, text: string, timeoutMs = TIMEOUT_MS): Promise<GroupSendRun> {
+/**
+ * Run the send command. It runs in its own process group so that at the deadline the whole of it stops, not only /bin/sh: the program sh starts
+ * (wechat.py) would otherwise keep running and might still send after the run was reported uncertain. SIGTERM first, SIGKILL after `graceMs`.
+ */
+export function runGroupSendCommand(command: string, target: { conversationId: string; groupId: string }, text: string, timeoutMs = TIMEOUT_MS, graceMs = 5_000): Promise<GroupSendRun> {
   return new Promise(resolve => {
     const child = spawn("/bin/sh", ["-c", command, "evoloop-group-send", target.conversationId], {
-      stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, EVOLOOP_GROUP_CONVERSATION_ID: target.conversationId, EVOLOOP_GROUP_ID: target.groupId },
+      stdio: ["pipe", "pipe", "pipe"], detached: true, env: { ...process.env, EVOLOOP_GROUP_CONVERSATION_ID: target.conversationId, EVOLOOP_GROUP_ID: target.groupId },
     });
+    const stopGroup = (signal: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, signal); } catch { /* the group has ended */ } };
     let out = "", err = "", settled = false;
     const finish = (result: GroupSendRun) => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
-    const timer = setTimeout(() => { child.kill("SIGTERM"); finish({ exitCode: null, detail: `发送命令 ${timeoutMs / 1000} 秒没有结束，已停止；群里是否已发出要人工核对`, timedOut: true }); }, timeoutMs);
+    const timer = setTimeout(() => {
+      stopGroup("SIGTERM");
+      setTimeout(() => stopGroup("SIGKILL"), graceMs).unref();
+      finish({ exitCode: null, detail: `发送命令 ${timeoutMs / 1000} 秒没有结束，已停止；群里是否已发出要人工核对`, timedOut: true });
+    }, timeoutMs);
     child.stdout.on("data", chunk => { out = (out + chunk).slice(-4000); });
     child.stderr.on("data", chunk => { err = (err + chunk).slice(-4000); });
     child.on("error", error => finish({ exitCode: null, detail: error.message.slice(0, 500) }));

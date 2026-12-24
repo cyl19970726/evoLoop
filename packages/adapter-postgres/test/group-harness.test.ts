@@ -401,3 +401,24 @@ test("the harness's start: the first observation's time; a look-back floor; quie
   const started = await store.startedAt();
   assert.ok(started && (before === null || started === before), "the start is the earliest observation and does not move");
 });
+
+test("orders: failures counted while the harness only recorded still remind once it acts, at the next failure, and only once", async () => {
+  // While recording (or before the start) the pump passes 0: failures count and never remind.
+  for (const [n, turn] of ["r-1", "r-2", "r-3"].entries())
+    assert.deepEqual(await orders.applyResults(turnIn(1, turn), [fail("B-9", "acc-1", "FORBIDDEN")], at(10 + n), 0), [], "recorded only");
+  assert.equal((await orders.order(groups[1]!, "B-9"))?.consecutiveFailures, 3);
+  // Acting from now on: the fourth failure is past the threshold and the streak was never reminded, so it reminds now.
+  const owed = await orders.applyResults(turnIn(1, "a-1"), [fail("B-9", "acc-1", "FORBIDDEN")], at(13), 2);
+  assert.deepEqual(owed.map(r => [r.reason, r.orderRef]), [["second_failure", "B-9"]]);
+  assert.match(owed[0]!.text, /已连续失败 4 次/);
+  assert.deepEqual(await orders.applyResults(turnIn(1, "a-2"), [fail("B-9", "acc-1")], at(14), 2), [], "one reminder per streak");
+});
+
+test("send gate: stored incoming text of a project left out of `keep` is deleted after the cut-off; a kept project's is not", async () => {
+  await outbound.recordIncoming(groups[2]!, [{ cursor: "900", sender: "wxid_agent", text: "旧的一条" }], "2026-11-01T00:00:00.000Z", { keepText: true });
+  const old = async () => (await pool.query("SELECT count(*)::int AS n FROM group_incoming_message WHERE project_id=$1 AND cursor='900'", [p])).rows[0].n;
+  assert.equal(await PgGroupOutbound.pruneLeftoverIncoming(pool, "2026-11-15T00:00:00.000Z", [p]), 0, "a project with an enabled entry prunes its own");
+  assert.equal(await old(), 1);
+  assert.ok(await PgGroupOutbound.pruneLeftoverIncoming(pool, "2026-11-15T00:00:00.000Z", []) >= 1);
+  assert.equal(await old(), 0, "without an enabled entry: deleted after the default retention");
+});

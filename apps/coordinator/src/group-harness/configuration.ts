@@ -35,6 +35,12 @@ const GATE_DEFAULTS = { repeatSimilarity: 0.8, questionSimilarity: 0.6, answerSi
 export const groupHarnessEntrySchema = z.strictObject({
   projectId: z.uuid(),
   enabled: z.boolean(),
+  /**
+   * record (the default): the harness observes and records everything (observations, problem cards, takeovers, orders, incoming messages, the
+   * ledger) and does nothing: no defect Task, no message to a group assistant, no daily list, no harness part in a Turn's context, and the send
+   * gate only observes whatever sendGate says. act: it acts as well. Turns observed while recording are never acted on later.
+   */
+  mode: z.enum(["record", "act"]).default("record"),
   /** The harness identity: creates the defect Task (`task` permission) and hands it over (`team.dispatch`). */
   actorId: z.string().min(1).max(100),
   /** The IANA zone of the daily todo list and of the times in messages. */
@@ -97,6 +103,10 @@ export const groupHarnessEntrySchema = z.strictObject({
   }).default({ ...GATE_DEFAULTS }),
   groups: z.array(group).max(100).default([]),
 });
+/** Whether the harness acts for this entry (enabled and mode act); otherwise it only records, or is off. */
+export const acts = (entry: Pick<GroupHarnessEntry, "enabled" | "mode">): boolean => entry.enabled && entry.mode === "act";
+/** How long incoming messages are kept for a project without an enabled entry (disabled, removed, or an invalid configuration). */
+export const DEFAULT_INCOMING_RETENTION_DAYS = 14;
 export const groupHarnessConfigurationSchema = z.array(groupHarnessEntrySchema).max(50)
   .refine(entries => new Set(entries.map(entry => entry.projectId)).size === entries.length, "One groupHarness entry per project");
 export type GroupHarnessEntry = z.infer<typeof groupHarnessEntrySchema>;

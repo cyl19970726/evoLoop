@@ -1,7 +1,7 @@
 // The harness part of every group assistant Turn (§5.3–5.4): the unanswered takeovers, the order reminders and the practice book, added after
 // the Role context so a practice written in one Turn applies from the next, whatever the model remembers.
 import type { Practice, SessionGroup, Takeover } from "@evoloop/adapter-postgres/group-harness";
-import type { GroupHarnessEntry } from "./configuration.js";
+import { acts, type GroupHarnessEntry } from "./configuration.js";
 import { groupContext } from "./takeovers.js";
 
 /** The stored Turn context's limit (session_message_processing.role_context, migration 062). */
@@ -14,10 +14,13 @@ export interface HarnessContextStore {
 /** Lines later blocks add for one group (reminders), within the same budget. */
 export type ExtraLines = (entry: GroupHarnessEntry, group: SessionGroup) => Promise<string[]>;
 
-/** The Role context with the harness part after it, or the Role context unchanged when the Session is not a group assistant on duty. */
+/**
+ * The Role context with the harness part after it, or the Role context unchanged when the Session is not a group assistant on duty or the
+ * project's harness only records.
+ */
 export async function withHarnessContext(base: string | null, target: { projectId: string; sessionId: string }, entries: readonly GroupHarnessEntry[],
   store: HarnessContextStore, extra?: ExtraLines): Promise<string | null> {
-  const entry = entries.find(e => e.enabled && e.projectId === target.projectId);
+  const entry = entries.find(e => acts(e) && e.projectId === target.projectId);
   if (!entry) return base;
   const group = await store.sessionGroup(target.sessionId);
   if (!group || (group.state !== "trial" && group.state !== "active")) return base;

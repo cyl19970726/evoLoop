@@ -448,7 +448,12 @@ export class PgGroupOrders {
           account_ref=COALESCE($8,account_ref), step=COALESCE($9,step), step_since=CASE WHEN $10 THEN $5 ELSE step_since END, updated_at=$5, version=version+1
           WHERE project_id=$1 AND group_id=$2 AND order_ref=$3`,
           [this.projectId, turn.groupId, orderRef, failures, at, turn.turnId, clean(result.code, 100), account, step, stepChanged]);
-        if (!sameTurn && failures === failuresBeforeReminder) {
+        // At the threshold; or past it with no reminder since the order last moved, as when its failures were counted while the harness only
+        // recorded or before it started (failuresBeforeReminder 0 there), so the next failure once it acts still reminds.
+        const owed = !sameTurn && failuresBeforeReminder > 0 && failures > failuresBeforeReminder
+          && (await client.query(`SELECT 1 FROM group_order_reminder WHERE project_id=$1 AND group_id=$2 AND order_ref=$3 AND reason='second_failure' AND basis >= $4 LIMIT 1`,
+            [this.projectId, turn.groupId, orderRef, row.last_progress_at])).rowCount === 0;
+        if (!sameTurn && failuresBeforeReminder > 0 && (failures === failuresBeforeReminder || owed)) {
           const used = account ?? row.account_ref ?? "当前号";
           const text = `单 ${orderRef} 用号 ${used} 已连续失败 ${failures} 次（最近 ${clean(result.code, 100) ?? "未带错误码"}）：该换号了，不要在同一个号上再试。`;
           const saved = await this.insertReminder(client, turn.groupId, orderRef, turn.sessionId, "second_failure", at, text, at);
@@ -667,6 +672,13 @@ export class PgGroupOutbound {
     const r = await this.pool.query(`SELECT cursor, sender, text, seen_at, read_at FROM group_incoming_message WHERE project_id=$1 AND group_id=$2 AND seen_at>=$3
       ORDER BY seen_at DESC, cursor DESC LIMIT $4`, [this.projectId, groupId, since, limit]);
     return r.rows.map(x => ({ cursor: x.cursor, sender: x.sender, text: x.text, seenAt: iso(x.seen_at)!, readAt: iso(x.read_at) }));
+  }
+  /**
+   * Delete the stored incoming messages seen before `before` of every project not in `keep`: what a harness that was turned off, removed or made
+   * invalid had stored is still cleared. Returns how many.
+   */
+  static async pruneLeftoverIncoming(pool: Pool, before: string, keep: readonly string[]): Promise<number> {
+    return (await pool.query(`DELETE FROM group_incoming_message WHERE seen_at<$1 AND NOT (project_id = ANY($2::uuid[]))`, [before, [...keep]])).rowCount ?? 0;
   }
   /** Delete the project's stored incoming messages seen before `before`; returns how many. */
   async pruneIncoming(before: string): Promise<number> {

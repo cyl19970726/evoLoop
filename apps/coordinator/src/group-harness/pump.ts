@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
 import { dailyTodoMessageId, stableUuid, type DailyTodo, type IncomingGroupMessage, type DetectedTakeover, type DutyGroup, type GroupOrder, type OrderReminder, type OrderResult, type OrderState, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
   type UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
-import type { GroupHarnessEntry } from "./configuration.js";
+import { acts, DEFAULT_INCOMING_RETENTION_DAYS, type GroupHarnessEntry } from "./configuration.js";
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
 import { detectTakeovers, takeoverNotice } from "./takeovers.js";
 import { dailyTodoMessage, localClock, minutesOf, orderResults, remindAtMessage, stalledText } from "./orders.js";
@@ -67,6 +67,11 @@ export interface GroupHarnessDeps {
    */
   incoming?(projectId: string): { recordIncoming(groupId: string, messages: readonly IncomingGroupMessage[], at: string, options?: { keepText?: boolean }): Promise<void>;
     pruneIncoming?(before: string): Promise<number> };
+  /**
+   * Delete the stored incoming messages older than `before` of every project not in `keep` (the projects with an enabled entry prune their own):
+   * an entry that was disabled, removed or made invalid still has its stored text cleared. Absent: not done.
+   */
+  pruneLeftoverIncoming?(before: string, keep: readonly string[]): Promise<number>;
   /** Orders (§5.4); absent: orders are not followed. */
   orders?(projectId: string): OrderStore;
   /** Later blocks of the harness act on what one Turn showed, after its observation is saved. */
@@ -124,7 +129,16 @@ export class GroupHarnessPump {
   }
   private async round(): Promise<void> {
     if (!this.deps.canWrite()) return;
-    for (const entry of await this.deps.entries()) {
+    let entries: GroupHarnessEntry[];
+    try { entries = await this.deps.entries(); }
+    catch (error) {
+      // An invalid configuration turns the harness off; what it stored is still cleared on time.
+      try { await this.pruneLeftovers([]); } catch (pruneError) { this.deps.onError(pruneError, "incoming retention"); }
+      throw error;
+    }
+    try { await this.pruneLeftovers(entries.filter(entry => entry.enabled).map(entry => entry.projectId)); }
+    catch (error) { this.deps.onError(error, "incoming retention"); }
+    for (const entry of entries) {
       if (!entry.enabled) continue;
       try { await this.observe(entry); } catch (error) { this.deps.onError(error, `observe ${entry.projectId}`); }
       try { await this.handOver(entry); } catch (error) { this.deps.onError(error, `defect tasks ${entry.projectId}`); }
@@ -133,6 +147,15 @@ export class GroupHarnessPump {
       try { await this.dailyTodos(entry); } catch (error) { this.deps.onError(error, `daily todo ${entry.projectId}`); }
       try { await this.pruneIncoming(entry); } catch (error) { this.deps.onError(error, `incoming retention ${entry.projectId}`); }
     }
+  }
+
+  /** At most hourly: delete the stored group messages of every project without an enabled entry, after the default retention. */
+  async pruneLeftovers(keep: readonly string[]): Promise<void> {
+    const prune = this.deps.pruneLeftoverIncoming;
+    const now = Date.parse(this.deps.now());
+    if (!prune || now - (this.prunedAt.get("") ?? -Infinity) < 3_600_000) return;
+    this.prunedAt.set("", now);
+    await prune(new Date(now - DEFAULT_INCOMING_RETENTION_DAYS * 86_400_000).toISOString(), keep);
   }
 
   /** At most hourly: delete the stored group messages older than the entry keeps them. */
@@ -165,9 +188,12 @@ export class GroupHarnessPump {
     const store = this.deps.store(entry.projectId);
     const start = await this.startOf(entry);
     const notBefore = start === null ? null : new Date(Date.parse(start) - entry.firstLookbackHours * 3_600_000).toISOString();
+    // mode record: every Turn is only recorded, and stays so after the project moves to act (it is observed once).
+    const recording = !acts(entry);
     for (const turn of await store.unobservedTurns(entry.lookbackHours, undefined, notBefore)) {
-      // A Turn from before the start is only recorded (quietStart): nothing is created, posted or reminded for it.
-      const quiet = entry.quietStart && start !== null && Date.parse(turn.settledAt) < Date.parse(start);
+      // A Turn from before the start is only recorded (quietStart): nothing is created, posted or reminded for it, and no takeover is looked for.
+      const beforeStart = entry.quietStart && start !== null && Date.parse(turn.settledAt) < Date.parse(start);
+      const quiet = beforeStart || recording;
       if (!this.deps.canWrite()) return;
       const key = `${entry.projectId}:${turn.sessionId}:${turn.turnId}`;
       let items: unknown[];
@@ -185,14 +211,19 @@ export class GroupHarnessPump {
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
         platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends,
         rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
-      if (saved && this.deps.takeovers && !quiet) {
+      if (saved && this.deps.takeovers && !beforeStart) {
         const detected = detectTakeovers(entry, turn, facts, this.deps.now());
         if (detected.length) {
-          try { await this.deps.takeovers(entry.projectId).recordTakeovers(detected); } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
+          try {
+            const store = this.deps.takeovers(entry.projectId);
+            const recorded = await store.recordTakeovers(detected);
+            // Recorded for the ledger, and never told: a takeover seen while recording is not posted later either.
+            if (recording) for (const takeover of recorded) await store.markNotice(takeover.takeoverId, { refusal: "RECORD_ONLY", at: this.deps.now() });
+          } catch (error) { this.deps.onError(error, `takeovers of Turn ${turn.turnId}`); }
         }
       }
       if (saved && this.deps.incoming && facts.incoming.length) {
-        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId) }); }
+        try { await this.deps.incoming(entry.projectId).recordIncoming(turn.groupId, facts.incoming, turn.settledAt, { keepText: entry.groups.some(group => group.groupId === turn.groupId && group.owners.length > 0) }); }
         catch (error) { this.deps.onError(error, `incoming of Turn ${turn.turnId}`); }
       }
       const results = orderResults(facts);
@@ -209,7 +240,7 @@ export class GroupHarnessPump {
 
   /** Tell the group assistant of each new takeover once, with ids fixed by the takeover; a refusal is kept and not retried. */
   async noticeTakeovers(entry: GroupHarnessEntry): Promise<void> {
-    if (!this.deps.takeovers || !this.deps.post) return;
+    if (!acts(entry) || !this.deps.takeovers || !this.deps.post) return;
     const store = this.deps.takeovers(entry.projectId);
     for (const takeover of await store.takeoversAwaitingNotice()) {
       if (!this.deps.canWrite()) return;
@@ -223,7 +254,7 @@ export class GroupHarnessPump {
 
   /** Stall and agreed-time reminders: the first wait for the next Turn's context, the second wake the group assistant now. */
   async remindOrders(entry: GroupHarnessEntry): Promise<void> {
-    if (!this.deps.orders) return;
+    if (!acts(entry) || !this.deps.orders) return;
     const store = this.deps.orders(entry.projectId), now = this.deps.now();
     await store.remindStalled(now, entry.orders.stallHours, order => stalledText(order, now, entry.timeZone));
     await store.remindDue(now, order => remindAtMessage(order, order.groupLabel ?? order.groupId, entry.timeZone));
@@ -239,7 +270,7 @@ export class GroupHarnessPump {
 
   /** Once a local day, from the configured time on, give each group on duty its todo list; a day with nothing open is recorded without a message. */
   async dailyTodos(entry: GroupHarnessEntry): Promise<void> {
-    if (!this.deps.orders || !this.deps.post || entry.orders.dailyTodoAt === null) return;
+    if (!acts(entry) || !this.deps.orders || !this.deps.post || entry.orders.dailyTodoAt === null) return;
     const store = this.deps.orders(entry.projectId), now = this.deps.now();
     const clock = localClock(now, entry.timeZone);
     // Started today after the list's time (quietStart): today's list is not sent; the first one is tomorrow's.
@@ -265,6 +296,7 @@ export class GroupHarnessPump {
 
   /** Create each due defect Task and hand it to the on-duty seat. */
   async handOver(entry: GroupHarnessEntry): Promise<void> {
+    if (!acts(entry)) return;
     const store = this.deps.store(entry.projectId);
     // Without an on-duty seat a created Task waits for the Leader: only cards still without their Task need this round.
     const cards = (await store.cardsAwaitingTask()).filter(card => card.state === "task_pending" || !!entry.defect.dispatchTo);

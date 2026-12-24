@@ -354,3 +354,26 @@ test("group send: assistants of two groups sharing one journal (one HOME) may us
     assert.equal(runs.length, 7);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("at the deadline the whole send command stops, not only /bin/sh: a program it started is stopped too, and one that ignores SIGTERM is killed", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-send-"));
+  try {
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const { readFile } = await import("node:fs/promises");
+    const settled = (ms: number) => new Promise(r => setTimeout(r, ms));
+    // The program sh starts (as wechat.py would be) writes its pid, then keeps running past the deadline.
+    const run = await runGroupSendCommand(`sleep 30 & echo $! > "${directory}/child"; wait`, { conversationId: "c", groupId: "g" }, "x", 300, 200);
+    assert.equal(run.timedOut, true);
+    const child = Number(await readFile(join(directory, "child"), "utf8"));
+    await settled(100);
+    assert.equal(alive(child), false, "the started program is stopped with sh");
+    // One that ignores SIGTERM: killed after the grace period.
+    const stubborn = await runGroupSendCommand(`sh -c 'trap "" TERM; echo $$ > "$0"; sleep 30' "${directory}/stubborn" & wait`,
+      { conversationId: "c", groupId: "g" }, "x", 300, 200);
+    assert.equal(stubborn.timedOut, true);
+    await settled(400);
+    const pid = Number((await readFile(join(directory, "stubborn"), "utf8")).trim());
+    assert.ok(pid > 0);
+    assert.equal(alive(pid), false, "a program that ignores SIGTERM is killed after the grace period");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
