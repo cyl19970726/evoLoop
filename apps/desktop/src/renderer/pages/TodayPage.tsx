@@ -21,7 +21,7 @@ import { cameBack, leaveFor, leftAt } from "./today/returning";
 import type { TaskRow } from "./today/TaskRows";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
-import { agentOf, answeredHere, forget, remember, taskKey, useCards, Waiting } from "./today/Waiting";
+import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList } from "./today/Stopped";
 import { useStops } from "./today/useStops";
@@ -94,11 +94,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   const { stops, released, readers: stopReaders } = useStops();
   // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
   const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
-  // A question that is gone says what the service lists as answered, and nothing where it lists nothing.
-  const answeredSeen = (id: string) => {
-    const answer = decisions.data?.recentlyAnswered?.find(item => item.id === id)?.answer;
-    return answer ? { line: `已经定了：${answer}`, below: null } : unseen;
-  };
+  const answeredSeen = (id: string) => seenAnswered(decisions.data, id);
   const releasedSeen = (id: string, name: string) => released(id.split(":")[1]!) ? { line: `${name}接着做了`, below: { question: name, answer: "接着做了" } } : unseen;
   const back = (id: string) => forget(spaceId, id);
   const asks = useSlots(new Set(waiting.map(waitingId)), !!open, answeredSeen, keep, back);
@@ -194,7 +190,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
             said={new Map(late.map(item => [item.id, item.answer]))}
             gone={(id, name) => (id.startsWith("stop:") ? releasedSeen(id, name) : answeredSeen(id)).line}
             now={now} memberOf={memberOf} onOpenAgent={onOpenAgent}
-            taskRow={taskRow} waitingFor={askedIds.length} counted={countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" })} onOpenTask={openTask} onSeenTask={key => onSeen(key.slice("task:".length))} />
+            tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
           {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事"
             : decisions.freshness === "saved" ? rowIds.length ? "离线，决定和提问还没读过" : "离线，这一页还没读过" : "正在读"}</p>}

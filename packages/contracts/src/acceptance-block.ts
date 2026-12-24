@@ -7,14 +7,25 @@ export const BLOCK_START = "[//]: # (evoloop:acceptance)";
 export const BLOCK_END = "[//]: # (/evoloop:acceptance)";
 export const BLOCK_HEADING = "## 怎样算完成";
 
+// Linear in the body: a body is up to 64 KB, and the server and the task page run this on it.
+
 /** Each line as a marker could be read from it: null inside a fenced or indented code block. A fence that is never closed hides nothing. */
 function markable(lines: readonly string[]): Array<string | null> {
   const read = lines.map(line => /^ {0,3}(?! )/.test(line) && !line.startsWith("\t") ? line.trim() : null);
+  // A line that could close a fence: one mark repeated and nothing else.
+  const runs = lines.map(line => /^\s*(`+|~+)\s*$/.exec(line)?.[1] ?? "");
+  // Read upwards first, so an opening with no long enough run below it is never searched for.
+  const opens: string[] = [], longest: Record<string, number> = {};
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]!)?.[1], run = runs[i]!;
+    if (fence && longest[fence[0]!]! >= fence.length) opens[i] = fence;
+    if (run && !(longest[run[0]!]! >= run.length)) longest[run[0]!] = run.length;
+  }
   for (let i = 0; i < lines.length; i++) {
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]!)?.[1];
+    const fence = opens[i];
     if (!fence) continue;
-    const end = lines.findIndex((line, j) => j > i && line.trim().startsWith(fence) && [...line.trim()].every(char => char === fence[0]));
-    if (end < 0) continue;
+    let end = i + 1;
+    while (!runs[end]!.startsWith(fence)) end++;
     read.fill(null, i, end + 1);
     i = end;
   }
@@ -24,9 +35,14 @@ function markable(lines: readonly string[]): Array<string | null> {
 export function stripAcceptanceBlock(content: string): string {
   const lines = content.split("\n"), read = markable(lines), kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    if (read[i] === BLOCK_START && lines.slice(i + 1).find(line => line.trim())?.trim() === BLOCK_HEADING) {
-      const next = read.findIndex((line, j) => j > i && (line === BLOCK_END || line === BLOCK_START));
-      if (next >= 0 && read[next] === BLOCK_END) { i = next; continue; }
+    if (read[i] === BLOCK_START) {
+      // Both searches stop at the next marker at the latest, so no line is looked at twice over.
+      let next = i + 1;
+      while (next < lines.length && !lines[next]!.trim()) next++;
+      if (lines[next]?.trim() === BLOCK_HEADING) {
+        while (next < lines.length && read[next] !== BLOCK_END && read[next] !== BLOCK_START) next++;
+        if (read[next] === BLOCK_END) { i = next; continue; }
+      }
     }
     kept.push(lines[i]!);
   }

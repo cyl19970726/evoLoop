@@ -1,6 +1,7 @@
 const listItem = /^(\d{1,9}[.)]|[-*+])\s+(\S.*)$/;
 const continuation = /^\s{2,}\S/;
-const fenceLine = /^\s*(`{3,}|~{3,})(.*)$/;
+// The lookaheads keep the run whole: a line `(.*)$` cannot finish (a lone CR in it) is otherwise retried at every shorter run, 64 KB taking seconds.
+const fenceLine = /^\s*(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
 
 export interface AcceptanceLayout {
   items: string[];

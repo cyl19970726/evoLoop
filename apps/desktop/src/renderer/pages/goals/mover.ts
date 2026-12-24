@@ -165,5 +165,7 @@ export class Mover {
   get seen(): Box { return inSight(this.view, this.size); }
   /** Whether the whole drawing is in the window. */
   get whole(): boolean { const seen = this.seen, { x, y, w, h } = this.bounds, near = 24 / this.view.scale; return x >= seen.x - near && y >= seen.y - near && x + w <= seen.x + seen.w + near && y + h <= seen.y + seen.h + near; }
+  /** The reader has not moved it since it was put where it stands at first. */
+  get untouched(): boolean { return this.atHome; }
   get middle(): Point { return { x: this.size.w / 2, y: this.size.h / 2 }; }
 }

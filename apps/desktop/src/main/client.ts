@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
-import { chatDraftKey, type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
-import type { TeamView } from "../shared/team";
+import { type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
 import { isLocal, serviceOrigin } from "./address";
 import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
@@ -18,6 +17,8 @@ interface Saved {
   version: 1; identities: Identity[]; currentId: string | null;
   /** Copies that hold nothing but words the person did not send, kept after the service took the token or the project away. Only the same identity sees them again. */
   kept?: Array<{ identityId: string; spaceId: string }>;
+  /** Operations whose row cannot be read and about which the person has said that they know. */
+  acknowledged?: string[];
 }
 interface Live { info: SpaceInfo; identityId: string; engine: Space; store: Store }
 
@@ -43,18 +44,13 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
 }
 
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
 const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
-/** Whose boxes and lists hold words that did not get out, by the names the team had when it was last read. */
-function unsentTo(store: Store): string[] {
-  const held = store.unsentKeys(), members = (store.resource("team", "")?.body as TeamView | undefined)?.members ?? [];
-  return members.filter(member => member.chat && held.has(chatDraftKey(member.chat))).map(member => member.name);
-}
 
-
+const keychainRefused: Failure = { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" };
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
 export class Client {
   private saved: Saved;
@@ -63,6 +59,8 @@ export class Client {
   /** By identity: whether the keychain gave the token. */
   private readonly tokens = new Map<string, "asked" | "had" | "refused">();
   private readonly waiting = new Map<string, number>();
+  /** Spaces whose copy could not be opened. */
+  private readonly unopened = new Set<string>();
   /** By identity: asking the service again what it may see. */
   private readonly checks = new Map<string, { timer: ReturnType<typeof setTimeout> | null; running: boolean; again: boolean; retry: Again }>();
   private indexTrouble: Failure | null = null;
@@ -98,7 +96,24 @@ export class Client {
     return this.saved.identities.flatMap(identity => identity.projects.map(project =>
       ({ id: spaceIdOf(identity.origin, project.id, identity.actorId), origin: identity.origin, projectId: project.id, projectTitle: project.title, actorId: identity.actorId })));
   }
-  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage() }; }
+  view(): AppView {
+    const unreadable = this.unreadable();
+    return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage(), ...unreadable ? { unreadable } : {}, ...this.unopened.size ? { unopened: [...this.unopened] } : {} };
+  }
+  /** Rows of what the person sent that cannot be read and that they have not been told of, or have not said they know of. */
+  private untold(): string[] { return [...this.live.values()].flatMap(space => [...space.store.spoilt]).filter(id => !this.saved.acknowledged?.includes(id)); }
+  private unreadable(): Failure | null {
+    if ([...this.live.values()].some(space => space.store.carrying)) return { code: "STORAGE_UNWRITTEN", message: "有一条读不出来的记录没能写回本机，现在退出应用它就没有了。" };
+    return this.untold().length ? { code: "STORAGE_UNREAD", message: "有一条你发过的话或做过的操作读不出来，先跳过了，原样还留在这台电脑上。" } : null;
+  }
+  /** "I know": not said again for the same rows. */
+  acknowledgeUnreadable(): void {
+    const ids = this.untold();
+    if (!ids.length) return;
+    this.saved.acknowledged = [...this.saved.acknowledged ?? [], ...ids];
+    this.writeSaved();
+    this.publishApp();
+  }
   private storage(): Failure | null { return this.indexTrouble ?? [...this.live.values()].find(space => space.store.trouble)?.store.trouble ?? null; }
 
   // ---- Opening ---------------------------------------------------------------------------------------------------------------
@@ -114,12 +129,17 @@ export class Client {
       if (this.live.has(spaceId)) return false;
       const path = this.storePath(spaceId);
       if (!hasStoreFiles(path)) return false;
-      const store = new Store(path), some = store.keepOnlyOwnWords();
-      store.close();
+      const some = this.onlyOwnWords(path);
       if (!some) deleteStoreFiles(path);
       return some;
     });
     if (kept.length !== before.length) { this.saved.kept = kept; this.writeSaved(); }
+  }
+  /** Takes what came from the service out of a copy nobody has open. False: nothing of the person's own is left in it, and it can go. */
+  private onlyOwnWords(path: string): boolean {
+    // One copy that cannot be dealt with stops neither a sign-out nor a start: it is left as it is, and seen to at the next one.
+    try { const store = new Store(path), some = store.keepOnlyOwnWords(); store.close(); return some; }
+    catch (error) { console.error("整理一个本机副本失败：", error instanceof Error ? error.name : typeof error); return true; }
   }
   /** Lets go of what was not used for long, and of the oldest when there is too much. One at a time, so nothing waits for it. */
   async tidy(): Promise<void> {
@@ -135,11 +155,17 @@ export class Client {
   stop(): void { if (this.tidying) clearInterval(this.tidying); this.tidying = null; for (const id of [...this.checks.keys()]) this.uncheck(id); for (const id of [...this.live.keys()]) this.closeSpace(id); }
   /** The computer woke up: no connection from before is trusted. */
   woke(): void { for (const { engine, identityId } of this.live.values()) if (this.tokens.get(identityId) === "had") engine.link.retry(); }
-  /** "Try again" by the person: with a locked keychain that means asking the keychain again. */
-  retry(spaceId: string): void {
+  /**
+   * "Try again" by the person: with a locked keychain that means asking the keychain again, with a project that could not be opened, opening it
+   * again. False: there is no such project here.
+   */
+  async retry(spaceId: string): Promise<boolean> {
     const space = this.live.get(spaceId);
-    if (!space) return;
-    if (this.tokens.get(space.identityId) === "refused") void this.authorize(space.identityId); else if (this.tokens.get(space.identityId) === "had") space.engine.link.retry();
+    if (!space) {
+      if (!this.unopened.has(spaceId)) return false;
+      await this.inTurn(async () => this.settle());
+    } else if (this.tokens.get(space.identityId) === "refused") void this.authorize(space.identityId); else if (this.tokens.get(space.identityId) === "had") space.engine.link.retry();
+    return true;
   }
   /** The network is there again. What seems connected may hang on the network from before. */
   networkBack(): void {
@@ -153,6 +179,7 @@ export class Client {
   setVisible(visible: boolean): void { if (this.visible === visible) return; this.visible = visible; if (visible) { for (const { engine } of this.live.values()) engine.now(); this.lookedAt(); } }
 
   private closeSpace(spaceId: string, deleting = false): void {
+    this.unopened.delete(spaceId);
     const space = this.live.get(spaceId);
     if (!space) return;
     this.live.delete(spaceId); this.waiting.delete(spaceId);
@@ -168,7 +195,7 @@ export class Client {
     if (this.saved.kept?.some(item => all.some(({ id }) => id === item.spaceId))) { this.saved.kept = this.saved.kept.filter(item => !all.some(({ id }) => id === item.spaceId)); this.writeSaved(); }
     const current = all.find(item => item.id === this.saved.currentId) ?? all[0] ?? null;
     if ((current?.id ?? null) !== this.saved.currentId) { this.saved.currentId = current?.id ?? null; this.writeSaved(); }
-    for (const id of [...this.live.keys()]) if (!all.some(item => item.id === id)) this.closeSpace(id);
+    for (const id of [...this.live.keys(), ...this.unopened]) if (!all.some(item => item.id === id)) this.closeSpace(id);
     // The open one first: it is the one on screen.
     for (const info of current ? [current, ...all.filter(item => item !== current)] : all) {
       const space = this.live.get(info.id);
@@ -177,34 +204,44 @@ export class Client {
     for (const identity of this.saved.identities) if (!this.tokens.has(identity.id)) void this.authorize(identity.id);
     this.counted();
   }
+  /** A project that cannot be opened is said so and does not keep the others shut. Every `settle` tries it again. */
   private open(info: SpaceInfo, inFront: boolean): void {
+    this.unopened.delete(info.id);
+    try { this.build(info, inFront); }
+    catch (error) { console.error("打不开一个项目的本机副本：", error instanceof Error ? error.name : typeof error); if (!this.live.has(info.id)) this.unopened.add(info.id); }
+  }
+  private build(info: SpaceInfo, inFront: boolean): void {
     const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
     // Without the directory the copy cannot be opened either, and says so.
     try { mkdirSync(join(this.deps.dir, "spaces"), { recursive: true, mode: 0o700 }); } catch { /* see above */ }
-    const store = new Store(this.storePath(info.id), { onTrouble: () => { if (this.live.get(info.id)?.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs, typedMs: this.deps.tuning?.typedMs }), before = store.permissions();
+    const store = new Store(this.storePath(info.id), { onTrouble: () => { const held = this.live.get(info.id); if (held && held.store === store) this.publishApp(); }, calmMs: this.deps.tuning?.calmMs, typedMs: this.deps.tuning?.typedMs }), before = store.permissions();
     // Less than before: what is stored goes. More: all of it is read again.
-    if (before && narrower(before, identity.permissions)) store.deleteContent();
-    else if (before && JSON.stringify(before) !== JSON.stringify(identity.permissions)) store.markAllStale();
-    store.setPermissions(identity.permissions);
-    const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
-    const mine = () => this.live.get(info.id)?.store === store;
-    const engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible, network: () => this.deps.network?.() ?? true,
-      onLink: view => {
-        if (!mine()) return;
-        this.publishLink(info.id, view);
-        // The service is back: its other projects need not find out by themselves.
-        if (view.state !== "online") return;
-        this.lookedAt(info.origin);
-        // What this identity may see may have changed while nobody was connected, and nothing tells it now.
-        this.check(identity.id);
-      },
-      onWaiting: count => { if (count === null) this.waiting.delete(info.id); else this.waiting.set(info.id, count); if (mine()) this.counted(); },
-      onRefused: (what, error) => { if (mine()) void this.inTurn(async () => this.refused(identity, info, what, error)); },
-      onPermissionsChanged: () => { if (mine()) this.check(identity.id); } });
+    let engine: Space;
+    try {
+      if (before && narrower(before, identity.permissions)) store.deleteContent();
+      else if (before && JSON.stringify(before) !== JSON.stringify(identity.permissions)) store.markAllStale();
+      store.setPermissions(identity.permissions);
+      const lane = `events:${info.id}`, fetch: Fetch = (url, init) => this.deps.fetch(url, init, url.includes("/events/stream") ? lane : undefined);
+      const mine = () => this.live.get(info.id)?.store === store;
+      engine = new Space({ info, store, api: new Api({ fetch, origin: info.origin, token: null }), ...this.deps.tuning, inFront, visible: () => this.visible, network: () => this.deps.network?.() ?? true,
+        onLink: view => {
+          if (!mine()) return;
+          this.publishLink(info.id, view);
+          // The service is back: its other projects need not find out by themselves.
+          if (view.state !== "online") return;
+          this.lookedAt(info.origin);
+          // What this identity may see may have changed while nobody was connected, and nothing tells it now.
+          this.check(identity.id);
+        },
+        onWaiting: count => { if (count === null) this.waiting.delete(info.id); else this.waiting.set(info.id, count); if (mine()) this.counted(); },
+        onRefused: (what, error) => { if (mine()) void this.inTurn(async () => this.refused(identity, info, what, error)); },
+        onPermissionsChanged: () => { if (mine()) this.check(identity.id); } });
+    } catch (error) { store.close(); throw error; }
     this.live.set(info.id, { info, identityId: identity.id, engine, store });
     for (const watcher of this.watchers.values()) this.join(watcher, info.id);
-    // Signed in already, with a new project: its token is at hand.
+    // Signed in already, with a new project: its token is at hand. Or the keychain said no already, and this one has to be told too.
     if (this.tokens.get(identity.id) === "had") void this.authorize(identity.id);
+    else if (this.tokens.get(identity.id) === "refused") engine.halt(keychainRefused);
   }
   private counted(): void {
     this.deps.onWaiting?.([...this.waiting.values()].reduce((sum, count) => sum + count, 0));
@@ -222,7 +259,7 @@ export class Client {
     const refused = typeof found === "string";
     this.tokens.set(identityId, refused ? "refused" : "had");
     for (const space of this.live.values()) if (space.identityId === identityId) {
-      if (refused) space.engine.halt({ code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" });
+      if (refused) space.engine.halt(keychainRefused);
       else space.engine.start(found.token);
     }
   }
@@ -288,11 +325,7 @@ export class Client {
       if (keep.some(item => item.id === project.id)) continue;
       const spaceId = spaceIdOf(identity.origin, project.id, identity.actorId), path = this.storePath(spaceId);
       this.closeSpace(spaceId, true);
-      if (keepWords && hasStoreFiles(path)) {
-        const store = new Store(path), some = store.keepOnlyOwnWords();
-        store.close();
-        if (some) { this.saved.kept = [...(this.saved.kept ?? []).filter(item => item.spaceId !== spaceId), { identityId: identity.id, spaceId }]; continue; }
-      }
+      if (keepWords && hasStoreFiles(path) && this.onlyOwnWords(path)) { this.saved.kept = [...(this.saved.kept ?? []).filter(item => item.spaceId !== spaceId), { identityId: identity.id, spaceId }]; continue; }
       deleteStoreFiles(path);
     }
   }
@@ -303,14 +336,19 @@ export class Client {
       const info = this.spaces().find(item => item.id === spaceId);
       if (!info) return fail<SignOut>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => space.store.unsent()),
+      const elsewhere = [
+        // Copies that could not be opened.
+        ...[...this.unopened].filter(id => this.spaces().some(item => item.id === id && item.origin === identity.origin && item.actorId === identity.actorId)),
         // Projects that were taken away, with words that are out of sight.
-        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => unsentInCopy(this.storePath(item.spaceId)))];
+        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => item.spaceId),
+      ].map(id => unsentInCopy(this.storePath(id)));
+      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => ({ ...space.store.unsent(), ...space.store.addressees() })), ...elsewhere];
       const unsent = words.reduce((sum, item) => sum + item.unsent, 0), unreadable = words.some(item => item.unreadable);
       // One sign-in serves several projects: all of them go, and that is said first.
       const others = identity.projects.filter(project => project.id !== info.projectId).map(project => project.title);
       if ((unsent || unreadable || others.length) && !confirmed) {
-        const names = [...new Set([...this.live.values()].filter(space => space.identityId === identity.id).flatMap(space => unsentTo(space.store)))];
+        // Named only when nobody is left out: one of the words that is to nobody known makes them all a number.
+        const names = words.some(item => item.unnamed) ? [] : [...new Set(words.flatMap(item => item.with))];
         return { ok: true as const, value: { signedOut: false, unsent, unreadable, ...names.length ? { with: names } : {}, ...others.length ? { others } : {} } };
       }
       this.forget(identity, null);

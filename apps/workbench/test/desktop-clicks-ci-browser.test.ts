@@ -19,6 +19,10 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const sessionId = uuid(200), sessionKey = `owned:${sessionId}`, taskId = uuid(300);
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 8, minute)).toISOString();
 const read = (data: unknown) => ({ data, readAt: at(59), freshness: "current", error: null });
+/** The goal map that says one Task of no goal waits for the person: what the list shows it from. */
+const waitingMap = () => ({ asOf: "2026-01-15T04:00:00.000Z", today: "2026-01-15", timeZone: "UTC", goals: [], stages: [], truncated: false,
+  tasks: [{ id: taskId, title: "把导出改对", goalId: null, stageId: null, place: "waiting_you", since: null, waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: true,
+    closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
 const step = (n: number, turnId = "t1") => ({ id: `s${n}`, turnId, nativeItemId: `n${n}`, kind: "tool", name: "Command", summary: "Command", preview: `step ${n}`, state: "completed", exitCode: 0, durationMs: 1000, occurredAt: at(1), origin: null });
 const words = (id: string, body: string, turnId = "t1") => ({ id, turnId, nativeItemId: id, kind: "message", role: "input", phase: "unknown", state: "completed", body, occurredAt: at(0), origin: null, clientId: null, author: { kind: "actor", id: "owner", label: "owner" }, freshness: "persisted", truncated: false });
 const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: "completed", failure: null, startedAt: at(0), completedAt: at(2), origin: null, ...more });
@@ -39,12 +43,13 @@ const bridge = `function (given) {
     "draft.read": input => ({ text: drafts.get(input.key) || "" }),
     "draft.under": input => ({ drafts: [...drafts].filter(([key]) => key.startsWith(input.prefix)).map(([key, text]) => ({ key, text })) }),
     "draft.write": input => { if (input.text) drafts.set(input.key, input.text); else drafts.delete(input.key); return null; },
-    "operation.look": input => (given.standings || {})[input.operationId] || { state: "pending" },
+    "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
     "operation.dismiss": nothingBack,
     "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
     "account.dismissNotice": nothingBack,
+    "storage.acknowledge": nothingBack,
     "space.select": nothingBack,
     "link.retry": nothingBack,
     "network.back": nothingBack,
@@ -134,7 +139,7 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
     "resource:me": read({ mayRelease: true, mayMessage: true }),
-    // Today lists the Tasks that wait for this person from here, and gives no number before it is read.
+    // Read where the pages count what waits. Today lists the Tasks that wait from here too, and gives no number before it is read.
     "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: [], truncated: false }),
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
@@ -184,6 +189,21 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
       if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("a row that cannot be read is said beside what is wrong with the disk, until the person says they know", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    const app = { spaces: [{ id: "a".repeat(32), origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: "a".repeat(32), waiting: {}, notice: null };
+    await push(page, "app", { ...app, storage: { code: "STORAGE_FULL", message: "磁盘满了。" }, unreadable: { code: "STORAGE_UNREAD", message: "有一条读不出来。" } });
+    await page.getByRole("alert").filter({ hasText: "磁盘满了。" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("alert").filter({ hasText: "有一条读不出来。" }).getByRole("button", { name: "知道了" }).click();
+    assert.equal((await sent("storage.acknowledge")).length, 1);
+    await push(page, "app", { ...app, storage: null });
+    await page.getByText("有一条读不出来。").waitFor({ state: "detached", timeout: 5_000 });
+    // Not written yet: it stands there with nothing to wave it away.
+    await push(page, "app", { ...app, storage: null, unreadable: { code: "STORAGE_UNWRITTEN", message: "一条没能写回。" } });
+    await page.getByRole("alert").filter({ hasText: "一条没能写回。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "知道了" }).count(), 0);
   });
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
@@ -399,15 +419,15 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByRole("button", { name: "发给它" }).click();
     await card.getByText("正在发").waitFor();
     assert.equal(await card.getByText("说给它了").count(), 0, "not said before the service has answered");
-    await page.evaluate(() => (window as any).answer({ state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }));
+    await page.evaluate(() => { const window_ = window as any; window_.standing = { state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }; window_.answer({}); });
     await card.getByText("没发出去：它的对话已经关闭，不能再收消息。").waitFor();
     assert.equal(await card.getByRole("textbox").inputValue(), "放到侧栏里1", "the words are still there");
     await stood(page);
     await card.getByRole("button", { name: "发给它" }).click();
-    await page.evaluate(() => (window as any).answer({ state: "waiting" }));
+    await page.evaluate(() => { const window_ = window as any; window_.standing = { state: "applied" }; window_.answer({}); });
     await card.getByText("说给它了").waitFor();
     const [said] = await sent("chat.send");
-    assert.deepEqual([said.target, said.content, said.wait], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", true]);
+    assert.deepEqual([said.target, said.content, typeof said.operationId], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", "string"]);
     assert.equal((await sent("command.run")).length, 0, "the request stays open");
 
     await card.getByText("搜索框放哪里").click();
@@ -1505,5 +1525,312 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     await toToday(page);
     await push(page, "resource:me", none);
     await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“让它接着做”。").waitFor({ timeout: 2_000 });
+  });
+});
+
+test("the Task page: what is asked is answered there, and words half typed stay", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const map = waitingMap();
+  const detail = (more: Record<string, unknown> = {}) => ({
+    task: { id: taskId, title: "把导出改对", state: "todo", owner: uuid(100), content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 1 },
+    revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 甲", createdAt: at(1), basisSetId: null }, basis: null,
+    proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] },
+    deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } }, ...more,
+  });
+  const scene = (task: unknown, more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), ...more, resources: {
+    "resource:goalMap": read(map), [`resource:task:${taskId}`]: read(task), [`resource:taskAssignment:${taskId}`]: read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } }),
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] },
+      { id: "m2", name: "统筹", roleId: uuid(101), chat: { sessionKey: "owned:lead" }, sessionId: uuid(201), state: "idle", sessionIds: [uuid(201)] }] }),
+  } });
+  const toTask = async (page: any) => {
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    const row = page.locator("main li button").filter({ hasText: "把导出改对" }).first();
+    await row.waitFor({ timeout: 5_000 });
+    // A list that has just come up takes no press for a moment.
+    await page.waitForTimeout(800);
+    await row.click();
+    await page.getByRole("region", { name: "说明和验收" }).or(page.getByRole("region", { name: "真用下来" })).first().waitFor({ timeout: 5_000 })
+      ;
+    await stood(page);
+  };
+
+  await t.test("work is not set going on a reading that is not the latest, nor with no connection", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await start.waitFor({ timeout: 5_000 });
+    const none = { items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] };
+    await push(page, "resource:decisions", { ...read(none), freshness: "checking" });
+    await main.getByText("正在核对有没有要你答的").waitFor({ timeout: 5_000 });
+    assert.equal(await start.isDisabled(), true);
+    for (const freshness of ["failed", "saved"]) {
+      await push(page, "resource:decisions", { ...read(none), freshness });
+      await main.getByText("没读到最新的，先不能开工").waitFor({ timeout: 5_000 });
+      assert.equal(await start.count(), 0);
+    }
+    await push(page, "resource:decisions", read(none));
+    await start.waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "offline" });
+    await main.getByText("现在离线，接上以后才能开工").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+  });
+
+  await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
+    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+      completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const { page } = await open(t, dist, scene(used));
+    await toTask(page);
+    const box = page.getByRole("textbox", { name: "用的时候看到了什么" });
+    await box.fill("第三列还是英文");
+    await page.evaluate("window.slow = true");
+    await stood(page);
+    await page.getByRole("button", { name: "不好用" }).click();
+    await toToday(page);
+    await toTask(page);
+    await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "版本变了" }, currentVersion: null }));
+    await page.locator("main form [role=alert]").waitFor({ timeout: 5_000 });
+    assert.equal(await box.inputValue(), "第三列还是英文");
+  });
+
+  await t.test("a question about the Task stands on its page once, and work is not set going before it is answered", async t => {
+    const asked = { ...request(["按下单时间", "按退款时间"]), title: "时间按哪个算", detail: "时间按哪个算", taskId };
+    const { page, sent } = await open(t, dist, scene(detail(), { decisions: [asked] }));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await main.getByText("先答上面问你的，再开工").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+    await main.getByRole("tab", { name: "对话" }).click();
+    await main.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
+    assert.equal(await main.getByRole("region", { name: "需要你选择" }).count(), 1, "not a second card in the chat");
+    await main.getByRole("tab", { name: "开工前" }).click();
+    await stood(page);
+    await main.getByRole("button", { name: /按下单时间/ }).click();
+    await start.waitFor({ timeout: 5_000 });
+    await main.getByRole("status").filter({ hasText: "按下单时间" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("command.run")).map(input => input.command.answer), ["按下单时间"]);
+  });
+
+  await t.test("what was seen, half typed, is there after leaving; what was typed of an earlier delivery is told", async t => {
+    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3) }],
+      completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const { page, sent } = await open(t, dist, scene(used, { drafts: { [`words:${taskId}:${uuid(301)}:use`]: "上一版第三列不对" } }));
+    await toTask(page);
+    const told = page.getByRole("alert").filter({ hasText: "交付换过了" });
+    await told.filter({ hasText: "上一版第三列不对" }).waitFor({ timeout: 5_000 });
+    const box = page.getByRole("textbox", { name: "用的时候看到了什么" });
+    assert.equal(await box.inputValue(), "");
+    await box.fill("这一版第三列还是英");
+    await toToday(page);
+    await toTask(page);
+    assert.equal(await box.inputValue(), "这一版第三列还是英");
+    await told.getByRole("button", { name: "知道了" }).click();
+    await told.waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual((await sent("command.run")), [], "nothing is sent by typing or leaving");
+  });
+});
+
+test("words sent from a question card are said once, and what is said of them is true after leaving and after a restart", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "放到侧栏里";
+  const scene = (more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asked], ...more });
+  const left = (mark: "going" | "handed", standing: Record<string, unknown>): Scene => scene({ drafts: { [`ask-say:${asked.id}`]: JSON.stringify({ operationId, said: [text, mark] }) }, standings: { [operationId]: standing } });
+
+  await t.test("left while it is on the way: the box is empty, there is nothing to press again, on 今天 too", async t => {
+    const { page, sent } = await open(t, dist, scene());
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.waitFor();
+    await stood(page);
+    await card.getByRole("button", { name: "都不合适，跟它说一句" }).click();
+    await card.getByRole("textbox").fill(text);
+    await page.evaluate("window.hold = true");
+    await card.getByRole("button", { name: "发给它" }).click();
+    await card.getByText("正在发：").waitFor();
+    await toToday(page);
+    await card.getByText("正在发：").waitFor();
+    assert.equal(await card.getByRole("button", { name: "发给它" }).count(), 0);
+    assert.equal(await card.getByRole("textbox").count(), 0);
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
+  await t.test("opened again after a restart: still on the way, got there, turned down, or not known", async t => {
+    for (const [mark, standing, then] of [
+      ["handed", { state: "pending" }, async (page: any) => { await page.getByText("正在发：").waitFor({ timeout: 5_000 }); }],
+      ["handed", { state: "applied" }, async (page: any) => { await page.getByText("说给它了").waitFor({ timeout: 5_000 }); }],
+      ["handed", { state: "refused", error: { code: "SESSION_CLOSED", message: "closed" } }, async (page: any) => {
+        await page.getByText("没发出去：它的对话已经关闭，不能再收消息。").waitFor({ timeout: 5_000 });
+        assert.equal(await page.getByRole("region", { name: "需要你选择" }).getByRole("textbox").inputValue(), text);
+      }],
+      ["going", { state: "applied" }, async (page: any) => { await page.getByRole("alert").filter({ hasText: "不知道发出去没有" }).filter({ hasText: text }).waitFor({ timeout: 5_000 }); }],
+    ] as const) {
+      const { page, sent } = await open(t, dist, left(mark, standing));
+      await then(page);
+      assert.deepEqual(await sent("chat.send"), [], "nothing is said a second time");
+    }
+  });
+
+  await t.test("half typed to a question nothing asks any more: told with the words, and not left to be counted as unsent", async t => {
+    const gone = `ask:${uuid(802)}:p1`;
+    const { page, sent } = await open(t, dist, scene({ drafts: { [gone]: "用第二种" } }));
+    await page.getByRole("alert").filter({ hasText: "现在不问了" }).filter({ hasText: "用第二种" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
+    assert.deepEqual((await sent("draft.write")).filter(written => written.key === `ask:${asked.id}:p1`), []);
+  });
+});
+
+/** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
+function projectOf(count: number) {
+  const now = Date.parse(at(0)), shares: Array<[string, number]> = [["used", 38], ["handed_over", 24], ["waiting_you", 6], ["waiting_other", 9], ["rework", 4], ["doing", 7], ["not_started", 8], ["cancelled", 4]];
+  const places = shares.flatMap(([place, share]) => Array.from({ length: share }, () => place));
+  const goals = Array.from({ length: 6 }, (_, n) => ({ id: uuid(6000 + n), outcome: `第 ${n + 1} 个目标：来的人自己就能办完`, measure: null }));
+  const stages = Array.from({ length: 30 }, (_, n) => ({ id: uuid(7000 + n), goalId: goals[n % 6]!.id, name: `第 ${n + 1} 个阶段`, dueOn: new Date(now + (n - 9) * 86_400_000).toISOString().slice(0, 10),
+    // The first stage of every goal is past its day, and this person looks back on it.
+    ...n < 6 ? { status: "overdue_awaiting_review", statusLabel: "到期待回看" } : { status: "in_progress", statusLabel: "进行中" }, current: n < 6, reviewForYou: n < 6 }));
+  const tasks = Array.from({ length: count }, (_, n) => {
+    // 37 and 100 have no common divisor: every hundred Tasks hold each place exactly as often as its share says.
+    const place = places[n * 37 % 100]!, stage = n % 23 === 7 ? null : stages[n * 7 % 30]!;
+    return { id: uuid(100_000 + n), title: `第 ${n + 1} 件要办的事`, goalId: stage?.goalId ?? null, stageId: stage?.id ?? null, place, since: new Date(now - (n * 53 % 300 + 1) * 3_600_000).toISOString(),
+      waitingOn: place === "waiting_other" ? "开发甲" : null, waitingTaskId: null, owner: null, forYou: place === "waiting_you", closed: place === "used", useDueAt: null, sessionId: null, pullRequest: null };
+  });
+  return { asOf: at(0), today: at(0).slice(0, 10), timeZone: "UTC", goals, stages, tasks, truncated: false };
+}
+
+/** 目标与任务 with a project of real size, in a window of this size. */
+async function onGoals(t: TestContext, dist: string, width: number, height: number) {
+  const opening = await open(t, dist, { chat: chatOf([], []), resources: { "resource:goalMap": read(projectOf(600)) } }), { page } = opening;
+  await page.setViewportSize({ width, height });
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+  await page.getByText("停在哪", { exact: true }).waitFor({ timeout: 5_000 });
+  return opening;
+}
+const zoomOf = async (page: any) => Number(/(\d+)%/.exec(await page.getByRole("toolbar", { name: "缩放" }).innerText())![1]);
+const focused = (page: any): Promise<{ tag: string; words: string; task: boolean; canvas: boolean }> => page.evaluate(() => {
+  const on = document.activeElement as HTMLElement;
+  return { tag: on.tagName, words: on.innerText ?? "", task: !!on.dataset.task, canvas: !!on.closest(".goal-canvas") };
+});
+/** The zoom comes to stand: it gets there with a short way. */
+const zoomed = async (page: any, fits: (percent: number) => boolean, what: string) => {
+  let percent = 0;
+  for (const until = Date.now() + 3_000; Date.now() < until; await page.waitForTimeout(50)) if (fits(percent = await zoomOf(page))) return percent;
+  assert.fail(`${what}: ${percent}%`);
+};
+
+test("the goals page: what there is more of, and a narrow window", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  await t.test("还有 N 件 lists the whole place, as many as the card said, and the keyboard goes along", async t => {
+    const { page } = await onGoals(t, dist, 1440, 900);
+    const card = page.locator("section", { has: page.getByRole("button", { name: "在列表里看全部等别人" }) }).last();
+    const count = Number(/(\d+) 件$/.exec((await card.getAttribute("aria-label"))!)![1]);
+    const listed = await card.getByRole("button").count() - 1, more = Number(/(\d+)/.exec(await page.getByRole("button", { name: "在列表里看全部等别人" }).innerText())![1]);
+    assert.equal(listed + more, count);
+    await page.getByRole("button", { name: "在列表里看全部等别人" }).press("Enter");
+    const list = page.getByRole("region", { name: "等别人" });
+    await list.waitFor({ timeout: 3_000 });
+    assert.equal(await list.getByRole("listitem").count(), count);
+    assert.equal(await page.getByRole("main").getByRole("heading", { level: 2 }).count(), 1);
+    assert.equal((await focused(page)).words, "看全部任务");
+
+    // The search box keeps the keyboard when what is found runs out and comes back.
+    await page.getByRole("button", { name: /搜索|查找|找任务/ }).first().click();
+    await page.keyboard.type("没有这种事");
+    await page.getByText("没有这样的任务").waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).tag, "INPUT");
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "看全部任务" }).press("Enter");
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).task, true);
+  });
+
+  await t.test("in a narrow window the whole stays readable, 卡住的 opens from the head, and 看全图 follows the window", async t => {
+    for (const width of [1024, 1108, 1248, 1280, 1440]) {
+      const { page } = await onGoals(t, dist, width, 700);
+      await zoomed(page, percent => percent >= 80, `the whole at ${width}`);
+      // Where the Tasks stand is all there, not behind the list or past the edge.
+      const beside = page.getByRole("complementary", { name: "卡住的" }), edge = await beside.count() ? (await beside.boundingBox())!.x : width;
+      const place = (await page.getByRole("region", { name: /^等别人 / }).boundingBox())!;
+      assert.ok(place.x + place.width <= edge, `at ${width}: ${JSON.stringify({ place, edge })}`);
+    }
+    const { page } = await onGoals(t, dist, 1024, 700);
+    const stuck = page.getByRole("button", { name: /^卡住的/ }), list = page.getByRole("complementary", { name: "卡住的" });
+    assert.equal(await list.count(), 0);
+    await stuck.click();
+    await list.waitFor({ timeout: 3_000 });
+    await stood(page);
+
+    // What is lit is in the window, beside the list.
+    await list.getByRole("button", { name: /件等你(?!去)/ }).click();
+    await zoomed(page, percent => percent < 80, "all of it, for what is lit");
+    await page.waitForTimeout(400);
+    const edge = (await list.boundingBox())!.x, lit = await page.locator(".goal-square[data-on]").all();
+    assert.ok(lit.length > 0);
+    for (const item of lit) { const box = (await item.boundingBox())!; assert.ok(box.x + box.width <= edge && box.y + box.height <= 700, JSON.stringify(box)); }
+
+    // By keyboard to the goal a review is of: the keyboard is on the drawing it leads to.
+    await list.getByRole("button", { name: /回看/ }).first().press("Enter");
+    await page.getByText("等你回看").first().waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).canvas, true);
+    await page.keyboard.press("Escape");
+
+    await stuck.click();
+    await list.waitFor({ state: "detached", timeout: 3_000 });
+    const toWhole = page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: /看全图/ });
+    await toWhole.click();
+    const small = await zoomed(page, percent => percent < 80, "看全图 is all of it");
+
+    // Into one goal and back: the whole is as at first again, not still all of it.
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent >= 80, "back from a goal");
+    await toWhole.click();
+    await zoomed(page, percent => percent < 80, "asked for again");
+
+    // Moved by hand since it was asked for: that place is the one to come back to.
+    await page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: "放大" }).click();
+    await page.waitForTimeout(600);
+    const mine = await zoomOf(page);
+    assert.ok(mine < 80, `${mine}`);
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent === mine, "back where the reader had put it");
+    await toWhole.click();
+    await zoomed(page, percent => percent < mine, "asked for once more");
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await zoomed(page, percent => percent > small, "a wider window shows all of it larger");
+  });
+
+  await t.test("scrolled down and then made wider, the goals' names are not cut off at the left", async t => {
+    const { page } = await onGoals(t, dist, 1200, 700);
+    await stood(page);
+    const canvas = page.getByRole("application"), goal = page.getByRole("button", { name: /^看这个目标：/ }).first();
+    await canvas.hover({ position: { x: 300, y: 300 } });
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(400);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.getByRole("complementary", { name: "卡住的" }).waitFor({ timeout: 3_000 });
+    await page.waitForTimeout(400);
+    assert.ok((await goal.boundingBox())!.x >= (await canvas.boundingBox())!.x, JSON.stringify([await goal.boundingBox(), await canvas.boundingBox()]));
+  });
+
+  await t.test("in the narrowest window the head keeps everything apart with the search box open", async t => {
+    const { page } = await onGoals(t, dist, 1024, 700);
+    await page.getByRole("button", { name: "搜索任务" }).click();
+    await page.getByRole("textbox", { name: "搜索任务" }).waitFor({ timeout: 3_000 });
+    const boxes = await page.locator("header button, header input").evaluateAll((list: Element[]) => list.map(item => ({ name: item.getAttribute("aria-label") ?? (item as HTMLElement).innerText, left: item.getBoundingClientRect().left, right: item.getBoundingClientRect().right })));
+    boxes.sort((a: any, b: any) => a.left - b.left);
+    for (const [n, box] of boxes.entries()) assert.ok(box.right <= 1024 && (!n || box.left >= boxes[n - 1].right - 1), JSON.stringify(boxes));
+    await page.getByRole("button", { name: "列表", exact: true }).click({ timeout: 2_000 });
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
   });
 });

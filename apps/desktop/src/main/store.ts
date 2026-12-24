@@ -4,6 +4,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatTarget, type Failure, type OutgoingMessage } from "../shared/bridge";
 import { steps } from "./schema";
+import type { TeamView } from "../shared/team";
 
 /** What the identity could see when the copy was made. */
 export interface Permissions { permissions: string[]; decisions: boolean; sessionIds: string[] | null }
@@ -79,8 +80,8 @@ interface Words { drafts: Map<string, string>; outgoing: Map<string, StoredOutgo
  * As much of it as can still be read from a copy that is not in use. `whole` false: something is damaged and lost. `notNow`: it cannot be read for a reason
  * that may pass, such as a full disk; there may be more in it than what is here.
  */
-function wordsIn(path: string): Words & { whole: boolean; notNow: unknown } {
-  const found: Words & { whole: boolean; notNow: unknown } = { drafts: new Map(), outgoing: new Map(), whole: true, notNow: null };
+function wordsIn(path: string): Words & { whole: boolean; notNow: unknown; members: TeamView["members"] } {
+  const found: Words & { whole: boolean; notNow: unknown; members: TeamView["members"] } = { drafts: new Map(), outgoing: new Map(), whole: true, notNow: null, members: [] };
   // 1: it is not made the way ours are.
   const failed = (error: unknown) => { if (damaged(error) || sqliteCode(error) === 1) found.whole = false; else found.notNow = error; };
   let db: DatabaseSync;
@@ -90,25 +91,38 @@ function wordsIn(path: string): Words & { whole: boolean; notNow: unknown } {
   };
   each("SELECT key, text FROM draft", row => found.drafts.set(String(row.key), String(row.text)));
   each("SELECT * FROM outgoing ORDER BY created_at, operation_id", row => { const item = storedOutgoing(row); found.outgoing.set(item.operationId, item); });
+  // Who is who, to say whom the words are to. From the service: without it they are only counted.
+  try { found.members = (JSON.parse(String(db.prepare("SELECT body FROM resource WHERE name = 'team' AND id = ''").get()?.body)) as TeamView).members; } catch { /* not kept */ }
   try { db.close(); } catch { /* it is not used any more */ }
   return found;
 }
 
+/** `with`: whom the words are to, as far as that is known. `unnamed`: some of them are to nobody known, so naming the others would say it wrong. */
+interface Unsent { unsent: number; unreadable: boolean; with: string[]; unnamed: boolean }
 const unsettled = (row: StoredOutgoing | null): boolean => row !== null && row.kind === "chat" && row.state !== "waiting";
 /** What the person wrote and may be nowhere else, in files that are not in use. `unreadable`: there may be more, one of them cannot be read. */
-function unsentIn(files: string[]): { unsent: number; unreadable: boolean } {
-  const words = new Set<string>();
-  let unreadable = false;
+function unsentIn(files: string[]): Unsent {
+  const words = new Set<string>(), names = new Set<string>();
+  let unreadable = false, unnamed = false;
   for (const file of files) if (existsSync(file)) {
-    const { drafts, outgoing, whole, notNow } = wordsIn(file);
+    const { drafts, outgoing, whole, notNow, members } = wordsIn(file);
     for (const key of drafts.keys()) words.add(`draft:${key}`);
     for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
+    const to = addressed(members, drafts.keys(), [...outgoing.values()].filter(row => row !== null));
+    for (const name of to.with) names.add(name);
+    unnamed ||= to.unnamed;
     if (!whole || notNow !== null) unreadable = true;
   }
-  return { unsent: words.size, unreadable };
+  return { unsent: words.size, unreadable, with: [...names], unnamed };
 }
 /** The same for a copy that nobody has open. */
-export const unsentInCopy = (path: string): { unsent: number; unreadable: boolean } => unsentIn([path, ...setAside(path, "moving")]);
+export const unsentInCopy = (path: string): Unsent => unsentIn([path, ...setAside(path, "moving")]);
+/** Whom each draft and each message not yet out is to, as far as the team says. `unnamed`: one of them is to nobody it knows, or to no chat at all. */
+function addressed(members: TeamView["members"], drafts: Iterable<string>, rows: StoredOutgoing[]): { with: string[]; unnamed: boolean } {
+  const keys = new Set([...drafts, ...rows.filter(unsettled).map(row => { try { return chatDraftKey(JSON.parse(row.target!) as ChatTarget); } catch { return ""; } })]);
+  const found = members.filter(member => member.chat && keys.has(chatDraftKey(member.chat))), known = new Set(found.map(member => chatDraftKey(member.chat!)));
+  return { with: found.map(member => member.name), unnamed: [...keys].some(key => !known.has(key)) };
+}
 
 /** Said until the application ends: it does not pass by itself. */
 const lasting = new Set(["STORAGE_REBUILT", "STORAGE_UNREAD"]);
@@ -142,6 +156,11 @@ export class Store {
   private inMemory = false;
   private missed = false;
   private readonly unwritten: Words = { drafts: new Map(), outgoing: new Map() };
+  /** Rows of what the person sent that cannot be read, by operation. They stay where they are. */
+  readonly spoilt = new Set<string>();
+  /** Such rows of a file that had to be removed, not yet written into the new one. */
+  private carried: Array<Record<string, unknown>> = [];
+  get carrying(): boolean { return this.carried.length > 0; }
   private gathering = false;
   private failedAt = 0;
   /** Set aside, and the words in them are not on disk here yet. */
@@ -151,6 +170,7 @@ export class Store {
   /** Messages the person has said again or taken back into the draft, with their chat, and that may still be on disk. */
   private readonly again = new Map<string, string>();
   private typing: ReturnType<typeof setTimeout> | null = null;
+  private made = false;
 
   constructor(readonly path: string, private readonly deps: StoreDeps = {}) {
     let db: DatabaseSync | null = null;
@@ -169,7 +189,10 @@ export class Store {
     }
     this.db = db;
     this.rebuilt = !this.inMemory && this.takeOver();
+    this.made = true;
   }
+  /** Whoever opens the copy looks at `trouble` once it is there. */
+  private tell(): void { if (this.made) this.deps.onTrouble?.(this.trouble); }
   /**
    * Brings the person's words over from what was set aside. When the application ends before they are on disk, the next start does it again; words that
    * are here already are newer and stay. `taken` is written with them: without it, what was sent or deleted since would come back.
@@ -215,12 +238,15 @@ export class Store {
         const done = work();
         for (const [key, text] of this.unwritten.drafts) this.writeDraft(key, text);
         for (const [id, row] of this.unwritten.outgoing) this.writeOutgoing(id, row);
+        // In memory they would be written nowhere that lasts.
+        if (!this.inMemory) for (const row of this.carried) this.run(`INSERT OR IGNORE INTO outgoing(${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, ...Object.values(row) as Array<string | number | null>);
         for (const file of this.moving) this.run("INSERT OR IGNORE INTO taken(file) VALUES (?)", basename(file));
         return done;
       });
       for (const file of this.moving.splice(0)) this.settled(file);
       this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear(); this.again.clear();
-      if (this.trouble && !this.inMemory && !lasting.has(this.trouble.code) && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.deps.onTrouble?.(null); }
+      if (!this.inMemory && this.carried.length) { this.carried = []; this.tell(); }
+      if (this.trouble && !this.inMemory && !lasting.has(this.trouble.code) && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.tell(); }
       return value;
     } catch (error) {
       if (sqliteCode(error) === null) throw error;
@@ -234,7 +260,7 @@ export class Store {
     this.failedAt = Date.now();
     const trouble = storageFailure(error);
     if (this.inMemory || this.trouble?.code === trouble.code) return;
-    this.trouble = trouble; this.deps.onTrouble?.(trouble);
+    this.trouble = trouble; this.tell();
   }
   /** The person's own words written in `work` go to disk together. In memory they are there at once, whatever the disk says. */
   together<T>(work: () => T): T {
@@ -250,12 +276,15 @@ export class Store {
   private wipe(work: () => void): void {
     if (this.keep(() => { work(); return true; }, false) || this.inMemory) return;
     const drafts = this.drafts(), outgoing = this.outgoing(), permissions = this.permissions();
+    // What nothing here can read is moved as it is: it may be the person's words.
+    this.carried.push(...this.all("SELECT * FROM outgoing").filter(row => { try { storedOutgoing(row); return false; } catch { return true; } }));
     this.db.close(); this.prepared.clear();
     // Neither written nor deleted: the client does it again at its next start (client.ts, `cleanKept`).
-    try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.moving = []; this.trouble = storageFailure(error); this.deps.onTrouble?.(this.trouble); }
+    try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.moving = []; this.trouble = storageFailure(error); this.tell(); }
     for (const [key, text] of drafts) this.unwritten.drafts.set(key, text);
     for (const row of outgoing) this.unwritten.outgoing.set(row.operationId, row);
     this.keep(() => { if (permissions) this.setPermissions(permissions); }, undefined);
+    if (this.carried.length) this.tell();
   }
 
   private statement(sql: string): StatementSync {
@@ -283,13 +312,23 @@ export class Store {
   heardAt(): string | null { const row = this.get("SELECT last_seen_at FROM sync"); return row?.last_seen_at == null ? null : String(row.last_seen_at); }
   setPosition(position: number, at: string): void { this.write("UPDATE sync SET position = ?, last_seen_at = ?", position, at); }
 
-  permissions(): Permissions | null { return JSON.parse(String(this.get("SELECT permissions FROM sync")?.permissions ?? "null")) as Permissions | null; }
+  permissions(): Permissions | null {
+    try { return JSON.parse(String(this.get("SELECT permissions FROM sync")?.permissions ?? "null")) as Permissions | null; }
+    catch {
+      // Under which permission the content was read is not known: all of it goes, and is read again.
+      this.keep(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); this.run("DELETE FROM picture"); this.run("UPDATE sync SET position = NULL, last_seen_at = NULL, permissions = 'null'"); }, undefined);
+      return null;
+    }
+  }
   setPermissions(value: Permissions): void { this.write("UPDATE sync SET permissions = ?", JSON.stringify(value)); }
 
   resource(name: string, id: string): StoredResource | null {
     const row = this.get("SELECT body, version, read_at, stale FROM resource WHERE name = ? AND id = ?", name, id);
     if (!row) return null;
-    return { body: JSON.parse(String(row.body)), version: row.version === null ? null : Number(row.version), readAt: String(row.read_at), stale: this.missed || row.stale === 1 };
+    let body: unknown;
+    // It came from the service and is read from there again.
+    try { body = JSON.parse(String(row.body)); } catch { this.deleteResource(name, id); return null; }
+    return { body, version: row.version === null ? null : Number(row.version), readAt: String(row.read_at), stale: this.missed || row.stale === 1 };
   }
   putResource(name: string, id: string, value: { body: unknown; version: number | null; stale: boolean }): string {
     const at = new Date().toISOString();
@@ -327,24 +366,31 @@ export class Store {
     for (const file of setAside(this.path, "broken")) removeFiles(file);
     // Nobody uses this copy now, so nobody is told about a file that never can be read. It does not stay for ever.
     for (const file of this.unread) if (setAsideAt(file) < Date.now() - keptDays * 86_400_000) removeFiles(file);
-    return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0 || setAside(this.path, "moving").length > 0;
+    // A row that cannot be read may be the person's words too.
+    return this.inMemory || this.carrying || this.drafts().size > 0 || this.outgoing().length > 0 || this.all("SELECT * FROM outgoing").length > 0 || setAside(this.path, "moving").length > 0;
   }
   /**
    * What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. Also those in
    * files that could not be opened or read when this copy was: they go when the person signs out.
    */
-  /** The draft keys of the chats that words not yet out belong to. */
-  unsentKeys(): Set<string> {
-    return new Set([...this.drafts().keys(), ...this.outgoing().filter(unsettled).map(row => chatDraftKey(JSON.parse(row.target!) as ChatTarget))]);
-  }
   unsent(): { unsent: number; unreadable: boolean } {
-    const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
-    const there = unsentIn(this.inMemory ? [this.path, ...moving] : moving);
-    return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() };
+    const here = this.drafts().size + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
+    return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() || this.carrying };
+  }
+  /** Files with words that are not among those read here. */
+  private outOfSight(): string[] {
+    const moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
+    return this.inMemory ? [this.path, ...moving] : moving;
+  }
+  /** Whom those words are to: see `Unsent`. */
+  addressees(): { with: string[]; unnamed: boolean } {
+    const here = addressed((this.resource("team", "")?.body as TeamView | undefined)?.members ?? [], this.drafts().keys(), this.outgoing());
+    const there = unsentIn(this.outOfSight());
+    return { with: [...new Set([...here.with, ...there.with])], unnamed: here.unnamed || there.unnamed };
   }
   /** Whether what the person wrote can be read here: "nothing found" is no answer when it cannot. */
   private readable(): boolean {
-    try { for (const table of ["draft", "outgoing"]) this.statement(`SELECT * FROM ${table}`).all(); return this.inMemory || !existsSync(damagedMark(this.path)); } catch { return false; }
+    try { this.statement("SELECT * FROM draft").all(); this.statement("SELECT * FROM outgoing").all().forEach(storedOutgoing); return this.inMemory || !existsSync(damagedMark(this.path)); } catch { return false; }
   }
   /** What was not opened for this long is not worth its place. `open`: on screen now, whenever that was. */
   deleteUnused(open: ReadonlySet<string> = new Set()): void {
@@ -408,17 +454,25 @@ export class Store {
   }
   /** Native entries before `place` (null: the newest), oldest first. */
   entriesBefore(key: string, place: number | null, limit: number): StoredEntry[] {
-    return this.all("SELECT entry_key, place, at, body FROM chat_entry WHERE session_key = ? AND place IS NOT NULL AND (? IS NULL OR place < ?) ORDER BY place DESC LIMIT ?",
-      key, place, place, limit).map(storedEntry).reverse();
+    const found = this.all("SELECT entry_key, place, at, body FROM chat_entry WHERE session_key = ? AND place IS NOT NULL AND (? IS NULL OR place < ?) ORDER BY place DESC LIMIT ?",
+      key, place, place, limit);
+    return this.entries(key, found);
   }
   hasEntriesBefore(key: string, place: number): boolean { return this.get("SELECT 1 AS found FROM chat_entry WHERE session_key = ? AND place < ? LIMIT 1", key, place) !== undefined; }
   /** Saved messages that belong to no native item, from `since` on (null: all of them), the newest `limit`. */
   savedMessages(key: string, since: string | null, limit: number): StoredEntry[] {
-    return this.all("SELECT entry_key, place, at, body FROM chat_entry WHERE session_key = ? AND place IS NULL AND (? IS NULL OR at IS NULL OR at >= ?) ORDER BY at DESC LIMIT ?",
-      key, since, since, limit).map(storedEntry).reverse();
+    const found = this.all("SELECT entry_key, place, at, body FROM chat_entry WHERE session_key = ? AND place IS NULL AND (? IS NULL OR at IS NULL OR at >= ?) ORDER BY at DESC LIMIT ?",
+      key, since, since, limit);
+    return this.entries(key, found);
   }
   turns(key: string, ids: string[]): WorkspaceTurn[] {
-    return ids.flatMap(id => { const row = this.get("SELECT body FROM chat_turn WHERE session_key = ? AND turn_id = ?", key, id); return row ? [JSON.parse(String(row.body)) as WorkspaceTurn] : []; });
+    const found = ids.flatMap(id => { const row = this.get("SELECT body FROM chat_turn WHERE session_key = ? AND turn_id = ?", key, id); return row ? [row] : []; });
+    return this.wholeChat(key, () => found.map(row => JSON.parse(String(row.body)) as WorkspaceTurn));
+  }
+  private entries(key: string, newestFirst: Array<Record<string, unknown>>): StoredEntry[] { return this.wholeChat(key, () => newestFirst.map(storedEntry).reverse()); }
+  /** A conversation with a row that cannot be read goes whole, and is read from the service again. */
+  private wholeChat<T>(key: string, read: () => T[]): T[] {
+    try { return read(); } catch { this.deleteChat(key); return []; }
   }
   /** Keeps the newest `keep` native entries; what is older is read again from the service when somebody scrolls there. True: some were let go. */
   trimChat(key: string, keep: number): boolean {
@@ -435,9 +489,17 @@ export class Store {
   // ---- What the person sent -------------------------------------------------------------------------------------------------------
 
   outgoing(kind?: StoredOutgoing["kind"]): StoredOutgoing[] {
-    const rows = new Map(this.all("SELECT * FROM outgoing").map(row => { const item = storedOutgoing(row); return [item.operationId, item] as const; }));
+    const rows = new Map(this.all("SELECT * FROM outgoing").flatMap(row => {
+      // One that cannot be read must not take the others with it. It stays where it is.
+      try { const item = storedOutgoing(row); return [[item.operationId, item] as const]; } catch { this.cannotRead(String(row.operation_id)); return []; }
+    }));
     for (const [id, row] of this.unwritten.outgoing) if (row) rows.set(id, row); else rows.delete(id);
     return [...rows.values()].filter(row => !kind || row.kind === kind).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.operationId.localeCompare(b.operationId));
+  }
+  /** Said beside what is wrong with the disk, not instead of it, and until the person has seen it (client.ts). */
+  private cannotRead(operationId: string): void {
+    if (this.spoilt.has(operationId)) return;
+    this.spoilt.add(operationId); this.tell();
   }
   putOutgoing(row: StoredOutgoing): void { this.own(() => this.unwritten.outgoing.set(row.operationId, row)); }
   /** `againIn`: the person says these words again in this chat, or has them back in its draft. Otherwise the message is settled. */
@@ -487,15 +549,21 @@ export class Store {
     if (this.typing) clearTimeout(this.typing);
     this.typing = null;
     // The last letters, and what could not be written before: there may be room by now.
-    if (this.unwritten.drafts.size || this.unwritten.outgoing.size) this.keep(() => undefined, undefined);
+    if (this.unwritten.drafts.size || this.unwritten.outgoing.size || this.carried.length) this.keep(() => undefined, undefined);
     if (this.db.isOpen) this.db.close();
   }
   /** Closes the copy and removes its files. */
   destroy(): void { this.close(); deleteStoreFiles(this.path); }
 }
-const storedOutgoing = (row: Record<string, unknown>): StoredOutgoing => ({
-  operationId: String(row.operation_id), kind: row.kind as StoredOutgoing["kind"], target: row.target === null ? null : String(row.target), messageId: row.message_id === null ? null : String(row.message_id),
-  request: JSON.parse(String(row.request)), state: row.state as StoredOutgoing["state"], error: row.error === null ? null : JSON.parse(String(row.error)) as Failure, createdAt: String(row.created_at) });
+/** Throws for a row that cannot be read. */
+function storedOutgoing(row: Record<string, unknown>): StoredOutgoing {
+  const target = row.target === null ? null : String(row.target), request = JSON.parse(String(row.request)) as unknown;
+  // Read again where it is used: found out here.
+  if (target !== null) JSON.parse(target);
+  if (request === null || typeof request !== "object") throw new Error("not a request");
+  return { operationId: String(row.operation_id), kind: row.kind as StoredOutgoing["kind"], target, messageId: row.message_id === null ? null : String(row.message_id),
+    request: request as StoredOutgoing["request"], state: row.state as StoredOutgoing["state"], error: row.error === null ? null : JSON.parse(String(row.error)) as Failure, createdAt: String(row.created_at) };
+}
 const storedEntry = (row: Record<string, unknown>): StoredEntry =>
   ({ key: String(row.entry_key), place: row.place === null ? null : Number(row.place), at: row.at === null ? null : String(row.at), entry: JSON.parse(String(row.body)) as WorkspaceEntry });
 /** Never on disk: the full input and output of a step, the end of a command's output, and diffs. */

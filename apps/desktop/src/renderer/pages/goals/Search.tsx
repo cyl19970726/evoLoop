@@ -16,7 +16,7 @@ export function Search({ value, onValue, found, onTask }: { value: string | null
   if (value === null) return <button type="button" aria-label="搜索任务" title="搜索任务  ⌘F" onClick={() => onValue("")} className={press}><Glass size={16} aria-hidden="true" /></button>;
   const listed = found?.slice(0, mostShown) ?? [], here = Math.min(at, listed.length - 1);
   return (
-    <div className="relative flex h-8 w-[240px] items-center gap-2 rounded-md border border-line-strong bg-field pl-2.5 focus-within:border-text-secondary">
+    <div className="relative flex h-8 w-[180px] min-[1100px]:w-[240px] items-center gap-2 rounded-md border border-line-strong bg-field pl-2.5 focus-within:border-text-secondary">
       <Glass size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
       <input ref={box} autoFocus aria-label="搜索任务" value={value} onChange={event => { setAt(0); onValue(event.target.value); }} className="min-w-0 flex-1 bg-transparent text-label outline-none"
         onKeyDown={event => {

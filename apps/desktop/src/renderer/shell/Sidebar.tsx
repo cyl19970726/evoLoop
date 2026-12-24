@@ -37,7 +37,7 @@ function MemberRow({ member, waiting, offline, here, onOpen }: { member: TeamMem
 }
 
 /** What goes with signing out, said before it is done. */
-const goes = ({ unsent, unreadable, with: names, others }: SignOut): string => [
+export const goes = ({ unsent, unreadable, with: names, others }: SignOut): string => [
   unsent && (names ? `跟${names.join("、")}说的话没发出去，或不知道发到没有，一共 ${unsent} 段。` : `还有 ${unsent} 段话没发出去，或不知道发到没有。`),
   unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", (unsent || unreadable) && "退出后都会删掉。",
   others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
