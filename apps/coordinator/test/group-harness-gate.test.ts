@@ -410,5 +410,8 @@ test("POST …/outbound/<id>/late: only the group's own assistant or a manager r
   assert.equal((await late("a", id(4), { sent: false, detail: null })).statusCode, 403);
   assert.equal((await late("a", id(1), { text: "别的话" })).statusCode, 409, "the same id with other words");
   assert.equal((await late("a", id(1))).json().sendState, "sent", "the same call again changes nothing");
+  // A send whose end was never seen (sent: null): recorded as let through with no result, so it counts as possibly in the group.
+  const unseen = await late("a", id(5), { sent: null, detail: "120 秒没有结束" });
+  assert.deepEqual([unseen.statusCode, unseen.json().sendState, unseen.json().sentAt], [200, "pending", null]);
   await app.close();
 });

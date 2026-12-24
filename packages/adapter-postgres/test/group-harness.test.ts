@@ -355,6 +355,7 @@ test("ledger: each Turn counts its gate messages by time, its takeovers and its 
   await say("L-1 在等对方", "pass", "2027-01-05T15:56:00Z", "sent");
   await say("在查", "blocked", "2027-01-05T15:57:00Z", null);
   await say("L-2 发送失败的那条", "pass", "2027-01-05T16:00:00Z", "failed");
+  await say("L-3 没看到发送结束的那条", "pass", "2027-01-05T16:05:00Z", null);   // let through, no result: not "not sent", not known
   await say("轮次之外的一条 8 点", "pass", "2027-01-05T17:00:00Z", "sent", true);
   await outbound.save({ outboundId: randomUUID(), groupId: groups[1]!, sessionId: sessions[1]!, text: "收到在查 L-1 3 点", kind: "message", verdict: "would_block", rules: ["repeat"],
     findings: [], isQuestion: false, withResult: true, seenCursor: null, actorId: "agent", createdAt: t("2027-01-05T15:58:00Z") })
@@ -364,15 +365,15 @@ test("ledger: each Turn counts its gate messages by time, its takeovers and its 
 
   const window = { since: t("2027-01-05T00:00:00Z"), until: t("2027-01-07T00:00:00Z") };
   const turns = await ledger.turns({ ...window, groupId: groups[1] });
-  assert.deepEqual(turns.map(x => [x.turnId, x.readState, x.sentThroughGate, x.withResult, x.blocked, x.wouldBlock, x.notSent, x.bypassSends, x.sent, x.takeovers, x.platformWrites, x.platformRejections]), [
-    ["ledger-2", "unreadable", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    ["ledger-1", "read", 3, 2, 1, 1, 1, 1, 4, 1, 2, 1],
-    ["ledger-0", "read", 0, 0, 0, 0, 0, null, null, 0, null, 0],
+  assert.deepEqual(turns.map(x => [x.turnId, x.readState, x.sentThroughGate, x.withResult, x.blocked, x.wouldBlock, x.notSent, x.sendUnknown, x.bypassSends, x.sent, x.takeovers, x.platformWrites, x.platformRejections]), [
+    ["ledger-2", "unreadable", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ["ledger-1", "read", 3, 2, 1, 1, 1, 1, 1, 4, 1, 2, 1],
+    ["ledger-0", "read", 0, 0, 0, 0, 0, 0, null, null, 0, null, 0],
   ], "a would_block message sent while observing counts as sent; an unreadable Turn stores no counts; an old one has none to give");
   const days = await ledger.days({ ...window, groupId: groups[1], timeZone: "Asia/Shanghai" });
-  assert.deepEqual(days.map(d => [d.day, d.turns, d.unreadableTurns, d.sentThroughGate, d.withResult, d.blocked, d.wouldBlock, d.notSent, d.bypassSends, d.sent, d.takeovers, d.platformWrites, d.platformRejections]), [
-    ["2027-01-05", 1, 0, 3, 2, 1, 1, 0, 0, 3, 0, 0, 0],
-    ["2027-01-06", 2, 1, 1, 1, 0, 0, 1, 1, 2, 1, 2, 1],
+  assert.deepEqual(days.map(d => [d.day, d.turns, d.unreadableTurns, d.sentThroughGate, d.withResult, d.blocked, d.wouldBlock, d.notSent, d.sendUnknown, d.bypassSends, d.sent, d.takeovers, d.platformWrites, d.platformRejections]), [
+    ["2027-01-05", 1, 0, 3, 2, 1, 1, 0, 0, 0, 3, 0, 0, 0],
+    ["2027-01-06", 2, 1, 1, 1, 0, 0, 1, 1, 1, 2, 1, 2, 1],
   ], "Beijing days: the 23:50 messages on the 5th, the Turn settled after midnight and the 01:00 message on the 6th");
   const utc = await ledger.days({ ...window, groupId: groups[1], timeZone: "UTC" });
   assert.deepEqual(utc.map(d => [d.day, d.turns, d.sentThroughGate]), [["2027-01-05", 2, 4], ["2027-01-06", 1, 0]], "the failed send is not counted as sent");

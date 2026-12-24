@@ -191,7 +191,7 @@ test("group send: the gate judges first; a message it lets through runs the send
     const away = coordinator();
     away.fail.judge = away.fail.late = new CliApiError(503, "HTTP_503", null, true);
     // Sent relaying a group notice while the gate is away: the journal keeps the notice, so the late record names it.
-    const open = await send(away, { operation: op(9), "for-notice": "60000000-0000-4000-8000-000000000001" }) as Record<string, unknown>;
+    const open = await send(away, { operation: op(9), "for-notice": "60000000-0000-4000-8000-000000000002" }) as Record<string, unknown>;
     assert.deepEqual([open.sendState, open.gate, open.resultRecorded, runs.at(-1)!.conversationId], ["sent", "unavailable", false, "123@chatroom"]);
     assert.equal(runs.length, 8);
     await assert.rejects(send(away, { operation: "closed-1" }, [{ exitCode: 0 }, { onGateError: "closed" }]), (e: GroupSendError) => e.code === "GATE_UNAVAILABLE" && /closed/.test(e.message));
@@ -211,7 +211,7 @@ test("group send: the gate judges first; a message it lets through runs the send
     assert.equal(next.lateRecorded, 1);
     assert.deepEqual([away.records.get(op(9))!.sendState, away.records.get(op(9))!.late], ["sent", true]);
     const late = away.calls.find(([tail]) => tail === `outbound/${op(9)}/late`)![1] as { noticeId?: string };
-    assert.equal(late.noticeId, "60000000-0000-4000-8000-000000000001", "recorded late, still counted as that notice possibly in the group");
+    assert.equal(late.noticeId, "60000000-0000-4000-8000-000000000002", "recorded late, still counted as that notice possibly in the group");
     assert.equal((await journal.get(op(9)))!.resultRecorded, true);
 
     await assert.rejects(send(c, { operation: "x-1" }, [{ exitCode: 0 }, { onGateError: "maybe" }]), GroupUsageError);
@@ -453,4 +453,57 @@ test("group notice writes one notice to several groups under a fixed operation; 
   assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-notices?limit=5`], ["GET", `/api/projects/${projectId}/group-notices/${notice}`],
     ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: false }],
     ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: true }]]);
+});
+
+test("group send relaying a notice: a send whose end was never seen while the gate was away is recorded later as possibly sent; this machine never relays the same notice twice without --again", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-relay-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001", notice = "60000000-0000-4000-8000-0000000000a1";
+    const op = (n: number) => `70000000-0000-4000-8000-0000000001a${n}`;
+    const journal = new FileGroupSendJournal(directory);
+    const clock = "2026-12-22T02:00:00.000Z";
+    await journal.rememberTarget(group, { conversationId: "123@chatroom", mode: "observe", at: clock });
+    const runs: string[] = [];
+    const io = (run: Partial<GroupSendRun> = { exitCode: 0 }): GroupSendIO => ({ body: async () => "明天 10 点停机", command: "wx-send \"$1\"",
+      run: async (_command, _target, text) => { runs.push(text); return { exitCode: null, detail: "x", ...run }; }, journal, now: () => clock });
+    const away = coordinator();
+    away.fail.judge = away.fail.late = new CliApiError(503, "HTTP_503", null, true);
+    const relay = (c: ReturnType<typeof coordinator>, operation: string, more: Record<string, string | true> = {}, run?: Partial<GroupSendRun>) =>
+      groupCommand(args(["send"], { group, operation, "for-notice": notice, ...more }), c, projectId, io(run));
+
+    // The gate is away and the send's end is never seen: it may have reached the group.
+    await assert.rejects(relay(away, op(1), {}, { exitCode: null, detail: "120 秒没有结束", timedOut: true }), (e: GroupSendError) => e.code === "SEND_UNCERTAIN");
+    assert.equal(runs.length, 1);
+    // Relaying the same notice again from this machine is stopped, before the gate is asked or anything is sent.
+    away.calls.length = 0;
+    await assert.rejects(relay(away, op(2)), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED" && /可能已经发出，还没补记到协调者/.test(e.message) && /--again/.test(e.message));
+    assert.deepEqual([away.calls.length, runs.length], [0, 1]);
+    // --again: the group is to get it once more.
+    assert.equal((await relay(away, op(2), { again: true }) as { sendState: string }).sendState, "sent");
+    assert.equal(runs.length, 2);
+    // The gate answers again: both are recorded late against the notice, the one never seen to end with no result (possibly in the group).
+    delete away.fail.judge; delete away.fail.late;
+    away.calls.length = 0;   // the tries made while it was away do not count
+    await groupCommand(args(["send"], { group, operation: "after-relay" }), away, projectId, io());
+    const late = away.calls.filter(([tail]) => tail.endsWith("/late")).map(([tail, body]) => [tail.split("/")[1], (body as { sent: boolean | null }).sent, (body as { noticeId?: string }).noticeId]);
+    assert.deepEqual(late, [[op(1), null, notice], [op(2), true, notice]]);
+    // Recorded now, and still remembered here: the same notice is still not relayed a third time without --again; split sends are told what to do.
+    await assert.rejects(relay(away, op(3)), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED" && /分几段发的，第二段起每段都要加 --again/.test(e.message));
+    // An operation's own retry is never stopped by itself: the one sent with --again settles as sent.
+    assert.equal((await relay(away, op(2)) as { sendState: string }).sendState, "sent");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("group send relaying a notice: an old operation only asked about (the gate stopped it) is checked too when it is tried again after another relayed the notice", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-relay-old-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001", notice = "60000000-0000-4000-8000-0000000000b1";
+    const journal = new FileGroupSendJournal(directory);
+    const io = (): GroupSendIO => ({ body: async () => "周六停机", command: "wx-send \"$1\"", run: async () => ({ exitCode: 0, detail: "sent" }), journal, now: () => "2026-12-22T02:00:00.000Z" });
+    const relay = (c: ReturnType<typeof coordinator>, operation: string) => groupCommand(args(["send"], { group, operation, "for-notice": notice }), c, projectId, io());
+    const stopped = coordinator({ verdict: "blocked" });
+    await assert.rejects(relay(stopped, "old-op"), (e: GroupSendError) => e.code === "SEND_BLOCKED");   // asked only, nothing sent
+    assert.equal(((await relay(coordinator(), "new-op")) as { sendState: string }).sendState, "sent");
+    await assert.rejects(relay(stopped, "old-op"), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED", "the old operation, tried again, meets the relay made since");
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

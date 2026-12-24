@@ -59,7 +59,7 @@ export function undeliveredText(copy: { groupId: string; groupLabel: string | nu
 /** The words the assistant gets: the notice as the author wrote it, then how to relay it. */
 export function groupNoticeText(delivery: Pick<WaitingGroupNoticeDelivery, "noticeId" | "groupId" | "authorActorId" | "text">): string {
   return [`${delivery.authorActorId} 发给几个群的通知：`, "", delivery.text, "",
-    `要不要转到群里、怎么说，由你决定；要转，就用 evoloop group send --group ${delivery.groupId} --for-notice ${delivery.noticeId} --operation <键> --text <要发的话>，经发送闸门，这样记得到是哪条通知发进了群。`].join("\n");
+    `要不要转到群里、怎么说，由你决定；要转，就用 evoloop group send --group ${delivery.groupId} --for-notice ${delivery.noticeId} --operation <键> --text <要发的话>，经发送闸门，这样记得到是哪条通知发进了群。一条最多 2000 字，要分几段发的，第二段起每段加 --again（不然会被当成重复转发拦下）。`].join("\n");
 }
 
 export class GroupNoticePump {

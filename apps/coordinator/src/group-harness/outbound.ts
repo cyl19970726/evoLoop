@@ -21,7 +21,8 @@ export interface OutboundRequest { outboundId: string; groupId: string; text: st
  */
 export interface OutboundReply { outbound: GroupOutbound; conversationId?: string; provider?: string; mode: SendGateMode; repeated: boolean }
 /** A message the CLI sent while the gate could not be reached, recorded afterwards with what the send command did. */
-export interface LateOutboundRequest extends OutboundRequest { sent: boolean; detail: string | null; sentAt: string }
+/** `sent` null: the send started and its end was never seen (it timed out): recorded as let through with no result, which may be in the group. */
+export interface LateOutboundRequest extends OutboundRequest { sent: boolean | null; detail: string | null; sentAt: string }
 export interface LateOutboundStore extends OutboundStore {
   markSent(id: string, result: { sent: boolean; detail: string | null; at: string }): Promise<GroupOutbound | null>;
 }
@@ -101,6 +102,8 @@ export async function recordLateOutbound(store: LateOutboundStore, practices: (g
   const sentAt = Date.parse(request.sentAt), at = Number.isNaN(sentAt) || sentAt > Date.parse(now) || sentAt < Date.parse(now) - 7 * 86_400_000 ? now : new Date(sentAt).toISOString();
   const judged = await submitOutbound(store, practices, actor, request, at, "observe");
   if (judged.outbound.verdict === "blocked") return judged.outbound;
+  // A send whose end was never seen keeps no result (pending): it may have reached the group, and it is counted so (a notice's mayBeInGroup).
+  if (request.sent === null) return judged.outbound;
   const detail = `${LATE_DETAIL_PREFIX}${request.detail ? `：${request.detail}` : ""}`.slice(0, 500);
   return await store.markSent(request.outboundId, { sent: request.sent, detail, at }) ?? judged.outbound;
 }
