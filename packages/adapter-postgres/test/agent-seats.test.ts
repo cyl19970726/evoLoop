@@ -91,12 +91,13 @@ const send = (seatId: string, content: string, whenBusy: "interject" | "queue" =
 const inSession = async (sessionId: string) => (await pool.query(`SELECT content,state FROM session_message WHERE project_id=$1 AND session_id=$2
   ORDER BY created_at,message_id`, [projectId, sessionId])).rows.map(row => `${row.content}:${row.state}`);
 /** A message whose Turn is under way: the Session is busy. */
+// Stamped a second back: the commands stamp these rows with this process's millisecond clock, and a stamp may not go backwards.
 async function running(sessionId: string, content: string) {
   const messageId = randomUUID();
   await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
-    VALUES($1,$2,$3,'owned',$4,'owner',$5,'processing',1,now() - interval '1 minute',now())`, [projectId, messageId, randomUUID(), sessionId, content]);
+    VALUES($1,$2,$3,'owned',$4,'owner',$5,'processing',1,now() - interval '1 minute',now() - interval '1 second')`, [projectId, messageId, randomUUID(), sessionId, content]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
   return messageId;
 }
@@ -979,7 +980,7 @@ test("what people read about a change of main Session names no setting and no Se
 async function dispatched(messageId: string, sessionId: string) {
   await pool.query("UPDATE session_message SET state='processing',version=version+1 WHERE message_id=$1", [messageId]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
-      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`,
+      native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now() - interval '1 second',now() - interval '1 second')`,
     [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
 }
 const gatePhase = async (sessionId: string) =>
