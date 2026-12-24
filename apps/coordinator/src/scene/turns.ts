@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { Doings } from "./doings.js";
 import { SNAPSHOT_LIMITS, type Shadow, type Snapshot, type Unsaved } from "./shadow.js";
+import type { Closed, Unlisted } from "./walk.js";
 
 /** How long a Turn's start may wait for its copy. The runtimes take an admission of at most 5 seconds. */
 export const START_WAIT_MS = 1_500;
@@ -22,6 +23,8 @@ export interface Mark {
   missed?: true;
   /** `start` only: what the working directory held, as one object (`Shadow.listed`). Null: it was too much to list, so no file is surely new. */
   list?: string | null;
+  /** `start` only: directories that could not be entered, and why there is no list. */
+  closed?: Closed[]; unlisted?: Unlisted;
   /** `end` only: what of this Turn cannot be put down to the agent, and what may be done with each file it changed. */
   unsure?: string[]; perms?: Record<string, number>;
   /** `end` only: when the agent's steps were, to know later what one of them started. */
@@ -75,10 +78,10 @@ export class TurnMarks {
     let late = false;
     const work = this.serial(async () => {
       this.displaced = this.current && !endOf(this.current) ? this.current : null;
-      const [taken, list, away] = await Promise.all([this.copy(), this.shadow.list(), this.shadow.lookedAwayFrom()]);
+      const [taken, listed, away] = await Promise.all([this.copy(), this.shadow.list(), this.shadow.lookedAwayFrom()]);
       // The files git looks away from count as not copied, those of them that are there.
-      const there = away.length && list ? await this.shadow.listed(list) : null, snapshot = there ? { ...taken, altered: [...new Set([...taken.altered, ...away.filter(path => there.has(path))])] } : taken;
-      if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot, { list });
+      const { list } = listed, there = away.length && list ? await this.shadow.listed(list) : null, snapshot = there ? { ...taken, altered: [...new Set([...taken.altered, ...away.filter(path => there.has(path))])] } : taken;
+      if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot, listed);
       return !late;
     }).catch(error => { this.deps.note(`the start of a Turn was not copied: ${words(error)}`); return false; });
     let timer: NodeJS.Timeout | undefined;
@@ -171,7 +174,7 @@ export class TurnMarks {
   }
 
   private async write(turn: { ref: string | null; commit?: string; operationId: string; turnId: string | null; marks: Mark[] }, kind: Kind,
-    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed" | "list" | "unsure" | "perms" | "steps">> = {}): Promise<void> {
+    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed" | "list" | "closed" | "unlisted" | "unsure" | "perms" | "steps">> = {}): Promise<void> {
     const mark: Mark = { kind, tree: snapshot.tree, at: this.deps.now(), head: snapshot.head, branch: snapshot.branch, unsaved: snapshot.unsaved, altered: snapshot.altered,
       operationId: turn.operationId, turnId: turn.turnId, active: this.terminals.size > 0, ...extra };
     const ref = turn.ref ?? `${prefix}${String((await this.lastNumber()) + 1).padStart(10, "0")}`;

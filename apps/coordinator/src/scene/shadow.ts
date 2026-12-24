@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fields, git, type GitOptions } from "./git.js";
-import { parseWalk, walk, type Listed } from "./walk.js";
+import { parseWalk, walk, type Closed, type Listed, type Unlisted } from "./walk.js";
 
 /** One file above this size, or files above the other in one snapshot, are not kept: a disk full of copies would stop everything else. */
 export const SNAPSHOT_LIMITS = { fileBytes: 20 * 1024 * 1024, newBytes: 200 * 1024 * 1024 } as const;
@@ -146,7 +146,7 @@ export class Shadow {
     const asked = await this.asked([...staged.keys()]), out: string[] = [], any = [...asked].filter(([, what]) => what === "any").map(([path]) => path), ends = [...asked].filter(([, what]) => what === "ends").map(([path]) => path);
     if (any.length) { const now = await git(["hash-object", "--no-filters", "--stdin-paths"], { cwd: this.worktree, input: `${any.join("\n")}\n` }).then(a => a.text.trim().split("\n"), () => [] as string[]); any.forEach((path, i) => { if (now[i] !== staged.get(path)!.sha) out.push(path); }); }
     if (ends.length) {
-      const sizes = (await this.raw(["cat-file", "--batch-check=%(objectsize)"], { input: `${ends.map(path => staged.get(path)!.sha).join("\n")}\n` })).text.trim().split("\n"), text = await walk(this.worktree, { files: 1e6, ms: 20_000 }), there = text === null ? null : parseWalk(text);
+      const sizes = (await this.raw(["cat-file", "--batch-check=%(objectsize)"], { input: `${ends.map(path => staged.get(path)!.sha).join("\n")}\n` })).text.trim().split("\n"), { text } = await walk(this.worktree, { files: 1e6, ms: 20_000 }), there = text === null ? null : parseWalk(text);
       ends.forEach((path, i) => { if (String(there?.get(path)?.size ?? "") !== sizes[i]) out.push(path); });
     }
     return out;
@@ -281,10 +281,11 @@ export class Shadow {
   /** Frees what no ref names any more. This private repository only, and not while somebody reads from it. */
   async prune(): Promise<boolean> { if (this.readers) return false; await this.run(["prune", "--expire=now"]); return true; }
 
-  /** The names, sizes and identities of everything in the working directory, kept as one object; null when that was too much. */
-  async list(): Promise<string | null> {
-    const [text] = await Promise.all([walk(this.worktree), this.open()]);
-    return text === null ? null : (await this.run(["-c", "core.looseCompression=1", "hash-object", "-w", "--stdin"], { input: text })).text.trim();
+  /** The names, sizes and identities of everything in the working directory, kept as one object; none when that was too much. */
+  async list(): Promise<{ list: string | null; closed?: Closed[]; unlisted?: Unlisted }> {
+    const [{ text, closed, unlisted }] = await Promise.all([walk(this.worktree), this.open()]);
+    if (text === null) return { list: null, unlisted: unlisted ?? { why: "failed", dir: "" } };
+    return { list: (await this.run(["-c", "core.looseCompression=1", "hash-object", "-w", "--stdin"], { input: text })).text.trim(), ...closed.length ? { closed } : {} };
   }
   private listing: { sha: string; files: Map<string, Listed> } | null = null;
   async listed(sha: string): Promise<Map<string, Listed>> {

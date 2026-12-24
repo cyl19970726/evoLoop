@@ -29,7 +29,10 @@ export type SceneUndo =
       /** Services of the agent's that still run: they may write files again after an undo. Any other command that still runs makes the undo unavailable, with its name in `reason`. */
       running: SceneRunning[];
       /** Files that only got another name, both names among `paths`: shown as one line. When one of them is excluded, the other one stays as well. Left out when there is none. */
-      moved?: Array<{ from: string; to: string }> }
+      moved?: Array<{ from: string; to: string }>;
+      /** One sentence: why new and changed files are kept as `unsaved` this time (too many files to list before the Turn, a directory that cannot be read), and
+       * whether the next Turn will be the same. When nothing at all can go back it is in `reason`. */
+      unlisted?: string }
   | { available: false; reason: string;
       /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
        * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
@@ -42,7 +45,7 @@ export interface SceneChanges {
   tree: string | null;
   /** One sentence when this range cannot be given; `files` is then empty. */
   unavailable: string | null;
-  /** Changed or new files that could not be read (no permission, a filter that fails): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
+  /** Changed or new files that could not be read (no permission, a filter that fails), and directories that could not be entered before the latest Turn (with a `/` at the end): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
   unread?: string[];
   undo: SceneUndo;
 }
