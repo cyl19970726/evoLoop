@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Snapshot } from "../src/shared/bridge";
-import { openCount, placesInOrder, type GoalMap } from "../src/shared/goal-map";
+import { goalTitle, openCount, placesInOrder, type GoalMap } from "../src/shared/goal-map";
+import { requestHandler } from "../src/main/requests";
 import { whyNothing } from "../src/renderer/pages/ReadState";
 import { cameFrom, samePlace, type Place } from "../src/renderer/shell/places";
 import { goalMap } from "./fixture/goal-map";
@@ -64,4 +65,25 @@ test("a Task opened from a Task goes back one at a time, and the sidebar marks w
   assert.ok(samePlace(cameFrom(second), agent));
   assert.ok(!samePlace(agent, { kind: "agent", id: "b" }));
   assert.ok(samePlace({ kind: "goals" }, { kind: "goals" }));
+});
+
+test("a goal is called by its first line, without the marks of a heading", () => {
+  assert.equal(goalTitle({ outcome: "\n## 半小时办完第一件事\n\n怎样算达成" }), "半小时办完第一件事");
+  assert.equal(goalTitle({ outcome: "一行" }), "一行");
+  assert.equal(goalTitle({ outcome: " \n" }), "");
+});
+
+test("where the person was on the canvas is there after a restart, and nobody is asked about it when signing out", async t => {
+  const from = await service(t), dir = tempDir(t), first = client(t, dir), spaceId = await signedIn(first, from), text = JSON.stringify({ goal: uuid(6000), listTop: 40 });
+  const ask = (app: typeof first, name: string, input: object) => requestHandler(app, async () => undefined)(name, { spaceId, ...input });
+  assert.deepEqual(await ask(first, "place.read", { page: "goals" }), { ok: true, value: { text: null } });
+  assert.ok((await ask(first, "place.write", { page: "goals", text })).ok);
+  assert.equal((await ask(first, "place.write", { page: "somewhere", text })).ok, false);
+  await first.stop();
+  const again = client(t, dir); await again.start();
+  assert.deepEqual(await ask(again, "place.read", { page: "goals" }), { ok: true, value: { text } });
+  const out = await ask(again, "account.logout", { discardUnsent: false });
+  assert.equal(out.ok && (out.value as { signedOut: boolean }).signedOut, true);
+  assert.equal((await signedIn(again, from)), spaceId);
+  assert.deepEqual(await ask(again, "place.read", { page: "goals" }), { ok: true, value: { text: null } });
 });

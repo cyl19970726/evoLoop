@@ -247,6 +247,9 @@ export const requestSchemas = {
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
   /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
+  /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals"]) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals"]), text: z.string().max(4000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
 } as const;
@@ -274,6 +277,9 @@ export interface RequestValues {
   "operation.look": OperationStanding;
   "draft.read": { text: string };
   "draft.write": null;
+  /** Null: nothing was kept. */
+  "place.read": { text: string | null };
+  "place.write": null;
   "external.open": null;
 }
 
