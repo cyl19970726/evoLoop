@@ -63,7 +63,8 @@ export const readTimes = (root = repoRoot) => JSON.parse(readFileSync(join(root,
 /**
  * `files` in `count` groups of about equal recorded time, longest first into the lightest group. Every file is in exactly one
  * group, whether it has a time or not (a new test counts as the median one), and each job computes the same groups.
- * The desktop client's files (`desktop-*`) are long and alike, so they are dealt first: no group gets a second while one has none.
+ * The desktop client's files (`desktop-*`) are long and alike, so they are dealt first, each to the lightest of the groups that
+ * have the fewest of them: no group gets a second while one has none.
  */
 export function splitBrowserTests(files, count, seconds) {
   if (!Number.isInteger(count) || count < 1 || count > files.length)
@@ -71,9 +72,11 @@ export function splitBrowserTests(files, count, seconds) {
   const known = Object.values(seconds).sort((a, b) => a - b), median = known[known.length >> 1] ?? 1;
   const of = file => seconds[file] ?? median;
   const dealtFirst = file => Number(file.includes("/desktop-"));
-  const groups = Array.from({ length: count }, () => ({ total: 0, files: [] }));
+  const groups = Array.from({ length: count }, () => ({ total: 0, first: 0, files: [] }));
   for (const file of [...files].sort((a, b) => dealtFirst(b) - dealtFirst(a) || of(b) - of(a) || (a < b ? -1 : 1))) {
-    const lightest = groups.reduce((best, group) => group.total < best.total ? group : best);
+    const held = group => dealtFirst(file) ? group.first : 0;
+    const lightest = groups.reduce((best, group) => held(group) < held(best) || held(group) === held(best) && group.total < best.total ? group : best);
+    lightest.first += dealtFirst(file);
     lightest.files.push(file);
     lightest.total += of(file);
   }

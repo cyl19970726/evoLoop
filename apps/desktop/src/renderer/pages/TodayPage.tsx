@@ -7,7 +7,7 @@ import { AlertTriangle, Check } from "lucide-react";
 import { stillWaiting, type TeamMember } from "../../shared/team";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
-import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
+import { ask, useLink, useListIf, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { taskFacts } from "./task";
@@ -51,7 +51,10 @@ const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" c
 /** What is shown was read before, and reading it again failed. */
 const stale = (read: Snapshot<unknown>): boolean => !!read.data && read.freshness === "failed";
 
-export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
+/** A card's own session is named as a row of the team is; this begins its id, so that pressing it goes to the session. */
+const ownCard = "own:";
+
+export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onOpenSession: (sessionId: string) => void }) {
   const { id: spaceId, actorId } = useSpace();
   const decisions = useResource("decisions"), teamRead = useResource("team"), workRead = useResource("openWork"), closingsRead = useResource("closings");
   const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap");
@@ -65,7 +68,15 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   const open = decisions.data ? stillWaiting(decisions.data, new Date(now)) : null, trust = useTrust(decisions);
   const waiting = open ? waitingInOrder(open) : [];
   const members = team?.members ?? [];
-  const memberOf = (sessionId: string): TeamMember | undefined => members.find(member => member.sessionIds.includes(sessionId));
+  // What one's own session asks stands here too, under its title.
+  const ownAllowed = useResource("ownOptions").data?.allowed === true;
+  const ownAsking = useListIf("ownSessions", ownAllowed);
+  const memberOf = (sessionId: string): TeamMember | undefined => {
+    const found = members.find(member => member.sessionIds.includes(sessionId));
+    const own = found ? undefined : ownAsking.data?.find(item => item.sessionId === sessionId);
+    return found ?? (own && { id: ownCard + own.id, name: own.title, roleId: "", chat: { seatId: own.seatId }, sessionId, state: own.activity, sessionIds: [sessionId] });
+  };
+  const openSpeaker = (id: string) => id.startsWith(ownCard) ? onOpenSession(id.slice(ownCard.length)) : onOpenAgent(id);
   // With two seats of one role a Task does not say whose it is: nobody is named rather than the first.
   const memberOfRole = (roleId: string): TeamMember | undefined => { const of = members.filter(member => member.roleId === roleId); return of.length === 1 ? of[0] : undefined; };
 
@@ -188,7 +199,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
             renderStop={stop => <StopCard stop={stop} chat={stop.member.chat!} slots={releases} onOpenAgent={onOpenAgent} />}
             said={new Map(late.map(item => [item.id, item.answer]))}
             gone={(id, name) => (id.startsWith("stop:") ? releasedSeen(id, name) : answeredSeen(id)).line}
-            now={now} memberOf={memberOf} onOpenAgent={onOpenAgent}
+            now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
           {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事"

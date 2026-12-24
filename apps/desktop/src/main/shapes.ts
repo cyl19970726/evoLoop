@@ -1,0 +1,30 @@
+/**
+ * Whether an answer is at least put together as the contract says: the containers the pages go through. One that is not is treated as not read,
+ * so that a service and a client that disagree never take the window down. Only what every service has had since it had the path is asked for.
+ */
+import type { ResourceName } from "../shared/resources";
+import type { SceneRead } from "../shared/scene";
+
+type Check = (body: unknown) => boolean;
+const object: Check = body => typeof body === "object" && body !== null && !Array.isArray(body);
+const at = (body: unknown, key: string): unknown => object(body) ? (body as Record<string, unknown>)[key] : undefined;
+const lists = (...keys: string[]): Check => body => keys.every(key => Array.isArray(at(body, key)));
+const holds = (key: string): Check => body => object(at(body, key));
+const list: Check = body => Array.isArray(body);
+
+const resources: Record<ResourceName, Check> = {
+  decisions: lists("items"), team: lists("members"), tasks: lists("items"), documents: lists("items"), goals: lists("items"), taskHandoffs: lists("items"),
+  task: holds("task"), document: holds("document"), stages: list, taskRevisions: list, inputs: list, milestones: lists("stages"), goalMap: lists("goals", "stages", "tasks"),
+  seat: body => Array.isArray(at(at(body, "detail"), "segments")) && lists("held", "unconfirmed")(body),
+  ownOptions: body => typeof at(body, "allowed") === "boolean" && lists("repositories", "models")(body),
+  ownSessions: body => Array.isArray(body) && body.every(item => ["id", "seatId", "sessionId"].every(key => typeof at(item, key) === "string")),
+  goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
+  // Put together by this client from what it read.
+  taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object,
+};
+const scenes: Record<SceneRead["name"], Check> = {
+  changes: lists("files"), tree: lists("items"), processes: lists("commands", "services"), file: body => typeof at(body, "kind") === "string",
+};
+
+export const resourceFits = (name: ResourceName, body: unknown): boolean => resources[name](body);
+export const sceneFits = (name: SceneRead["name"], body: unknown): boolean => scenes[name](body);
