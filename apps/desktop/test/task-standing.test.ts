@@ -13,8 +13,8 @@ const detail = (over: { boundary?: string; precondition?: string } = {}) => ({
   observations: [], closures: [],
   completion: over.boundary ? { boundary: over.boundary } : null,
 } as unknown as Facts);
-const map = (place: TaskPlace, waitingOn: string | null = null, asOf = at(2)): GoalMap => ({ asOf, goals: [], stages: [], truncated: false,
-  tasks: [{ id: "t1", title: "导出", goalId: null, stageId: null, place, since: null, waitingOn, waitingTaskId: null, owner: "开发甲", forYou: place === "waiting_you" }] });
+const map = (place: TaskPlace, waitingOn: string | null = null, asOf = at(2)): GoalMap => ({ asOf, today: "2026-10-01", timeZone: "UTC", goals: [], stages: [], truncated: false,
+  tasks: [{ id: "t1", title: "导出", goalId: null, stageId: null, place, since: null, waitingOn, waitingTaskId: null, owner: "开发甲", forYou: place === "waiting_you", closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
 const seen = (facts: Facts, list: GoalMap | null) => {
   const standing = standingOf(list, facts);
   return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing).map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
