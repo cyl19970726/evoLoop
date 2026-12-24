@@ -33,6 +33,8 @@ export class Doings {
   close(at: number): void { for (const step of this.steps) step.to ??= at; this.steps = this.steps.slice(-500); }
   /** When the steps of a Turn were, for its record. */
   times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).map(step => [step.from, step.to ?? Date.now()]); }
+  /** Steps from the records of before a restart. */
+  recall(times: Array<[number, number]>): void { this.steps.unshift(...times.map(([from, to]) => ({ id: "", from, to }))); }
   /** Whether something that began in this stretch was begun by a step. */
   within(from: number, to: number): boolean { return this.steps.some(step => to >= step.from && from <= (step.to ?? Date.now())); }
   step({ id, turnId, kind, running, durationMs, at }: Step): void {

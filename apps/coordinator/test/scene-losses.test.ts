@@ -167,7 +167,12 @@ test("a command that goes on after the Turn was stopped: nothing is undone under
   assert.match(reason, new RegExp(`^它开的命令还在跑：node（进程 ${watch.pid}）。停掉以后才能撤销`)); assert.ok(now.files.some(f => f.path === "ticks.txt"), "what it changed is shown all the same");
   const refused = await w.post("undo", { operationId: randomUUID(), turnId: "turn-1", expectedTree: now.tree }); assert.equal(refused.status, 409); assert.equal(w.read("a.txt"), "agent\n");
   w.restart(); assert.equal(((await seen(w)).undo as { reason: string }).reason, reason, "also after a restart");
-  await stop(watch); const { undo: offer } = await seen(w); assert.deepEqual(offer.available && [offer.paths, offer.running], [["a.txt"], []]);
+  // One Turn later nothing else is left to undo, or something is; the command of the Turn before is still said, also after a restart.
+  await w.turn(async id => { await w.command(id, () => w.put("ticks.txt", "agent\n")); await pause(200); }, "startTurn", randomUUID(), true); await pause(200);
+  assert.equal(((await seen(w)).undo as { reason: string }).reason, reason, "all it changed was written over again");
+  await w.turn(async id => { await w.command(id, () => w.put("a.txt", "agent again\n")); }, "startTurn", randomUUID(), true);
+  w.restart(); assert.equal(((await seen(w)).undo as { reason: string }).reason, reason, "a command of an earlier Turn");
+  await stop(watch); const { undo: offer } = await seen(w); assert.deepEqual(offer.available && [offer.paths, offer.running], [["a.txt"], []]); assert.deepEqual((await undo(w)).undone, ["a.txt"]); assert.equal(w.read("a.txt"), "agent\n");
   const w2 = await world(t); await w2.turn(async id => { await w2.command(id, async () => { w2.put("a.txt", "agent\n"); started.push(spawn("/bin/sh", ["-c", `"${process.execPath}" -e "require('http').createServer().listen(0, '127.0.0.1')" & wait`], { cwd: w2.wt, stdio: "ignore", detached: true })); await pause(500); }); }, "startTurn", randomUUID(), true);
   const { undo: beside } = await seen(w2); assert.ok(beside.available, (beside as { reason?: string }).reason); assert.deepEqual([beside.running.length, beside.running[0]?.name], [1, "node"]); assert.deepEqual((await undo(w2)).undone, ["a.txt"]);
 });

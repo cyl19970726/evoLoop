@@ -230,7 +230,7 @@ export class SceneService implements TurnStarts {
       if (!last || Date.now() - Date.parse(last.at) > RESTORE_MS) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经过了 7 天，或者没有这次撤销，拿不回来了");
       if (all.some(record => record.kind === "restore" && record.of === undoId)) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经恢复过了");
       const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
-      const { reason } = busy ? { reason: null } : await this.atWork(sessionId, place, await place.marks.latest()); if (reason) throw new DomainError("UNDO_UNAVAILABLE", reason);
+      const { reason } = busy ? { reason: null } : await this.atWork(sessionId, place); if (reason) throw new DomainError("UNDO_UNAVAILABLE", reason);
       if (busy) throw new DomainError("UNDO_UNAVAILABLE", busy === "working" ? "这一轮还在跑，停下来以后才能恢复" : "服务还没核清这一轮停没停，核清以后才能恢复");
       const now = await this.unchanged(place, request.expectedTree), without = new Set([...now.altered, ...now.unsaved.map(file => file.path)]);
       const back = await plan(place.shadow, last.result, last.changes.filter(c => !without.has(c.path)), now.tree);
@@ -260,9 +260,8 @@ export class SceneService implements TurnStarts {
     return now;
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
-  private async atWork(sessionId: string, place: Place, turn: TurnRecord | null): Promise<{ services: SceneRunning[]; reason: string | null }> {
-    const steps = turn ? endOf(turn)?.steps ?? [] : [], all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [],
-      startedIn: (from, to) => place.marks.doings.within(from, to) || steps.some(step => to >= step[0] && from <= step[1]) });
+  private async atWork(sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
+    const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
     const others = all.filter(one => one.port === null), names = others.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、");
     return { services: all.filter(one => one.port !== null), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
   }
@@ -280,8 +279,9 @@ export class SceneService implements TurnStarts {
     if (last?.kind === "undo") return no("这一轮已经撤销了", last);
     if (now.head !== start.head || now.branch !== start.branch || turn.marks.some(mark => mark.head !== start.head)) return no("这一轮已经提交过，或者换了分支，不能再撤销");
     const todo = await planTurn(shadow, turn, now);
-    if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no(todo.kept.length ? "这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的" : "这一轮没有改文件");
-    const { services, reason } = await this.atWork(sessionId, place, turn); if (reason) return no(reason);
+    if (!todo.changes.length && !todo.kept.length) return no("这一轮没有改文件");
+    const { services, reason } = await this.atWork(sessionId, place); if (reason) return no(reason);
+    if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no("这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的");
     return { undo: { available: true, turnId: turn.turnId, files: todo.changes.length, paths: todo.changes.map(c => c.path), kept: todo.kept, running: services }, plan: todo, undone: null };
   }
 

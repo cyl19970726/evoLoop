@@ -186,6 +186,13 @@ export class TurnMarks {
     const last = (await this.shadow.refs(prefix)).at(-1);
     return last ? this.read(last) : null;
   }
+  /** Whether one of the agent's steps ran in this stretch, in any Turn there still is a record of. */
+  async stepAt(): Promise<(from: number, to: number) => boolean> {
+    await (this.recalled ??= (async () => { for (const ref of (await this.shadow.refs(prefix)).slice(0, this.current ? -1 : undefined)) this.doings.recall(endOf(await this.read(ref))?.steps ?? []); })()
+      .catch(error => { this.recalled = null; throw error; }));
+    return (from, to) => this.doings.within(from, to);
+  }
+  private recalled: Promise<void> | null = null;
   private async read({ ref, commit }: { ref: string; commit: string }): Promise<TurnRecord> {
     const marks = (await this.shadow.run(["log", "--reverse", "-z", "--format=%B", commit])).text.split("\0").filter(text => text.trim()).map(text => JSON.parse(text) as Mark);
     return { ref, commit, operationId: marks[0]!.operationId, turnId: marks.at(-1)!.turnId, marks };
