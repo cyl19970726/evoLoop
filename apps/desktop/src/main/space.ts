@@ -8,9 +8,9 @@ import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
-import { branchesFit, resourceFits, sceneFits, sessionFits } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import type { OwnSession, OwnSessionBranch } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
@@ -503,11 +503,21 @@ export class Space {
     return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
   }
   /** Asked of the service each time: which of them are in use changes without a word. */
-  async branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
+  branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
+    return this.ask("ownBranches", `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`, branchesFit);
+  }
+  /** Whether one was made after all, when the answer to making it never came. Null: the service has none under this ID. */
+  async findOwn(id: string): Promise<Reply<OwnSession | null>> {
+    const reply = await this.ask<OwnSession>("ownSession", `/own-sessions/${id}`, sessionFits);
+    return !reply.ok && reply.error.code === "NOT_FOUND" ? { ok: true, value: null } : reply;
+  }
+  /** What there is to deal with before one is ended, as it is at this moment. */
+  ending(id: string): Promise<Reply<OwnSessionEnding>> { return this.ask("ownEnding", `/own-sessions/${id}/ending`, endingFits); }
+  private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean): Promise<Reply<T>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
     try {
-      const value = await this.deps.api.read<OwnSessionBranch[]>(projectPath(this.deps.info.projectId, `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`));
-      if (!branchesFit(value)) throw this.unfit("ownBranches");
+      const value = await this.deps.api.read<T>(projectPath(this.deps.info.projectId, path));
+      if (!fits(value)) throw this.unfit(name);
       return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }

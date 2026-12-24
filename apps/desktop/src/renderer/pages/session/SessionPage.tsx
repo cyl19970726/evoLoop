@@ -11,6 +11,7 @@ import { Bubble } from "../agent/RowView";
 import { Said } from "../agent/Said";
 import { Scene } from "../scene/Scene";
 import { Act } from "./Act";
+import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
 import { justMade } from "./made";
 
@@ -36,12 +37,13 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";
-  // Put aside or over: its conversation is read, and there is no box.
-  const over = session.state === "kept" || session.state === "ending" || session.state === "ended" ? session.state : null;
-  const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
-    : over === "kept" ? "先留着了，接着做以后才能说" : over ? "会话已经结束" : null;
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
+  const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
+  const [ending, setEnding] = useState(false);
+  const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
+    : over === "kept" ? "先留着了，接着做以后才能说" : over ? "会话已经结束" : null;
   // Once the words are in the Session the list no longer has them, and the conversation is read a moment later: they stay until it shows them.
   const [first, setFirst] = useState(session.firstMessage);
   if (session.firstMessage && session.firstMessage.messageId !== first?.messageId) setFirst(session.firstMessage);
@@ -56,8 +58,19 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
     point(null);
     return null;
   };
-  const head = <PageHead title={session.title} back={back} long actions={right.open ? undefined
-    : <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>} />;
+  const mayEnd = session.state !== "preparing" && session.state !== "ended";
+  const head = <>
+    <PageHead title={session.title} back={back} long actions={<>
+      {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
+      {!right.open && <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>}
+    </>} />
+    {/* What the service could not do when last asked, such as a pull request that was not made. */}
+    {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+      <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
+      {mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
+    </div>}
+    {ending && <EndDialog session={session} onClose={() => setEnding(false)} />}
+  </>;
   // One's own session begins with words: it never asks for the first ones.
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (

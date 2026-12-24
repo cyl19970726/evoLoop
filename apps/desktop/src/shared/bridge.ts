@@ -11,10 +11,13 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
-import { ownSessionCreateRequest, type OwnSession, type OwnSessionBranch } from "@evoloop/contracts/own-sessions";
+import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
+
+/** What the dialog before ending shows. The last three are newer than some services, which say nothing of them. */
+export type Ending = OwnSessionEnding & { unbranched?: number; unsent?: Array<{ messageId: string; text: string }>; ignored?: { names: string[]; more: number } };
 
 export interface Failure {
   /** The service's own code when it answered with one; otherwise one of `localCodes`. */
@@ -277,6 +280,10 @@ export const requestSchemas = {
   "own.retry": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.resume": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.branches": z.strictObject({ spaceId, repository: z.string().min(1).max(100), q: z.string().max(250) }),
+  "own.ending": z.strictObject({ spaceId, id: z.uuid() }),
+  "own.find": z.strictObject({ spaceId, id: z.uuid() }),
+  /** `expectedTree` and `expectedVersion` are the ones the person was shown: the service refuses when either moved. */
+  "own.end": z.strictObject({ spaceId, id: z.uuid(), end: ownSessionEndRequest.extend({ dropUnsent: z.array(z.uuid()).max(500).optional() }) }),
   /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
   "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
@@ -287,7 +294,8 @@ export const requestSchemas = {
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
   "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional() }),
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional(), text: z.string().max(16_000) }),
+  /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
 } as const;
@@ -327,6 +335,9 @@ export interface RequestValues {
   "own.retry": OwnSession;
   "own.resume": OwnSession;
   "own.branches": OwnSessionBranch[];
+  "own.ending": Ending;
+  "own.find": OwnSession | null;
+  "own.end": OwnSession;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };

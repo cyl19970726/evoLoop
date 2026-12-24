@@ -1,0 +1,7 @@
+/* The colours of a file's words, as the drawing has them; the library's own style sheets are not used. */
+.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-type, .hljs-selector-tag, .hljs-tag .hljs-name { color: #a9b8e8; }
+.hljs-string, .hljs-regexp, .hljs-attr, .hljs-symbol, .hljs-addition { color: #b5cfa8; }
+.hljs-number, .hljs-variable.constant_ { color: #d9b98c; }
+.hljs-title, .hljs-section, .hljs-selector-class, .hljs-selector-id { color: #e3d3a6; }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--text-muted); }
+.hljs-deletion { color: var(--text-secondary); }
