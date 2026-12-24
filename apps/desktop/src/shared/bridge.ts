@@ -281,7 +281,8 @@ export const requestSchemas = {
   /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
   "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
   /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
-  "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid() }),
+  // `exclude`: files that would go back and are to stay (a service from before it refuses the field, and the page then offers no choice).
+  "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid(), exclude: z.array(z.string().min(1).max(4096)).max(5000).optional() }),
   "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
   /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
   /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
@@ -290,7 +291,7 @@ export const requestSchemas = {
   "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  /** A picture of it, which is then out of the way until `preview.live`. */
+  /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
   "preview.live": z.strictObject({ spaceId, sessionId: z.uuid() }),

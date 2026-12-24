@@ -1,16 +1,23 @@
-/** 提交并创建 PR, asked of the agent: remembered while the window lives, so that another tab does not offer it again. */
-import { useState } from "react";
+/** 提交并创建 PR, asked of the agent: remembered while the window lives, so that another tab does not offer it again. What counts is what the
+ * service says, a PR or a Turn under way: with neither, a little after the press or after the last Turn seen, it can be asked again. */
+import { useEffect, useRef, useState } from "react";
 
-/** `before`: pressed while a Turn ran, which is not the one that will do it. */
-type Phase = "before" | "waiting" | "running";
-const asked = new Map<string, Phase>();
+/** When it was pressed, or a Turn that may be the one doing it was last seen. */
+const asked = new Map<string, number>();
+/** For the Turn to show as running. */
+const grace = 30_000;
 
 export function useAskedForPr(sessionId: string, working: boolean): [boolean, () => void] {
   const [, draw] = useState(0);
-  const phase = asked.get(sessionId);
-  // Forgotten once the Turn that came of it is over: without a PR by then it can be asked again.
-  if (phase === "before" && !working) asked.set(sessionId, "waiting");
-  else if (phase === "waiting" && working) asked.set(sessionId, "running");
-  else if (phase === "running" && !working) asked.delete(sessionId);
-  return [asked.has(sessionId), () => { asked.set(sessionId, working ? "before" : "waiting"); draw(count => count + 1); }];
+  const was = useRef(working);
+  if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
+  was.current = working;
+  let at = asked.get(sessionId);
+  if (at !== undefined && !working && Date.now() - at >= grace) { asked.delete(sessionId); at = undefined; }
+  useEffect(() => {
+    if (at === undefined || working) return;
+    const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
+    return () => clearTimeout(timer);
+  }, [at, working]);
+  return [at !== undefined, () => { asked.set(sessionId, Date.now()); draw(count => count + 1); }];
 }
