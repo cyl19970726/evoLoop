@@ -16,7 +16,8 @@ import { LongList } from "../../list/LongList";
 import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
-import { Composer } from "./Composer";
+import { Composer, type ComposerExtras } from "./Composer";
+import { Said } from "./Said";
 import { ChatContext, type ChatActions } from "./context";
 import { saidGoOn } from "./goOn";
 import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
@@ -68,7 +69,11 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, above }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> | undefined }) {
+export function Chat({ who, target, head, onOpenAgent, above, composer, opening }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> | undefined;
+  /** What the box of this page has beyond words. */
+  composer?: ComposerExtras;
+  /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
+  opening?: ReactNode }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id;
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -180,7 +185,7 @@ export function Chat({ who, target, head, onOpenAgent, above }: { who: Speaker; 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
-          : nothing ? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
+          : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
           : <LongList ref={list} key={name} name={name} label="对话" items={rows} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
               startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
               onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
@@ -203,7 +208,7 @@ export function Chat({ who, target, head, onOpenAgent, above }: { who: Speaker; 
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} {...composer} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>}
     </ChatContext.Provider>
   );
@@ -277,7 +282,7 @@ function Outgoing({ message, target, begun = false, releasable, onWithdrawn }: {
         }} />
           : waits && (!("seatId" in target) || message.queued || unsaid) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
       </p>}>
-      {message.content}
+      <Said text={message.content} />
     </Bubble>
   );
 }
