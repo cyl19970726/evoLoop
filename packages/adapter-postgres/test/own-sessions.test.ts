@@ -312,7 +312,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
   fields(renamed, session);
   const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
-  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, repositories: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
   const kept = await call<OwnSession>("POST", `/${made.id}/end`,
     { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
   fields(kept, session);
@@ -555,6 +555,7 @@ test("11 a repository made inside the worktree is kept whole, and one with no co
     const seen = await service.ending(owner, projectId, view.id);
     assert.ok(seen.changes!.files >= 1);
     assert.deepEqual(seen.ignored.names, []);
+    assert.deepEqual(seen.repositories, ["tools/inner"]);
     await finishWith(view.id, "discard");
     assert.equal((await drive(view.id)).state, "ended");
     const kept = unpack(view.id, "tools/inner");
@@ -576,10 +577,26 @@ test("11b a repository the branch only points at is kept too, beside a real subm
   inner(tree, "inner");
   git(tree, "add", "inner");
   git(tree, "commit", "-am", "指针和子模块");
-  assert.equal((await service.ending(owner, projectId, view.id)).changes!.files, 0);
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.equal(seen.changes!.files, 0);
+  // Nothing to commit in the outer repository, and still named: what is not saved inside would be lost with the worktree.
+  assert.deepEqual(seen.repositories, ["inner"]);
   await finishWith(view.id, "plain");
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal(readFileSync(join(unpack(view.id, "inner"), "work.txt"), "utf8"), "只在里面\n");
+});
+
+test("11d repositories inside one of them go with it, and one that appears after the look refuses the ending", async () => {
+  const { view, tree } = await started("一层套一层");
+  inner(inner(tree, "outer"), "deeper", false);
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.deepEqual(seen.repositories, ["outer"]);
+  inner(tree, "later");
+  await assert.rejects(endWith(view.id, "discard", seen), code("CHANGES_MOVED"));
+  await finishWith(view.id, "discard");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal(readFileSync(join(unpack(view.id, "outer"), "deeper", "loose.txt"), "utf8"), "没提交\n");
+  assert.equal(existsSync(keptFile(view.id, "later")), true);
 });
 
 test("11c a repository too large to keep is named in the box as not saved", async () => {
@@ -589,6 +606,7 @@ test("11c a repository too large to keep is named in the box as not saved", asyn
   truncateSync(join(tree, "huge", "data.bin"), 300 * 1024 * 1024);
   const seen = await service.ending(owner, projectId, view.id);
   assert.deepEqual(seen.ignored.names, [`huge/（${ownSessionUnsaved}）`]);
+  assert.deepEqual(seen.repositories, []);
   await finishWith(view.id, "discard");
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal(existsSync(keptFile(view.id, "huge")), false);
@@ -666,6 +684,18 @@ test("9 what changed inside an ignored directory that was already there is liste
     const clean = await service.ending(owner, projectId, only.view.id);
     for (let n = 0; n < 25; n++) writeFileSync(join(only.tree, "node_modules", "big", `${n}.js`), "x\n");
     await assert.rejects(endWith(only.view.id, "plain", clean), code("CHANGES_MOVED"));
+  });
+});
+
+test("12 a listed ignored file that changes again after the owner looked refuses the ending", async () => {
+  await preparing("", async () => {
+    const { view, tree } = await started("看过之后内容又变了");
+    writeFileSync(join(tree, "late.env"), "一\n");
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(seen.ignored.names, ["late.env"]);
+    writeFileSync(join(tree, "late.env"), "二二\n");
+    await assert.rejects(endWith(view.id, "plain", seen), code("CHANGES_MOVED"));
+    assert.notEqual((await service.ending(owner, projectId, view.id)).tree, seen.tree);
   });
 });
 

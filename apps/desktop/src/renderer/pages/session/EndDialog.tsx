@@ -1,8 +1,8 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Clock, FileDiff, GitBranch, GitCommitHorizontal, MessageSquare, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
-import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
+import { ownSessionPartialDirectory, type OwnSession, type OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { operationFor } from "./operation";
@@ -43,7 +43,7 @@ export function EndDialog({ session, onClose }: { session: OwnSession; onClose: 
   const stands = seen?.stands, changes = stands?.changes?.files ? stands.changes : null;
   const request = !!session.branch && session.state !== "failed" && !!(changes || stands?.unpushed);
   const off = !seen || busy || offline;
-  const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.more ?? 0);
+  const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.partial?.length ?? 0) + (gone?.more ?? 0);
   // What is saved before the changes are thrown away does not take in what git is told to ignore.
   const left = [waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount ? `被忽略的 ${goneCount} 个文件不在存的那份里。` : ""].join("");
   if (discarding && changes) return <ConfirmDialog open danger title={`丢掉 ${changes.files} 个文件的改动？`} description={`丢掉前会存一份，留 7 天。${left}`} confirmLabel="丢掉并结束"
@@ -68,12 +68,23 @@ export function EndDialog({ session, onClose }: { session: OwnSession; onClose: 
             </Stands>}
             {!!stands.services.length && <Stands icon={Server} name={stands.services.length > 1 ? `开发服务 ${stands.services.length}` : "开发服务"}>结束后停掉</Stands>}
             {!!stands.terminals.length && <Stands icon={SquareTerminal} name={`终端 ${stands.terminals.length}`}>结束后关掉</Stands>}
+            {stands.unread?.map(part => <Stands key={part} icon={PARTS[part].icon} name={PARTS[part].name}>没读到</Stands>)}
+            {!!stands.repositories?.length && <li className="flex gap-3 border-b border-border py-2.5 text-small">
+              <FolderGit2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
+              <div className="min-w-0 flex-1">
+                <p>里面另有的仓库，删之前整个存一份，留 7 天</p>
+                <ul aria-label="另有的仓库" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
+                  {stands.repositories.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
+                </ul>
+              </div>
+            </li>}
             {!!goneCount && <li className="flex gap-3 border-b border-border py-2.5 text-small">
               <Trash2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
               <div className="min-w-0 flex-1">
                 <p>结束会删掉，不留底</p>
                 <ul aria-label="会删掉的文件" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
                   {gone!.names.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
+                  {gone!.partial?.map(name => <li key={`partial ${name}`} className="break-all">{name}（{ownSessionPartialDirectory}）</li>)}
                 </ul>
                 {!!gone!.more && <p className="text-label text-text-secondary">另有 {gone!.more} 个</p>}
               </div>
@@ -91,6 +102,8 @@ export function EndDialog({ session, onClose }: { session: OwnSession; onClose: 
     </Dialog>
   );
 }
+
+const PARTS = { checks: { icon: Check, name: "检查" }, services: { icon: Server, name: "开发服务" }, terminals: { icon: SquareTerminal, name: "终端" } };
 
 function Stands({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
   return (

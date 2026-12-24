@@ -316,7 +316,14 @@ async function changedInside(cwd: string, directory: string, since: number): Pro
   }
   return { names, all: true };
 }
-export interface NewIgnored { names: string[]; partial: string[] }
+export interface NewIgnored {
+  names: string[];
+  partial: string[];
+  /** Size and times of each file in `names`, so that one changed again gives another mark. */
+  stamps?: string[];
+  /** The repositories that are packed whole: one that appears after the look is another mark. */
+  repositories?: string[];
+}
 /**
  * Ignored files and directories that appeared or changed since the worktree was made. In a directory that was already there the
  * files themselves are named; one with more than can be named is in `partial` instead.
@@ -342,8 +349,8 @@ export async function newIgnored(cwd: string): Promise<NewIgnored> {
  */
 export function markOf(content: string, ignored: NewIgnored | string | null): string {
   const part = typeof ignored === "string" ? ignored.slice(ignored.indexOf(".") < 0 ? ignored.length : ignored.indexOf("."))
-    : ignored && (ignored.names.length || ignored.partial.length)
-      ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial].join("\0")).digest("hex").slice(0, 20)}` : "";
+    : ignored && (ignored.names.length || ignored.partial.length || ignored.repositories?.length)
+      ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial, "", ...ignored.stamps ?? [], "", ...ignored.repositories ?? []].join("\0")).digest("hex").slice(0, 20)}` : "";
   return part ? `${content.slice(0, 40)}${part}` : content;
 }
 export type Standing = WorkingState & { ignored: NewIgnored; repositories: string[] };
@@ -356,8 +363,14 @@ export async function standing(cwd: string): Promise<Standing> {
   const repositories: string[] = [], unsaved: string[] = [];
   for (const path of await ownRepositories(cwd))
     if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
-  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial };
-  return { ...state, ignored: gone, repositories, mark: markOf(state.mark, gone) };
+  const stamps: string[] = [];
+  for (const name of ignored.names) {
+    if (name.endsWith("/")) continue;
+    const info = await lstat(join(cwd, name)).catch(() => null);
+    stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
+  }
+  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
+  return { ...state, ignored: gone, repositories, mark: markOf(state.mark, { ...gone, repositories }) };
 }
 
 // ---- what is kept of a worktree that goes ----

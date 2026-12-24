@@ -1729,7 +1729,12 @@ export class CodexAppServerAdapter implements RuntimePort {
       return {available:true,reason:terminalFailedTurn?
         'Owned full-profile Thread has a confirmed failed terminal Turn; recheck it after exact full resume before the next Turn':
         'Owned full-profile Thread has no active Turn; exact full policy is confirmed on resume and sent on the Turn',fingerprint};
-    }catch{return unavailable(UNREADABLE_THREAD);}
+    }catch(error){
+      // Only the engine saying it has no such Thread may be taken for one that is lost: a read that timed out, or a lost connection, says nothing about it.
+      const gone=error instanceof RuntimeServerError&&error.method==='thread/read'&&
+        (error.category==='thread_unavailable'||error.category==='rollout_not_found');
+      return unavailable(gone?UNREADABLE_THREAD:'Owned native Thread read did not finish');
+    }
   }
 
   /** Caller first persists the ordinary message dispatch; one operation gets one native start. */

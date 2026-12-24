@@ -91,8 +91,11 @@ export interface OwnSessionEnding {
    * `names`, directories that were already there and hold more changes than are named one by one: say
    * `ownSessionPartialDirectory` of each. A repository inside the worktree too large to keep comes first in `names`, with
    * `ownSessionUnsaved` said of it.
-   * `tree` covers these names too, so a file that appears after the look refuses the ending. */
+   * `tree` covers these names and these files' size and times too, so one that appears or changes after the look refuses the ending. */
   ignored: { names: string[]; more: number; partial: string[] };
+  /** Repositories inside the worktree that are not its submodules, ignored ones aside: git saves at most a pointer to one, so
+   * each is packed whole, uncommitted files and history, before the worktree goes. One that cannot be is in `ignored.names`. */
+  repositories: string[];
   checks: SceneCheck | null;
   services: Array<Pick<SceneService, "pid" | "name" | "port">>;
   terminals: Array<{ id: string; title: string }>;

@@ -360,7 +360,7 @@ export class OwnSessionService {
       unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
       ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
         more: Math.max(0, ignored.names.length - IGNORED_NAMED) + Math.max(0, ignored.partial.length - IGNORED_NAMED) },
-      checks, services, terminals, unread };
+      repositories: state?.repositories.slice(0, IGNORED_NAMED) ?? [], checks, services, terminals, unread };
   }
 
   async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
