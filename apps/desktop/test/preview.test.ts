@@ -117,7 +117,7 @@ test("without the password nothing is done, and another port, another machine or
   assert.equal(refused.length, 2);
 });
 
-test("a page over http is kept from the print dialog, and keeps what its server said of it", async t => {
+test("a page keeps what its server said of it, and nothing is added that would make it behave otherwise than in a browser", async t => {
   const { port, proxy } = await scene(t);
   const policies = await new Promise<string[]>((done, failed) => {
     const out = request({ host: "127.0.0.1", port: proxy.port, path: `http://localhost:${port}/policed`, headers: { host: `localhost:${port}`, "proxy-authorization": password(proxy) } },
@@ -125,10 +125,7 @@ test("a page over http is kept from the print dialog, and keeps what its server 
     out.on("error", failed);
     out.end();
   });
-  assert.equal(policies.length, 2);
-  assert.equal(policies[0], "default-src 'self'");
-  assert.match(policies[1]!, /^sandbox allow-scripts allow-same-origin /);
-  assert.doesNotMatch(policies[1]!, /allow-modals/);
+  assert.deepEqual(policies, ["default-src 'self'"]);
 });
 
 test("an answer that nobody reads holds the server back instead of filling this application", async t => {
