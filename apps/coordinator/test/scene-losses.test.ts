@@ -247,11 +247,12 @@ test("a file Git was told to look away from has no copy: renamed, copied or put 
 });
 test("a terminal in an editor the owner opened from the Dock while the agent worked is not a command of the agent's", { skip: process.platform !== "darwin" }, async t => {
   const w = await world(t), app = join(w.root, "..", "Some Editor.app/Contents/MacOS/Some Editor"), pids = join(w.root, "..", "pids"); mkdirSync(join(app, ".."), { recursive: true }); symlinkSync(process.execPath, app);
-  t.after(() => { for (const pid of existsSync(pids) ? w.read("../pids").trim().split("\n") : []) try { process.kill(Number(pid), "SIGKILL"); } catch { /* gone */ } });
+  const both = () => existsSync(pids) ? w.read("../pids").trim().split("\n").map(Number) : [];
   const note = `require('fs').appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n')`, idle = `${note}; setInterval(() => {}, 1000)`;
   // As the Dock does it: the system is its parent, and the editor starts the terminal in the working tree.
-  await w.turn(async () => { w.put("a.txt", "agent\n");
+  try { await w.turn(async () => { w.put("a.txt", "agent\n");
     spawn("/bin/sh", ["-c", '"$0" -e "$1" "$2" "$3" &', app, `${note}; require('child_process').spawn(process.argv[1], ['-e', process.argv[2]], { cwd: ${JSON.stringify(w.wt)}, stdio: 'ignore', detached: true }); setInterval(() => {}, 1000)`, process.execPath, idle], { cwd: "/", stdio: "ignore" });
-    for (let i = 0; i < 80 && (!existsSync(pids) || w.read("../pids").trim().split("\n").length < 2); i++) await pause(50); await pause(200); });
-  assert.equal(w.read("../pids").trim().split("\n").length, 2, "both run"); assert.deepEqual((await undo(w)).undone, ["a.txt"]);
+    for (let i = 0; i < 80 && both().length < 2; i++) await pause(50); await pause(200); });
+  assert.equal(both().length, 2, "both run"); assert.deepEqual((await undo(w)).undone, ["a.txt"]);
+  } finally { for (const pid of both()) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
 });
