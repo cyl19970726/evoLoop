@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
@@ -412,6 +412,33 @@ test("a file and a directory of the same name: what the owner did there after th
   const four = await make({ "at/x.txt": "x\n" }, w => { gone(w, "at"); symlinkSync("a.txt", join(w.wt, "at")); }, w => { gone(w, "at"); w.put("at", "the owner's\n"); });
   assert.deepEqual([four.w.read("at"), four.done.undone], ["the owner's\n", ["a.txt"]]);
 });
+test("a change of the same size in the second the index was written is seen, also when that was the end of the second", async t => {
+  /** Writes other text of the same length in the second the file was last noted in, and puts the index at the very end of it. False: the second went by. */
+  const rewrite = (w: World, index: string, text: string) => {
+    const at = join(w.wt, "a.txt"), before = statSync(at); w.put("a.txt", text); const now = statSync(at), second = Math.floor(before.mtimeMs / 1000);
+    utimesSync(index, second + 0.9997, second + 0.9997); return [before.ctimeMs, now.mtimeMs, now.ctimeMs].every(ms => Math.floor(ms / 1000) === second);
+  };
+  const early = async () => { await pause(1_005 - Date.now() % 1_000); };
+  // The first copy is made from the owner's index, right after a commit.
+  for (let tries = 0; ; tries++) {
+    const w = await world(t, { "a.txt": "old\n", "b.txt": "1\n" }), index = w.git("rev-parse", "--path-format=absolute", "--git-path", "index").trim();
+    await early(); w.put("a.txt", "new\n"); w.git("add", "a.txt"); if (!rewrite(w, index, "own\n")) { assert.ok(tries < 9, "too slow"); continue; }
+    await w.turn(() => { w.put("a.txt", "agent\n"); w.put("b.txt", "agent\n"); }); await undo(w); assert.equal(w.read("a.txt"), "own\n"); break;
+  }
+  // Every look at the page has a copy of the private one.
+  for (let tries = 0; ; tries++) {
+    const w = await world(t, { "a.txt": "old\n" }), index = () => join(w.root, readdirSync(w.root).find(name => existsSync(join(w.root, name, "worktree")))!); await seen(w);
+    const file = readdirSync(index(), { withFileTypes: true, recursive: true }).filter(item => item.name === "index" && existsSync(join(item.parentPath, "ready"))).map(item => join(item.parentPath, item.name))[0]!; assert.ok(file);
+    await early(); w.put("a.txt", "new\n"); await w.turn(() => {}); if (!rewrite(w, file, "own\n")) { assert.ok(tries < 9, "too slow"); continue; }
+    assert.match(JSON.stringify((await w.get<SceneChanges>("changes?range=uncommitted")).body.files), /own/); break;
+  }
+});
+test("an empty directory that was left in the place of a file does not keep it from coming back; one with something in it does", async t => {
+  const w = await world(t, { at: "file\n", "a.txt": "1\n" }); await w.turn(() => { rmSync(join(w.wt, "at")); mkdirSync(join(w.wt, "at/deep/er"), { recursive: true }); w.put("a.txt", "agent\n"); });
+  assert.deepEqual([(await undo(w)).undone, w.read("at")], [["a.txt", "at"], "file\n"]);
+  await w.turn(() => { rmSync(join(w.wt, "at")); w.put(".gitignore", "*.log\n"); w.put("at/deep/mine.log", "agent\n"); }); const done = await undo(w);
+  assert.equal(why(done.kept, "at"), "later"); assert.equal(w.read("at/deep/mine.log"), "agent\n");
+});
 test("a file renamed out of a directory that cannot come back stays under its new name, also when it was edited", async t => {
   const make = async (more: (w: World) => void = () => {}) => { const w = await world(t, { "dir/x.txt": lines(20), "dir/y.txt": "y\n", "a.txt": "1\n" });
     await w.turn(() => { renameSync(join(w.wt, "dir/x.txt"), join(w.wt, "moved.txt")); rmSync(join(w.wt, "dir"), { recursive: true }); rmSync(join(w.wt, "moved.txt")); w.put("moved.txt", `${lines(20)}agent\n`); w.put("dir", "a file now\n"); w.put("a.txt", "agent\n"); more(w); }); return w; };
@@ -439,6 +466,12 @@ test("a directory nobody can enter is named as not read, and what lies beside it
   // Its names cannot be listed, but whoever knows one reaches the file.
   chmodSync(dir, 0o300); await w.turn(() => { w.put("late.txt", "agent\n"); }); assert.match(await reasonOf(w), /^开轮前读不了目录 secret，.*每一轮都会这样.*没有能退的$/);
   } finally { chmodSync(dir, 0o755); }
+});
+test("a file Git was told to look away from has no copy either when the names could not all be listed", async t => {
+  const w = await world(t, { "local.cfg": "default\n", "a.txt": "1\n" }), list = Shadow.prototype.list; Shadow.prototype.list = async () => ({ list: null }); t.after(() => { Shadow.prototype.list = list; });
+  w.git("update-index", "--skip-worktree", "local.cfg"); w.put("local.cfg", "the owner's own\n");
+  await w.turn(() => { rmSync(join(w.wt, "local.cfg")); w.put("local.cfg/x.txt", "agent\n"); rmSync(join(w.wt, "a.txt")); }); rmSync(join(w.wt, "local.cfg/x.txt"));
+  const done = await undo(w); assert.deepEqual([done.undone, why(done.kept, "local.cfg"), lstatSync(join(w.wt, "local.cfg")).isDirectory()], [["a.txt"], "unsaved", true], "the committed text is not the owner's");
 });
 test("too many files to list: said so, with the directory that has the most, and that waiting does not help", async t => {
   const w = await world(t, { "a.txt": "1\n", "gone.txt": "1\n" }), { files } = WALK_LIMITS; t.after(() => { WALK_LIMITS.files = files; });
