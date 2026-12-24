@@ -3,10 +3,23 @@
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
 import type { OperationStanding } from "../../../shared/bridge";
-import { askSentPrefix } from "../../../shared/draft-keys";
+import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { refusalWords } from "../agent/words";
 
 export interface Kept { operationId: string; said: string[] }
+
+/**
+ * What the service has taken and a reading does not show yet, by the delivery or revision it is of. Kept until one does, so that leaving the
+ * page or the app does not bring the button back.
+ */
+export const takenKey = (taskId: string, of: string, what: string) => `${taskTakenPrefix}${taskId}:${of}:${what}`.slice(0, 200);
+/** The same, for what was kept while it was on its way. */
+export const takenFor = (key: string) => key.replace(/^task-out:/, taskTakenPrefix).replace(/^task-say:([^:]+):([^:]+):/, `${taskTakenPrefix}$1:$2:say:`).slice(0, 200);
+
+/** A list that was kept among what was said: the ids read before a press, or what was marked. */
+export function readList<T>(text: string | undefined): T[] {
+  try { const value: unknown = JSON.parse(text ?? "[]"); return Array.isArray(value) ? value as T[] : []; } catch { return []; }
+}
 
 export function readKept(text: string | undefined): Kept | null {
   try {
@@ -64,10 +77,10 @@ export async function sayOnce<E>(key: string, words: string, kept: Kept | null |
 }
 
 /** What has been learned of words on their way. Once it is known, they are no longer kept. */
-export function heard(key: string, kept: Kept | null | undefined, standing: OperationStanding, keep: (kept: Kept | null) => void) {
+export function heard(key: string, kept: Kept | null | undefined, standing: OperationStanding, keep: (kept: Kept | null) => void, took: (kept: Kept) => void) {
   const fate = fateOfWords(standing, kept?.said[1] === "handed");
   if (fate === "pending") return fate;
-  if (fate === "said") told.add(key);
+  if (fate === "said") { told.add(key); if (kept) took(kept); }
   keep(null);
   return fate;
 }
@@ -108,8 +121,8 @@ export function readLost(text: string): Lost | null {
 }
 
 /** What was sent from the Task's page: the verdict on a delivery, how it went in use, an opinion, or words to an agent by a button. */
-export type Sent = "check" | "use" | "opinion" | "say";
-const sentNames = { check: "的验收结果", use: "的使用反馈", opinion: "的意见" } as const;
+export type Sent = "check" | "use" | "opinion" | "handoff" | "close" | "say";
+const sentNames = { check: "的验收结果", use: "的使用反馈", opinion: "的意见", handoff: "的接手答复", close: "的收尾" } as const;
 
 /** What has to be told of it. Null: it got through, or nothing is known yet. */
 export function lostOf(sent: Sent, title: string, kept: Kept, standing: OperationStanding): Lost | null {

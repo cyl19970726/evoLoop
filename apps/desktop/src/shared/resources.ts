@@ -81,7 +81,7 @@ export interface ResourceTypes {
      * Whether it may record what it saw of a Delivery at all. Whether of this one is for the Task to say: its `consumer` is this `actorId`, and with
      * `human_required` a human. Null, or missing in an older copy: not known, so there is no button.
      */
-    mayAccept?: boolean | null };
+    mayAccept?: boolean | null; mayClose?: boolean };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */

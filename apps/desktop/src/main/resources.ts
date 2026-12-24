@@ -66,7 +66,7 @@ const readMe: Source["read"] = async (api, projectId) => {
   const { principal } = await api.read<{ principal: Principal }>("/api/session");
   // The service refuses a runtime worker whatever it was granted.
   return { mayRelease: hasDecisionAuthority(principal, projectId, "session") && !principal.actorId.startsWith("worker-"),
-    mayMessage: hasPermission(principal, projectId, "session"),
+    mayMessage: hasPermission(principal, projectId, "session"), mayClose: hasDecisionAuthority(principal, projectId, "task"),
     actorId: principal.actorId, identityKind: principal.identityKind ?? null,
     // The service asks for the permission first, then who it is: the second is not known when it does not say.
     mayAccept: hasPermission(principal, projectId, "task") ? principal.identityKind ? true : null : false };
