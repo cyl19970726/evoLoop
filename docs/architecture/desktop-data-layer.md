@@ -20,8 +20,12 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team`、`sessionLines`（排在各会话里的活，只在要核实退回时读） | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`taskWork`（工作索引里这一件任务，只看验收前置办了没有）、`document`、`goal`、`seat` | 要（前四个用任务 ID，`seat` 用席位 ID） |
+| `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`taskWork`（工作索引里这一件任务：验收前置办了没有、服务为什么不当它是在等你）、`document`、`goal`、`seat` | 要（前四个用任务 ID，`seat` 用席位 ID） |
 | 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
+
+任务停在哪一步由服务说：任务页照 `goalMap` 里这件任务的 `place`（和「目标与任务」页同一个说法）；目标图里还没有它、或目标图比它最近的交付和验收记录旧时，页面才按任务自己的记录判。
+
+页面把任务退回（记一条“不对”）只记这一条：服务会为它立刻通知统筹，由统筹安排改，页面不另给作者发话。
 
 列表一次读多少（按编号排的，第一页不是最新的）：
 

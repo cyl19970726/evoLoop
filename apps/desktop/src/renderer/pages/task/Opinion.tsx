@@ -5,9 +5,11 @@ import type { Reply, CommandOutcome } from "../../../shared/bridge";
 import { keptThenSent } from "./kept";
 import { checking, notReceived, useKept, useStanding } from "./send";
 
-export function Opinion({ taskId, question, online, onSay }: { taskId: string; question: { context: string; question: string }; online: boolean;
+export function Opinion({ taskId, deliveryId, question, online, waitingFor, onSay }: { taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
+  /** What has to happen before an opinion is taken, or null. */
+  waitingFor: string | null;
   onSay: (words: string, operationId: string) => Promise<Reply<CommandOutcome>> }) {
-  const [kept, keep] = useKept(`task-out:${taskId}:opinion`);
+  const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:opinion`);
   const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
   const words = kept ? kept.said[0]! : typed, locked = busy || kept !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
@@ -35,7 +37,8 @@ export function Opinion({ taskId, question, online, onSay }: { taskId: string; q
       <h2 className="text-heading">请你给意见</h2>
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>
-      {said ? <p role="status" className="font-semibold">好了</p> : <>
+      {said ? <p role="status" className="font-semibold">好了</p>
+        : waitingFor ? <p role="status" className="text-warning">等{waitingFor}后才能给意见</p> : <>
         <textarea aria-label="你的意见" value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => setTyped(event.target.value)}
           className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         <button type="button" disabled={!words.trim() || locked || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>

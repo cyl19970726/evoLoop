@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { handInOf } from "../src/renderer/pages/task/judge";
-import { fateOfWords, keptThenSent, readKept, type Kept } from "../src/renderer/pages/task/kept";
+import { fateOfWords, heard, keptThenSent, readKept, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
 import type { Place } from "../src/renderer/pages/task/model";
 import type { OperationStanding } from "../src/shared/bridge";
 import { uuid } from "./fixture/service";
@@ -74,6 +74,36 @@ test("words said by a button are said only once the service has them; refused, i
   // Without the client's answer to the sending, finding nothing says nothing.
   assert.equal(fateOfWords(taken, false), "unsure");
   assert.equal(commands(from.written).filter(item => JSON.stringify(item.body).includes("日期选不了")).length, 1, "once");
+});
+
+test("on the page that stays open, what is written anew is said anew: the same button sends a second time", async t => {
+  const { from, spaceId, call, look } = await open(t), target = { sessionKey: `owned:${uuid(200)}` };
+  let kept: Kept | null = null;
+  const keep = (value: Kept | null) => { kept = value; };
+  const press = (key: string) => sayOnce(key, "任务写清楚了，请安排开工。", kept, keep, async operationId => {
+    await call("chat.send", { spaceId, target, content: "任务写清楚了，请安排开工。", operationId });
+    return { ok: true };
+  });
+  const confirmed = async (key: string) => {
+    const operationId = kept!.operationId;
+    heard(key, kept, await settled(() => look(operationId, "chat")), keep);
+    return operationId;
+  };
+  const sent = () => commands(from.written).filter(item => JSON.stringify(item.body).includes("请安排开工")).length;
+
+  const first = sayKey(uuid(900), uuid(902), "start");
+  await press(first);
+  const firstId = await confirmed(first);
+  assert.deepEqual([sayState(first, kept), sent()], ["told", 1]);
+  await press(first);
+  assert.equal(sent(), 1, "not said twice of the same writing of the Task");
+
+  // The Task is written anew while the page stays: the button is back, and what it says is sent under an ID of its own.
+  const second = sayKey(uuid(900), uuid(903), "start");
+  assert.equal(sayState(second, kept), "idle");
+  await press(second);
+  assert.notEqual(await confirmed(second), firstId);
+  assert.deepEqual([sayState(second, kept), sent()], ["told", 2]);
 });
 
 test("words written for a place and not yet said to be wrong stop the hand-in, instead of being left out of it", () => {
