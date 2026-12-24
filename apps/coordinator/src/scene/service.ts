@@ -26,8 +26,8 @@ export interface SceneDeps {
   canWrite(): boolean;
   /** The one admission for starting a Turn; null while somebody else holds it. */
   lock(projectId: string, sessionId: string): (() => void) | null;
-  /** Work is open in this Session, also what this process has not seen start. */
-  busy(projectId: string, sessionId: string): Promise<boolean>;
+  /** Work is open in this Session, also what this process has not seen start. `unknown`: nobody can say whether it still runs. */
+  busy(projectId: string, sessionId: string): Promise<"working" | "unknown" | null>;
   /** Another open Session works in the same directory. */
   shared(projectId: string, sessionId: string, cwd: string): Promise<boolean>;
   /** The latest Turn of a team Session as its runtime reported it. */
@@ -149,7 +149,7 @@ export class SceneService implements TurnStarts {
     }
     const start = turn && startOf(turn), end = turn && endOf(turn);
     if (!start) return { ...base, base: null, files: [], truncated: false, unavailable: turn ? "这一轮开始前没存成，说不出它改了什么" : "还没有跑过一轮" };
-    if (!end && !place.marks.running()) return { ...base, base: null, files: [], truncated: false, unavailable: "服务中断过，这一轮结束时的样子没存到，说不出它改了什么" };
+    if (!end && !place.marks.running()) return { ...base, base: null, files: [], truncated: false, unavailable: "这一轮中途断过，结束时的样子没存到，说不出它改了什么" };
     const to = end?.tree ?? now.tree;
     // What has been undone is no longer a change of this Turn.
     const left = state.undone ? new Set((await place.shadow.changes(start.tree, to)).map(c => c.path).filter(path => !state.undone!.has(path))) : undefined;
@@ -228,10 +228,11 @@ export class SceneService implements TurnStarts {
     const no = (reason: string, undoId?: string, undone: Set<string> | null = null) => ({ undo: { available: false as const, reason, restore: undoId ? { undoId } : null }, plan: null, undone });
     if (!own) return no("只有自己开的会话能撤销");
     if (!turn) return no("还没有跑过一轮");
-    if (place.marks.running() || await this.deps.busy(projectId, sessionId)) return no("这一轮还在跑，停下来以后才能撤销");
+    const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
+    if (busy) return no(busy === "working" ? "这一轮还在跑，停下来以后才能撤销" : "服务还没核清这一轮停没停，核清以后才能撤销");
     const start = startOf(turn), end = endOf(turn);
     if (!start) return no("这一轮开始前没存成，退不回去");
-    if (!end || !turn.turnId) return no("服务中断过，这一轮结束时的样子没存到，退不回去");
+    if (!end || !turn.turnId) return no("这一轮中途断过，结束时的样子没存到，退不回去");
     const last = (await place.journal.list()).filter(record => record.turnOperationId === turn.operationId).at(-1);
     if (last?.kind === "undo") return no("这一轮已经撤销了", last.operationId, new Set(last.changes.map(c => c.path)));
     if (now.head !== start.head || now.branch !== start.branch || turn.marks.some(mark => mark.head !== start.head)) return no("这一轮已经提交过，或者换了分支，不能再撤销");

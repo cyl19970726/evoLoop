@@ -29,7 +29,7 @@ class FakeEngine {
   async steerTurn(...args: unknown[]) { this.calls.push(args); return { id: `turn-${this.#turns}` }; }
 }
 async function world(t: TestContext, files?: Record<string, string>, over: Partial<SceneDeps> = {}) {
-  const repo = sceneWorld(t, files), root = join(repo.root, "copies"), lock = new SessionSteerLock(), busy = { now: false }, notes: string[] = [];
+  const repo = sceneWorld(t, files), root = join(repo.root, "copies"), lock = new SessionSteerLock(), busy = { now: null as "working" | "unknown" | null }, notes: string[] = [];
   const deps: SceneDeps = { root, session: async (_p, id) => id === own || id === team ? { cwd: repo.wt } : null, own: (p, id) => p === projectId && id === own ? { worktree: repo.wt, base: "main" } : null,
     isOwner: async (_p, actor) => actor === "owner", canWrite: () => true, lock: (p, s) => lock.tryAcquire(p, s), busy: async () => busy.now, shared: async () => false, turnDiff: async () => ({ reason: "没有记录到改动" }),
     commands: async () => [], redact: text => text.replace(/TOKEN=\S+/, "[redacted]"), now: () => new Date().toISOString(), note: words => { notes.push(words); }, ...over };
@@ -161,7 +161,7 @@ test("undo is refused with a reason", async t => {
   assert.equal((await w.post("undo", { operationId: randomUUID(), turnId, expectedTree: seen.tree }, team)).status, 403, "never in a team Session");
   assert.equal((await ask({ include: ["a.txt"] })).status, 409, "only what cannot be told apart may be named");
   assert.equal((await ask({ include: ["../outside"] })).status, 409);
-  w.busy.now = true; assert.match((await ask()).body.message!, /还在跑/); w.busy.now = false;
+  w.busy.now = "working"; assert.match((await ask()).body.message!, /还在跑/); w.busy.now = "unknown"; assert.match((await ask()).body.message!, /没核清/); w.busy.now = null;
   w.put("later.txt", "x\n"); assert.equal((await ask()).body.code, "SCENE_CHANGED"); rmSync(join(w.wt, "later.txt"));
   assert.equal((await ask({ turnId: "turn-0" })).body.code, "SCENE_CHANGED");
   w.git("add", "-A"); w.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "kept");
@@ -171,14 +171,14 @@ test("the service stops in the middle of a Turn: it says so instead of taking la
   const w = await world(t); await w.turn(() => w.put("a.txt", "one\n"));
   w.state.engine.work = () => w.put("b.txt", "half\n"); await w.engine().startConversationTurn(w.binding(), "words", randomUUID()); await w.state.scene.uncommitted(w.wt);
   w.restart(); w.put("c.txt", "the owner's\n");
-  const { body } = await w.get<SceneChanges>("changes"); assert.deepEqual(body.files, []); assert.match(body.unavailable!, /服务中断过/); assert.equal(body.undo.available, false);
+  const { body } = await w.get<SceneChanges>("changes"); assert.deepEqual(body.files, []); assert.match(body.unavailable!, /中途断过/); assert.equal(body.undo.available, false);
   const next = await w.turn(() => w.put("d.txt", "next\n")), after = (await w.get<SceneChanges>("changes")).body;
   assert.deepEqual([after.files.map(f => f.path), after.undo.available && after.undo.turnId], [["d.txt"], next]);
 });
 test("an engine that went away does not leave the Turn running for ever", async t => {
   const w = await world(t); w.state.engine.work = () => w.put("a.txt", "half\n"); const { id } = await w.engine().startConversationTurn(w.binding(), "words", randomUUID());
   await w.state.scene.uncommitted(w.wt); w.state.scene.runtimeLost();
-  assert.match(((await w.get<SceneChanges>("changes")).body.undo as { reason: string }).reason, /服务中断过/);
+  assert.match(((await w.get<SceneChanges>("changes")).body.undo as { reason: string }).reason, /中途断过/);
   w.state.scene.onTurn(projectId, own, id, false); assert.equal((await w.get<SceneChanges>("changes")).body.undo.available, true, "it said how it ended after all");
 });
 test("what is compared with the branch it came from, renames, binaries and names in any script, 200 files and more in under a second", async t => {

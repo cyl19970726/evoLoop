@@ -22,8 +22,11 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
   const page = (principal: Principal, projectId: string, sessionId: string, limit: number) => timeline().page(principal, projectId, `owned:${sessionId}`, { limit, source: "native" });
   return new SceneService({ ...rest,
     session: async (projectId, sessionId) => (await pool.query<{ cwd: string }>("SELECT cwd FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0] ?? null,
-    // `unknown`: an outcome nobody knows may still be working.
-    busy: async (projectId, sessionId) => (await pool.query<{ busy: boolean }>("SELECT project_session_state($1,$2) IN ('working','unknown','starting','blocked') AS busy", [projectId, sessionId])).rows[0]?.busy !== false,
+    // The rule of `project_session_state`, without `blocked`: after a Turn that failed the Session waits for a person, and that is when an undo is wanted.
+    busy: async (projectId, sessionId) => (await pool.query<{ busy: "working" | "unknown" | null }>(`SELECT CASE WHEN s.state NOT IN ('ready','closed') OR 'unknown'=ANY(w.open) THEN 'unknown' WHEN cardinality(w.open)>0 THEN 'working' END AS busy
+      FROM runtime_session s, LATERAL (SELECT ARRAY(SELECT state FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state IN ('requested','dispatching','running','unknown')
+        UNION ALL SELECT state FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state IN ('dispatching','running','unknown')) AS open) w
+      WHERE s.project_id=$1 AND s.session_id=$2`, [projectId, sessionId])).rows.map(row => row.busy).concat("unknown")[0]!,
     shared: async (projectId, sessionId, cwd) => (await pool.query("SELECT 1 FROM runtime_session WHERE cwd=$3 AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2) LIMIT 1", [projectId, sessionId, cwd])).rows.length > 0,
     commands: async (principal, projectId, sessionId) => commandsOf(await page(principal, projectId, sessionId, 50)),
     turnDiff: async (principal, projectId, sessionId) => {
