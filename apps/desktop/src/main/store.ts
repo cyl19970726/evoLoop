@@ -120,6 +120,8 @@ export interface StoreDeps {
   /** For tests: how long after a keystroke the draft goes to disk. */
   typedMs?: number | undefined;
 }
+/** The pictures kept of one copy, the least lately used going first. */
+const mostPictureBytes = 64 * 1024 * 1024;
 /** What was set aside is kept this long, and no more than so many of them. */
 const keptDays = 60, keptAside = 3;
 /**
@@ -308,7 +310,7 @@ export class Store {
   /** The position cannot be continued: keep everything on screen, trust none of it. */
   markAllStale(): void { this.keep(() => { this.run("UPDATE resource SET stale = 1"); this.run("UPDATE chat SET stale = 1"); }, undefined); }
   /** Deletes what came from the service. The person's own drafts and unsettled operations stay. */
-  deleteContent(): void { this.wipe(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); }); }
+  deleteContent(): void { this.wipe(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); this.run("DELETE FROM picture"); }); }
   /** This identity may no longer read original records: conversations that hold some go, the rest stays. */
   deleteNativeChats(): void { this.wipe(() => { this.run("DELETE FROM chat WHERE session_key IN (SELECT session_key FROM chat_entry WHERE place IS NOT NULL)"); }); }
   markChatsStale(): void { this.write("UPDATE chat SET stale = 1 WHERE stale = 0"); }
@@ -316,7 +318,7 @@ export class Store {
 
   /** Everything that came from the service goes, the position included. True when words of the person's own are left. */
   keepOnlyOwnWords(): boolean {
-    this.wipe(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); this.run("UPDATE sync SET position = NULL, last_seen_at = NULL, permissions = 'null'"); });
+    this.wipe(() => { this.run("DELETE FROM resource"); this.run("DELETE FROM chat"); this.run("DELETE FROM picture"); this.run("UPDATE sync SET position = NULL, last_seen_at = NULL, permissions = 'null'"); });
     // What was set aside holds the same, and the words in it were taken over.
     // Words that could not be written are only there: `cleanKept` comes back for it.
     for (const file of setAside(this.path, "broken")) removeFiles(file);
@@ -347,6 +349,7 @@ export class Store {
     this.keep(() => {
       for (const row of this.all("SELECT session_key FROM chat WHERE used_at < ?", before)) if (!open.has(String(row.session_key))) this.run("DELETE FROM chat WHERE session_key = ?", String(row.session_key));
       this.run("DELETE FROM resource WHERE id <> '' AND used_at < ?", before);
+      this.run("DELETE FROM picture WHERE used_at < ?", before);
     }, undefined);
     setAside(this.path, "broken").forEach((file, index) => { if (index >= keptAside || setAsideAt(file) < since) try { removeFiles(file); } catch { /* the next time */ } });
   }
@@ -362,6 +365,22 @@ export class Store {
     const done = this.keep(() => { this.run("DELETE FROM chat WHERE session_key = ?", key); return true; }, false);
     try { if (done) this.db.exec("PRAGMA incremental_vacuum"); } catch { /* the place is used again all the same */ }
     return done;
+  }
+
+  // ---- Pictures of Tasks -------------------------------------------------------------------------------------------------------
+
+  picture(hash: string): Uint8Array | null {
+    const row = this.get("SELECT bytes FROM picture WHERE hash = ?", hash);
+    if (!row) return null;
+    this.write("UPDATE picture SET used_at = ? WHERE hash = ?", new Date().toISOString(), hash);
+    return row.bytes as Uint8Array;
+  }
+  putPicture(hash: string, bytes: Uint8Array, most = mostPictureBytes): void {
+    this.keep(() => {
+      this.statement("INSERT INTO picture(hash, bytes, used_at) VALUES (?, ?, ?) ON CONFLICT(hash) DO UPDATE SET bytes = excluded.bytes, used_at = excluded.used_at")
+        .run(hash, bytes, new Date().toISOString());
+      this.run("DELETE FROM picture WHERE hash IN (SELECT hash FROM (SELECT hash, sum(length(bytes)) OVER (ORDER BY used_at DESC, rowid DESC) AS total FROM picture) WHERE total > ?)", most);
+    }, undefined);
   }
 
   // ---- Conversations -----------------------------------------------------------------------------------------------------------

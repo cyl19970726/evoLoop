@@ -67,6 +67,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（时间线答复带 `recordGone`）同样处理，已保存的消息照常读；没有这个字段的旧服务照“暂时读不到”重试。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
+- 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。读过的存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。正文里写的外部网址不加载，只写成链接。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
 - `chat.session`：`working`、`idle`、`blocked` 等，同[事件流第 4 节](project-events.md#4-会话状态)。
 
@@ -176,6 +177,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | `sync` | 事件位置、这个身份能看什么、最后一次听到服务的时间 |
 | `resource` | 按名字读到的原样 JSON、版本、读于何时、是否过期 |
 | `chat`、`chat_entry`、`chat_turn` | 一个会话最近的条目和轮次，去掉工具的完整输入输出 |
+| `picture` | 任务固定的文档附件里的图，按内容哈希存；清单按修订存在 `resource` 里 |
 | `draft` | 没发的话 |
 | `outgoing` | 发出去还没有结果的操作，先写再发，重开后按原操作号查 |
 
@@ -203,6 +205,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | --- | --- | --- |
 | 一段聊天在本机 | 5000 条 | 离开时删最旧的，往上翻再向服务读 |
 | 没打开过的聊天和对象 | 60 天 | 删掉，打开时再读 |
+| 一份里的任务图 | 64 MB | 删最久没看的；单张超过 10 MB 不显示，一件任务最多交给页面 30 张、32 MB |
 | 几个项目加起来 | 512 MB | 从最久没看的聊天删起，开着的不动；每小时看一次 |
 | 一段开着的聊天在内存 | 3000 条 | 留最新 1000 条，其余从本机一份读回来；一小时内往上翻过就不动；有人正看着底部以上的地方时到 20000 条才收 |
 

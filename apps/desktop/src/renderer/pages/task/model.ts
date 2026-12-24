@@ -19,7 +19,7 @@ export interface Step {
   since: string | null;
 }
 
-export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">;
+export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion"> & { basis?: TaskDetail["basis"] };
 
 const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);

@@ -26,6 +26,7 @@ import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
 import { Review } from "./task/Review";
 import { SentBack } from "./task/SentBack";
+import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
 import { Use } from "./task/Use";
@@ -176,7 +177,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
 
   const column = "min-h-0 flex-1 overflow-y-auto px-5 py-5";
   return (
-    <>
+    <TaskImages taskId={taskId} detail={detail}>
       {/* News goes in the head, which is always there: nothing under the person's hand moves when it arrives. */}
       <PageHead back={back} title={task.title}
         actions={<>
@@ -213,7 +214,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
               <Bar tabs={[["story", "说明"], ["acceptance", acceptanceCount ? `验收 ${acceptanceCount}` : "验收"]]} />
-              <TabsContent value="story" className={column}><Story detail={detail} /></TabsContent>
+              <TabsContent value="story" className={column}><Story detail={detail} /><OtherPictures /></TabsContent>
               <TabsContent value="acceptance" className={column}><Acceptance detail={detail} /></TabsContent>
             </Tabs>
           )}
@@ -224,12 +225,12 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
             <Before detail={detail} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} onOpenAgent={() => undefined} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
-    </>
+    </TaskImages>
   );
 }
 
