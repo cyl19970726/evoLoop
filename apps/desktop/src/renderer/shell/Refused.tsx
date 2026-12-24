@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { ask, useOperations, useSpace } from "../data/hooks";
 import { refusalWords } from "../pages/agent/words";
+import { unsureWords } from "../pages/task/kept";
 import { useLost } from "../pages/task/send";
 
 /** What the person did, by command. One that is not here is called 操作. */
@@ -18,6 +19,9 @@ export function Refused() {
   const [open, setOpen] = useState(false);
   // One is said whole. More than one are a line until asked for, so that they never cover what is being done.
   const many = lost.length > 1;
+  // Some of them may have got there: the line does not call those unsent, or they would be sent a second time.
+  const unsure = lost.some(item => item.line.includes(unsureWords));
+  const summed = unsure ? `有 ${lost.length} 段话要你看一下` : `有 ${lost.length} 段写了一半的话没发出去`;
   const notes = lost.map(({ key, line, words }) => (
     <div key={key} role={many ? "listitem" : "alert"} className="flex flex-none items-start gap-3 border-t border-border bg-surface px-4 py-2">
       <div className="min-w-0 flex-1">
@@ -32,11 +36,11 @@ export function Refused() {
       {/* Announced by what stands around the button: a button's own name is its words. */}
       <div role="alert" className="flex-none border-t border-border bg-surface">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-selected">
-          <span className="min-w-0 flex-1 text-destructive">有 {lost.length} 段写了一半的话没发出去</span>
+          <span className="min-w-0 flex-1 text-destructive">{summed}</span>
           {open ? <ChevronDown size={14} aria-hidden="true" className="flex-none text-muted-foreground" /> : <ChevronUp size={14} aria-hidden="true" className="flex-none text-muted-foreground" />}
         </button>
       </div>
-      {open && <div role="list" aria-label="没发出去的话" className="flex min-h-0 flex-col overflow-y-auto">{notes}</div>}
+      {open && <div role="list" aria-label={unsure ? "要你看一下的话" : "没发出去的话"} className="flex min-h-0 flex-col overflow-y-auto">{notes}</div>}
     </div>
   )}{refused.map(({ operationId, type, createdAt, error }) => (
     <div key={operationId} role="alert" className="flex items-center gap-3 border-t border-border bg-surface px-4 py-2">

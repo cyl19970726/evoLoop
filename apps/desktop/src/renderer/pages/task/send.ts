@@ -6,7 +6,7 @@ import { draftText, DraftBox, writeDraft } from "../../data/draft";
 import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, unsureWords, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 import { everyMinute } from "../../../shared/day";
 import { stillWaiting } from "../../../shared/team";
@@ -237,7 +237,7 @@ export function useSettleAsks() {
         if (fate !== "said") {
           // While the question stands, its card says so and takes the words back.
           if (open.has(key.slice(askSayKey("").length))) continue;
-          const line = fate === "refused" ? "一个问题上跟它说的话没发出去" : "一个问题上跟它说的话，不知道发出去没有，到对话里看一眼";
+          const line = fate === "refused" ? "一个问题上跟它说的话没发出去" : `一个问题上跟它说的话，${unsureWords}，到对话里看一眼`;
           if (!await tellLost(spaceId, key, { line, words: kept.said[0]! })) continue;
         }
         else writeNote(askSaidNote(spaceId, key.slice(askSayKey("").length)), "说给它了");
