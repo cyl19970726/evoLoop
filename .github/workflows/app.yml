@@ -65,11 +65,16 @@ jobs:
   # The built workbench over the screenshot fixture, in a real browser: the pages a hook-order mistake breaks must read back.
   # Playwright stays out of the dependencies (docs/frontend/architecture.md); it is installed beside the checkout, and the
   # runner's own Chrome is used so no browser is downloaded. EVOLOOP_BROWSER_TEST_REQUIRED turns a missing module into a failure.
-  browser:
+  # The files are split into groups by recorded time (scripts/lib/browser-tests.mjs), so no job comes near its limit. The number
+  # of groups is the length of the matrix; `npm run test:browser` without arguments still runs every file.
+  browser-shard:
     runs-on: ubuntu-latest
-    # Healthy runs have reached 10 minutes including setup. The runner in
-    # test:browser also bounds individual tests and test files.
+    # The runner in test:browser also bounds individual tests and test files.
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,11 +84,24 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm install --prefix "$RUNNER_TEMP/playwright" --no-save --no-audit --no-fund playwright-core@1.65.0
-      - run: npm run test:browser
+      - run: npm run test:browser -- --shard-index ${{ strategy.job-index }} --shard-count ${{ strategy.job-total }}
         env:
           EVOLOOP_BROWSER_TEST_REQUIRED: "1"
           EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE: ${{ runner.temp }}/playwright/node_modules/playwright-core/index.js
           EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH: /usr/bin/google-chrome
+
+  # The name the merge gate waits for: green only when every group succeeded, red when one failed, was cancelled or was skipped.
+  browser:
+    if: ${{ always() }}
+    needs: [browser-shard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every browser group to succeed
+        env:
+          RESULT: ${{ needs.browser-shard.result }}
+        run: |
+          echo "browser groups: $RESULT"
+          [ "$RESULT" = "success" ]
 
   app:
     if: ${{ always() }}
