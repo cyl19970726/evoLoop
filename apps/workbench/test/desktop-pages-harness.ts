@@ -75,6 +75,7 @@ const bridge = `function (given) {
     "network.back": nothingBack,
     "resource.refresh": nothingBack,
     "chat.older": nothingBack,
+    "turn.stop": () => ({ turnId: "t1" }),
     "chat.away": nothingBack,
     "chat.withdraw": nothingBack,
     "chat.retry": nothingBack,
