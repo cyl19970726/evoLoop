@@ -1,6 +1,6 @@
 /** 做完了: did real use go well. Whoever was agreed to use it says what they saw here. */
 import { Check, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDraft } from "../../data/hooks";
 import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
@@ -23,6 +23,8 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "use"));
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
   const settles = useSettles();
+  // Pressed with nothing written: the box is shown to be what is wanted.
+  const box = useRef<HTMLTextAreaElement>(null), [wanted, setWanted] = useState(false);
   const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
@@ -32,7 +34,8 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const tell = async (result: "good" | "bad") => {
-    if (locked || !typed.trim() || !online) return;
+    if (locked || !online) return;
+    if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     setBusy(true); setTrouble(null);
     const words = typed.trim();
     // Once written down with its operation, the box's own copy goes: it comes back only if this does not get through.
@@ -67,12 +70,13 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
       {asked && !said && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className="flex flex-col gap-2.5 rounded-lg border border-warning p-3.5">
           <h2 className="text-heading">到{where}用一次</h2>
-          <textarea aria-label="用的时候看到了什么" value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => setTyped(event.target.value)} placeholder="看到了什么"
-            className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTyped(event.target.value); }} placeholder="看到了什么"
+            className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           <span className="flex gap-2">
-            <button type="button" disabled={!seen.trim() || locked || !online} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
-            <button type="button" disabled={!seen.trim() || locked || !online} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
+            <button type="button" disabled={locked || !online} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
+            <button type="button" disabled={locked || !online} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
           </span>
+          {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
           {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
         </form>

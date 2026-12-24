@@ -58,16 +58,18 @@ export function Before({ detail, asks, owner, trier, writer, leader }: {
     trier ? { ok: true, words: `${trier}来试` } : { ok: false, words: "还没定谁来试" },
   ];
   const lacking = written.length + who.filter(row => !row.ok).length;
+  // The page may still stand where it stood, with what is under the person's hand; what is to be pressed goes by what is true now.
+  const started = detail.task.state !== "todo" || !!detail.deliveries?.length;
   return (
     <div className="flex min-h-full flex-col gap-5">
       <Group title="写清楚了吗" rows={written.length ? written : [{ ok: true, words: "怎样算完成写清了" }]} />
       <Group title="谁来" rows={who} />
       <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
-        {lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
+        {started ? <p role="status" className="flex-1 text-text-secondary">已经开工了</p> : lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
           : asks === "asked" ? <p className="flex-1 text-warning">先答上面问你的，再开工</p>
             : asks === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还没读到有没有要你答的</p>
               : <p className="flex-1 text-text-secondary">可以开工了</p>}
-        {!lacking && asks === "clear" && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
+        {!started && !lacking && asks === "clear" && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
       </div>
     </div>
   );

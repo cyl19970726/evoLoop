@@ -38,7 +38,7 @@ const team = useResource("team");             // 团队里的智能体
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
 | `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
 
-`taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。两个都随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，页面开着时自己用 `resource.refresh` 重读，服务最多 15 秒去读一次。
+`taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。`taskRevisions` 是这件任务写过的每一版（什么时候开工只在这里），也随 `task` 事件过期。前两个随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，页面开着时自己用 `resource.refresh` 重读，服务最多 15 秒去读一次。
 
 `me` 里的 `mayAccept`：能不能记“看到了什么”。为空是服务没说这个身份是人还是智能体，不显示按钮。能不能验某一件，还要看任务的 `consumer` 是不是 `actorId`，写了要真人的还要 `identityKind` 是 `human`。
 
@@ -71,6 +71,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（时间线答复带 `recordGone`）同样处理，已保存的消息照常读；没有这个字段的旧服务照“暂时读不到”重试。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
+- 交来的文档：`ask("document.words", { spaceId, documentId, revisionId })`。按交付固定的那一版读正文，一页页接起来，最多 24 页（约 192 KiB），更长的 `whole` 为假；网页格式只回 `html` 为真，不回正文。不存在本机，断网回 `OFFLINE`。
 - 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。清单用 `documents/:id/revisions` 读（不带内容），图用 `revisions/:revisionId/assets/:blobId` 一张一张取，只取要显示又不在本机的。读过的清单和图存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。每张各算各的：一张对不上或读不到，不影响别的。一件任务最多取 30 张、32 MiB（按清单登记的大小算，取回来对不上的也占名额），单张 10 MiB，超过的照样列出名字，写“图太多”或“太大”，不取。32 MiB 小于本机那一份的 64 MiB，一件任务的图不会自己把自己挤掉；几件大图任务来回看，先看的那件仍可能要重取。正文里写的外部网址不加载，只写成链接。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
 - `chat.session`：`working`、`idle`、`blocked` 等，同[事件流第 4 节](project-events.md#4-会话状态)。
