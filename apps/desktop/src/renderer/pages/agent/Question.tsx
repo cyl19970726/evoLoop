@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
 import { ChevronRight } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
-import { ask, useDraft, useOperations, useSpace } from "../../data/hooks";
+import { ask, useDraft, useOperations, useResource, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { askSaidNote, askSayKey, askSentKey, askWordsKey, fateOfWords, going, keptThenSent } from "../task/kept";
@@ -18,6 +18,7 @@ import { lookElsewhere } from "./elsewhere";
 import { digitKey } from "./keys";
 import { useSettles } from "./settle";
 import { refusalWords } from "./words";
+import { useTrust } from "../trust";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -78,6 +79,8 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   const [marked, setMarked] = useState<{ part: string; label: string } | null>(null), typed = useRef("");
   const unmark = () => { typed.current = ""; setMarked(null); };
   const settles = useSettles();
+  // The card is drawn from this reading: where it is not the latest, the question may have been answered or changed.
+  const old = useTrust(useResource("decisions")) === "old";
   // Turned down, it may be that somebody else answered first.
   const tooLate = () => lookElsewhere(spaceId, pendingId(pending), parts.map(part => part.title).join(" / "), pending.kind === "turn" ? pending.question.sessionId : null);
   // An answer whose fate nobody knows yet: the client goes on asking about it, and it is in the list of operations while it does.
@@ -97,7 +100,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
 
   useEffect(() => { if (online) setTrouble(said => said === unsent ? null : said); }, [online]);
   const submit = async (answers: Record<string, string>) => {
-    if (flights.has(key) || !online) return;
+    if (flights.has(key) || !online || old) return;
     setTrouble(null);
     const said = parts.map(part => answers[part.id]!.replace(advice, "")).join("、");
     setFlight(key, { said, chosen: answers, unsure: null });
@@ -151,6 +154,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     if (marked && event.key === "Enter") {
       event.preventDefault();
       if (!online) { unmark(); setTrouble(unsent); return; }
+      if (old) return unmark();
       return choose(parts.find(item => item.id === marked.part)!, marked.label);
     }
     const character = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
@@ -170,6 +174,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     {trouble && <p role="alert" className={`${line} text-warning`}>{trouble}</p>}
     {unsaid && <p role="alert" className={`${line} text-warning`}>{unsaid}</p>}
     {!online && trouble !== unsent && <p role="status" className={`${line} text-text-secondary`}>离线，接上以后才能选</p>}
+    {online && old && <p role="status" className={`${line} text-warning`}>没读到最新的，先不能回答</p>}
   </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
@@ -178,7 +183,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       className={`appear overflow-clip rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
-      <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online} onChoose={label => choose(part, label)} />)}</div>
+      <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && !old && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online || old} onChoose={label => choose(part, label)} />)}</div>
       {!foot && notices}
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
         <Instead ask={pendingId(pending)} title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}

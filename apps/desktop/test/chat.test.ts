@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
@@ -265,6 +266,43 @@ test("a choice the service never heard of is let go after a while, so that it ca
   assert.deepEqual(commands(), []);
 });
 
+test("a use said again after the service had not heard of it is the very command that went first: should that one still arrive, it is one record", async t => {
+  const { from, request, spaceId, app, dir } = await open(t, 2);
+  const said = (seen: string) => ({ type: "task.liveUse.record", operationId: randomUUID(), taskId: uuid(710), deliveryId: uuid(711), usedAt: new Date().toISOString(), where: "下一次对账", seen, result: "good" });
+  const first = said("三处都对得上");
+  from.loseRequest = true;
+  const lost = await request("command.run", { spaceId, command: first });
+  assert.equal(lost.ok && (lost.value as { status: string }).status, "unconfirmed");
+  app.stop();
+  // Eight seconds on, started again: what the ended application was sending is let go at the first asking.
+  const now = Date.now.bind(Date);
+  t.mock.method(Date, "now", () => now() + 8_000);
+  const again = client(t, dir);
+  await again.start();
+  const call = requestHandler(again, async () => undefined), commands = () => again.opened(spaceId)!.store.outgoing("command");
+  const until = now() + 10_000;
+  while (commands().length && now() < until) await new Promise(done => setTimeout(done, 50));
+  assert.deepEqual(commands(), []);
+  // Something else said may not go yet, and says how long.
+  const other = await call("command.run", { spaceId, command: said("第三列还是英文") });
+  assert.ok(other.ok);
+  const refused = other.value as { status: string; error: { code: string; message: string } };
+  assert.deepEqual([refused.status, refused.error.code], ["rejected", "EARLIER_MAY_ARRIVE"]);
+  assert.match(refused.error.message, /还要等 2\d 秒/);
+  assert.equal(from.written.length, 0);
+  // The same said again, at another moment: it goes as the first one did.
+  const retried = said("三处都对得上");
+  await new Promise(done => setTimeout(done, 5));
+  const taken = await call("command.run", { spaceId, command: { ...retried, usedAt: new Date(now() + 9_000).toISOString() } });
+  assert.equal(taken.ok && (taken.value as { status: string }).status, "applied");
+  assert.deepEqual(from.written.map(item => [item.body.operationId, item.body.usedAt]), [[first.operationId, first.usedAt]]);
+  // The first arrives after all: the very same command, so the service answers as before and writes down nothing more.
+  const late = from.arrive();
+  assert.deepEqual([late.status, (late.body as { operationId: string }).operationId], [200, first.operationId]);
+  // And the page, asking by the ID it pressed with, is told it got there.
+  assert.deepEqual(await call("operation.look", { spaceId, operationId: retried.operationId, kind: "command" }), { ok: true, value: { state: "applied" } });
+});
+
 test("words refused because the Turn before them is still being checked wait in the queue instead", async t => {
   const { from, chat, send } = await open(t, 5);
   from.direct = { mode: "steer", expectedTurnId: "run" };
@@ -291,7 +329,7 @@ test("the message itself was lost: it says so and goes again only when asked, as
   const reply = await send("路上丢了", "queue") as { ok: true; value: { operationId: string } };
   await chat.until(() => outgoing(chat)[0]?.state === "unconfirmed");
   const standing = await request("operation.look", { spaceId, operationId: reply.value.operationId, kind: "chat" });
-  assert.deepEqual(standing, { ok: true, value: { state: "pending", unconfirmed: true } }, "what asks after it is told that nothing has confirmed it");
+  assert.deepEqual(standing, { ok: true, value: { state: "pending", unconfirmed: true, again: true } }, "what asks after it is told that nothing has confirmed it, and that the same one can go again");
   await new Promise(done => setTimeout(done, 120));
   assert.equal(from.written.length, 0, "looking it up does not send it");
   assert.equal(outgoing(chat)[0]!.state, "unconfirmed", "not found is not a no");
