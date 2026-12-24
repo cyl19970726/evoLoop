@@ -64,6 +64,7 @@ const bridge = `function (given) {
     "own.branches": () => [],
     "own.retry": nothingBack,
     "own.resume": nothingBack,
+    "own.find": nothingBack,
     "own.ending": nothingBack,
     "own.end": nothingBack,
     "account.dismissNotice": nothingBack,

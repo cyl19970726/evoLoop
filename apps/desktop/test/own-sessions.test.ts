@@ -149,6 +149,8 @@ test("what stands before ending is read as it is now, and ending is sent as the 
   let answer: unknown = stands;
   from.routes = (method, path, body) => method === "GET" && path === `/own-sessions/${id}/ending` ? { status: 200, body: answer }
     : method === "POST" && path === `/own-sessions/${id}/end` ? (sent.push(body), { status: 200, body: session })
+      : method === "GET" && path === `/own-sessions/${id}` ? { status: 200, body: session }
+      : method === "GET" && path === `/own-sessions/${uuid(9)}` ? { status: 404, body: { code: "NOT_FOUND", message: "没有这个会话。" } }
       : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
   const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
   await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
@@ -159,4 +161,16 @@ test("what stands before ending is read as it is now, and ending is sent as the 
   assert.deepEqual(await ask("own.end", { spaceId, id, end }), { ok: true, value: session });
   assert.equal((await ask("own.end", { spaceId, id, end: { ...end, how: "delete" } }) as { ok: boolean }).ok, false);
   assert.deepEqual(sent, [end]);
+  const dropping = { ...end, operationId: uuid(2), how: "discard", dropUnsent: [uuid(3)] };
+  assert.equal((await ask("own.end", { spaceId, id, end: dropping }) as { ok: boolean }).ok, true);
+  assert.deepEqual(sent.at(-1), dropping);
+  // Asked whether it was made: a session, none under this ID, or not to be known.
+  assert.deepEqual(await ask("own.find", { spaceId, id }), { ok: true, value: session });
+  assert.deepEqual(await ask("own.find", { spaceId, id: uuid(9) }), { ok: true, value: null });
+  from.broken.set(`/own-sessions/${id}`, { status: 503, code: "UNAVAILABLE" });
+  assert.equal((await ask("own.find", { spaceId, id }) as { ok: boolean }).ok, false);
+  // The longest first words there can be are written down with their request, however JSON has to write them.
+  const text = JSON.stringify({ sent: { body: { text: "\u0001".repeat(16_000) } } });
+  assert.deepEqual(await ask("place.write", { spaceId, page: "new-session", text }), { ok: true, value: null });
+  assert.deepEqual(await ask("place.read", { spaceId, page: "new-session" }), { ok: true, value: { text } });
 });

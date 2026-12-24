@@ -508,6 +508,11 @@ export class Space {
   branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
     return this.ask("ownBranches", `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`, branchesFit);
   }
+  /** Whether one was made after all, when the answer to making it never came. Null: the service has none under this ID. */
+  async findOwn(id: string): Promise<Reply<OwnSession | null>> {
+    const reply = await this.ask<OwnSession>("ownSession", `/own-sessions/${id}`, sessionFits);
+    return !reply.ok && reply.error.code === "NOT_FOUND" ? { ok: true, value: null } : reply;
+  }
   /** What there is to deal with before one is ended, as it is at this moment. */
   ending(id: string): Promise<Reply<OwnSessionEnding>> { return this.ask("ownEnding", `/own-sessions/${id}/ending`, endingFits); }
   private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean): Promise<Reply<T>> {
