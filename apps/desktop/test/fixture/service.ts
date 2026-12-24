@@ -65,6 +65,9 @@ export interface FakeService {
   loseAnswer: boolean;
   /** Does not even take the next write. */
   loseRequest: boolean;
+  /** What was lost on the way, and its arrival after all. */
+  lost: Array<{ path: string; body: Record<string, unknown> }>;
+  arrive(): { status: number; body: unknown };
   /** Refuses the next write with this. */
   refuse: { status: number; code: string; currentVersion?: number } | null;
   /** Routes a test adds, by the path after the project. Null: not one of them. */
@@ -86,7 +89,7 @@ export interface FakeService {
 
 export async function fakeService(port = 0): Promise<FakeService> {
   const events: Array<{ project: string; event: StoredProjectEvent }> = [], streams = new Map<ServerResponse, string>();
-  const operations = new Map<string, unknown>(), inputs = new Map<string, Record<string, unknown>>();
+  const operations = new Map<string, unknown>(), bodies = new Map<string, string>(), inputs = new Map<string, Record<string, unknown>>();
   const now = () => new Date().toISOString();
   const write = (res: ServerResponse, frame: ProjectStreamFrame) => {
     const id = "seq" in frame ? frame.seq : frame.kind === "beat" ? frame.head : null;
@@ -120,7 +123,9 @@ export async function fakeService(port = 0): Promise<FakeService> {
   const written = (path: string, body: Record<string, any>): { status: number; body: unknown } => {
     if (path === "/api/commands") {
       const known = operations.get(body.operationId);
-      if (known) return { status: 200, body: known };
+      // As the service does: the same ID with the very same command gives the first answer, with another one it is refused.
+      if (known) return bodies.get(body.operationId) === JSON.stringify(body) ? { status: 200, body: known } : { status: 409, body: { code: "OPERATION_REUSED", message: "Operation ID was used for a different command" } };
+      bodies.set(body.operationId, JSON.stringify(body));
       if (body.type === "session.message.post") chatOf(body.target.sessionId).pending.push(said(body.messageId, body.content, now()));
       const result = { status: "applied", operationId: body.operationId, entityId: body.messageId ?? body.requestId ?? body.operationId };
       operations.set(body.operationId, result);
@@ -153,7 +158,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       const parts: Buffer[] = [];
       for await (const part of req) parts.push(part as Buffer);
       const body = JSON.parse(Buffer.concat(parts).toString()) as Record<string, unknown>;
-      if (service.loseRequest) { service.loseRequest = false; res.destroy(); return; }
+      if (service.loseRequest) { service.loseRequest = false; service.lost.push({ path: url.pathname, body }); res.destroy(); return; }
       const { refuse } = service;
       if (refuse) { service.refuse = null; return answer(refuse.status, { ...refuse, message: "测试里拒绝它。" }); }
       service.written.push({ path: url.pathname, body });
@@ -208,7 +213,8 @@ export async function fakeService(port = 0): Promise<FakeService> {
   });
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
-    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, refuse: null, routes: null, goalMap: null,
+    decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, lost: [],
+    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, goalMap: null,
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },
