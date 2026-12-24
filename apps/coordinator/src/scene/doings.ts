@@ -6,6 +6,8 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 const EARLY_MS = 250, LATE_MS = 50;
 /** Steps the model asked for in one breath begin this close together. */
 const TOGETHER_MS = 1_000;
+/** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
+const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
 /** One thing the agent does, as either engine reports it. */
 export interface Step { id: string; turnId: string; kind: "tool" | "words"; running: boolean; durationMs: number | null; at: number }
@@ -30,7 +32,11 @@ export class Doings {
     this.turnId = turnId; this.spans = []; this.known = new Set(); this.patched.clear(); this.lastBegin = 0;
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
-  close(at: number): void { for (const step of this.steps) step.to ??= at; this.steps = this.steps.slice(-500); }
+  close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-500); }
+  private cutAt = 0;
+  private over: string | null = null;
+  /** A step was cut off so shortly ago that what it began may not show yet. */
+  settling(now: number): boolean { return now - this.cutAt < SHOWS_MS; }
   /** When the steps of a Turn were, for its record. */
   times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).map(step => [step.from, step.to ?? Date.now()]); }
   /** Steps from the records of before a restart. */
@@ -43,7 +49,8 @@ export class Doings {
     // The model goes on: what still runs was left in the background, and what it does from here on is not a step any more.
     if (first && (kind === "words" || running && at - this.lastBegin > TOGETHER_MS)) for (const span of this.spans) if (span.to === null) span.to = at;
     if (kind === "words") return;
-    if (first && running) { this.lastBegin = at; this.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: null }); }
+    if (first && running) { this.lastBegin = at; this.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: null });
+      if (this.over === turnId) this.close(at); } // Told after its Turn was over.
     if (!running) {
       const span = this.spans.find(item => item.id === id), from = durationMs === null ? at : at - durationMs;
       const step = this.steps.findLast(item => item.id === id); if (step) { step.from = Math.min(step.from, from); step.to ??= at; } else this.steps.push({ id, from, to: at });

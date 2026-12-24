@@ -246,6 +246,12 @@ export class Shadow {
     }
     return out;
   }
+  /** Files that have another name in the second tree, by content. */
+  async renames(from: string, to: string): Promise<Array<{ from: string; to: string }>> {
+    const raw = fields((await this.run(["diff-tree", "-r", "-z", "-M", "--raw", "--diff-filter=R", from, to])).text), out: Array<{ from: string; to: string }> = [];
+    for (let i = 0; i + 2 < raw.length; i += 3) out.push({ from: raw[i + 1]!, to: raw[i + 2]! });
+    return out;
+  }
   /** A tree with these paths as `after` says. */
   async withChanges(tree: string, changes: Change[]): Promise<string> {
     if (!changes.length) return tree;

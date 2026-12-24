@@ -61,9 +61,11 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
     const then = everything(w.wt), now = (await w.get<SceneChanges>("changes")).body, says = () => `round ${round}:\n${did.join("\n")}`;
     assert.ok(now.undo, `${says()}\n${JSON.stringify(now)}`);
     if (!now.undo.available) continue;
-    const done = await w.post<SceneUndone>("undo", { operationId: randomUUID(), turnId: now.undo.turnId, expectedTree: now.tree });
+    // In half of them some of the names are taken off the list first.
+    const exclude = round % 2 ? now.undo.paths.filter(() => pick(4) === 0) : [];
+    const done = await w.post<SceneUndone>("undo", { operationId: randomUUID(), turnId: now.undo.turnId, expectedTree: now.tree, exclude });
     const after = everything(w.wt);
-    if (done.status !== 200) { assert.deepEqual([...after], [...then], `${says()}\nrefused, so nothing changed`); assert.equal(done.body.code, "UNDO_UNAVAILABLE", `${says()}\n${JSON.stringify(done.body)}`); continue; }
+    if (done.status !== 200) { assert.deepEqual([...after], [...then], `${says()}\nrefused, so nothing changed`); assert.equal(done.body.code, exclude.length ? "INVALID_COMMAND" : "UNDO_UNAVAILABLE", `${says()}\n${JSON.stringify(done.body)}`); continue; }
     undone += done.body.undone.length; stayed += done.body.kept.length;
     // By name: as before the Turn or as before the undo.
     for (const [path, text] of before) { const is = after.get(path); assert.ok(is === text || is === then.get(path), `${says()}\n${path} is neither: ${JSON.stringify(is)}`); }
@@ -72,7 +74,16 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
     for (const [path, text] of before) if (text && [...then.values()].includes(text)) assert.ok(left.has(text), `${says()}\nwhat was in ${path} is nowhere any more; undone ${done.body.undone}`);
     // And what is said to stay did.
     for (const { path } of done.body.kept) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was to stay`);
+    for (const path of done.body.excluded ?? []) assert.equal(after.get(path), then.get(path), `${says()}\n${path} was taken off the list`);
+    for (const path of exclude) assert.ok(done.body.excluded?.includes(path), `${says()}\n${path} is not said to stay`);
+    for (const { from, to } of now.undo.moved ?? []) assert.equal(done.body.undone.includes(from), done.body.undone.includes(to), `${says()}\nhalf of ${from} -> ${to}`);
     assert.ok(existsSync(w.wt)); assert.deepEqual(w.notes, [], says());
+    // Taken back, everything is as it was before the undo. What the undo put back stays as one file more when it is ignored again; with nothing else
+    // to do this is refused.
+    const back = await w.post(`undo/${done.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: (await w.get<SceneChanges>("changes")).body.tree });
+    assert.ok(back.status === 200 || back.body.code === "UNDO_UNAVAILABLE", `${says()}\n${JSON.stringify(back.body)}`); const again = everything(w.wt);
+    for (const [path, text] of then) assert.equal(again.get(path), text, `${says()}\n${path} was not taken back`);
+    for (const [path, text] of again) assert.ok(then.has(path) || before.get(path) === text, `${says()}\n${path} is new after taking it back`);
   }
   t.diagnostic(`${rounds} Turns: ${undone} files taken back, ${stayed} left`); assert.ok(rounds < 5 || undone > 5);
 });

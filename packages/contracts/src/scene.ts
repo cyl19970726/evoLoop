@@ -27,7 +27,9 @@ export type SceneUndo =
       /** What an undo leaves as it is, said before it is pressed. */
       kept: SceneKept[];
       /** Services of the agent's that still run: they may write files again after an undo. Any other command that still runs makes the undo unavailable, with its name in `reason`. */
-      running: SceneRunning[] }
+      running: SceneRunning[];
+      /** Files that only got another name, both names among `paths`: shown as one line. When one of them is excluded, the other one stays as well. Left out when there is none. */
+      moved?: Array<{ from: string; to: string }> }
   | { available: false; reason: string;
       /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
        * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
@@ -50,13 +52,16 @@ export interface SceneTreeEntry { name: string; kind: "file" | "directory"; chan
  * `truncated`: the level holds more than was returned. */
 export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean }
 
-/** `include`: paths among the `mixed` ones that the owner names to be undone as well. */
+/** `include`: paths among the `mixed` ones that the owner names to be undone as well. `exclude`: paths among `undo.paths` that stay as they are; anything else in
+ * it, a path that is also in `include`, and nothing left to undo are refused. */
 export const sceneUndoRequest = z.strictObject({ operationId: id, turnId: z.string().min(1).max(200), expectedTree: tree,
-  include: z.array(z.string().min(1).max(4096)).max(1000).optional() });
+  include: z.array(z.string().min(1).max(4096)).max(1000).optional(), exclude: z.array(z.string().min(1).max(4096)).max(5000).optional() });
 export const sceneRestoreRequest = z.strictObject({ operationId: id, expectedTree: tree });
 export type SceneUndoRequest = z.infer<typeof sceneUndoRequest>;
 export type SceneRestoreRequest = z.infer<typeof sceneRestoreRequest>;
-export interface SceneUndone { undoId: string; undone: string[]; kept: SceneKept[]; tree: string }
+export interface SceneUndone { undoId: string; undone: string[]; kept: SceneKept[]; tree: string;
+  /** What stayed because of `exclude`, with the other half of a move. Not in `kept`. */
+  excluded?: string[] }
 export interface SceneRestored { restored: string[]; tree: string }
 
 export interface SceneCommand {
