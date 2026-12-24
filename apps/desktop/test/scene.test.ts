@@ -53,3 +53,13 @@ test("an undo is sent once as pressed, and the service's refusal comes back in i
   assert.deepEqual(await ask("scene.undo", { spaceId, sessionId: session, ...press }), { ok: false, error: { code: "SCENE_CHANGED", message: "文件又变过了。" } });
   assert.deepEqual(sent, [press]);
 });
+
+test("files to be left out go to the service with the undo", async t => {
+  const from = await service(t), sent: unknown[] = [];
+  from.routes = (method, path, body) => method === "POST" && path === `/sessions/${session}/scene/undo` ? (sent.push(body), { status: 200, body: { undoId: uuid(2), undone: [], kept: [], tree: "b".repeat(40) } }) : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
+  await until(() => app.opened(spaceId)!.engine.link.view.state === "online");
+  const press = { operationId: uuid(1), turnId: "t1", expectedTree: "a".repeat(40), include: ["m.ts"], exclude: ["a.ts"] };
+  assert.equal((await ask("scene.undo", { spaceId, sessionId: session, ...press }) as { ok: boolean }).ok, true);
+  assert.deepEqual(sent, [press]);
+});

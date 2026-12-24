@@ -144,10 +144,16 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
 
 const why = { mixed: "分不清是它改的还是你改的", later: "这一轮结束后又被改过", unsaved: "没有原样可退" } as const;
 /** As the scene service says it; the shared contract here does not have the last three fields yet. */
-type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[] };
+type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[]; moved?: { from: string; to: string }[]; unlisted?: string };
 type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId: string; files: number } | null };
-/** A command that stops need not be pushed: while the reason for no undo is on screen, it is asked again this often. */
-const askAgainMs = 5_000;
+/** The reasons that pass by themselves and need not be pushed when they do: while one is on screen it is asked again, this often. Each asking takes
+ * a picture of the whole directory, so no other reason is asked about. */
+const passing = /命令.*(还在跑|停没停)|还没收完|还没核清/, askAgainMs = 10_000;
+/** What goes back, a line each: the two names of a file that was only renamed are one line, left or taken together. */
+function goingBack({ paths = [], moved = [] }: Offered): { label: string; names: string[] }[] {
+  const to = new Map(moved.map(move => [move.from, move.to])), second = new Set(to.values());
+  return paths.flatMap(path => { const other = to.get(path); return second.has(path) ? [] : [other ? { label: `${path} → ${other}`, names: [path, other] } : { label: path, names: [path] }]; });
+}
 
 /** The check, 撤销本轮 or 恢复, and 提交并创建 PR. */
 function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | null; again(): void }) {
@@ -155,10 +161,17 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const check = io.useRead("scene.processes", {}).data?.check ?? null;
   const [asked, setAsked] = useState<Offered & { tree: string } | null>(null);
   const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
+  // The files unticked, by name, and whether the service turned out not to know how to leave one out.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const [alone, setAlone] = useState(false);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Refused because the files moved on: the list is exchanged for the one read now.
   const [stale, setStale] = useState(false);
+  // What the open box says has changed under it, until that is looked at, and the files that were not in it before. A press meant for the box as
+  // it was, the second of two quick ones, must not count as a yes to the new one.
+  const [unseen, setUnseen] = useState<string | null>(null);
+  const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
   const [sent, askedForPr] = useAskedForPr(props.sessionId, props.own?.activity === "working");
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const canCommit = !!own && !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && !!own.changes?.files;
@@ -166,27 +179,37 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // The service keeps what can be put back, over restarts of either side, until the next Turn starts: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
   const reason = restorable ? null : withheld?.reason || null;
+  const passes = !!reason && passing.test(reason);
   useEffect(() => {
-    if (!reason) return;
+    if (!passes) return;
     const timer = setInterval(() => { if (!document.hidden) again(); }, askAgainMs);
     return () => clearInterval(timer);
-  }, [reason, again]);
+  }, [passes, again]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
-  const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); } };
   const doUndo = async () => {
     if (!asked) return;
-    const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include] }));
+    const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include], ...out.length ? { exclude: out } : {} }));
+    if (refused(result) && result.noExclude) { setAlone(true); setLeft(new Set()); setUnseen("勾选都不算了：下面这几个会整份退回。"); return setTrouble("这个服务还不能单独留下文件，什么都没退。"); }
     if (refused(result)) setStale(true); else setAsked(null);
     again();
   };
   useEffect(() => {
     if (asked && !undo && !busy) return setAsked(null);
     if (!stale || !asked || !undo || !data?.tree || data.tree === asked.tree) return;
+    // What was unticked stays unticked; a file not seen before is ticked and marked.
+    const before = new Set(asked.paths), after = new Set(undo.paths), gone = [...before].filter(path => !after.has(path));
+    setArrived(new Set([...after].filter(path => !before.has(path))));
+    setUnseen(`名单变了，看过再撤。${gone.length ? `少了：${gone.join("、")}。` : ""}`);
     setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree });
   }, [asked, undo, busy, stale, data?.tree]);
   const restore = async () => { if (restorable) { await run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })); again(); } };
-  const back = asked ? (asked.paths?.length ?? asked.files) + include.size : 0;
+  const lines = asked ? goingBack(asked) : [];
+  const unticked = (line: { names: string[] }) => line.names.some(name => left.has(name));
+  const mark = (line: { names: string[] }) => line.names.some(name => arrived.has(name)) && <span className="flex-none text-text-secondary">新</span>;
+  const out = lines.filter(unticked).flatMap(line => line.names);
+  const back = asked ? (asked.paths?.length ?? asked.files) - out.length + include.size : 0;
 
   if (!check && !undo && !canCommit && !restorable && !reason && !trouble) return null;
   return (
@@ -195,9 +218,18 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {reason && <p role="status" className="px-4 pt-2 text-small">{reason}</p>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
-          <p className="pb-1.5 text-small">会退回这些文件。这一轮期间变过的，包括你自己在这段时间改的。</p>
+          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部。" : "会退回这些文件。"}这一轮期间变过的，包括你自己在这段时间改的。</p>
+          {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
+          {asked.unlisted && <p role="alert" className="pb-1.5 text-small text-warning">{asked.unlisted}</p>}
           <div className="max-h-48 overflow-y-auto">
-            <ul aria-label="会退回的文件">{asked.paths?.map(path => <li key={path} className="truncate py-0.5 pl-5 font-mono text-small" title={path}>{path}</li>)}</ul>
+            <ul aria-label="会退回的文件">{lines.map(line => (
+              <li key={line.label} className="py-0.5 text-small" title={line.label}>
+                {alone ? <span className="flex min-w-0 items-center gap-2 pl-5"><span className="min-w-0 truncate font-mono">{line.label}</span>{mark(line)}</span>
+                  : <label className="flex min-w-0 items-center gap-2"><input type="checkbox" checked={!unticked(line)} onChange={event => setLeft(now => { const next = new Set(now); for (const name of line.names) if (event.target.checked) next.delete(name); else next.add(name); return next; })} />
+                    <span className="min-w-0 truncate font-mono">{line.label}</span>{mark(line)}</label>}
+              </li>
+            ))}</ul>
+            {alone && <p className="pt-1 text-small">这几个不能单独留下。</p>}
             {!!asked.kept.length && <>
               <p className="pb-1 pt-2 text-small">这几个不退：</p>
               <ul aria-label="不会跟着退的文件">
@@ -213,8 +245,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             </>}
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small text-warning">它开的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完它可能又写文件。</p>}
+          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small text-warning"><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => setUnseen(null)}>看过了</Button></div>}
           <div className="flex gap-2 pt-2">
-            <Button variant="primary" size="compact" disabled={busy || !back} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
+            <Button variant="primary" size="compact" disabled={busy || !back || !!unseen} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
             <Button variant="ghost" size="compact" onClick={() => setAsked(null)}>不撤</Button>
           </div>
         </div>

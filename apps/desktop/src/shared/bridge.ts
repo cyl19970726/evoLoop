@@ -4,6 +4,8 @@
  *
  * Every call and subscription names its `spaceId`, so words typed for one project can never reach another after a switch.
  */
+import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
+import type { TerminalPush, TerminalRunning } from "./terminal";
 import { previewPath, previewPort, previewRect, type PickedElement, type PreviewState, type PreviewStill } from "./preview";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
@@ -182,6 +184,8 @@ export const topicSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("scene"), spaceId, sessionId: z.uuid() }),
   /** Where one session's preview stands: its address, its title, whether it is loading. */
   z.strictObject({ kind: z.literal("preview"), spaceId, sessionId: z.uuid() }),
+  /** One terminal's output. Watching attaches to it; leaving detaches and ends nothing. */
+  z.strictObject({ kind: z.literal("terminal"), spaceId, sessionId: z.uuid(), id: z.uuid() }),
 ]);
 export type Topic = z.infer<typeof topicSchema>;
 export type TopicMessage<T extends Topic> =
@@ -192,6 +196,7 @@ export type TopicMessage<T extends Topic> =
   : T extends { kind: "operations" } ? PendingOperation[]
   : T extends { kind: "scene" } ? ScenePush
   : T extends { kind: "preview" } ? PreviewState
+  : T extends { kind: "terminal" } ? TerminalPush
   : never;
 
 // ---- Requests: one answer each -------------------------------------------------------------------------------------------------
@@ -276,7 +281,8 @@ export const requestSchemas = {
   /** A reading of a session's working directory (shared/scene.ts). Not kept on this computer. */
   "scene.read": z.strictObject({ spaceId, sessionId: z.uuid(), read: sceneRead }),
   /** Takes back the last Turn's changes, and brings them back again. `operationId`: the same one again does it once. */
-  "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid() }),
+  // `exclude`: files that would go back and are to stay (a service from before it refuses the field, and the page then offers no choice).
+  "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid(), exclude: z.array(z.string().min(1).max(4096)).max(5000).optional() }),
   "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
   /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
   /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
@@ -285,10 +291,18 @@ export const requestSchemas = {
   "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  /** A picture of it, which is then out of the way until `preview.live`. */
+  /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
   "preview.live": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  /** Terminals (contracts/terminal.ts). What is typed and the size go over the connection that watching made. */
+  "terminal.list": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "terminal.open": z.strictObject({ spaceId, sessionId: z.uuid(), open: terminalOpenRequest }),
+  "terminal.close": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid() }),
+  /** What closing would end besides the shell, to be said before it is closed. */
+  "terminal.running": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid() }),
+  "terminal.input": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), data: z.string().max(1_000_000) }),
+  "terminal.resize": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), cols: z.number().int().min(1).max(1000), rows: z.number().int().min(1).max(1000) }),
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** The same request again is answered by what it did the first time: keep it until there is an answer. */
   "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
@@ -353,6 +367,12 @@ export interface RequestValues {
   "preview.still": PreviewStill | null;
   "preview.at": PickedElement | null;
   "preview.live": null;
+  "terminal.list": TerminalList;
+  "terminal.open": Terminal;
+  "terminal.close": null;
+  "terminal.running": TerminalRunning;
+  "terminal.input": null;
+  "terminal.resize": null;
   "own.pullRequest": OwnSession;
   "own.create": OwnSession;
   "own.retry": OwnSession;

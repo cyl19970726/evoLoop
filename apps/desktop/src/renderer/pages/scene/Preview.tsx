@@ -7,13 +7,15 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { ArrowLeft, Check, ChevronDown, MousePointer2, RotateCw } from "lucide-react";
 import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
-import { coverPreview, isCovered, registerView } from "./cover";
+import { coverPreview, isCovered, registerView, useFloating } from "./cover";
 import { useIO, type Preview, type PreviewState } from "./io";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox } from "./SayBox";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
+/** When what was just asked to be drawn is on the screen. */
+const drawn = () => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
@@ -29,7 +31,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [picking, setPicking] = useState(false);
   const [hover, setHover] = useState<PickedElement | null>(null);
   const [picked, setPicked] = useState<{ element: PickedElement; pointed: ReturnType<typeof pointedFromElement> } | null>(null);
-  const [menu, setMenu] = useState(false);
+  const [menu, openMenu] = useFloating();
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
@@ -39,30 +41,50 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const show = useCallback(() => {
     const element = frame.current, { port: to, width: wide, picking: held, preview: view } = now.current;
     if (!element || !view || to === null || held || isCovered()) return;
-    const box = element.getBoundingClientRect();
-    if (box.width < 1 || box.height < 1) return;
-    setSize(old => old.width === Math.round(box.width) && old.height === Math.round(box.height) ? old : { width: Math.round(box.width), height: Math.round(box.height) });
-    view.show({ port: to, rect: { x: box.x, y: box.y, width: box.width, height: box.height }, width: wide });
+    // Inside the frame's edge, where the still is drawn too: nothing moves when one takes the other's place.
+    const box = element.getBoundingClientRect(), rect = { x: box.x + element.clientLeft, y: box.y + element.clientTop, width: element.clientWidth, height: element.clientHeight };
+    if (rect.width < 1 || rect.height < 1) return;
+    setSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
+    view.show({ port: to, rect, width: wide });
   }, []);
   /** The view out of the way, its picture in its place before anything else is drawn over. */
   const away = useCallback(async () => {
-    const taken = await now.current.preview?.still() ?? null;
+    const view = now.current.preview, needed = () => now.current.picking || isCovered();
+    const taken = await view?.still() ?? null;
     // Let go while the picture was being taken (two quick presses): the live page stays.
-    if (!now.current.picking && !isCovered()) { now.current.preview?.live(); return; }
-    if (taken) setStill(taken);
-    else now.current.preview?.hide();
+    if (!needed()) return;
+    if (taken) {
+      // Read before it is put in the page, then drawn under the view, and only then the view goes: no blank between them.
+      const picture = new Image();
+      picture.src = taken.image;
+      await picture.decode().catch(() => undefined);
+      setStill(taken);
+      await drawn();
+      if (!needed()) { setStill(null); return; }
+    }
+    await view?.hide();
   }, []);
   const back = useCallback(() => {
     if (now.current.picking || isCovered()) return;
-    setStill(null);
-    now.current.preview?.live();
     show();
+    // The view first, over its picture; then the picture goes from under it.
+    void drawn().then(() => { if (!now.current.picking && !isCovered()) setStill(null); });
   }, [show]);
 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   // Leaving the tab or the Session takes the view with it.
-  useEffect(() => () => now.current.preview?.hide(), []);
+  useEffect(() => () => { void now.current.preview?.hide(); }, []);
+  // A dialog or an enlarged picture anywhere in the application floats over the pane, and the view would lie on top of it.
+  const [floating, setFloating] = useState(false);
+  useEffect(() => {
+    const look = () => setFloating(!!document.querySelector("[role=dialog],[role=alertdialog]"));
+    // They are put at the end of the body and taken from it.
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { childList: true });
+    look();
+    return () => observer.disconnect();
+  }, []);
   // Where the frame is: whatever moves it changes its size or the size of what holds it.
   useEffect(() => {
     show();
@@ -70,13 +92,15 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     if (frame.current) observer.observe(frame.current);
     if (pane.current) observer.observe(pane.current);
     window.addEventListener("resize", show);
-    return () => { observer.disconnect(); window.removeEventListener("resize", show); };
+    // A page that slides into place changes no size: where the frame came to rest is measured when it has stopped.
+    document.addEventListener("animationend", show, true);
+    return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("animationend", show, true); };
   }, [show, shownPort, width]);
   useEffect(() => {
-    if (!props.covered) return;
+    if (!props.covered && !floating) return;
     const holding = coverPreview();
     return () => { void holding.then(release => release()); };
-  }, [props.covered]);
+  }, [props.covered, floating]);
 
   const leave = useCallback(() => {
     now.current.picking = false;
@@ -123,25 +147,19 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const choose = async (event: PointerEvent) => {
     const found = await preview?.at(point(event));
     if (!found || !now.current.picking || shownPort === null) return;
-    const pointed = pointedFromElement(`localhost:${shownPort}${state?.path ?? "/"}`, still?.width ?? size.width, found);
+    const pointed = pointedFromElement(address, still?.width ?? size.width, found);
     setPicked({ element: found, pointed });
     setHover(null);
     props.point(pointed);
   };
 
-  // One hold for the menu however often it is asked to open before it has.
-  const held = useRef<Promise<() => void> | null>(null);
-  const drop = useCallback(() => { void held.current?.then(release => release()); held.current = null; }, []);
-  const openMenu = (open: boolean) => {
-    if (!open) { setMenu(false); return; }
-    held.current ??= coverPreview();
-    void held.current.then(() => { if (held.current) setMenu(true); });
-  };
-  useEffect(() => { if (!menu) drop(); }, [menu, drop]);
-  useEffect(() => drop, [drop]);
+  // Where the view is: a page may have moved itself to another port of the session's, and is left there.
+  const at = shownPort === null ? "" : state?.port ? `localhost:${state.port}${state.path}` : `localhost:${shownPort}/`;
+  const trouble = state?.state === "failed" ? state.message ?? "打不开这个地址。" : state?.message ?? null;
+  const external = state?.external ?? null;
 
   const marked = picked?.element ?? hover;
-  const address = typed ?? (shownPort === null ? "" : `localhost:${shownPort}${state?.port === shownPort ? state.path : "/"}`);
+  const address = typed ?? at;
   const go = () => {
     const to = readAddress(address, shownPort ?? 0);
     setTyped(null);
@@ -164,7 +182,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-              {width === null ? "跟着窗口" : `${width} × ${size.height}`}<ChevronDown size={12} aria-hidden="true" />
+              {width === null ? "跟着窗口" : shownPort !== null && size.height ? `${width} × ${size.height}` : width}<ChevronDown size={12} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[160px]">
@@ -177,10 +195,18 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         </DropdownMenu>
         <Button variant={picking ? "primary" : "secondary"} size="compact" aria-pressed={picking} disabled={shownPort === null} onClick={() => void pick()}><MousePointer2 aria-hidden="true" />选取元素</Button>
       </div>
+      {trouble && (
+        // Above the frame, never in it: the view lies over whatever is drawn there.
+        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">
+          <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
+          {/* Only https leaves for the person's own browser. */}
+          {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
+          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>再试一次</Button>}
+        </div>
+      )}
       <div ref={pane} className="relative flex min-h-0 flex-1 justify-center p-3">
         {shownPort === null ? <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? (processes.data ? "它还没开能看的服务。" : "正在读…")}</p> : (
-          <div ref={frame} aria-label="预览画面" role="region" className="relative h-full max-w-full border border-border" style={{ width: width ?? "100%" }}>
-            {state?.state === "failed" && !still && <div role="alert" className="p-4 text-small text-warning">{state.message ?? "打不开这个地址。"} <Button variant="link" onClick={() => preview.reload()}>再试一次</Button></div>}
+          <div ref={frame} aria-label="预览画面" role="region" className="relative h-full max-w-full border border-border" style={{ width: width === null ? "100%" : width + 2 }}>
             {still && (
               <div className={`absolute inset-0 overflow-hidden ${picking && !picked ? "cursor-crosshair" : ""}`}
                 onPointerMove={event => { if (picking && !picked) void look(point(event)); }} onPointerLeave={() => setHover(null)}
