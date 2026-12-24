@@ -312,7 +312,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
   fields(renamed, session);
   const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
-  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
   const kept = await call<OwnSession>("POST", `/${made.id}/end`,
     { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
   fields(kept, session);
@@ -507,17 +507,108 @@ test("6 ignored files that appeared or changed since the worktree was made are n
     repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", "echo a > made.env; echo b > kept.env"] }] }] } }) });
   try {
     const { view, tree } = await started("写了本地配置");
-    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0 });
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0, partial: [] });
     writeFileSync(join(tree, "made.env"), "改过了\n");
     writeFileSync(join(tree, ".env"), "新的\n");
     mkdirSync(join(tree, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(tree, "node_modules", "pkg", "index.js"), "1\n");
     const seen = await service.ending(owner, projectId, view.id);
-    assert.deepEqual(seen.ignored, { names: [".env", "made.env", "node_modules/"], more: 0 });
+    assert.deepEqual(seen.ignored, { names: [".env", "made.env", "node_modules/"], more: 0, partial: [] });
     assert.equal(seen.changes!.files, 0);
     await finishWith(view.id, "plain");
     assert.equal((await drive(view.id)).state, "ended");
   } finally { service = before; rmSync(join(repository, ".git", "info", "exclude")); }
+});
+
+/** A service whose repository prepares a worktree by `command`, with these names ignored, for one test. */
+async function preparing(command: string, action: () => Promise<void>) {
+  writeFileSync(join(repository, ".git", "info", "exclude"), "*.env\nnode_modules/\nsecrets/\n");
+  const project = config.projects[0]!, before = service;
+  service = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(), ownSessions: { projects: [{ ...project,
+    repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", command] }] }] } }) });
+  try { await action(); } finally { service = before; rmSync(join(repository, ".git", "info", "exclude")); }
+}
+const endWith = async (id: string, how: "plain" | "discard", seen: OwnSessionEnding) => service.end(owner, projectId, id, {
+  operationId: randomUUID(), expectedVersion: (await service.get(owner, projectId, id)).version, expectedTree: seen.tree, how });
+
+test("8 an ignored file that appears after the owner looked refuses the ending, whenever it appears", async () => {
+  await preparing("true", async () => {
+    const early = await started("看完框又多了配置");
+    const seen = await service.ending(owner, projectId, early.view.id);
+    writeFileSync(join(early.tree, ".env"), "后来的\n");
+    await assert.rejects(endWith(early.view.id, "plain", seen), code("CHANGES_MOVED"));
+    const again = await service.ending(owner, projectId, early.view.id);
+    assert.deepEqual(again.ignored.names, [".env"]);
+    await endWith(early.view.id, "plain", again);
+    assert.equal((await drive(early.view.id)).state, "ended");
+
+    // Accepted, and the file appears while the Session is being stopped.
+    const late = await started("结束中多了配置");
+    await finishWith(late.view.id, "plain");
+    const view = await drive(late.view.id, { beforeClosed: () => writeFileSync(join(late.tree, ".env"), "关了以后\n") });
+    assert.notEqual(view.state, "ended");
+    assert.equal(existsSync(join(late.tree, ".env")), true);
+    assert.match(view.problem!, /什么都没删/);
+  });
+});
+
+test("8b an ignored file made during the pull request Turn is not deleted unseen; the ones the owner saw do not stop it", async () => {
+  const bin = join(directory, "gh-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\necho '[{"number":7,"url":"https://example.invalid/pull/7","state":"OPEN"}]'\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    for (const madeInTurn of [false, true]) {
+      await preparing("true", async () => {
+        const { view, tree } = await started(`PR 那一轮里的忽略文件 ${madeInTurn}`);
+        writeFileSync(join(tree, "seen.env"), "看框前就有\n");
+        await finishWith(view.id, "pull_request");
+        git(tree, "commit", "--allow-empty", "-m", "改好了");
+        git(tree, "push", "origin", view.branch!);
+        if (madeInTurn) writeFileSync(join(tree, ".env"), "这一轮里写的\n");
+        const messageId = (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, view.sessionId])).rows[0].message_id;
+        await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+          native_turn_id,read_only_policy_fingerprint,failure,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','failed',$6,$7,'done',1,now(),now())`,
+          [projectId, randomUUID(), messageId, view.sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+        await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, messageId]);
+        await service.kick(projectId, view.id);
+        const after = await drive(view.id);
+        assert.equal(after.state, madeInTurn ? "open" : "ended", after.problem ?? "");
+        assert.equal(existsSync(join(tree, ".env")), madeInTurn);
+      });
+    }
+  } finally { process.env.PATH = path; }
+});
+
+test("9 what changed inside an ignored directory that was already there is listed, or said to be there when it is too much", async () => {
+  await preparing("mkdir -p node_modules/pkg node_modules/big secrets && echo 1 > node_modules/pkg/index.js && echo 1 > secrets/key", async () => {
+    const { view, tree } = await started("改了忽略目录里面");
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored, { names: [], more: 0, partial: [] });
+    const before = await service.ending(owner, projectId, view.id);
+    writeFileSync(join(tree, "node_modules", "pkg", "index.js"), "改过\n");
+    writeFileSync(join(tree, "secrets", "token"), "新加的\n");
+    await assert.rejects(endWith(view.id, "plain", before), code("CHANGES_MOVED"));
+    assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored,
+      { names: ["node_modules/pkg/index.js", "secrets/token"], more: 0, partial: [] });
+    for (let n = 0; n < 25; n++) writeFileSync(join(tree, "node_modules", "big", `${n}.js`), "x\n");
+    const many = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(many.ignored, { names: ["node_modules/", "secrets/token"], more: 0, partial: ["node_modules/"] });
+    // One more file in a directory already said to hold more does not make the owner look again.
+    writeFileSync(join(tree, "node_modules", "big", "one-more.js"), "x\n");
+    await endWith(view.id, "plain", many);
+    assert.equal((await drive(view.id)).state, "ended");
+  });
+});
+
+test("10 what was not read is said to be not read, and never looks like nothing", async () => {
+  const { view } = await started("三项没接上");
+  assert.deepEqual((await service.ending(owner, projectId, view.id)).unread, ["checks", "services", "terminals"]);
+  const before = service;
+  service = new OwnSessionService({ ...deps, hooks: { latestCheck: async () => null, services: async () => { throw new Error("no"); },
+    openTerminals: async () => [] } });
+  try { assert.deepEqual((await service.ending(owner, projectId, view.id)).unread, ["services"]); }
+  finally { service = before; }
 });
 
 test("7 edits inside a submodule are seen and saved, and a worktree with one can be removed", async () => {
@@ -525,6 +616,7 @@ test("7 edits inside a submodule are seen and saved, and a worktree with one can
   mkdirSync(library);
   git(library, "init", "-b", "main");
   writeFileSync(join(library, "lib.txt"), "原样\n");
+  writeFileSync(join(library, ".gitignore"), "*.env\n");
   git(library, "add", "-A");
   git(library, "commit", "-m", "lib");
   const withSubmodule = async (text: string) => {
@@ -535,6 +627,8 @@ test("7 edits inside a submodule are seen and saved, and a worktree with one can
   };
 
   const clean = await withSubmodule("子模块没改");
+  writeFileSync(join(clean.tree, "sub", ".env"), "子模块里的本地配置\n");
+  assert.deepEqual((await service.ending(owner, projectId, clean.view.id)).ignored.names, ["sub/.env"]);
   await finishWith(clean.view.id, "plain");
   assert.equal((await drive(clean.view.id)).state, "ended");
   assert.equal(existsSync(clean.tree), false);

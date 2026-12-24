@@ -87,13 +87,19 @@ export interface OwnSessionEnding {
   /** Words said that no Turn has taken yet. Ending takes them back (see `dropUnsent`). */
   unsent: Array<{ messageId: string; text: string }>;
   /** Ignored files and directories that appeared or changed since the worktree was made. They go with it and are not saved.
-   * A directory ends in `/` and stands for what is in it. `more` counts those not listed. */
-  ignored: { names: string[]; more: number };
+   * A directory ends in `/` and stands for what is in it. `more` counts those not listed. `partial` names directories that
+   * were already there and hold more changes than are named one by one: say `ownSessionPartialDirectory` of each.
+   * `tree` covers these names too, so a file that appears after the look refuses the ending. */
+  ignored: { names: string[]; more: number; partial: string[] };
   checks: SceneCheck | null;
   services: Array<Pick<SceneService, "pid" | "name" | "port">>;
   terminals: Array<{ id: string; title: string }>;
+  /** Which of the three above were not read: nothing connected, or the read failed. Their value then says nothing. */
+  unread: Array<"checks" | "services" | "terminals">;
   tree: string | null;
 }
+
+export const ownSessionPartialDirectory = "这个目录里还有别的改动，没一一列出";
 
 /** What "commit and open a pull request" says to the agent. Whether it happened is read from git and `gh`, never from its answer. */
 export const ownSessionPullRequestText =

@@ -73,6 +73,8 @@ const titleOf = (text: string) => {
   return first.length > 40 ? `${first.slice(0, 39)}…` : first;
 };
 const ACTIVE_TURN = ["dispatching", "running", "unknown"];
+/** Ignored files named in the end dialog; the rest are counted. */
+const IGNORED_NAMED = 100;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 
 export class OwnSessionService {
@@ -339,16 +341,26 @@ export class OwnSessionService {
   async ending(principal: Principal, projectId: string, id: string): Promise<OwnSessionEnding> {
     const record = await this.own(principal, projectId, id);
     const made = await this.readable(record);
-    const state = made ? await repo.workingState(record.cwd) : null;
+    const state = made ? await repo.standing(record.cwd) : null;
     const hooks = this.deps.hooks ?? {};
+    // A part nothing is connected to, or whose read failed, is named: an empty value alone would look like there is nothing.
+    const unread: OwnSessionEnding["unread"] = [];
+    const part = async <T,>(name: OwnSessionEnding["unread"][number], read: ((projectId: string, sessionId: string) => Promise<T>) | undefined, none: T) => {
+      try { if (read) return await read(projectId, record.sessionId); }
+      catch (error) { console.warn(`Own session ${name} could not be read: ${said(error)}`); }
+      unread.push(name);
+      return none;
+    };
+    const checks = await part("checks", hooks.latestCheck, null), services = await part("services", hooks.services, []),
+      terminals = await part("terminals", hooks.openTerminals, []);
+    const ignored = state?.ignored ?? { names: [], partial: [] };
     return { changes: state?.changes ?? null, tree: state?.mark ?? null,
       unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
       unbranched: made ? await repo.unbranched(record.cwd) : 0,
       unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
-      ignored: made ? await repo.newIgnored(record.cwd) : { names: [], more: 0 },
-      checks: await hooks.latestCheck?.(projectId, record.sessionId) ?? null,
-      services: await hooks.services?.(projectId, record.sessionId) ?? [],
-      terminals: await hooks.openTerminals?.(projectId, record.sessionId) ?? [] };
+      ignored: { names: ignored.names.slice(0, IGNORED_NAMED), more: Math.max(0, ignored.names.length - IGNORED_NAMED),
+        partial: ignored.partial.slice(0, IGNORED_NAMED) },
+      checks, services, terminals, unread };
   }
 
   async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
@@ -356,7 +368,7 @@ export class OwnSessionService {
     const before = await this.own(principal, projectId, id);
     const repeat = await this.read(projectId, records => records.operation(request.operationId));
     if (!repeat && request.how !== "keep") {
-      const state = await this.readable(before) ? await repo.workingState(before.cwd) : null;
+      const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
       if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", "改动在你看的时候又变了，再看一眼。");
       if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
       if (request.how === "pull_request" && !before.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
@@ -548,7 +560,8 @@ export class OwnSessionService {
     const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
     // Ending after it: what was found committed is what may be taken away.
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
-      ...(record.state === "ending" ? { endTree: facts.mark } : {}) });
+      // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
+      ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
     else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
@@ -596,7 +609,7 @@ export class OwnSessionService {
     }
     const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
     if (session && session.state !== "ready") { this.deps.nudge(); return; }
-    const state = await this.readable(record) ? await repo.workingState(record.cwd) : null;
+    const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
     if (state && record.endTree !== null && state.mark !== record.endTree) { await this.reopen(record, !!session); return; }
     if (session) { await this.close(record, principal, session.version); return; }
     await this.takeAway(record, state);

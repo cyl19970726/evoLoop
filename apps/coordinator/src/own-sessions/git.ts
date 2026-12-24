@@ -222,16 +222,24 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
 
 // ---- ignored files: not saved with the rest, so the owner is told of those that are new ----
 
+/** Changed files named one by one inside one ignored directory; past this the directory stands for them. */
+const NAMED_INSIDE = 20;
+/** Entries read inside one ignored directory; what lies past this is not known, so it counts as changed. */
+const READ_INSIDE = 200_000;
+
 const baseline = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-ignored.json"]);
-/** Name to size and time; a wholly ignored directory is one entry, whatever is in it. */
+/** Name to size and time; a wholly ignored directory is one entry. Submodules are read too: they go with the worktree. */
 async function ignoredNow(cwd: string): Promise<Record<string, string>> {
   const found: Record<string, string> = {};
-  const out = await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]);
-  for (const name of out.split("\0")) {
-    if (!name) continue;
-    if (name.endsWith("/")) { found[name] = ""; continue; }
-    const at = await lstat(join(cwd, name)).catch(() => null);
-    if (at) found[name] = `${at.size}:${at.mtimeMs}`;
+  for (const path of ["", ...await submodules(cwd)]) {
+    const out = await git(join(cwd, path), ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]);
+    for (const entry of out.split("\0")) {
+      if (!entry) continue;
+      const name = path ? `${path}/${entry}` : entry;
+      if (name.endsWith("/")) { found[name] = ""; continue; }
+      const at = await lstat(join(cwd, name)).catch(() => null);
+      if (at) found[name] = `${at.size}:${at.mtimeMs}`;
+    }
   }
   return found;
 }
@@ -239,10 +247,61 @@ async function ignoredNow(cwd: string): Promise<Record<string, string>> {
 export async function rememberIgnored(cwd: string): Promise<void> {
   await writeFile(await baseline(cwd), JSON.stringify(await ignoredNow(cwd)));
 }
-export async function newIgnored(cwd: string, limit = 100): Promise<{ names: string[]; more: number }> {
-  const before = await readFile(await baseline(cwd), "utf8").then(text => JSON.parse(text) as Record<string, string>, () => ({} as Record<string, string>));
-  const names = Object.entries(await ignoredNow(cwd)).filter(([name, at]) => before[name] !== at).map(([name]) => name).sort();
-  return { names: names.slice(0, limit), more: Math.max(0, names.length - limit) };
+/**
+ * The files of one directory written, or put there, since `since`. `all` is false when there may be more than those named.
+ * A newer change time alone counts only for a file with one name: a package manager linking a file elsewhere changes it too.
+ */
+async function changedInside(cwd: string, directory: string, since: number): Promise<{ names: string[]; all: boolean }> {
+  const names: string[] = [], waiting = [directory];
+  let read = 0;
+  while (waiting.length) {
+    const at = waiting.pop()!;
+    const entries = await readdir(join(cwd, at), { withFileTypes: true }).catch(() => null);
+    if (!entries || (read += entries.length) > READ_INSIDE) return { names, all: false };
+    const files = entries.filter(entry => !entry.isDirectory()).map(entry => `${at}${entry.name}`);
+    for (const entry of entries) if (entry.isDirectory()) waiting.push(`${at}${entry.name}/`);
+    const facts = await Promise.all(files.map(file => lstat(join(cwd, file)).catch(() => null)));
+    files.forEach((file, index) => {
+      const fact = facts[index];
+      if (fact && (fact.mtimeMs >= since || fact.ctimeMs >= since && fact.nlink === 1)) names.push(file);
+    });
+    if (names.length > NAMED_INSIDE) return { names, all: false };
+  }
+  return { names, all: true };
+}
+export interface NewIgnored { names: string[]; partial: string[] }
+/**
+ * Ignored files and directories that appeared or changed since the worktree was made. In a directory that was already there the
+ * files themselves are named; one with more than can be named stands for them and is in `partial`.
+ */
+export async function newIgnored(cwd: string): Promise<NewIgnored> {
+  const file = await baseline(cwd);
+  const before = await readFile(file, "utf8").then(text => JSON.parse(text) as Record<string, string>, () => ({} as Record<string, string>));
+  const since = await stat(file).then(fact => fact.mtimeMs, () => 0);
+  const names: string[] = [], partial: string[] = [];
+  for (const [name, at] of Object.entries(await ignoredNow(cwd))) {
+    if (before[name] !== at) { names.push(name); continue; }
+    if (!name.endsWith("/")) continue;
+    const inside = await changedInside(cwd, name, since);
+    if (inside.all) names.push(...inside.names);
+    else { names.push(name); partial.push(name); }
+  }
+  return { names: names.sort(), partial: partial.sort() };
+}
+
+/**
+ * The mark of a worktree as the owner was shown it: its content, then the names of the ignored files that would go with it.
+ * `ignored` is the second part of an earlier mark, or what is there now.
+ */
+export function markOf(content: string, ignored: NewIgnored | string | null): string {
+  const part = typeof ignored === "string" ? ignored.slice(ignored.indexOf(".") < 0 ? ignored.length : ignored.indexOf("."))
+    : ignored?.names.length ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial].join("\0")).digest("hex").slice(0, 20)}` : "";
+  return part ? `${content.slice(0, 40)}${part}` : content;
+}
+/** Everything ending has to look at: what is uncommitted, what is ignored and new, and one mark for both. */
+export async function standing(cwd: string): Promise<WorkingState & { ignored: NewIgnored }> {
+  const state = await workingState(cwd), ignored = await newIgnored(cwd);
+  return { ...state, ignored, mark: markOf(state.mark, ignored) };
 }
 
 // ---- what is kept of a worktree that goes ----
