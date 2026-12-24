@@ -268,7 +268,8 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const recorded = await recordResult(ended);
     // Sends made earlier while the gate was away: now that it answers, record them there (a few each run).
     // Only this group's own entries: the other groups' assistants may share this journal, and their sends are theirs to record.
-    const late = judged ? await recordLateSends(client, base, journal, projectId, groupId, outboundId).then(r => r.recorded).catch(() => 0) : 0;
+    // Stopped by a signal: report and end, without more calls to the coordinator.
+    const late = judged && !ran.interrupted ? await recordLateSends(client, base, journal, projectId, groupId, outboundId).then(r => r.recorded).catch(() => 0) : 0;
     const result = { outboundId, sendState: ended.state, detail: ended.detail, gate: ended.gate, ...(gateError ? { gateError } : {}), resultRecorded: recorded !== null,
       ...(judged ? { findings: judged.outbound.findings, verdict: judged.outbound.verdict, mode: judged.mode } : {}), ...(late ? { lateRecorded: late } : {}), ...(recorded ? { recorded: recorded.recorded } : {}) };
     if (ended.state === "failed") throw new GroupSendError("SEND_FAILED", `发送命令失败（退出码 ${ran.exitCode ?? "无"}）：${ran.detail ?? "没有输出"}`, result);

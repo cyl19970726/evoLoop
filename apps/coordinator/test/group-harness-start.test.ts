@@ -8,7 +8,7 @@ import { GroupHarnessPump, type GroupHarnessDeps, type OrderStore } from "../src
 
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
-const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "ops-harness",
+const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "ops-harness",
   defect: { owner: "dev" }, timeZone: "UTC", groups: [{ groupId, owners: [{ senderId: "wxid_owner", label: "负责人" }] }], ...more }])[0]!;
 const page = (events: unknown[]) => JSON.stringify({ events, has_more: false, next_cursor: 99 });
 /** One Turn's items: an owner asking to check, and a platform rejection on order A-1. */
