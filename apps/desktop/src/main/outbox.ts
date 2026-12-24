@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
+import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OperationStanding, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import type { SeatMessage } from "@evoloop/contracts/seats";
 import { readSeatMessage, sayToSeat, seatIdOf, seatOutcome } from "./seat-send";
@@ -116,7 +116,20 @@ export class Outbox {
       .map(row => ({ operationId: row.operationId, type: (row.request as { type: string }).type, createdAt: row.createdAt, state: row.state as PendingOperation["state"], error: row.error }));
   }
   /** The person has seen that it was refused. */
-  dismiss(operationId: string): void { const row = this.find(operationId); if (row?.kind === "command" && row.state === "refused") this.remove(row); }
+  dismiss(operationId: string): void { const row = this.find(operationId); if (row?.state === "refused") this.remove(row); }
+  /** What became of it: by what is still here, else by what the service recorded under this operation ID. Words leave here once the service has them. */
+  async fate(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> {
+    const row = this.find(operationId), { api, projectId } = this.deps;
+    if (row) return { ok: true, value: row.state === "refused" ? { state: "refused", error: row.error! } : { state: row.state === "waiting" ? "applied" : "pending" } };
+    if (kind === "chat") return { ok: true, value: { state: "applied" } };
+    try {
+      const { result } = await api.read<Operation>(projectPath(projectId, `/operations/${operationId}`));
+      return { ok: true, value: result.status === "rejected" ? { state: "refused", error: { code: result.code, message: result.message } } : { state: "applied" } };
+    } catch (error) {
+      if (error instanceof ServiceError && error.code === "OPERATION_NOT_FOUND") return { ok: true, value: { state: "unknown" } };
+      return { ok: false, error: failureOf(error) };
+    }
+  }
 
   // ---- Chat -----------------------------------------------------------------------------------------------------------------------------
 
@@ -176,8 +189,9 @@ export class Outbox {
     }
   }
   /** `draftKey`: the draft these words come from, when they were typed in the box. It goes in the same moment as they are written down here. */
-  send(target: string, content: string, interject: boolean, draftKey: string | null): { operationId: string; messageId: string; done: Promise<void> } {
-    const operationId = randomUUID(), messageId = randomUUID();
+  send(target: string, content: string, interject: boolean, draftKey: string | null, operationId: string = randomUUID()): { operationId: string; messageId: string; done: Promise<void> } {
+    const earlier = this.find(operationId), messageId = earlier?.messageId ?? randomUUID();
+    if (earlier) return { operationId, messageId, done: Promise.resolve() };
     const request: ChatRequest = { content, way: null, interject, expectedTurnId: null };
     const row: StoredOutgoing = { operationId, kind: "chat", target, messageId, request, state: "sending", error: null, createdAt: new Date().toISOString() };
     this.deps.store.together(() => { this.put(row); if (draftKey) this.deps.store.setDraft(draftKey, ""); });
@@ -313,8 +327,9 @@ export class Outbox {
 
   // ---- Commands -------------------------------------------------------------------------------------------------------------------------------
 
-  async run(command: { type: string }): Promise<Reply<CommandOutcome>> {
-    const operationId = randomUUID(), request = { ...command, projectId: this.deps.projectId, operationId };
+  async run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> {
+    const operationId = command.operationId ?? randomUUID(), request = { ...command, projectId: this.deps.projectId, operationId };
+    if (this.find(operationId)) return { ok: true, value: { status: "unconfirmed", operationId } };
     const parsed = commandSchema.safeParse(request);
     if (!parsed.success) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条操作的内容不完整。" } };
     if (!this.deps.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送。" } };

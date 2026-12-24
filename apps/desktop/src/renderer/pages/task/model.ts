@@ -2,7 +2,7 @@
  * Which of the four times a Task is at, the five steps at the head of its page, and the places somebody is asked to look at. Worked out
  * from the stored facts only: what is not stored is not said.
  */
-import { acceptanceConditions, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
+import { acceptanceConditions, sendsNothingBack, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -33,8 +33,14 @@ export function currentDelivery(detail: Facts): Delivery | null {
 const onDelivery = (detail: Facts, delivery: Delivery | null): ConsumerObservation[] =>
   delivery ? (detail.observations ?? []).filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
 
-/** Sent back: somebody who tried it said a thing is wrong. */
-const sentBack = (seen: readonly ConsumerObservation[]): boolean => seen.some(item => item.result === "failed");
+/** It asks the author to change something, as the service counts it (`sendsBack` in core). */
+const returns = (item: ConsumerObservation, flowName: string | null | undefined): boolean =>
+  item.result === "failed" || item.result === "notUsed" && item.reviewVerdict !== "owner" && !sendsNothingBack(item, flowName);
+/** Sent back: of those that say something of this delivery, the last one asks for a change. A later pass ends it. */
+const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null | undefined): boolean => {
+  const last = seen.filter(item => item.result === "used" || returns(item, flowName)).at(-1);
+  return !!last && last.result !== "used";
+};
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -50,7 +56,7 @@ export function phaseOf(detail: Facts, me: string): Phase {
   const delivery = currentDelivery(detail);
   if (delivery?.technicalResult === "passed") {
     const seen = onDelivery(detail, delivery);
-    if (asksMe(detail, me) && !sentBack(seen) && !accepted(seen, me)) return "review";
+    if (asksMe(detail, me) && !sentBack(seen, detail.proposal?.flowName) && !accepted(seen, me)) return "review";
   }
   return task.state === "todo" && !detail.deliveries?.length ? "draft" : "doing";
 }
@@ -81,8 +87,8 @@ export const unwritten = (detail: Facts): Array<{ number: number; missing: "how"
 export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
 
-/** `name`: how to call an identity or a role. */
-export function stepsOf(detail: Facts, me: string, name: (id: string) => string): Step[] {
+/** `name`: how to call an identity or a role. `waiting`: what has to happen before it can be tried, or null. */
+export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null): Step[] {
   const { task, revision, proposal, completion } = detail, phase = phaseOf(detail, me);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
@@ -93,16 +99,16 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string)
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   else add("写清", "done", "", "idle", revision.createdAt);
 
-  const made = !!delivery && delivery.technicalResult === "passed" && !sentBack(seen);
+  const returned = sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
-  else if (phase === "doing") add("做", "now", sentBack(seen) ? `${owner}要改` : delivery ? `${owner}，检查没过` : owner, "working");
+  else if (phase === "doing") add("做", "now", returned ? `${owner}要改` : delivery ? `${owner}，检查没过` : owner, "working");
   else add("做", "ahead", owner);
 
-  const tried = !!delivery && accepted(seen, proposal?.consumer);
+  const tried = !!delivery && !returned && accepted(seen, proposal?.consumer);
   const trier = proposal?.consumer ? name(proposal.consumer) : "";
   if (tried || phase === "done") add("试", "done", trier);
-  else if (phase === "review") add("试", "now", "等你看", "yours", delivery!.createdAt);
+  else if (phase === "review") add("试", "now", waiting ? `等${waiting}` : "等你看", waiting ? "idle" : "yours", delivery!.createdAt);
   else if (made) add("试", "now", trier ? `等${trier}看` : "等验收", "working", delivery!.createdAt);
   else add("试", "ahead", trier);
 

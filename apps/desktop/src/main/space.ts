@@ -1,7 +1,7 @@
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
+import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type OperationStanding, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
 import { isLocal } from "./address";
@@ -357,10 +357,10 @@ export class Space {
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** `wait`: answer only once the service has, with how the message stands then. */
-  async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean): Promise<Reply<RequestValues["chat.send"]>> {
+  async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string): Promise<Reply<RequestValues["chat.send"]>> {
     if ("sessionKey" in target && !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
-    const { done, ...ids } = this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null);
+    const { done, ...ids } = this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null, operationId);
     if (!wait) return { ok: true, value: ids };
     await done;
     return { ok: true, value: { ...ids, ...this.outbox.standing(ids.operationId) } };
@@ -380,7 +380,8 @@ export class Space {
       return { ok: false, error: failure.code === "VERSION_CONFLICT" ? { ...failure, message: "情况一直在变，再试一次。" } : failure };
     } finally { this.refresh({ name: "seat", id: seatId }); }
   }
-  run(command: { type: string }): Promise<Reply<CommandOutcome>> { return this.outbox.run(command); }
+  run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> { return this.outbox.run(command); }
+  look(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> { return this.outbox.fate(operationId, kind); }
   watchOperations(listener: (operations: PendingOperation[]) => void): () => void {
     this.operationListeners.add(listener);
     listener(this.outbox.operations());

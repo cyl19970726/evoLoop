@@ -85,3 +85,16 @@ test("one hand-in makes one record: all seen accepts, something wrong sends back
   assert.deepEqual(of([], [[0, null]]), { result: "used", reason: "看到了", results: undefined, baseline });
   assert.equal(of([], [[0, "打不开"]])?.reason, "打不开");
 });
+
+test("sent back is what the last word on this delivery says: a later pass ends it, and \"not used\" that asks for a change counts", () => {
+  const look = (result: string, createdAt: string, more: object = {}) => ({ deliveryId: "d1", observer: "checker", createdAt, result, ...more });
+  const step = (observations: object[], flowName?: string) => stepsOf(facts({ proposal: { consumer: "me", acceptanceMode: "human_required", ...flowName && { flowName } }, observations }), "me", name)[1]!.note;
+  assert.equal(step([look("failed", at(4))]), "开发要改");
+  assert.equal(step([look("failed", at(4)), look("used", at(5))]), "", "a later pass ends it");
+  assert.equal(phaseOf(facts({ observations: [look("failed", at(4)), look("used", at(5))] }), "me"), "review");
+  // "Not used" of a Task with a flow is a return; one that only could not check something sends nothing back.
+  assert.equal(step([look("notUsed", at(4))], "check"), "开发要改");
+  assert.equal(step([look("notUsed", at(4), { conditionReview: { results: [{ number: 1, result: "notChecked" }] } })]), "");
+  // What has to happen first is said, and nothing is asked of the person yet.
+  assert.deepEqual(stepsOf(facts(), "me", name, "发布")[2], { name: "试", state: "now", note: "等发布", tone: "idle", since: at(3) });
+});

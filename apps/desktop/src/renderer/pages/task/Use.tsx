@@ -3,34 +3,41 @@ import { Check, X } from "lucide-react";
 import { useState } from "react";
 import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
-import type { Judged } from "./Review";
-import { checking, notReceived, useKeptOperation, useWaiting } from "./useWaiting";
+import type { CommandOutcome, Reply } from "../../../shared/bridge";
+import { refusalWords } from "../agent/words";
+import { keptThenSent } from "./kept";
+import { checking, notReceived, useKept, useStanding } from "./send";
 
-export function Use({ taskId, me, records, asked, where, online, name, day, onUse }: {
-  taskId: string; me: string;
+export function Use({ taskId, records, asked, where, online, name, day, onUse }: {
+  taskId: string;
   records: readonly LiveUseRecord[];
   /** The person here is to use it and has not said it went well. */
   asked: boolean; where: string; online: boolean;
   name: (id: string) => string; day: (at: string) => string;
-  onUse: (result: "good" | "bad", seen: string) => Promise<Judged>;
+  onUse: (result: "good" | "bad", seen: string, operationId: string) => Promise<Reply<CommandOutcome>>;
 }) {
-  const [out, keep] = useKeptOperation(`use:${taskId}`);
-  const [seen, setSeen] = useState(out?.said[1] ?? ""), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
+  const [kept, keep] = useKept(`task-out:${taskId}:use`);
+  const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
   const settles = useSettles();
-  const locked = busy || !!out;
-  useWaiting(out?.operationId ?? null, !!out && records.some(record => record.actorId === me && record.result === out.said[0] && record.seen === out.said[1]), {
-    done: () => { keep(null); setSaid(true); },
-    refused: why => { keep(null); setTrouble(why); },
-    lost: () => { keep(null); setTrouble(notReceived); },
-  }, taskId);
+  const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;
+  useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
+    if (standing.state === "pending") return;
+    setTyped(seen);
+    keep(null);
+    if (standing.state === "applied") setSaid(true);
+    else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
+  });
   const tell = async (result: "good" | "bad") => {
-    if (locked || !seen.trim() || !online) return;
+    if (locked || !typed.trim() || !online) return;
     setBusy(true); setTrouble(null);
-    const how = await onUse(result, seen.trim());
+    await keptThenSent([result, typed.trim()], keep, async operationId => {
+      const answer = await onUse(result, typed.trim(), operationId);
+      if (answer.ok && answer.value.status === "unconfirmed") return;
+      keep(null);
+      if (answer.ok && answer.value.status === "applied") setSaid(true);
+      else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
+    });
     setBusy(false);
-    if (how.status === "applied") setSaid(true);
-    else if (how.status === "unconfirmed") keep({ operationId: how.operationId, said: [result, seen.trim()] });
-    else setTrouble(how.why);
   };
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
@@ -53,13 +60,13 @@ export function Use({ taskId, me, records, asked, where, online, name, day, onUs
       {asked && !said && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className="flex flex-col gap-2.5 rounded-lg border border-warning p-3.5">
           <h2 className="text-heading">到{where}用一次</h2>
-          <textarea aria-label="用的时候看到了什么" value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => setSeen(event.target.value)} placeholder="看到了什么"
+          <textarea aria-label="用的时候看到了什么" value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => setTyped(event.target.value)} placeholder="看到了什么"
             className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           <span className="flex gap-2">
             <button type="button" disabled={!seen.trim() || locked || !online} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
             <button type="button" disabled={!seen.trim() || locked || !online} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
           </span>
-          {out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
+          {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
         </form>
       )}

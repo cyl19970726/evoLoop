@@ -1,9 +1,36 @@
 /** What the marks of the places are recorded as. */
 import type { TaskDetail } from "@evoloop/contracts";
+import type { TaskMarks } from "../../../shared/task-check";
 import type { Place } from "./model";
 
 /** A place as the person marked it: `wrong` null is "seen", else their own words. */
 export interface Said { number: number; wrong: string | null }
+
+/** A place as it stands on the page. */
+export type Looked = Place & { recorded: boolean; state: "passed" | "failed" | null };
+
+/**
+ * How the places stand, and what a hand-in would carry. `writing`: the place whose words are being typed. `taken`: recorded by the service
+ * and not yet in what is read.
+ */
+export function handInOf(places: readonly Place[], marks: TaskMarks | null, writing: number | null, taken: ReadonlyMap<number, string | null> | null = null) {
+  const looked: Looked[] = places.map(place => {
+    const recorded = !!place.mine || !!taken?.has(place.number), marked = marks?.[place.number];
+    const state = place.mine ?? (taken?.has(place.number) ? taken.get(place.number) === null ? "passed" as const : "failed" as const
+      : marked?.seen ? "passed" as const : marked && marked.words.trim() && writing !== place.number ? "failed" as const : null);
+    const words = place.said ?? taken?.get(place.number) ?? (marked && !marked.seen ? marked.words : null);
+    return { ...place, recorded, state, said: state === "failed" ? words : null };
+  });
+  // Sent back once, the delivery is the author's again: there is nothing more to say of it.
+  const closed = looked.some(place => place.recorded && place.state === "failed") || looked.every(place => place.recorded);
+  const said: Said[] = looked.filter(place => place.state && !place.recorded).map(place => ({ number: place.number, wrong: place.state === "failed" ? place.said : null }));
+  // Words typed for a place and not yet said to be wrong: that is said one way or the other first, or they would be left out and lost.
+  const unsaid = looked.filter(place => {
+    const marked = marks?.[place.number];
+    return !place.state && writing === place.number && !!marked && !marked.seen && !!marked.words.trim();
+  }).map(place => place.number);
+  return { looked, closed, said, unsaid };
+}
 
 /**
  * The one record a hand-in makes. Nothing wrong and every place seen: that is the acceptance. Something wrong: a failure with the person's
