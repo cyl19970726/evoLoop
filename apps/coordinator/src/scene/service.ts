@@ -160,7 +160,8 @@ export class SceneService implements TurnStarts {
       const now = await view.snapshot();
       this.look(projectId, sessionId, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
-      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, undo: state.undo };
+      const unread = now.unsaved.filter(file => file.unread).map(file => file.path);
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
         const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);

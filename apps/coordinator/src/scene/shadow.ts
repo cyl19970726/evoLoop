@@ -6,8 +6,8 @@ import { parseWalk, walk, type Listed } from "./walk.js";
 
 /** One file above this size, or files above the other in one snapshot, are not kept: a disk full of copies would stop everything else. */
 export const SNAPSHOT_LIMITS = { fileBytes: 20 * 1024 * 1024, newBytes: 200 * 1024 * 1024 } as const;
-/** A file a snapshot does not hold, and what it looked like, so a change of it is still noticed. */
-export interface Unsaved { path: string; size: number; mtimeMs: number }
+/** A file a snapshot does not hold, and what it looked like, so a change of it is still noticed. `unread`: because it could not be read. */
+export interface Unsaved { path: string; size: number; mtimeMs: number; unread?: true }
 export interface Snapshot {
   tree: string; head: string | null; branch: string | null; unsaved: Unsaved[];
   /** Files Git changes on their way in (a filter, line ends): the tree has Git's form of them, for showing only. What was in them is not kept. */
@@ -17,6 +17,18 @@ export interface Snapshot {
 export type Entry = { mode: string; sha: string; perm?: number | undefined } | null;
 export interface Change { path: string; before: Entry; after: Entry }
 
+/** The first directory on the way to this path that is a link. What lies behind it is somewhere else and is not this path. */
+export async function linkAbove(root: string, path: string, known = new Map<string, Promise<boolean>>()): Promise<string | null> {
+  const parts = path.split("/").slice(0, -1);
+  for (let n = 1; n <= parts.length; n++) {
+    const dir = parts.slice(0, n).join("/"); let link = known.get(dir);
+    if (!link) known.set(dir, link = lstat(join(root, dir)).then(info => info.isSymbolicLink(), () => false));
+    if (await link) return dir;
+  }
+  return null;
+}
+/** What is at this path itself; null when nothing is, or only behind a link. */
+export const entryAt = async (root: string, path: string) => await linkAbove(root, path) ? null : lstat(join(root, path)).catch(() => null);
 const exists = (path: string) => stat(path).then(() => true, () => false);
 /**
  * A private repository beside a working tree: it has its own index, objects and refs and only reads the objects of the owner's repository.
@@ -157,32 +169,71 @@ export class Shadow {
     }
   }
   private async record(room: number): Promise<{ tree: string; unsaved: Unsaved[]; altered: string[] }> {
-    const paths = [...new Set(fields((await this.run(["ls-files", "-z", "-m", "-o", "--exclude-standard"])).text))];
-    const unsaved: Unsaved[] = [], found: Array<{ path: string; size: number; mtimeMs: number }> = [], take: string[] = [];
+    // What differs is told byte for byte, so that no filter runs here: one that fails would leave the whole list empty. The last list has what lies behind a
+    // directory that became a link, which for the others is still there.
+    const env = { GIT_INDEX_FILE: join(this.looking?.dir ?? this.dir, "index") };
+    const lists = await Promise.all([this.run(["ls-files", "-z", "-o", "--exclude-standard"]), this.plain(["ls-files", "-z", "-m"], { env }), this.plain(["diff-files", "-z", "--name-only", "--diff-filter=D", "--ignore-submodules=all"], { env })]);
+    const paths = [...new Set(lists.flatMap(list => fields(list.text)))], links = new Map<string, Promise<boolean>>();
+    const unsaved: Unsaved[] = [], found: Array<{ path: string; size: number; mtimeMs: number }> = [], gone: string[] = []; let take: string[] = [];
     for (const path of paths) {
       // A directory is a repository of its own.
       if (path.endsWith("/")) { unsaved.push({ path: path.slice(0, -1), size: 0, mtimeMs: 0 }); continue; }
-      const at = join(this.worktree, path), info = await lstat(at).catch(() => null);
-      if (!info || info.isDirectory()) { take.push(path); continue; }
+      const at = join(this.worktree, path), info = await linkAbove(this.worktree, path, links) ? null : await lstat(at).catch(error => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? null : "closed" as const);
+      if (info === "closed") { unsaved.push({ path, size: 0, mtimeMs: 0, unread: true }); continue; }
+      if (!info) { gone.push(path); continue; }
+      if (info.isDirectory()) { take.push(path); continue; }
       const file = { path, size: info.size, mtimeMs: info.mtimeMs };
-      if (info.isFile() && (info.size > this.limits.fileBytes || !await access(at, constants.R_OK).then(() => true, () => false))) unsaved.push(file); else found.push(file);
+      if (info.isFile() && !await access(at, constants.R_OK).then(() => true, () => false)) unsaved.push({ ...file, unread: true }); else if (info.isFile() && info.size > this.limits.fileBytes) unsaved.push(file); else found.push(file);
     }
     let total = 0;
     for (const file of found.sort((a, b) => a.size - b.size)) { total += file.size; if (total > Math.min(this.limits.newBytes, room)) unsaved.push(file); else take.push(file.path); }
     let altered = await this.altered();
-    if (take.length) {
-      const asked = [...(await this.asked(take)).keys()], again = new Set(take), others = altered.filter(path => !again.has(path));
+    const soft = await this.lenient();
+    if (gone.length) await this.drop(gone, soft);
+    if (take.length || gone.length) {
+      const asked = [...(await this.asked(take)).keys()], again = new Set([...take, ...gone]), others = altered.filter(path => !again.has(path));
       // Before the index has them: whatever happens in between, a changed form is never taken for the file.
       if (asked.length || others.length !== altered.length) await this.saveAltered([...others, ...asked]);
-      await this.run(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], { input: `${take.join("\0")}\0` });
+      const unread = new Set(await this.add(take, soft)); take = take.filter(path => !unread.has(path));
+      for (const path of unread) { const info = await entryAt(this.worktree, path); unsaved.push({ path, size: info?.size ?? 0, mtimeMs: info?.mtimeMs ?? 0, unread: true }); }
       if (asked.length) {
         const now = await this.hashes(asked), kept = new Map(fields((await this.run(["ls-files", "-z", "--stage"])).text).map(line => { const [about, path] = line.split("\t") as [string, string]; return [path, about.split(" ")[1]!]; }));
         await this.saveAltered([...others, ...asked.filter(path => kept.has(path) && now.get(path) !== kept.get(path))]);
       }
       altered = await this.altered();
     }
-    return { altered, tree: (await this.run(["write-tree"])).text.trim(), unsaved: unsaved.sort((a, b) => a.path < b.path ? -1 : 1) };
+    return { altered, tree: (await this.run(["write-tree"], { env: soft })).text.trim(), unsaved: unsaved.sort((a, b) => a.path < b.path ? -1 : 1) };
   }
+
+  /**
+   * For commands that write the index: they run filters, also of files nobody named, and one that is marked as required and fails ends the command. Here
+   * such a file is taken as it is instead.
+   */
+  private async lenient(): Promise<Record<string, string>> {
+    const required = fields((await this.raw(["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.required$"], { answers: [0, 1] })).text), keys = [...new Set(required), "core.safecrlf"];
+    return { GIT_CONFIG_COUNT: String(keys.length), ...Object.fromEntries(keys.flatMap((key, i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, "false"]])) };
+  }
+  private drop(paths: string[], env: Record<string, string>) { return this.run(["update-index", "--force-remove", "-z", "--stdin"], { env, input: `${paths.join("\0")}\0` }); }
+  /** Reads these files into the index. One that git refuses (an encoding it does not have, no permission) keeps no other from being read; returns those. */
+  private async add(all: string[], env: Record<string, string>): Promise<string[]> {
+    const lock = join(this.looking?.dir ?? this.dir, "index.lock"); let tries = 80;
+    const go = async (paths: string[], again: boolean): Promise<string[]> => {
+      if (!paths.length) return [];
+      // So many refusals are not about single files; then none of the rest is taken for read.
+      if (tries-- <= 0) return paths;
+      try { await this.run(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], { env, input: `${paths.join("\0")}\0` }); return []; }
+      catch {
+        await rm(lock, { force: true });
+        if (paths.length === 1 && !await entryAt(this.worktree, paths[0]!)) { await this.drop(paths, env); return []; }
+        if (again) return go(paths, false);
+        if (paths.length === 1) return paths;
+        const half = paths.length >> 1; return [...await go(paths.slice(0, half), false), ...await go(paths.slice(half), false)];
+      }
+    };
+    return go(all, true);
+  }
+  /** Files the owner told git to look away from (`skip-worktree`, `assume-unchanged`): the tree has them as they were committed, not as they are. */
+  async lookedAwayFrom(): Promise<string[]> { return fields((await this.run(["ls-files", "-z", "-v"])).text).filter(line => /^(?:[a-z]|S) /.test(line)).map(line => line.slice(2)); }
 
   /** Paths that differ, renames as a path gone and a path new. */
   async changes(from: string, to: string): Promise<Change[]> {

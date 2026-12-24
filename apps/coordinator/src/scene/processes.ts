@@ -66,6 +66,12 @@ export async function listServices(worktree: string, options: { terminalPids?: n
   }
   return out.sort((a, b) => a.port - b.port || a.pid - b.pid);
 }
+/** Programs with a window (an editor, a terminal) are opened by the owner. Python, and Claude's command line, only come in such a package. */
+const windowed = (program: string, root: string) => /\.app\/Contents\/MacOS\/[^/]+$|\/iTermServer-[^/]*$/.test(program) && !/\/(Python|claude)\.app\/Contents\/MacOS\/[^/]+$/.test(program) && !program.startsWith(`${root}/`);
+async function programs(pids: number[]): Promise<Map<number, string>> {
+  if (process.platform !== "darwin" || !pids.length) return new Map();
+  return new Map((await run("/bin/ps", ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")])).split("\n").flatMap(line => { const found = /^\s*(\d+)\s+(.*)$/.exec(line); return found ? [[Number(found[1]), found[2]!] as const] : []; }));
+}
 /** Where these processes are at work; one that cannot be told is left out. */
 async function homes(pids: number[]): Promise<Map<number, string>> {
   if (process.platform === "linux") return new Map((await Promise.all(pids.map(async pid => [pid, await readlink(`/proc/${pid}/cwd`).catch(() => null)] as const))).filter((entry): entry is readonly [number, string] => entry[1] !== null));
@@ -75,7 +81,8 @@ async function homes(pids: number[]): Promise<Map<number, string>> {
 /**
  * What the agent's commands left running in the working tree: they may go on writing after its Turn has ended, also when it was stopped. A process is one of
  * them when it began while a tool of the agent's ran, belongs to the engine or lost its parent, and it or something it started is at work in here. So the
- * engine's own helpers (begun before any tool) and what the owner started from a terminal or an editor are not.
+ * engine's own helpers (begun before any tool) and what the owner started from a terminal or an editor are not, also when that program itself was opened
+ * while a tool ran: then the system is its parent, as it is of a command that lost its own, and only what it is tells them apart.
  */
 export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number }): Promise<SceneRunning[]> {
   const root = await realpath(worktree).catch(() => null);
@@ -95,9 +102,10 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       at = up.ppid;
     }
   };
-  const groups: number[][] = [];
-  for (const pid of all.keys()) {
-    if (pid === self || terminals.has(pid) || !begun(pid) || begun(all.get(pid)!.ppid) || !engines(pid)) continue;
+  const groups: number[][] = [], starts = [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
+  for (const pid of starts) {
+    if (windowed(orphans.get(pid) ?? "", root)) continue;
     const group = [pid]; for (let i = 0; i < group.length; i++) group.push(...children.get(group[i]!) ?? []);
     groups.push(group);
   }

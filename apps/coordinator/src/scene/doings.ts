@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { entryAt } from "./shadow.js";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
 /** Reports arrive a little after the thing itself, and file times are coarse. */
@@ -75,10 +75,10 @@ export class Doings {
    * directory, left its time on the nearest directory.
    */
   private async changedAt(path: string, startedAt: number): Promise<number> {
-    const own = await lstat(join(this.worktree, path)).catch(() => null);
+    const own = await entryAt(this.worktree, path);
     if (own && own.ctimeMs >= startedAt) return own.ctimeMs;
     for (let dir = dirname(path); ; dir = dirname(dir)) {
-      const info = await lstat(join(this.worktree, dir)).catch(() => null);
+      const info = await entryAt(this.worktree, dir);
       if (info && (!own || info.ctimeMs >= startedAt)) return info.ctimeMs;
       if (dir === ".") return own?.ctimeMs ?? 0;
     }

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneUndone } from "@evoloop/contracts/scene";
 import { UndoJournal } from "../src/scene/undo.js";
-import type { Shadow } from "../src/scene/shadow.js";
+import { Shadow } from "../src/scene/shadow.js";
 import { lines } from "./scene-fixture.js";
 import { own, projectId, world } from "./scene-world.js";
 
@@ -175,4 +175,83 @@ test("a command that goes on after the Turn was stopped: nothing is undone under
   await stop(watch); const { undo: offer } = await seen(w); assert.deepEqual(offer.available && [offer.paths, offer.running], [["a.txt"], []]); assert.deepEqual((await undo(w)).undone, ["a.txt"]); assert.equal(w.read("a.txt"), "agent\n");
   const w2 = await world(t); await w2.turn(async id => { await w2.command(id, async () => { w2.put("a.txt", "agent\n"); started.push(spawn("/bin/sh", ["-c", `"${process.execPath}" -e "require('http').createServer().listen(0, '127.0.0.1')" & wait`], { cwd: w2.wt, stdio: "ignore", detached: true })); await pause(500); }); }, "startTurn", randomUUID(), true);
   const { undo: beside } = await seen(w2); assert.ok(beside.available, (beside as { reason?: string }).reason); assert.deepEqual([beside.running.length, beside.running[0]?.name], [1, "node"]); assert.deepEqual((await undo(w2)).undone, ["a.txt"]);
+});
+
+test("a directory made a link to another place: what was in it counts as gone, everything stays readable, and an undo puts it back", async t => {
+  const ways: Record<string, (w: World) => void> = {
+    "one file less behind it": w => { mkdirSync(join(w.root, "..", "far")); writeFileSync(join(w.root, "..", "far/x.txt"), "far x\n"); },
+    "all the same behind it": w => cpSync(join(w.wt, "d"), join(w.root, "..", "far"), { recursive: true, preserveTimestamps: true }),
+    "nothing behind it": () => {},
+  };
+  for (const [name, make] of Object.entries(ways)) for (const ignore of ["", "/d\n"]) {
+    const w = await world(t, { "a.txt": "1\n", "d/x.txt": "x\n", "d/deep/y.txt": "y\n", ".gitignore": "*.log\n" }), far = join(w.root, "..", "far"), says = `${name}, ${ignore ? "ignored" : "seen"}`; make(w);
+    const behind = existsSync(far) ? readdirSync(far, { recursive: true }).length : 0;
+    await w.turn(() => { rmSync(join(w.wt, "d"), { recursive: true }); symlinkSync(far, join(w.wt, "d")); w.put("a.txt", "agent\n"); if (ignore) w.put(".gitignore", `*.log\n${ignore}`); });
+    for (const range of ["turn", "uncommitted"]) { const { status, body } = await w.get<SceneChanges>(`changes?range=${range}`); assert.equal(status, 200, `${says}: ${JSON.stringify(body)}`);
+      assert.deepEqual(body.files.filter(f => f.path.startsWith("d")).map(f => `${f.change} ${f.path}`).sort(), [...ignore ? [] : ["add d"], "delete d/deep/y.txt", "delete d/x.txt"], says); }
+    assert.equal((await w.get("tree")).status, 200, says); w.restart(); assert.equal((await w.get("changes")).status, 200, says);
+    const done = await undo(w); assert.equal(w.read("a.txt"), "1\n", says); assert.equal(existsSync(far) ? readdirSync(far, { recursive: true }).length : 0, behind, `${says}: nothing is touched behind the link`);
+    // An ignored link is in no copy, so it stays, and what was there cannot come back in its place.
+    if (ignore) { assert.ok(lstatSync(join(w.wt, "d")).isSymbolicLink(), says); assert.deepEqual(done.undone, [".gitignore", "a.txt"], says); continue; }
+    assert.deepEqual([w.read("d/x.txt"), w.read("d/deep/y.txt"), lstatSync(join(w.wt, "d")).isDirectory()], ["x\n", "y\n", true], says);
+    const back = await w.post("undo/" + done.undoId + "/restore", { operationId: randomUUID(), expectedTree: done.tree }); assert.equal(back.status, 200, JSON.stringify(back.body)); assert.equal(readlinkSync(join(w.wt, "d")), far, says);
+    w.git("add", "-A"); w.git("commit", "-qm", "with a link"); assert.equal((await w.get("changes?range=uncommitted")).status, 200, says);
+    await w.turn(() => w.put("a.txt", "again\n")); assert.deepEqual((await undo(w)).undone, ["a.txt"], says);
+  }
+});
+test("a copy put away behind a link of the same name is still the only one", async t => {
+  const w = await world(t, { "a.txt": "1\n", ".gitignore": "d/\n" }); w.put("d/key", "the owner's\n"); w.put("d/other", "the owner's as well\n");
+  await w.turn(() => { cpSync(join(w.wt, "d"), join(w.wt, "moved"), { recursive: true }); rmSync(join(w.wt, "d"), { recursive: true }); symlinkSync("moved", join(w.wt, "d")); w.put("d/other", "changed through the link\n"); w.put("a.txt", "agent\n"); });
+  const done = await undo(w); assert.deepEqual([w.read("moved/key"), w.read("d/key")], ["the owner's\n", "the owner's\n"], "and is still found where it was");
+  assert.equal(w.read("d/other"), "changed through the link\n");
+  assert.deepEqual([why(done.kept, "moved/key"), why(done.kept, "d"), done.undone], ["unsaved", "unsaved", ["a.txt"]]);
+});
+test("one path that cannot be read is said by name; all others are shown and undone", async t => {
+  const w = await world(t, { "a.txt": "1\n", "bad.x": "1\n" }); w.put(".gitattributes", "*.x working-tree-encoding=UTF-16\n");
+  await w.turn(() => { w.put("a.txt", "agent\n"); w.put("bad.x", "agent\n"); w.put("new.x", "agent\n"); for (let i = 0; i < 40; i++) w.put(`many/${i}.txt`, `${i}\n`); });
+  const { status, body } = await w.get<SceneChanges>("changes"); assert.equal(status, 200, JSON.stringify(body)); assert.deepEqual(body.unread, ["bad.x", "new.x"]); assert.equal(body.files.length, 41);
+  assert.equal((await w.get("tree")).status, 200); assert.deepEqual(w.notes, []);
+  const done = await undo(w); assert.equal(done.undone.length, 41); assert.deepEqual([why(done.kept, "bad.x"), why(done.kept, "new.x"), w.read("bad.x"), w.read("new.x")], ["unsaved", "unsaved", "agent\n", "agent\n"]);
+});
+test("a directory nobody may enter: what is in it is not read, not gone", { skip: process.getuid?.() === 0 }, async t => {
+  const w = await world(t, { "a.txt": "1\n", "d/x": "x\n" });
+  await w.turn(() => { w.put("a.txt", "agent\n"); chmodSync(join(w.wt, "d"), 0); });
+  const { body } = await w.get<SceneChanges>("changes"); assert.deepEqual([body.files.map(f => f.path), body.unread], [["a.txt"], ["d/x"]]);
+  const inside = await w.get("tree?path=d"); assert.deepEqual([inside.status, inside.body.message], [403, "没有权限读这个目录"]);
+  const done = await undo(w); assert.deepEqual([done.undone, why(done.kept, "d/x")], [["a.txt"], "unsaved"]); chmodSync(join(w.wt, "d"), 0o755); assert.equal(w.read("d/x"), "x\n");
+});
+test("a filter that fails, though it is required, keeps nothing from being shown: its files are taken as they are", async t => {
+  const w = await world(t, { "a.txt": "1\n", "bad.x": "1\n", "worse.x": "1\n", ".gitattributes": "*.x filter=broken\n" }); w.git("config", "filter.broken.clean", "exit 3"); w.git("config", "filter.broken.required", "true");
+  await w.turn(() => { w.put("a.txt", "agent\n"); w.put("bad.x", "agent\n"); w.put("new.x", "agent\n"); });
+  const { status, body } = await w.get<SceneChanges>("changes"); assert.equal(status, 200, JSON.stringify(body)); assert.deepEqual([body.unread, body.files.map(f => f.path)], [undefined, ["a.txt", "bad.x", "new.x"]]);
+  assert.deepEqual((await undo(w)).undone, ["a.txt", "bad.x", "new.x"]); assert.deepEqual([w.read("bad.x"), w.notes], ["1\n", []]);
+});
+test("when the names could not all be listed, nothing the Turn left behind is written over or deleted", async t => {
+  const w = await world(t, { "a.txt": lines(5), "b.txt": "b\n", "gone.txt": "gone\n", ".gitignore": ".env\n" }); w.put(".env", "KEY=the owner's\n");
+  const list = Shadow.prototype.list; Shadow.prototype.list = async () => null; t.after(() => { Shadow.prototype.list = list; });
+  await w.turn(() => { renameSync(join(w.wt, ".env"), join(w.wt, "a.txt")); w.put("b.txt", "agent\n"); w.put("new.txt", "agent\n"); rmSync(join(w.wt, "gone.txt")); });
+  const done = await undo(w); assert.equal(w.read("a.txt"), "KEY=the owner's\n"); assert.deepEqual(done.undone, ["gone.txt"]);
+  assert.deepEqual(["a.txt", "b.txt", "new.txt"].map(path => why(done.kept, path)), ["unsaved", "unsaved", "unsaved"]);
+});
+test("a file Git was told to look away from has no copy: renamed, copied or put over another one, it stays", async t => {
+  for (const flag of ["--skip-worktree", "--assume-unchanged"]) for (const [name, path, act] of [
+    ["renamed", "moved.txt", w => renameSync(join(w.wt, "local.cfg"), join(w.wt, "moved.txt"))],
+    ["copied and removed", "copy.txt", w => { copyFileSync(join(w.wt, "local.cfg"), join(w.wt, "copy.txt")); rmSync(join(w.wt, "local.cfg")); }],
+    ["over another one", "a.txt", w => renameSync(join(w.wt, "local.cfg"), join(w.wt, "a.txt"))],
+    ["a directory in its place", "moved.txt", w => { renameSync(join(w.wt, "local.cfg"), join(w.wt, "moved.txt")); w.put("local.cfg/x", "agent\n"); }],
+  ] as Array<[string, string, (w: World) => void]>) {
+    const w = await world(t, { "a.txt": "1\n", "local.cfg": "default\n" }), says = `${flag}, ${name}`; w.git("update-index", flag, "local.cfg"); w.put("local.cfg", "the owner's own\n");
+    await w.turn(() => { act(w); w.put("new.txt", "agent\n"); });
+    const done = await undo(w); assert.equal(w.read(path), "the owner's own\n", says); assert.equal(why(done.kept, path), "unsaved", says); assert.ok(done.undone.includes("new.txt"), says);
+  }
+});
+test("a terminal in an editor the owner opened from the Dock while the agent worked is not a command of the agent's", { skip: process.platform !== "darwin" }, async t => {
+  const w = await world(t), app = join(w.root, "..", "Some Editor.app/Contents/MacOS/Some Editor"), pids = join(w.root, "..", "pids"); mkdirSync(join(app, ".."), { recursive: true }); symlinkSync(process.execPath, app);
+  t.after(() => { for (const pid of existsSync(pids) ? w.read("../pids").trim().split("\n") : []) try { process.kill(Number(pid), "SIGKILL"); } catch { /* gone */ } });
+  const note = `require('fs').appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n')`, idle = `${note}; setInterval(() => {}, 1000)`;
+  // As the Dock does it: the system is its parent, and the editor starts the terminal in the working tree.
+  await w.turn(async () => { w.put("a.txt", "agent\n");
+    spawn("/bin/sh", ["-c", '"$0" -e "$1" "$2" "$3" &', app, `${note}; require('child_process').spawn(process.argv[1], ['-e', process.argv[2]], { cwd: ${JSON.stringify(w.wt)}, stdio: 'ignore', detached: true }); setInterval(() => {}, 1000)`, process.execPath, idle], { cwd: "/", stdio: "ignore" });
+    for (let i = 0; i < 80 && (!existsSync(pids) || w.read("../pids").trim().split("\n").length < 2); i++) await pause(50); await pause(200); });
+  assert.equal(w.read("../pids").trim().split("\n").length, 2, "both run"); assert.deepEqual((await undo(w)).undone, ["a.txt"]);
 });

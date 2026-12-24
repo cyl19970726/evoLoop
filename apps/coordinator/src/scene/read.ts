@@ -65,10 +65,10 @@ export async function listTree(cwd: string, path: string, changed: ReadonlyMap<s
     gone.set(cut < 0 ? rest : rest.slice(0, cut), { name: cut < 0 ? rest : rest.slice(0, cut), kind: cut < 0 ? "file" : "directory", change: "deleted" });
   }
   // A directory that is gone can still be walked: its files were there in the last commit.
-  const found = await inside(root, path).then(dir => readdir(dir, { withFileTypes: true }), error => { if (gone.size && (error as { code?: string }).code === "NOT_FOUND") return []; throw error; });
+  const found = await inside(root, path).then(dir => readdir(dir, { withFileTypes: true })).catch(error => { if (gone.size && (error as { code?: string }).code === "NOT_FOUND") return []; if (["EACCES", "EPERM"].includes((error as { code?: string }).code ?? "")) throw new DomainError("FORBIDDEN", "没有权限读这个目录"); throw error; });
   const names = found.filter(item => item.name !== ".git"), ignored = new Set<string>();
   if (changed && names.length) {
-    const answer = await git(["check-ignore", "-z", "--stdin"], { cwd: root, answers: [0, 1], input: `${names.map(item => prefix + item.name + (item.isDirectory() ? "/" : "")).join("\0")}\0` });
+    const answer = await git(["check-ignore", "-z", "--stdin"], { cwd: root, answers: [0, 1, 128], input: `${names.map(item => prefix + item.name + (item.isDirectory() ? "/" : "")).join("\0")}\0` });
     for (const name of fields(answer.text)) ignored.add(name.replace(/\/$/, ""));
   }
   const items = names.filter(item => !ignored.has(prefix + item.name)).map((item): SceneTreeEntry => ({ name: item.name, kind: item.isDirectory() ? "directory" : "file", change: item.isDirectory() ? null : changed?.get(prefix + item.name) ?? null }));

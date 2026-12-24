@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import type { SceneChanges, SceneUndone } from "@evoloop/contracts/scene";
+import { Shadow } from "../src/scene/shadow.js";
 import { world } from "./scene-world.js";
 
 /** Every file with its content, ignored ones and those of repositories inside as well. */
@@ -19,20 +20,26 @@ function everything(root: string): Map<string, string> {
 const rounds = Number(process.env.SCENE_ROUNDS ?? 12), first = Number(process.env.SCENE_SEED ?? 1);
 
 test("whatever a Turn does with whatever files, undoing it loses none that was there before", async t => {
-  let undone = 0, stayed = 0;
+  let undone = 0, stayed = 0; const list = Shadow.prototype.list; t.after(() => { Shadow.prototype.list = list; });
   for (let round = first; round < first + rounds; round++) {
     // A fixed pseudo-random run: the same steps for the same number.
     let seed = round * 7919; const pick = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
-    const w = await world(t, { "a.txt": "a 1\na 2\na 3\n", "b.md": "b 1\nb 2\n", "src/c.js": "c 1\nc 2\nc 3\nc 4\n", "src/d.crlf": "d 1\r\nd 2\r\n", "n.ipynb": "code\nOUTPUT\n",
+    const w = await world(t, { "a.txt": "a 1\na 2\na 3\n", "b.md": "b 1\nb 2\n", "src/c.js": "c 1\nc 2\nc 3\nc 4\n", "src/d.crlf": "d 1\r\nd 2\r\n", "n.ipynb": "code\nOUTPUT\n", "local.cfg": "default\n",
       ".gitignore": ".env\nbuilt/\n*.log\n", ".gitattributes": "*.crlf text\n*.ipynb filter=strip\n*.md merge=union\n" });
     w.git("config", "filter.strip.clean", "grep -v OUTPUT"); w.git("config", "filter.strip.smudge", "cat");
     w.put(".env", "SECRET=1\n"); w.put("built/out.js", "built\n"); w.put("built/deep/x.txt", "deep\n"); w.put("run.log", "log\n"); w.put("mine.txt", "mine, not committed\n"); w.put("b.md", "b 1\nmine\nb 2\n"); w.put("n.ipynb", "code\nOUTPUT mine\n"); w.put("private.txt", "private\n"); chmodSync(join(w.wt, "private.txt"), 0o600);
     w.git("init", "-q", "inner"); w.put("inner/i.txt", "inner\n"); w.put("inner/deep/j.txt", "inner deep\n");
+    w.git("update-index", "--skip-worktree", "local.cfg"); w.put("local.cfg", "the owner's own\n");
+    // Now and then the names cannot all be listed.
+    Shadow.prototype.list = round % 6 ? list : async () => null;
     let n = 0; const files = () => [...everything(w.wt).keys()], any = () => { const all = files(); return all[pick(all.length)]; }, at = (path: string) => join(w.wt, path);
-    const place = () => ["new", "src/new", "built/new", "other/new", "中文/新"][pick(5)]! + `-${++n}` + [".txt", ".log", ".crlf", ".ipynb", ".md"][pick(5)]!, room = (path: string) => { mkdirSync(dirname(at(path)), { recursive: true }); return at(path); };
+    const place = () => ["new", "src/new", "built/new", "other/new", "中文/新"][pick(5)]! + `-${++n}` + [".txt", ".log", ".crlf", ".ipynb", ".md"][pick(5)]!, room = (path: string) => {
+      try { mkdirSync(dirname(at(path)), { recursive: true }); return at(path); }
+      catch { return at(path.replaceAll("/", "-")); } // Below a link to nowhere.
+    };
     const did: string[] = [], act = (who: string) => {
-      const path = any(); if (!path) return; const what = pick(12);
-      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside"][what]} ${path}`);
+      const path = any(); if (!path) return; const what = pick(14);
+      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside", "puts a link to its new place where was the directory of", "puts a link to nowhere where was the directory of"][what]} ${path}`);
       const others = files().filter(p => p !== path), other = others[pick(Math.max(1, others.length))];
       if (what === 0) writeFileSync(room(place()), `${who} ${n}\n`);
       else if (what === 1) writeFileSync(at(path), `${readFileSync(at(path), "utf8")}${who} ${++n}\n`);
@@ -45,6 +52,7 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
       else if (what === 8) chmodSync(at(path), [0o600, 0o644, 0o755][pick(3)]!);
       else if (what === 9) { if (other) renameSync(at(path), at(other)); }
       else if (what === 10) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true, preserveTimestamps: true }); rmSync(at(dir), { recursive: true }); } } }
+      else if (what >= 12) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (what === 13) rmSync(at(dir), { recursive: true }); else if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true }); rmSync(at(dir), { recursive: true }); } symlinkSync(to, at(dir)); } }
       else rmSync(at("inner/.git"), { recursive: true, force: true });
     };
     const before = everything(w.wt);

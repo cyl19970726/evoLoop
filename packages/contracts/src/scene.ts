@@ -40,6 +40,8 @@ export interface SceneChanges {
   tree: string | null;
   /** One sentence when this range cannot be given; `files` is then empty. */
   unavailable: string | null;
+  /** Changed or new files that could not be read (no permission, a filter that fails): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
+  unread?: string[];
   undo: SceneUndo;
 }
 

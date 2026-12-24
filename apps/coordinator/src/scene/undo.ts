@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
 import { access, chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, rmdir, symlink } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { SceneKept } from "@evoloop/contracts/scene";
-import type { Change, Entry, Shadow, Snapshot } from "./shadow.js";
+import { entryAt, linkAbove, type Change, type Entry, type Shadow, type Snapshot } from "./shadow.js";
 import { fields } from "./git.js";
 import { endOf, mixedPaths, startOf, type Mark, type TurnRecord } from "./turns.js";
 
@@ -34,7 +34,7 @@ export async function plan(shadow: Shadow, base: string, wanted: Change[], now: 
   for (const change of changes) if (!change.before && !await free(shadow.worktree, change.path, going)) later.add(change.path);
   changes = changes.filter(c => !later.has(c.path));
   for (const change of changes) {
-    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null), perm = info?.isFile() ? info.mode & 0o7777 : undefined, { before, after } = by.get(change.path)!;
+    const info = await entryAt(shadow.worktree, change.path), perm = info?.isFile() ? info.mode & 0o7777 : undefined, { before, after } = by.get(change.path)!;
     if (change.before && perm !== undefined) change.before.perm = perm;
     // As it was, unless that was changed since as well.
     const wish = perm !== undefined && after?.perm !== undefined && perm !== after.perm ? perm : before?.perm ?? perm;
@@ -44,6 +44,8 @@ export async function plan(shadow: Shadow, base: string, wanted: Change[], now: 
 }
 /** Nothing is at this path, or only what goes away with the same undo. */
 async function free(root: string, path: string, going: ReadonlySet<string>): Promise<boolean> {
+  const link = await linkAbove(root, path);
+  if (link) return going.has(link);
   const info = await lstat(join(root, path)).catch(error => (error as NodeJS.ErrnoException).code === "ENOTDIR" ? "below a file" as const : null);
   if (info === null) return true;
   if (info === "below a file") { for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) if (going.has(dir)) return true; return false; }
@@ -66,15 +68,36 @@ async function maybeOlder(shadow: Shadow, start: Mark, changes: Change[]): Promi
     const copied = new Set(fields((await shadow.run(["ls-tree", "-r", "-z", "--name-only", start.tree])).text)); for (const path of [...start.unsaved.map(f => f.path), ...start.altered]) copied.delete(path);
     for (const [path, file] of list) { known.add(file.ino); if (copied.has(path)) continue; inodes.add(file.ino); const same = sizes.get(file.size); if (same) same.push(path); else sizes.set(file.size, [path]); }
   }
+  // A new link in the place of a directory: a file that was in there without a copy may still be reached by its old name through it. Then every link on the way and the file stay.
+  const links = new Set(left.filter(c => !c.before && c.after!.mode === "120000").map(c => c.path));
+  if (links.size) for (const path of [...sizes.values()].flat()) for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) if (links.has(dir)) {
+    const way = await through(shadow.worktree, path); for (const step of way) out.add(step);
+    break;
+  }
   const gone = new Map<number, Promise<boolean>>();
-  const anyGone = (size: number) => { let answer = gone.get(size); if (!answer) gone.set(size, answer = Promise.all((sizes.get(size) ?? []).map(async path => (await lstat(join(shadow.worktree, path)).catch(() => null))?.size !== size)).then(all => all.includes(true))); return answer; };
+  const anyGone = (size: number) => { let answer = gone.get(size); if (!answer) gone.set(size, answer = Promise.all((sizes.get(size) ?? []).map(async path => (await entryAt(shadow.worktree, path))?.size !== size)).then(all => all.includes(true))); return answer; };
   for (const change of left) {
-    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null);
+    const info = await entryAt(shadow.worktree, change.path);
     if (!info) continue;
     const isNew = !change.before;
-    if (isNew && (!list || list.has(change.path) || info.birthtimeMs > 0 && info.birthtimeMs < began - 10 && !known.has(info.ino)) || inodes.has(info.ino) || info.size > 0 && await anyGone(info.size)) out.add(change.path);
+    // Without the whole list any of them may be a file that was there under another name.
+    if (!list || isNew && (list.has(change.path) || info.birthtimeMs > 0 && info.birthtimeMs < began - 10 && !known.has(info.ino)) || inodes.has(info.ino) || info.size > 0 && await anyGone(info.size)) out.add(change.path);
   }
   return out;
+}
+/** The links that lead from this path to a file inside the working tree, and that file; nothing when they lead to none. */
+async function through(root: string, path: string): Promise<string[]> {
+  const way: string[] = [];
+  for (let at = path, n = 0; n < 40; n++) {
+    const link = await linkAbove(root, at);
+    if (!link) return await lstat(join(root, at)).then(() => [...way, at], () => []);
+    way.push(link);
+    const to = resolve(root, dirname(link), await readlink(join(root, link)).catch(() => "/"), at.slice(link.length + 1));
+    // What lies outside is not touched by an undo; the way there is.
+    if (!to.startsWith(`${root}/`)) return await lstat(to).then(() => way, () => []);
+    at = relative(root, to);
+  }
+  return [];
 }
 /** Undoing this Turn, with what stays and why. `include`: mixed paths the owner names after all. */
 export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, include: string[] = []): Promise<Plan> {
@@ -100,7 +123,7 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
   const back = new Set(merged.changes.map(c => c.path)), lost = all.filter(c => c.before && !back.has(c.path));
   const stay = new Map<string, SceneKept["why"]>();
   if (lost.length) for (const change of merged.changes) if (change.before) {
-    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null), same = info && all.find(c => c.before && list?.get(c.path)?.ino === info.ino);
+    const info = await entryAt(shadow.worktree, change.path), same = info && all.find(c => c.before && list?.get(c.path)?.ino === info.ino);
     // The file itself, or one with the same content.
     const from = info && info.size > 0 && (same ? !back.has(same.path) && same : lost.find(c => c.before!.sha === change.before!.sha));
     if (from) stay.set(change.path, kept.get(from.path) ?? "later");
@@ -183,7 +206,7 @@ export class UndoJournal {
       if (!resume) for (const { path } of todo) await this.writable(path);
       for (const change of [...todo].sort((a, b) => Number(!!a.after) - Number(!!b.after) || (a.after ? 0 : b.path.length - a.path.length))) {
         await this.deps.beforeSwap?.(change.path);
-        const at = join(shadow.worktree, change.path), info = await lstat(at).catch(() => null), was = seen.get(change.path);
+        const at = join(shadow.worktree, change.path), info = await entryAt(shadow.worktree, change.path), was = seen.get(change.path);
         if ((info?.mtimeMs ?? null) !== (was?.mtimeMs ?? null) || (info?.size ?? null) !== (was?.size ?? null)) {
           if (resume) { left.push(change.path); continue; }
           throw new DomainError("SCENE_CHANGED", "撤销的时候文件又变了，已经退回原样，请重新看一遍");
@@ -201,7 +224,7 @@ export class UndoJournal {
   private async current(paths: string[]): Promise<Map<string, { entry: Entry; mtimeMs: number; size: number }>> {
     const out = new Map<string, { entry: Entry; mtimeMs: number; size: number }>(), files: string[] = [];
     for (const path of paths) {
-      const info = await lstat(join(this.shadow.worktree, path)).catch(() => null);
+      const info = await entryAt(this.shadow.worktree, path);
       if (!info || info.isDirectory()) continue;
       const mode = info.isSymbolicLink() ? "120000" : info.mode & 0o100 ? "100755" : "100644";
       out.set(path, { entry: { mode, sha: "" }, mtimeMs: info.mtimeMs, size: info.size });
