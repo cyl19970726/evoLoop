@@ -59,6 +59,11 @@ const bridge = `function (given) {
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
+    // What these come back with is what a test puts in their place.
+    "own.create": nothingBack,
+    "own.branches": () => [],
+    "own.retry": nothingBack,
+    "own.resume": nothingBack,
     "account.dismissNotice": nothingBack,
     "storage.acknowledge": nothingBack,
     "space.select": nothingBack,
