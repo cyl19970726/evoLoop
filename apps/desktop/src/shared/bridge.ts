@@ -44,6 +44,8 @@ export interface AppView {
   notice: (Failure & { origin: string }) | null;
   /** This computer cannot keep what comes in, or a damaged copy was made anew: said wherever the person is. The chats go on. Null: all is kept. */
   storage: Failure | null;
+  /** Words or an operation on this computer that cannot be read. `STORAGE_UNREAD`: said until `storage.acknowledge`; `STORAGE_UNWRITTEN`: until it is written. */
+  unreadable?: Failure;
   /** Spaces whose copy on this computer could not be opened: said instead of their pages, which would wait for ever. */
   unopened?: string[];
 }
@@ -204,6 +206,7 @@ export const requestSchemas = {
    */
   "account.logout": z.strictObject({ spaceId, discardUnsent: z.boolean().default(false) }),
   "account.dismissNotice": z.strictObject({}),
+  "storage.acknowledge": z.strictObject({}),
   "space.select": z.strictObject({ spaceId }),
   /** "Try again now", without waiting for the next attempt. */
   "link.retry": z.strictObject({ spaceId }),
@@ -283,6 +286,7 @@ export interface RequestValues {
   "account.login": { spaceId: string };
   "account.logout": SignOut;
   "account.dismissNotice": null;
+  "storage.acknowledge": null;
   "space.select": null;
   "link.retry": null;
   "network.back": null;

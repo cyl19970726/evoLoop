@@ -30,6 +30,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "account.login": input => client.login(input.address, input.token),
     "account.logout": input => client.logout(input.spaceId, input.discardUnsent),
     "account.dismissNotice": () => { client.dismissNotice(); return done; },
+    "storage.acknowledge": () => { client.acknowledgeUnreadable(); return done; },
     "space.select": input => client.select(input.spaceId),
     "link.retry": async input => await client.retry(input.spaceId) ? done : { ok: false, error: gone },
     "network.back": () => { client.networkBack(); return done; },

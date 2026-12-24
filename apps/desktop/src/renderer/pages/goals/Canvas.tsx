@@ -5,7 +5,7 @@ import { anchored, moved as differs, remember, restored, reveal, type Anchor } f
 import type { Box } from "./layout";
 import { legend, mark } from "./look";
 import { Mover, type MoverDeps } from "./mover";
-import { fromMini, miniFrame, miniView, toWorld, zoomStep, type Room } from "./view";
+import { fromMini, miniFrame, miniView, toWorld, zoomStep, type Room, type View } from "./view";
 import type { TaskPlace } from "../../../shared/goal-map";
 
 /** Under the drawing there is a line of controls. */
@@ -91,7 +91,13 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
     }, atHome => {
       // The chosen one stays in the window, whichever way that got smaller.
       const place = remember(mover.stands, mover.size, was, shown ?? null);
-      return atHome && (!shown || place.on[0]?.key !== shown) ? null : restored(place, size, anchors, shown ?? null, roomFor(right.current));
+      const chosenHeld = !!shown && place.on[0]?.key === shown;
+      if (atHome && !chosenHeld) return null;
+      const next = restored(place, size, anchors, shown ?? null, roomFor(right.current));
+      // A left edge that was in the window stays in it: the goals there are the names of the rows, and half of one says nothing.
+      const left = (view: View) => view.x + bounds.x * view.scale, was0 = left(mover.stands);
+      const short = chosenHeld || was0 < 0 ? 0 : Math.min(was0, room.left) - left(next);
+      return short > 0 ? { ...next, x: next.x + short } : next;
     });
   }, [mover, anchors, bounds, size, shown]);
   const back = useRef(!!deps.start);

@@ -59,6 +59,8 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
+  /** How long until a request is asked about again that was over by this computer's clock and still came from the service. */
+  overAgainMs?: number;
   /** How much of one conversation stays in memory. */
   inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
 }
@@ -84,6 +86,8 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
+  /** Requests that were over by this computer's clock and have been asked about again. */
+  private readonly askedOver = new Set<string>();
   /** Turns the event stream says are running now, by Session. The stored state follows a second later. */
   private readonly running = new Map<string, string>();
   private overlaid: { body: unknown; key: string; shown: unknown } | null = null;
@@ -252,12 +256,12 @@ export class Space {
   private emit(item: Open): void { const snapshot = this.snapshot(item); for (const listener of item.listeners) listener(snapshot); }
 
   /** Its local copy is out of date. On screen: read it soon. Not on screen: it is read when it is opened. */
-  private touched(ref: ResourceRef): void {
+  private touched(ref: ResourceRef, wait = this.deps.gatherMs ?? 100): void {
     const item = this.open.get(keyOf(ref));
     if (!item) return;
     if (item.held) item.held.stale = true;
     if (item.reading) item.again = true;
-    else if (this.mayRead()) this.schedule(item, this.deps.gatherMs ?? 100);
+    else if (this.mayRead()) this.schedule(item, wait);
     this.emit(item);
   }
   /** `retry`: the next try after one that failed, which keeps its own time. */
@@ -325,7 +329,16 @@ export class Space {
     this.expiry = null;
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
-      if (left.items.length < decisions.items.length) { this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }); return; }
+      if (left.items.length < decisions.items.length) {
+        // The map still has the Task of it waiting for the person: out of date until it is read again, and said so before the request goes.
+        this.deps.store.markStale("goalMap", "", null);
+        // One that comes back after it was asked about: the service's clock is behind this one. Asked again in a while, not without end.
+        const stay = new Set(left.items.map(item => item.id)), over = decisions.items.filter(item => !stay.has(item.id)).map(item => item.id);
+        const wait = over.every(id => this.askedOver.has(id)) ? this.deps.overAgainMs ?? 15_000 : undefined;
+        for (const id of over) this.askedOver.add(id);
+        this.touched({ name: "goalMap" }, wait);
+        this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }, wait); return;
+      }
       const next = Math.min(...left.items.flatMap(item => item.kind === "decision_request" && item.expiresAt ? [Date.parse(item.expiresAt)] : []));
       if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
     }

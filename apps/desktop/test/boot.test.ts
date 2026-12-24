@@ -90,13 +90,22 @@ for (const [what, sql] of Object.entries({
   await again.start();
   assert.equal(again.view().unopened, undefined);
   assert.deepEqual(again.opened(spaceId)!.store.outgoing().map(row => row.operationId), [id(1), id(3)]);
-  assert.match(app.last!.storage!.message, /读不出来/);
+  assert.match(app.last!.unreadable!.message, /读不出来/);
+  assert.equal(app.last!.storage, null, "said apart from what is wrong with the disk");
   await see(again, spaceId, { name: "decisions" }).until(item => item.freshness === "current");
   // Words that cannot be read may be among them.
   const out = await again.logout(spaceId, false);
   assert.ok(out.ok && !out.value.signedOut && out.value.unsent === 1 && out.value.unreadable, JSON.stringify(out));
+  again.acknowledgeUnreadable();
+  assert.equal(again.view().unreadable, undefined);
   again.stop();
   assert.ok(rowsIn(copyOf(dir, spaceId)).includes(id(2)), "it stays where it is");
+  const later = client(t, dir);
+  await later.start();
+  assert.equal(later.opened(spaceId)!.store.outgoing().length, 2);
+  assert.equal(later.view().unreadable, undefined, "once known, not said at every start");
+  const still = await later.logout(spaceId, false);
+  assert.ok(still.ok && still.value.unreadable, "and still said before it would be deleted");
 });
 
 for (const [name, rows] of Object.entries({ "beside others": [chat(1, "direct"), chat(2, "direct")], "alone": [chat(2, "direct")] }))
@@ -156,4 +165,41 @@ test("the keychain said no while a project could not be opened: opened on the se
   locked = false;
   await ask("link.retry", { spaceId });
   await link.until(view => view.state === "online");
+});
+
+test("a copy that has to be made anew takes the rows nothing can read along as they are", t => {
+  const path = join(tempDir(t), "copy.sqlite"), told: unknown[] = [];
+  const row = (operationId: string) => ({ operationId, kind: "chat" as const, target: JSON.stringify({ sessionKey: `owned:${id(1)}` }), messageId: null, request: {}, state: "sending" as const, error: null, createdAt: at });
+  const first = new Store(path);
+  first.putOutgoing(row(id(1))); first.putOutgoing(row(id(2))); first.close();
+  spoil(path, `UPDATE outgoing SET request = 'x{' WHERE operation_id = '${id(2)}'`,
+    "CREATE TRIGGER full BEFORE DELETE ON resource BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+  const store = new Store(path, { onTrouble: trouble => told.push(trouble) });
+  t.mock.method(console, "error", () => undefined);
+  store.putResource("team", "", { body: {}, version: null, stale: false });
+  store.deleteContent();
+  assert.equal(store.carrying, false);
+  store.close();
+  assert.deepEqual(rowsIn(path), [id(1), id(2)]);
+});
+
+test("what could not be written into the new copy is still said at sign-out, and is written when it can be", t => {
+  const path = join(tempDir(t), "copy.sqlite"), row = { operationId: id(1), kind: "chat" as const, target: JSON.stringify({ sessionKey: `owned:${id(1)}` }), messageId: null, request: {}, state: "sending" as const, error: null, createdAt: at };
+  const first = new Store(path);
+  first.putOutgoing(row); first.close();
+  spoil(path, `UPDATE outgoing SET request = 'x{'`, "CREATE TRIGGER full BEFORE DELETE ON resource BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+  const store = new Store(path);
+  t.mock.method(console, "error", () => undefined);
+  store.putResource("team", "", { body: {}, version: null, stale: false });
+  const prepare = DatabaseSync.prototype.prepare;
+  const full = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("INSERT OR IGNORE INTO outgoing")) throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR", errcode: 13 });
+    return prepare.call(this, sql);
+  });
+  store.deleteContent();
+  assert.equal(store.carrying, true);
+  assert.equal(store.unsent().unreadable, true);
+  full.mock.restore();
+  store.close();
+  assert.deepEqual(rowsIn(path), [id(1)]);
 });
