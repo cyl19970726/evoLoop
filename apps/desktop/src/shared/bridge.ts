@@ -159,8 +159,8 @@ export type ChatPatch =
  * says why): the client says so below every page until the person has seen it (`operation.dismiss`).
  */
 export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" | "refused"; error: Failure | null }
-/** `pending`: on its way or not yet known. `unknown`: the service never heard of it. */
-export type OperationStanding = { state: "pending" | "applied" | "unknown" } | { state: "refused"; error: Failure };
+/** `pending`: on its way or not yet known; `unconfirmed`: it went, and no confirmation has come. `unknown`: the service never heard of it. */
+export type OperationStanding = { state: "pending"; unconfirmed?: true } | { state: "applied" | "unknown" } | { state: "refused"; error: Failure };
 
 const spaceId = z.string().regex(/^[0-9a-f]{32}$/);
 export const topicSchema = z.discriminatedUnion("kind", [
@@ -233,6 +233,8 @@ export const requestSchemas = {
    * identity's copy, so they are here offline once read.
    */
   "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
+  /** The words of one fixed revision of a Document: what was handed in, as it was then. One page from the start; `whole` false says there is more. Not kept on this computer. */
+  "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
@@ -295,6 +297,7 @@ export interface RequestValues {
   "chat.entry": WorkspaceEntry;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
+  "document.words": { words: string; html: boolean; whole: boolean };
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;

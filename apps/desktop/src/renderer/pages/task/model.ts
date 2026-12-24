@@ -116,8 +116,9 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
 
 /** `name`: how to call an identity or a role. `waiting`: what has to happen before it can be tried, or null. */
-export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null): Step[] {
-  const { task, revision, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
+export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null = null): Step[] {
+  const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
@@ -125,7 +126,9 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
-  else add("写清", "done", "", "idle", revision.createdAt);
+  // The wording is written anew by many things, so the current one's time is not when this step ended: the first one under way is. Not
+  // read, or never under way: no time rather than a wrong one.
+  else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
 
   const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
