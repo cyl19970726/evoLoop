@@ -113,6 +113,7 @@ import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupT
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { principalOf } from "./identity-principal.js";
 import { GroupNoticePump } from "./group-notices/pump.js";
+import { cancelAsAuthor, retryNoticeCopy } from "./group-notices/retry.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
@@ -1479,7 +1480,9 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
-  groupNotices: projectId => new PgGroupNotices(pool, projectId),
+  groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
+    retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now,
+      cancel: cancelAsAuthor(service, harnessPrincipal) }, projectId, noticeId, groupId, again) },
   groupHarnessSendGate: groupHarnessWiring.sendGate,
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,

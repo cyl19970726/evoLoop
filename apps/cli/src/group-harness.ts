@@ -47,7 +47,7 @@ export const groupHelp = [
   "group notice --project UUID --groups UUID,UUID… --operation KEY (--text TEXT | --file BODY | --stdin) (one notice to several groups: each group's assistant gets it once, as you wrote it; the same KEY again changes nothing)",
   "group notice NOTICE_UUID --project UUID (what became of each group's copy: delivered to the assistant, handled, sent into the group)",
   "group notices --project UUID [--limit 1..100] (the notices, newest first)",
-  "group notice-retry NOTICE_UUID --project UUID --group UUID (deliver again to one group whose copy was refused)",
+  "group notice-retry NOTICE_UUID --project UUID --group UUID [--again] (post one group's copy again: a refused one; or one delivered to a Session the group has left (a copy still waiting there is cancelled first; one still in hand there is refused until it is done); one already relayed into the group only with --again)",
   "group cards --project UUID [--all] (problem cards: platform rejections counted per error code across groups; --all adds superseded generations)",
   "group card CODE --project UUID [--version GENERATION] (one card with every occurrence)",
   "group takeovers --project UUID [--group UUID] [--session UUID] [--state open|answered] [--since ISO] (owner corrections, questions and take-overs)",
@@ -66,7 +66,7 @@ export const groupHelp = [
 ];
 /** Option names the group commands take, for the CLI's option parser. */
 export const groupValueOptions = ["groups", "for-notice", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
-export const groupSwitches = ["all", "every-group", "daily-todo"] as const;
+export const groupSwitches = ["all", "every-group", "daily-todo", "again"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
   if (!value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new GroupUsageError(`${label} must be a UUID.`);
@@ -181,7 +181,7 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
   // One notice to several groups (§5.8 of the harness design): the routes live beside the harness's, under /group-notices.
   const notices = `/api/projects/${projectId}/group-notices`;
   if (noun === "notices") return client.get(`${notices}${query({ limit: args.option("limit") })}`);
-  if (noun === "notice-retry") return client.post(`${notices}/${uuid(verb, "Notice")}/retry`, { groupId: uuid(args.option("group"), "Group") });
+  if (noun === "notice-retry") return client.post(`${notices}/${uuid(verb, "Notice")}/retry`, { groupId: uuid(args.option("group"), "Group"), again: args.has("again") });
   if (noun === "notice" && verb) return client.get(`${notices}/${uuid(verb, "Notice")}`);
   if (noun === "notice") {
     if (!send) throw new GroupUsageError("group notice is not available here.");

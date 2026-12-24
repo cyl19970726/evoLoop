@@ -20,7 +20,7 @@ const schema = `el_notice_post_${randomUUID().replaceAll("-", "").slice(0, 12)}`
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
 const workflow = new WorkflowService({ uow: new PostgresUnitOfWork(pool), clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
   hasher: { hash: (s: string) => createHash("sha256").update(s).digest("hex") } });
-const projectId = randomUUID(), sessions = [randomUUID(), randomUUID()], groups = [randomUUID(), randomUUID()];
+const projectId = randomUUID(), sessions = [randomUUID(), randomUUID()], groups = [randomUUID(), randomUUID()], spare = randomUUID();
 const leader: Principal = { actorId: "leader", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
 
 async function asReplica(sql: string, values: unknown[]): Promise<void> {
@@ -31,9 +31,10 @@ async function asReplica(sql: string, values: unknown[]): Promise<void> {
 before(async () => {
   await migrate(url!, schema);
   await workflow.execute(leader, { type: "project.create", projectId, operationId: randomUUID(), title: "Notices" });
-  for (const [i, sessionId] of sessions.entries()) {
+  for (const sessionId of [...sessions, spare])
     await asReplica(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
       VALUES($1,$2,$3,'/tmp/group','project','danger-full-access','never','ready',1,$4,$5,$6,'agent',now(),now())`, [projectId, sessionId, randomUUID(), `thread-${sessionId}`, `native-${sessionId}`, randomUUID()]);
+  for (const [i, sessionId] of sessions.entries()) {
     const result = await workflow.execute(leader, { type: "message.group.register", projectId, operationId: randomUUID(), groupId: groups[i], provider: "wechat", connectionId: "wx",
       conversationId: `group-${i}@chatroom`, label: `${i + 1} 号群`, audience: "agency", ownerActorId: "leader", sessionId, wake: "doorbell" } as never);
     assert.equal(result.status, "applied", JSON.stringify(result));
@@ -113,4 +114,46 @@ test("an author whose identity lists only some Sessions cannot reach a group ass
   assert.deepEqual([second.deliveredAt, /FORBIDDEN|NOT_/.test(second.refusal ?? "")], [null, true], `refused outside the list: ${second.refusal}`);
   const leaked = (await pool.query(`SELECT count(*)::int AS n FROM session_message WHERE project_id=$1 AND session_id=$2 AND content LIKE '%只给一号群的话%'`, [projectId, sessions[1]])).rows[0].n;
   assert.equal(leaked, 0, "nothing reached the Session outside the list");
+});
+
+test("a group moves to another Session before its copy was handled: noted and told, never posted again on its own; the Leader's retry cancels the waiting copy and the new Session gets exactly one; a copy in hand is not posted again", async () => {
+  const { cancelAsAuthor, retryNoticeCopy } = await import("../../apps/coordinator/src/group-notices/retry.ts");
+  const notices = new PgGroupNotices(pool, projectId);
+  const noticeId = randomUUID(), told: string[] = [];
+  await notices.create({ noticeId, operationId: randomUUID(), authorActorId: "leader", text: "换会话之后的通知", groupIds: groups, at: new Date().toISOString() });
+  const pump = new GroupNoticePump({ canWrite: () => true, projects: () => PgGroupNotices.projectsWaiting(pool), store: project => new PgGroupNotices(pool, project),
+    principal: async (_p, actor) => actor === "leader" ? leader : null, now: () => new Date().toISOString(), onError: error => { throw error; },
+    post: (sender, project, sessionId, content, messageId, operation) => postAttentionMessage(workflow, sender, project, sessionId, content, messageId, operation),
+    // Earlier tests leave copies of their own notices behind: only this notice's tellings are counted.
+    tellLeader: async (_p, content) => { if (content.includes("换会话之后的通知")) told.push(content); return { ok: true }; } });
+  await pump.tick();
+  const copies = async (sessionId: string) => (await pool.query(`SELECT message_id, state FROM session_message WHERE project_id=$1 AND session_id=$2 AND content LIKE '%换会话之后的通知%'`,
+    [projectId, sessionId])).rows as Array<{ message_id: string; state: string }>;
+  const [first] = await copies(sessions[0]!);
+  assert.equal(first?.state, "queued");
+  // Both groups move to other Sessions; group 2's copy is in hand on its old Session.
+  const moveGroup = (groupId: string, sessionId: string) => asReplica(`UPDATE message_group SET session_id=$3 WHERE project_id=$1 AND group_id=$2`, [projectId, groupId, sessionId]);
+  await moveGroup(groups[0]!, spare);
+  await moveGroup(groups[1]!, sessions[0]!);
+  await asReplica(`UPDATE session_message SET state='processing' WHERE project_id=$1 AND session_id=$2 AND content LIKE '%换会话之后的通知%'`, [projectId, sessions[1]]);
+  try {
+    await pump.tick(); await pump.tick();
+    assert.equal((await copies(spare)).length, 0, "nothing posted again on its own");
+    assert.equal(told.length, 2, "the Leader is told about each, once");
+    assert.match(told[0]!, /送到的是旧会话，旧会话还没处理。系统不会自己重发/);
+    const retry = (groupId: string, again = false) => retryNoticeCopy({ store: notices, now: () => new Date().toISOString(),
+      cancel: cancelAsAuthor(workflow, async (_p, actor) => actor === "leader" ? leader : null) }, projectId, noticeId, groupId, again);
+    await assert.rejects(retry(groups[1]!), (error: { code?: string }) => error.code === "NOTICE_COPY_IN_PROGRESS", "the old Session still has it in hand");
+    await retry(groups[0]!);
+    assert.deepEqual((await copies(sessions[0]!)).filter(c => c.message_id === first!.message_id).map(c => c.state), ["cancelled"], "the waiting copy is withdrawn");
+    await pump.tick(); await pump.tick();
+    const fresh = await copies(spare);
+    assert.equal(fresh.length, 1, "the new Session gets exactly one");
+    assert.notEqual(fresh[0]!.message_id, first!.message_id, "under a new message id");
+    const delivery = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+    assert.deepEqual([delivery.sessionId, delivery.earlier.map(e => [e.sessionId, e.state])], [spare, [[sessions[0], "cancelled"]]]);
+    assert.equal(told.length, 2, "nothing more to tell");
+  } finally {
+    await moveGroup(groups[1]!, sessions[1]!); await moveGroup(groups[0]!, sessions[0]!);
+  }
 });

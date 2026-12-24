@@ -12,9 +12,11 @@ export interface GroupNoticeStore {
   countNotReady(noticeId: string, groupId: string): Promise<void>;
   countFailure(noticeId: string, groupId: string, reason: string, at: string): Promise<boolean>;
   postedTo(messageId: string): Promise<string | null>;
-  redeliverMoved(nextMessageId: (noticeId: string, groupId: string, round: number) => string): Promise<number>;
-  untold(): Promise<Array<{ noticeId: string; groupId: string; groupLabel: string | null; refusal: string; authorActorId: string; text: string }>>;
+  noteLeftUnhandled(at: string): Promise<number>;
+  untold(): Promise<Array<{ noticeId: string; groupId: string; groupLabel: string | null; refusal: string | null; leftUnhandled: boolean; authorActorId: string; text: string;
+    toldCount: number; toldTries: number }>>;
   markTold(noticeId: string, groupId: string, at: string): Promise<void>;
+  countToldTry(noticeId: string, groupId: string): Promise<void>;
 }
 export interface GroupNoticeDeps {
   canWrite(): boolean;
@@ -33,12 +35,16 @@ export interface GroupNoticeDeps {
 const REASONS: Record<string, string> = {
   GROUP_RETIRED: "这个群已经退役", AUTHOR_UNAVAILABLE: "写通知的人已经不在身份文件里",
 };
-/** What the Leader is told when one group's copy will not arrive. */
-export function undeliveredText(copy: { groupId: string; groupLabel: string | null; refusal: string; noticeId: string; text: string }): string {
-  const why = REASONS[copy.refusal] ?? (copy.refusal.startsWith("ERROR:") ? `连续出错五次（${copy.refusal.slice(6)}），已经放弃` : `被拒绝（${copy.refusal}）`);
+/** What the Leader is told when one group's copy will not arrive, or was left unhandled on a Session the group has left. */
+export function undeliveredText(copy: { groupId: string; groupLabel: string | null; refusal: string | null; noticeId: string; text: string }): string {
+  const group = `「${copy.groupLabel ?? copy.groupId}」`;
   const words = Array.from(copy.text.replace(/\s+/g, " ").trim());
-  return [`通知没送到「${copy.groupLabel ?? copy.groupId}」的群助手：${why}。`, `通知开头：${words.slice(0, 40).join("")}${words.length > 40 ? "…" : ""}`,
-    `要补就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}；先看看原因有没有变。`].join("\n");
+  const start = `通知开头：${words.slice(0, 40).join("")}${words.length > 40 ? "…" : ""}`;
+  if (copy.refusal === null)
+    return [`${group}换了群助手会话：通知送到的是旧会话，旧会话还没处理。系统不会自己重发（旧的那条可能还排着或正在处理，两边都会往群里转）。`, start,
+      `要发给新会话就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}：旧的还排着会先撤掉；旧会话正在处理时会被拒绝，等它处理完再说。`].join("\n");
+  const why = REASONS[copy.refusal] ?? (copy.refusal.startsWith("ERROR:") ? `连续出错五次（${copy.refusal.slice(6)}），已经放弃` : `被拒绝（${copy.refusal}）`);
+  return [`通知没送到${group}的群助手：${why}。`, start, `要补就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}；先看看原因有没有变。`].join("\n");
 }
 
 /** The words the assistant gets: the notice as the author wrote it, then how to relay it. */
@@ -72,8 +78,9 @@ export class GroupNoticePump {
    */
   async deliver(projectId: string): Promise<void> {
     const store = this.deps.store(projectId);
-    // A copy delivered to a Session the group has since left, and not handled there, goes to the new Session under a new message id.
-    await store.redeliverMoved((noticeId, groupId, round) => noticeUuid(projectId, noticeId, groupId, "message", String(round)));
+    // A copy delivered to a Session the group has since left, not handled there, is only noted (and told to the Leader): never posted again on
+    // its own, since the old message may still be waiting or in hand there.
+    await store.noteLeftUnhandled(this.deps.now());
     for (const delivery of await store.waiting()) {
       if (!this.deps.canWrite()) return;
       const now = this.deps.now();
@@ -99,16 +106,26 @@ export class GroupNoticePump {
     await this.tell(projectId, store);
   }
 
-  /** Each copy that will not arrive is told to the Leader once (a message id fixed per copy); kept for a later round when it cannot be told now. */
+  /**
+   * Each copy that will not arrive, or was left unhandled, is told to the Leader once: each telling its own message id (a copy retried and
+   * failing again is told again), each try its own operation. A Leader Session that is not ready is not "told": tried again later, under a new
+   * operation (the refused one stays on record). Another refusal for good is not retried.
+   */
   private async tell(projectId: string, store: GroupNoticeStore): Promise<void> {
     if (!this.deps.tellLeader) return;
     for (const copy of await store.untold()) {
       if (!this.deps.canWrite()) return;
-      const id = (part: string) => noticeUuid(projectId, copy.noticeId, copy.groupId, "told", part);
+      const round = String(copy.toldCount);
       try {
-        const told = await this.deps.tellLeader(projectId, undeliveredText(copy), id("message"), id("operation"));
+        const told = await this.deps.tellLeader(projectId, undeliveredText(copy), noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "message"),
+          noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "operation", String(copy.toldTries)));
         if (told === null) return;   // no Leader notice target: nothing to tell to
-        if (told.ok || told.definitelyRejected) await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
+        if (told.ok) await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
+        else if (/SESSION_NOT_READY/.test(told.reason ?? "")) await store.countToldTry(copy.noticeId, copy.groupId);
+        else if (told.definitelyRejected) {
+          this.deps.onError(new Error(told.reason ?? "REFUSED"), `tell the Leader ${copy.noticeId} ${copy.groupId}`);
+          await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
+        }
       } catch (error) { this.deps.onError(error, `tell the Leader ${copy.noticeId} ${copy.groupId}`); }
     }
   }

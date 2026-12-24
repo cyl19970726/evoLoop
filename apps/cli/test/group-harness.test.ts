@@ -415,6 +415,8 @@ test("group notice writes one notice to several groups under a fixed operation; 
   await groupCommand(args(["notices"], { limit: "5" }), reads, projectId, io);
   await groupCommand(args(["notice", notice]), reads, projectId, io);
   await groupCommand(args(["notice-retry", notice], { group: groupB }), reads, projectId, io);
+  await groupCommand(args(["notice-retry", notice], { group: groupB, again: true }), reads, projectId, io);
   assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-notices?limit=5`], ["GET", `/api/projects/${projectId}/group-notices/${notice}`],
-    ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB }]]);
+    ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: false }],
+    ["POST", `/api/projects/${projectId}/group-notices/${notice}/retry`, { groupId: groupB, again: true }]]);
 });

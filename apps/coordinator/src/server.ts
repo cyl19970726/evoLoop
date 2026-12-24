@@ -263,7 +263,7 @@ export async function buildServer(options: {
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
-  groupNotices?: (projectId: string) => import("./group-notices/routes.js").GroupNoticeRouteStore;
+  groupNotices?: { store(projectId: string): import("./group-notices/routes.js").GroupNoticeRouteStore; retry: import("./group-notices/routes.js").GroupNoticeRetry };
   /** The send gate's mode per project (observe unless the enabled groupHarness entry says enforce). */
   groupHarnessSendGate?: SendGateModeOf;
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
@@ -1158,7 +1158,7 @@ export async function buildServer(options: {
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
-  if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices);
+  if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);

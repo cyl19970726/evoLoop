@@ -7,11 +7,13 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupNoticeConflict, noticeUuid, type PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 
-export type GroupNoticeRouteStore = Pick<PgGroupNotices, "create" | "notice" | "notices" | "retry">;
+export type GroupNoticeRouteStore = Pick<PgGroupNotices, "create" | "notice" | "notices">;
+/** Post one group's copy again (retry.ts): refused when it would make two copies that both could reach the group. */
+export type GroupNoticeRetry = (projectId: string, noticeId: string, groupId: string, again: boolean) => Promise<void>;
 const uuid = z.uuid();
 
 export function registerGroupNoticeRoutes(app: FastifyInstance, service: Pick<WorkflowService, "getProject">, notices: (projectId: string) => GroupNoticeRouteStore,
-  clock: { now(): string } = { now: () => new Date().toISOString() }): void {
+  retry: GroupNoticeRetry, clock: { now(): string } = { now: () => new Date().toISOString() }): void {
   const member = async (principal: Principal | null, projectId: string): Promise<Principal> => {
     if (!principal || !isProjectMember(principal, projectId)) throw new DomainError("FORBIDDEN", "Group notices require project membership");
     await service.getProject(principal, projectId);
@@ -25,7 +27,8 @@ export function registerGroupNoticeRoutes(app: FastifyInstance, service: Pick<Wo
   const conflict = async <T>(work: () => Promise<T>): Promise<T> => {
     try { return await work(); }
     catch (error) {
-      if (error instanceof GroupNoticeConflict) throw new DomainError(error.code === "GROUP_NOT_FOUND" ? "NOT_FOUND" : "CONFLICT", error.message);
+      if (error instanceof GroupNoticeConflict)
+        throw new DomainError(error.code === "GROUP_NOT_FOUND" || error.code === "NOTICE_COPY_NOT_FOUND" ? "NOT_FOUND" : error.code === "NOTICE_OPERATION_CONFLICT" ? "CONFLICT" : error.code, error.message);
       throw error;
     }
   };
@@ -55,9 +58,9 @@ export function registerGroupNoticeRoutes(app: FastifyInstance, service: Pick<Wo
   });
   app.post("/api/projects/:projectId/group-notices/:noticeId/retry", async request => {
     const p = z.strictObject({ projectId: uuid, noticeId: uuid }).parse(request.params);
-    const body = z.strictObject({ groupId: uuid }).parse(request.body);
+    const body = z.strictObject({ groupId: uuid, again: z.boolean().default(false) }).parse(request.body);
     await manager(request.principal, p.projectId);
-    if (!await notices(p.projectId).retry(p.noticeId, body.groupId)) throw new DomainError("NOT_FOUND", "Nothing was refused for this group: it is delivered, or still waiting");
+    await conflict(() => retry(p.projectId, p.noticeId, body.groupId, body.again));
     return (await notices(p.projectId).notice(p.noticeId))!;
   });
 }

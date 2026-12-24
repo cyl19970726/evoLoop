@@ -107,12 +107,23 @@ test("a relay the gate stopped is shown as stopped, with its reason, and is not 
   let a = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
   assert.deepEqual(a.relayed.map(r => [r.verdict, r.blockedBecause, r.sendState]), [["blocked", "跟最近发过的一条几乎一样", null], ["pass", null, "sent"]]);
   assert.equal(a.inGroup, true, "the second one reached the group");
-  // The group moves to another Session before its assistant handled the copy: it goes again, the earlier copy kept.
+  // The group moves to another Session before its assistant handled the copy: only noted, once, and waiting to be told; nothing goes again.
   await asReplica(`UPDATE message_group SET session_id=$3 WHERE project_id=$1 AND group_id=$2`, [p, groups[0], sessions[2]]);
-  assert.equal(await notices.redeliverMoved((n, g, round) => `${round}` === "1" ? randomUUID() : randomUUID()), 1);
+  assert.ok((await PgGroupNotices.projectsWaiting(pool)).includes(p), "a copy left on an old Session brings its project round");
+  assert.equal(await notices.noteLeftUnhandled(at(23)), 1);
+  assert.equal(await notices.noteLeftUnhandled(at(24)), 0, "once");
   a = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
-  assert.deepEqual([a.deliveredAt, a.earlier.map(e => [e.sessionId, e.note])], [null, [[sessions[0], "送到的是旧会话，没处理"]]]);
-  assert.notEqual(a.messageId, toA!.messageId, "a new message id for the new Session");
+  assert.deepEqual([a.deliveredAt != null, a.leftUnhandled != null, a.messageId], [true, true, toA!.messageId], "still the old copy");
+  assert.ok(!(await notices.waiting()).some(w => w.noticeId === noticeId && w.groupId === groups[0]), "not posted again on its own");
+  assert.ok((await notices.untold()).some(u => u.noticeId === noticeId && u.groupId === groups[0] && u.refusal === null && u.leftUnhandled));
+  // The Leader posts it again: what it meets, then a new message id, the earlier copy kept with its state.
+  const copy = (await notices.copy(noticeId, groups[0]!))!;
+  assert.deepEqual([copy.messageState, copy.sessionId, copy.inGroup], ["queued", sessions[0], true]);
+  const next = randomUUID();
+  assert.equal(await notices.repost(noticeId, groups[0]!, randomUUID(), next, "cancelled", at(25)), false, "only from the copy looked at");
+  assert.equal(await notices.repost(noticeId, groups[0]!, toA!.messageId, next, "cancelled", at(25)), true);
+  a = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+  assert.deepEqual([a.messageId, a.deliveredAt, a.leftUnhandled, a.earlier.map(e => [e.messageId, e.sessionId, e.state])], [next, null, null, [[toA!.messageId, sessions[0], "cancelled"]]]);
   assert.ok((await notices.waiting()).some(w => w.noticeId === noticeId && w.groupId === groups[0] && w.currentSessionId === sessions[2]));
   await asReplica(`UPDATE message_group SET session_id=$3 WHERE project_id=$1 AND group_id=$2`, [p, groups[0], sessions[0]]);
   // B is refused for good: waiting to be told, once.
@@ -121,4 +132,11 @@ test("a relay the gate stopped is shown as stopped, with its reason, and is not 
   await notices.markTold(noticeId, groups[1]!, at(24));
   assert.ok(!(await notices.untold()).some(u => u.noticeId === noticeId && u.groupId === groups[1]));
   assert.equal((await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[1])!.told, true);
+  // Retried and refused again: told again, as a new telling.
+  assert.equal(await notices.retry(noticeId, groups[1]!), true);
+  await notices.markRefused(noticeId, groups[1]!, "MESSAGE_POST_REJECTED:FORBIDDEN", at(26));
+  const again = (await notices.untold()).find(u => u.noticeId === noticeId && u.groupId === groups[1])!;
+  assert.deepEqual([again.toldCount, again.toldTries], [1, 0]);
+  await notices.countToldTry(noticeId, groups[1]!);
+  assert.equal((await notices.untold()).find(u => u.noticeId === noticeId && u.groupId === groups[1])!.toldTries, 1, "a Leader Session not ready: tried again later");
 });

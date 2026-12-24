@@ -18,14 +18,17 @@ CREATE TRIGGER group_notice_immutable BEFORE UPDATE OR DELETE ON group_notice FO
 
 -- One delivery per group, its message id fixed: posted to the group's Session at the time, once. `attempts` counts the posts refused because
 -- that Session was not ready, and the retries of a delivery refused for good: each is a new operation, since a refused one stays on record.
--- `failures` counts unexpected errors of this delivery alone; the fifth gives it up with that error as its refusal. `told_at`: when the
--- Leader was told that this copy will not arrive. `earlier`: copies posted before to a Session the group has since left, unhandled there: the
--- copy is posted again to the group's new Session under a new message id, and the earlier ones are kept here.
+-- `failures` counts unexpected errors of this delivery alone; the fifth gives it up with that error as its refusal. `left_unhandled_at`: the
+-- group moved to another Session before the one this copy went to handled it; nothing is posted again on its own, the Leader decides.
+-- `told_at`: when the Leader was told this copy will not arrive or was left unhandled; `told_count` (tellings so far, each its own message)
+-- and `told_tries` (tellings refused because the Leader's Session was not ready, each retried under a new operation). `earlier`: copies the
+-- Leader had posted again (notice-retry) under a new message id, with where they went and what became of them.
 CREATE TABLE group_notice_delivery (
   project_id uuid NOT NULL, notice_id uuid NOT NULL, group_id uuid NOT NULL,
   message_id uuid NOT NULL, session_id uuid,
   attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0), failures integer NOT NULL DEFAULT 0 CHECK(failures >= 0),
-  posted_at timestamptz, refusal text CHECK(refusal IS NULL OR length(refusal) BETWEEN 1 AND 200), refused_at timestamptz, told_at timestamptz,
+  posted_at timestamptz, refusal text CHECK(refusal IS NULL OR length(refusal) BETWEEN 1 AND 200), refused_at timestamptz, left_unhandled_at timestamptz,
+  told_at timestamptz, told_count integer NOT NULL DEFAULT 0 CHECK(told_count >= 0), told_tries integer NOT NULL DEFAULT 0 CHECK(told_tries >= 0),
   earlier jsonb NOT NULL DEFAULT '[]'::jsonb CHECK(jsonb_typeof(earlier) = 'array'),
   PRIMARY KEY(project_id, notice_id, group_id),
   UNIQUE(project_id, message_id),
