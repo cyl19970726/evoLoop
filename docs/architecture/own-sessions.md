@@ -92,11 +92,13 @@ Codex 到第一轮才把线程写进磁盘：建好线程、还没开过轮，�
 | `unpushed` | 远端没有的提交数；游离检出时数不在任何分支上的 |
 | `unbranched` | 只有这个工作树指着的提交数。删树前存到 `refs/evoloop/commits/`，不过期 |
 | `unsent` | 说了但还没轮到的话 |
-| `ignored` | 建好之后新出现或变过的被忽略文件（子模块里的也算），随工作树删掉，不留底。新出现的目录只列目录名；建好时就有的目录，里面改过或新加的文件逐个列，超过 20 个只列目录名并记进 `partial`（照 `ownSessionPartialDirectory` 写明）。`more` 是没列出的个数 |
+| `ignored` | 建好之后新出现或变过的被忽略文件（子模块里的也算），随工作树删掉，不留底。新出现的目录只列目录名；建好时就有的目录，里面改过或新加的文件逐个列，超过 20 个不逐个列，目录名只放进 `partial`（照 `ownSessionPartialDirectory` 写明）。存不下来的嵌套仓库排在 `names` 最前面，带 `ownSessionUnsaved` 那句话。`more` 是没列出的个数 |
 | `checks`、`services`、`terminals` | 最近一次检查、还在跑的服务和终端 |
 | `unread` | 上面三项里哪几项没读到（没接上，或读失败）。没读到的那项，值是空的也不代表没有 |
 
 `POST /:id/end` 带上看到的 `tree`，内容或忽略文件的名单变了返回 `CHANGES_MOVED`。有没提交的改动时 `plain` 返回 `UNCOMMITTED_CHANGES`，必须选一种。`discard` 和 `plain` 会撤掉没发出去的话，请求要在 `dropUnsent` 里点名；多出没点到的返回 `WORDS_UNSENT`。
+
+工作树里另外建的仓库（不是子模块、没被忽略），git 最多只记一个提交指针。所以删树之前，不论哪种结束方式，都把整个目录（历史、没提交的、它忽略的）打包到仓库 git 目录的 `evoloop-discarded/<id>/`，和丢弃的改动一起留 7 天。超过 200 MB、10 万个条目或有读不了的文件就打不了，列在 `ignored.names` 里写明不会存。还没有提交的空仓库不影响结束。
 
 | `how` | 做什么 |
 | --- | --- |

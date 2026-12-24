@@ -1,10 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
+import { existsSync, constants } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OwnSessionBranch, OwnSessionChanges, OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
+import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 
 /**
@@ -172,10 +172,13 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
       await copyFile(real, index);
       await utimes(index, written.atime, Math.floor(written.mtimeMs / 1000));
     } catch { await git(cwd, ["read-tree", "HEAD"], { env }); }
-    await git(cwd, ["add", "--all"], { env, timeoutMs: 120_000 });
+    // Git refuses to add a repository with no commit, and would refuse the whole add with it: those are counted apart.
+    const bare: string[] = [];
+    for (const path of await untrackedRepositories(cwd)) if (!await attempt(join(cwd, path), ["rev-parse", "--verify", "--quiet", "HEAD"])) bare.push(path);
+    await git(cwd, ["add", "--all", "--", ".", ...bare.map(path => `:(exclude,literal)${path}`)], { env, timeoutMs: 120_000 });
     const tree = (await git(cwd, ["write-tree"], { env })).trim();
     const head = await line(cwd, ["rev-parse", "HEAD"]);
-    let files = 0, added = 0, removed = 0;
+    let files = bare.length, added = 0, removed = 0;
     for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree])).split("\0")) {
       const [plus, minus, path] = row.split("\t");
       if (path === undefined) continue;
@@ -187,9 +190,53 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
 /** Submodules checked out in this worktree, nested ones too. */
 async function submodules(cwd: string): Promise<string[]> {
   if (!existsSync(join(cwd, ".gitmodules"))) return [];
-  const out = await git(cwd, ["submodule", "status", "--recursive"]);
+  // Asked by path: a repository committed as a pointer with no entry in .gitmodules would otherwise fail the whole listing.
+  const registered = (await attempt(cwd, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
+    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []);
+  if (!registered.length) return [];
+  const out = await git(cwd, ["submodule", "status", "--recursive", "--", ...registered]);
   return out.split("\n").flatMap(row => row.startsWith("-") ? [] : /^[ +U]?[0-9a-f]{40,64} (.*?)(?: \([^()]*\))?$/.exec(row)?.[1] ?? []);
 }
+// ---- repositories inside the worktree that are not its submodules: git saves at most a pointer to one ----
+
+const untrackedRepositories = async (root: string) => (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))
+  .split("\0").flatMap(name => name.endsWith("/") ? [name.slice(0, -1)] : []);
+/** Each of them, untracked or committed as a pointer, those inside submodules too. Ignored ones are among the ignored files. */
+async function ownRepositories(cwd: string): Promise<string[]> {
+  const modules = await submodules(cwd), found: string[] = [];
+  for (const path of ["", ...modules]) {
+    const root = join(cwd, path);
+    const pointers = (await git(root, ["ls-files", "--stage", "-z"])).split("\0")
+      .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
+    for (const name of new Set([...await untrackedRepositories(root), ...pointers])) {
+      const full = path ? `${path}/${name}` : name;
+      if (!modules.includes(full) && existsSync(join(cwd, full, ".git"))) found.push(full);
+    }
+  }
+  return found.sort();
+}
+/** What one of them may weigh and still be kept whole. */
+const KEEP_BYTES = 200 * 1024 * 1024, KEEP_ENTRIES = 100_000;
+/** Whether all of a directory can be read and is small enough to keep. */
+async function keepable(directory: string): Promise<boolean> {
+  const waiting = [directory];
+  let bytes = 0, read = 0;
+  while (waiting.length) {
+    const at = waiting.pop()!;
+    const entries = await readdir(at, { withFileTypes: true }).catch(() => null);
+    if (!entries || (read += entries.length) > KEEP_ENTRIES) return false;
+    for (const entry of entries) {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) waiting.push(path);
+      else if (entry.isFile()) {
+        const readable = await access(path, constants.R_OK).then(() => true, () => false);
+        if (!readable || (bytes += (await lstat(path)).size) > KEEP_BYTES) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * What is not committed, untracked files included. It comes from a temporary index, so the worktree's own index is left alone.
  * The tree of a worktree says nothing about what is edited inside its submodules, so each of those is read as well.
@@ -272,7 +319,7 @@ async function changedInside(cwd: string, directory: string, since: number): Pro
 export interface NewIgnored { names: string[]; partial: string[] }
 /**
  * Ignored files and directories that appeared or changed since the worktree was made. In a directory that was already there the
- * files themselves are named; one with more than can be named stands for them and is in `partial`.
+ * files themselves are named; one with more than can be named is in `partial` instead.
  */
 export async function newIgnored(cwd: string): Promise<NewIgnored> {
   const file = await baseline(cwd);
@@ -284,24 +331,33 @@ export async function newIgnored(cwd: string): Promise<NewIgnored> {
     if (!name.endsWith("/")) continue;
     const inside = await changedInside(cwd, name, since);
     if (inside.all) names.push(...inside.names);
-    else { names.push(name); partial.push(name); }
+    else partial.push(name);
   }
   return { names: names.sort(), partial: partial.sort() };
 }
 
 /**
- * The mark of a worktree as the owner was shown it: its content, then the names of the ignored files that would go with it.
+ * The mark of a worktree as the owner was shown it: its content, then what was listed as going with it unsaved.
  * `ignored` is the second part of an earlier mark, or what is there now.
  */
 export function markOf(content: string, ignored: NewIgnored | string | null): string {
   const part = typeof ignored === "string" ? ignored.slice(ignored.indexOf(".") < 0 ? ignored.length : ignored.indexOf("."))
-    : ignored?.names.length ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial].join("\0")).digest("hex").slice(0, 20)}` : "";
+    : ignored && (ignored.names.length || ignored.partial.length)
+      ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial].join("\0")).digest("hex").slice(0, 20)}` : "";
   return part ? `${content.slice(0, 40)}${part}` : content;
 }
-/** Everything ending has to look at: what is uncommitted, what is ignored and new, and one mark for both. */
-export async function standing(cwd: string): Promise<WorkingState & { ignored: NewIgnored }> {
+export type Standing = WorkingState & { ignored: NewIgnored; repositories: string[] };
+/**
+ * Everything ending has to look at: what is uncommitted, the repositories of its own to keep whole, what goes unsaved (ignored
+ * and new, or a repository too large to keep, which comes first), and one mark for all of it.
+ */
+export async function standing(cwd: string): Promise<Standing> {
   const state = await workingState(cwd), ignored = await newIgnored(cwd);
-  return { ...state, ignored, mark: markOf(state.mark, ignored) };
+  const repositories: string[] = [], unsaved: string[] = [];
+  for (const path of await ownRepositories(cwd))
+    if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial };
+  return { ...state, ignored: gone, repositories, mark: markOf(state.mark, gone) };
 }
 
 // ---- what is kept of a worktree that goes ----
@@ -334,6 +390,13 @@ export async function keepNested(cwd: string, id: string, paths: readonly string
     await git(at, ["update-ref", DISCARDED, await commitOf(at, (await one(at)).tree, `discarded in submodule of own session ${id}`)]);
     await git(at, ["bundle", "create", join(directory, `${encodeURIComponent(path)}.bundle`), DISCARDED], { timeoutMs: 600_000 });
   }
+}
+/** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */
+export async function keepRepositories(cwd: string, id: string, paths: readonly string[]): Promise<void> {
+  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  await mkdir(directory, { recursive: true });
+  for (const path of paths) await run("tar", ["-czf", join(directory, `${encodeURIComponent(path)}.tar.gz`), "-C", cwd, "--", path],
+    { cwd, env: environment(), timeoutMs: 600_000 });
 }
 export async function dropOldDiscarded(repository: string, now: Date): Promise<void> {
   const old = now.getTime() - KEPT_DAYS * 86_400_000;

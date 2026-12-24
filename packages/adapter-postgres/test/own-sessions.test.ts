@@ -3,7 +3,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,7 +12,7 @@ import Fastify from "fastify";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
-import type { OwnSession, OwnSessionBranch, OwnSessionEnding, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { ownSessionUnsaved, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
@@ -531,6 +531,69 @@ async function preparing(command: string, action: () => Promise<void>) {
 const endWith = async (id: string, how: "plain" | "discard", seen: OwnSessionEnding) => service.end(owner, projectId, id, {
   operationId: randomUUID(), expectedVersion: (await service.get(owner, projectId, id)).version, expectedTree: seen.tree, how });
 
+/** A repository of its own inside a worktree, with one file left uncommitted. */
+function inner(tree: string, name: string, commit = true) {
+  const at = join(tree, name);
+  mkdirSync(at, { recursive: true });
+  git(at, "init", "-b", "main");
+  writeFileSync(join(at, "work.txt"), "只在里面\n");
+  if (commit) { git(at, "add", "-A"); git(at, "commit", "-m", "inner"); }
+  writeFileSync(join(at, "loose.txt"), "没提交\n");
+  return at;
+}
+const keptFile = (id: string, name: string) => join(repository, ".git", "evoloop-discarded", id, `${encodeURIComponent(name)}.tar.gz`);
+function unpack(id: string, name: string) {
+  const to = mkdtempSync(join(directory, "unpack-"));
+  execFileSync("tar", ["-xzf", keptFile(id, name), "-C", to]);
+  return join(to, name);
+}
+
+test("11 a repository made inside the worktree is kept whole, and one with no commit yet does not stop the ending", async () => {
+  for (const commit of [false, true]) {
+    const { view, tree } = await started(`里面另建了仓库 ${commit}`);
+    inner(tree, "tools/inner", commit);
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.ok(seen.changes!.files >= 1);
+    assert.deepEqual(seen.ignored.names, []);
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+    const kept = unpack(view.id, "tools/inner");
+    assert.equal(readFileSync(join(kept, "work.txt"), "utf8"), "只在里面\n");
+    assert.equal(readFileSync(join(kept, "loose.txt"), "utf8"), "没提交\n");
+    if (commit) assert.equal(git(kept, "log", "--format=%s"), "inner");
+  }
+});
+
+test("11b a repository the branch only points at is kept too, beside a real submodule", async () => {
+  const library = join(directory, "lib11");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n");
+  git(library, "add", "-A");
+  git(library, "commit", "-m", "lib");
+  const { view, tree } = await started("只提交了指针");
+  git(tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub");
+  inner(tree, "inner");
+  git(tree, "add", "inner");
+  git(tree, "commit", "-am", "指针和子模块");
+  assert.equal((await service.ending(owner, projectId, view.id)).changes!.files, 0);
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal(readFileSync(join(unpack(view.id, "inner"), "work.txt"), "utf8"), "只在里面\n");
+});
+
+test("11c a repository too large to keep is named in the box as not saved", async () => {
+  const { view, tree } = await started("里面的仓库太大");
+  inner(tree, "huge");
+  writeFileSync(join(tree, "huge", "data.bin"), "");
+  truncateSync(join(tree, "huge", "data.bin"), 300 * 1024 * 1024);
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.deepEqual(seen.ignored.names, [`huge/（${ownSessionUnsaved}）`]);
+  await finishWith(view.id, "discard");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal(existsSync(keptFile(view.id, "huge")), false);
+});
+
 test("8 an ignored file that appears after the owner looked refuses the ending, whenever it appears", async () => {
   await preparing("true", async () => {
     const early = await started("看完框又多了配置");
@@ -593,11 +656,16 @@ test("9 what changed inside an ignored directory that was already there is liste
       { names: ["node_modules/pkg/index.js", "secrets/token"], more: 0, partial: [] });
     for (let n = 0; n < 25; n++) writeFileSync(join(tree, "node_modules", "big", `${n}.js`), "x\n");
     const many = await service.ending(owner, projectId, view.id);
-    assert.deepEqual(many.ignored, { names: ["node_modules/", "secrets/token"], more: 0, partial: ["node_modules/"] });
+    assert.deepEqual(many.ignored, { names: ["secrets/token"], more: 0, partial: ["node_modules/"] });
     // One more file in a directory already said to hold more does not make the owner look again.
     writeFileSync(join(tree, "node_modules", "big", "one-more.js"), "x\n");
     await endWith(view.id, "plain", many);
     assert.equal((await drive(view.id)).state, "ended");
+
+    const only = await started("只有列不全的目录");
+    const clean = await service.ending(owner, projectId, only.view.id);
+    for (let n = 0; n < 25; n++) writeFileSync(join(only.tree, "node_modules", "big", `${n}.js`), "x\n");
+    await assert.rejects(endWith(only.view.id, "plain", clean), code("CHANGES_MOVED"));
   });
 });
 

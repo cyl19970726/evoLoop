@@ -358,8 +358,8 @@ export class OwnSessionService {
       unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
       unbranched: made ? await repo.unbranched(record.cwd) : 0,
       unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
-      ignored: { names: ignored.names.slice(0, IGNORED_NAMED), more: Math.max(0, ignored.names.length - IGNORED_NAMED),
-        partial: ignored.partial.slice(0, IGNORED_NAMED) },
+      ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
+        more: Math.max(0, ignored.names.length - IGNORED_NAMED) + Math.max(0, ignored.partial.length - IGNORED_NAMED) },
       checks, services, terminals, unread };
   }
 
@@ -637,7 +637,7 @@ export class OwnSessionService {
     this.deps.nudge();
   }
 
-  private async takeAway(input: OwnSessionRecord, state: repo.WorkingState | null): Promise<void> {
+  private async takeAway(input: OwnSessionRecord, state: repo.Standing | null): Promise<void> {
     let record = input;
     const repository = input.repository?.path;
     if (repository) {
@@ -647,6 +647,7 @@ export class OwnSessionService {
         // A worktree that was never finished holds nothing of the user's.
         if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
         if (state?.nested.length) await repo.keepNested(record.cwd, record.id, state.nested);
+        if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
         if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
         record = await this.move(record, { removing: true });
       }
