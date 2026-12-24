@@ -445,6 +445,12 @@ test("a directory nobody can enter is named as not read, and what lies beside it
   chmodSync(dir, 0o300); await w.turn(() => { w.put("late.txt", "agent\n"); }); assert.match(await reasonOf(w), /^开轮前读不了目录 secret，.*每一轮都会这样.*没有能退的$/);
   } finally { chmodSync(dir, 0o755); }
 });
+test("a file Git was told to look away from has no copy either when the names could not all be listed", async t => {
+  const w = await world(t, { "local.cfg": "default\n", "a.txt": "1\n" }), list = Shadow.prototype.list; Shadow.prototype.list = async () => ({ list: null }); t.after(() => { Shadow.prototype.list = list; });
+  w.git("update-index", "--skip-worktree", "local.cfg"); w.put("local.cfg", "the owner's own\n");
+  await w.turn(() => { rmSync(join(w.wt, "local.cfg")); w.put("local.cfg/x.txt", "agent\n"); rmSync(join(w.wt, "a.txt")); }); rmSync(join(w.wt, "local.cfg/x.txt"));
+  const done = await undo(w); assert.deepEqual([done.undone, why(done.kept, "local.cfg"), lstatSync(join(w.wt, "local.cfg")).isDirectory()], [["a.txt"], "unsaved", true], "the committed text is not the owner's");
+});
 test("too many files to list: said so, with the directory that has the most, and that waiting does not help", async t => {
   const w = await world(t, { "a.txt": "1\n", "gone.txt": "1\n" }), { files } = WALK_LIMITS; t.after(() => { WALK_LIMITS.files = files; });
   for (let i = 0; i < 30; i++) w.put(`packages/big/f${i}`, "x"); WALK_LIMITS.files = 20;

@@ -93,10 +93,10 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
     for (const { from, to } of now.undo.moved ?? []) assert.equal(done.body.undone.includes(from), done.body.undone.includes(to), `${says()}\nhalf of ${from} -> ${to}`);
     assert.ok(existsSync(w.wt)); assert.deepEqual(w.notes, [], says());
     // Taken back, everything is as it was before the undo. What the undo put back stays as one file more when it is ignored again; with nothing else
-    // to do this is refused. In the place of a file it keeps that one out.
+    // to do this is refused. What is in the place of another file keeps that one out.
     const back = await w.post(`undo/${done.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: (await w.get<SceneChanges>("changes")).body.tree });
     assert.ok(back.status === 200 || back.body.code === "UNDO_UNAVAILABLE", `${says()}\n${JSON.stringify(back.body)}`); const taken = everything(w.wt);
-    for (const [path, text] of then) assert.ok(taken.get(path) === text || [...taken.keys()].some(other => other.startsWith(`${path}/`)), `${says()}\n${path} was not taken back: ${JSON.stringify(taken.get(path))}`);
+    for (const [path, text] of then) assert.ok(taken.get(path) === text || [...taken.keys()].some(other => other.startsWith(`${path}/`) || path.startsWith(`${other}/`)), `${says()}\n${path} was not taken back: ${JSON.stringify(taken.get(path))}`);
     for (const [path, text] of taken) assert.ok(then.has(path) || before.get(path) === text, `${says()}\n${path} is new after taking it back`);
   }
   t.diagnostic(`${rounds} Turns: ${undone} files taken back, ${stayed} left, ${again} times told to look again`); assert.ok(rounds < 5 || undone > 5);
