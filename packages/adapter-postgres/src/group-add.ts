@@ -78,10 +78,10 @@ export class PgGroupAddPlans {
     return r ? { state: r.state, answer: r.answer ?? null, answeredBy: r.answered_by ?? null, answeredAt: iso(r.answered_at), requestedFrom: r.requested_from } : null;
   }
   /** The new Session as it is now, if reserved. */
-  async session(sessionId: string): Promise<{ state: string; ready: boolean } | null> {
-    const r = (await this.pool.query(`SELECT state, native_thread_id, native_session_id FROM runtime_session WHERE project_id=$1 AND session_id=$2`,
+  async session(sessionId: string): Promise<{ state: string; ready: boolean; actorId: string } | null> {
+    const r = (await this.pool.query(`SELECT state, actor_id, native_thread_id, native_session_id FROM runtime_session WHERE project_id=$1 AND session_id=$2`,
       [this.projectId, sessionId])).rows[0];
-    return r ? { state: r.state, ready: r.state === "ready" && r.native_thread_id != null && r.native_session_id != null } : null;
+    return r ? { state: r.state, ready: r.state === "ready" && r.native_thread_id != null && r.native_session_id != null, actorId: r.actor_id } : null;
   }
   /** The new group as it is now, if registered (retired included), and when its health was last reported. */
   async group(groupId: string): Promise<{ state: string; version: number; healthReportedAt: string | null; healthReportedBy: string | null } | null> {

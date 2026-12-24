@@ -100,7 +100,7 @@ function fixture() {
   const state = { approval: { state: "open", answer: null as string | null }, session: null as { state: string; ready: boolean } | null,
     group: null as { state: string; version: number; healthReportedAt: string | null; healthReportedBy: string | null } | null, team: { version: 3, spec: team } as { version: number; spec: Team },
     harness: null as Awaited<ReturnType<GroupAddDeps["harness"]>>, granted: false, directory: "missing" as "missing" | "empty" | "not-empty",
-    identity: ["x"] as string[] | null | "missing", signer: null as string | null };
+    identity: ["x"] as string[] | null | "missing", signer: null as string | null, templateSigning: "own" as "own" | "role" | "none", signingEntry: null as string | null };
   const store: GroupAddStore = {
     create: async plan => { const found = plans.find(p => p.operationId === plan.operationId); if (found) return found; plans.push(plan); return plan; },
     plan: async id => plans.find(p => p.planId === id) ?? null,
@@ -109,12 +109,13 @@ function fixture() {
     steps: async () => Object.fromEntries([...steps].map(([k, v]) => [k, v])),
     recordStep: async (_p, step, result) => { steps.set(step, { step, attempts: (steps.get(step)?.attempts ?? 0) + (result.state === "refused" ? 1 : 0), ...result }); },
     approval: async () => ({ ...state.approval, answeredBy: "boss", answeredAt: null, requestedFrom: "boss" }),
-    session: async () => state.session,
+    session: async () => state.session ? { actorId: "lead", ...state.session } : null,
     group: async () => state.group,
   };
   const deps: Omit<GroupAddDeps, "service"> = { store: () => store, roster: async () => [group()], teamNow: async () => state.team, owner: async () => "boss",
     harness: async () => state.harness, runtimeGranted: async () => state.granted, directory: async () => state.directory,
-    identitySessions: async () => state.identity, signer: async () => state.signer, now: () => "2026-12-24T08:00:00.000Z" };
+    identitySessions: async () => state.identity, signer: async () => state.signer, signing: async () => state.templateSigning,
+    ownSigningEntry: async () => state.signingEntry, now: () => "2026-12-24T08:00:00.000Z" };
   return { plans, steps, state, store, deps };
 }
 const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["task", "session", "management"], decisions: true };
@@ -187,6 +188,10 @@ test("apply waits for the owner's yes; then opens the Session, registers the gro
   assert.equal(commands.length, 3, "nothing more until the Session is ready");
   assert.equal(view.steps.find(s => s.key === "team")!.status, "waiting", "the team binds only a ready Session");
   f.state.session = { state: "ready", ready: true };
+  view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.equal(commands.length, 3, "the Session does not sign as the assistant yet: the member waits, nothing is sent to be refused");
+  assert.match(view.steps.find(s => s.key === "team")!.detail, /会话签名的身份还不是 assistant/);
+  f.state.signer = "assistant";
   await call("lead", "POST", `/${planId}/apply`);
   const configure = commands.at(-1)!;
   assert.deepEqual([configure.type, configure.expectedVersion, (configure.spec as Team).members.at(-1)!.name], ["team.configure", 3, "group-b"]);
@@ -195,7 +200,8 @@ test("apply waits for the owner's yes; then opens the Session, registers the gro
   view = (await call("lead", "POST", `/${planId}/apply`)).body;
   assert.equal(commands.length, before, "everything evoLoop does is done: nothing sent again");
   assert.deepEqual(view.steps.filter(s => s.by === "evoLoop").map(s => s.status), ["done", "done", "done"]);
-  assert.equal(view.undo.length, 3, "how to undo: team, group, Session");
+  for (const what of [/团队：去掉成员 group-b/, /改成 retired/, /会话：关掉/, /runtime\.grants/, /门铃：去掉群/])
+    assert.ok(view.undo.some(line => what.test(line)), `how to undo: ${what}`);
 });
 
 test("a team changed after the plan voids it; the people's steps are looked at again on each read", async () => {
@@ -216,7 +222,13 @@ test("a team changed after the plan voids it; the people's steps are looked at a
   const harnessLine = view.steps.find(s => s.key === "harness")!.lines![0]!;
   assert.match(harnessLine, /<王经理 的微信发言人标识>/, "sender ids are never known here: a placeholder");
   f.state.granted = true; f.state.directory = "empty"; f.state.identity = [view.plan.sessionId];
-  f.state.harness = { actorId: "harness", groups: [{ groupId: view.plan.groupId, owners: [{ label: "王经理" }] }] };
+  assert.match(view.steps.find(s => s.key === "identity")!.lines!.join("\n"), new RegExp(`runtime\\.materialCli 加一项：.*"sessionId":"${view.plan.sessionId}","sessionActorId":"lead","cliActorId":"assistant"`),
+    "the new Session's own signing entry is one of the lines to add");
+  f.state.harness = { actorId: "harness", enabled: false, groups: [{ groupId: view.plan.groupId, owners: [{ label: "王经理" }] }] };
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.deepEqual([people().identity, people().harness], ["todo", "todo"], "no own signing entry yet; a harness entry that is off is not done");
+  f.state.signingEntry = "assistant";
+  f.state.harness = { ...f.state.harness!, enabled: true };
   f.state.group = { state: "trial", version: 1, healthReportedAt: "2026-12-24T09:00:00.000Z", healthReportedBy: "doorbell" };
   view = (await call("lead", "GET", `/${planId}`)).body;
   assert.deepEqual(people(), { grant: "done", identity: "done", harness: "done", doorbell: "done" });
@@ -234,7 +246,7 @@ test("with the group's existing Session nothing is reserved and the undo never c
   let view = (await call("lead", "POST", `/${planId}/apply`)).body;
   assert.equal(commands.length, 0, "its Session is not there: nothing is sent, nothing opened");
   assert.match(view.steps.find(s => s.key === "session")!.detail, /现有会话 .* 不在了/);
-  f.state.session = { state: "ready", ready: true };
+  f.state.session = { state: "ready", ready: true }; f.state.signer = "assistant";
   view = (await call("lead", "POST", `/${planId}/apply`)).body;
   assert.deepEqual(commands.map(c => c.type), ["message.group.register", "team.configure"], "no runtime.session.reserve");
   assert.equal((commands[0] as { sessionId?: string }).sessionId, sessionB);
@@ -247,4 +259,68 @@ test("with the group's existing Session nothing is reserved and the undo never c
   view = (await call("lead", "GET", `/${planId}`)).body;
   assert.equal(view.steps.find(s => s.key === "doorbell")!.status, "done");
   assert.ok(!view.undo.some(line => line.includes("关掉")), "an existing Session is never closed by an undo");
+});
+
+test("review 2: with no channel of its own to the superior, the new member gets a new message-only one; it never joins a channel that steers or starts", () => {
+  const steering = { ...team, channels: [{ from: ["someone"], to: "lead", steer: true, start: true }] };
+  const plan = workOutPlan(input(), { ...facts, team: { version: 3, spec: steering } });
+  assert.deepEqual(plan.team!.spec.channels, [
+    { from: ["someone"], to: "lead", steer: true, start: true },          // untouched
+    { from: ["group-b"], to: "lead", steer: false, start: false },        // its own, messages only
+    { from: ["lead"], to: "group-b", steer: false, start: false },
+    { from: ["harness"], to: "group-b", steer: false, start: false },
+  ]);
+  assert.deepEqual(plan.team!.change.identityGains, ["给 lead 发消息（身份 assistant 原来没有这条）"], "granted by identity: said, since every assistant of that identity gets it");
+  // The template's own channel to the superior is joined as it is: the same rights the template already has, nothing more for the identity.
+  const own = { ...team, channels: [{ from: ["group-a"], to: "lead", steer: true, start: false }] };
+  const joined = workOutPlan(input(), { ...facts, team: { version: 3, spec: own } });
+  assert.deepEqual(joined.team!.change.reaches, [{ to: "lead", steer: true, start: false, how: "joined" }]);
+  assert.deepEqual(joined.team!.change.identityGains, []);
+});
+
+test("review 3: the owner reads the identity, whose example, the channels by whom they reach, the Session and its effort; trial to active is the Leader's", () => {
+  const text = approvalQuestion(workOutPlan(input(), facts), "lead");
+  for (const what of [/身份 assistant（和 group-a 共用）/, /思考档位 high/, /开一个新的群助手会话 [0-9a-f-]{36}/, /职责和身份照 group-a/, /会话号 b@chatroom/,
+    /group-b 能找 lead（发消息；并进 group-a 原来那条通道）/, /harness 能找 group-b（发消息；照 group-a 抄的）/, /lead 能找 group-b（发消息；新建一条）/,
+    /共用身份的其他群助手不会多出权限/, /群从试用改成正式由统筹决定/])
+    assert.match(text, what);
+  assert.doesNotMatch(text, /改成正式.*另外问你/);
+});
+
+test("review 4: a template that signs through its Role's entry is refused (a second Session would take it away); the new Session's own entry is a line to add", async () => {
+  const f = fixture(), { call, commands } = await server(f);
+  f.state.templateSigning = "role";
+  const refused = await call("lead", "POST", "", { operationId, input: input() });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.message!, /不是靠它自己的 runtime\.materialCli 签名[\s\S]*模板会签不了名[\s\S]*"sessionId":"30000000-0000-4000-8000-000000000001"/);
+  assert.equal(commands.length, 0, "nothing asked, nothing written");
+  f.state.templateSigning = "own";
+  const view = (await call("lead", "POST", "", { operationId, input: input() })).body;
+  assert.match(view.steps.find(s => s.key === "identity")!.detail, /还没有自己的 runtime\.materialCli 一项/);
+});
+
+test("review 5: a retired group is not done and stops the plan; a member without its planned channels is not done; and the smaller checks", async () => {
+  const f = fixture(), { call, commands } = await server(f);
+  const planId = (await call("lead", "POST", "", { operationId, input: input() })).body.planId;
+  f.state.approval = { state: "answered", answer: APPROVE };
+  f.state.session = { state: "ready", ready: true }; f.state.signer = "assistant";
+  f.state.group = { state: "retired", version: 2, healthReportedAt: null, healthReportedBy: null };
+  commands.length = 0;
+  let view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.equal(commands.length, 0, "retired since: no member is added for it");
+  assert.equal(view.steps.find(s => s.key === "group")!.status, "refused");
+  f.state.group = { state: "trial", version: 1, healthReportedAt: null, healthReportedBy: null };
+  const plan = view.plan;
+  f.state.team = { version: 4, spec: { ...team, members: [...team.members, plan.team!.spec.members.at(-1)!] } };   // the member, none of its channels
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.deepEqual([view.steps.find(s => s.key === "team")!.status, /通道没有都在/.test(view.steps.find(s => s.key === "team")!.detail)], ["waiting", true]);
+  f.state.team = { version: 4, spec: plan.team!.spec };
+  assert.equal((await call("lead", "GET", `/${planId}`)).body.steps.find(s => s.key === "team")!.status, "done");
+  // Smaller: a conversation id core would refuse is refused before anything; apply by another identity; a directory filled since.
+  assert.equal((await call("lead", "POST", "", { operationId: "60000000-0000-4000-8000-000000000009", input: input({ conversationId: "has space" }) })).status, 400);
+  const g = fixture(), other = await server(g);
+  const second = (await other.call("lead", "POST", "", { operationId, input: input() })).body.planId;
+  g.state.approval = { state: "answered", answer: APPROVE }; g.state.directory = "not-empty";
+  assert.match((await other.call("lead", "POST", `/${second}/apply`)).body.message!, /出清单以后放进了东西/);
+  assert.equal(other.commands.filter(c => c.type === "runtime.session.reserve").length, 0);
 });

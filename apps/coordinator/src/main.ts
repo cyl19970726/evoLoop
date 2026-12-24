@@ -154,7 +154,7 @@ import { OrdinaryRunSubmissionService, leaseCheckedUnitOfWork } from "./ordinary
 import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
-import { resolveLineRecipient } from "./session-line/recipient.js";
+import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
@@ -1517,7 +1517,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
     owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     harness: async projectId => {
       const entry = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness?.find(value => value.projectId === projectId);
-      return entry ? { actorId: entry.actorId, groups: entry.groups.map(group => ({ groupId: group.groupId, owners: group.owners.map(owner => ({ label: owner.label })) })) } : null;
+      return entry ? { actorId: entry.actorId, enabled: entry.enabled, groups: entry.groups.map(group => ({ groupId: group.groupId, owners: group.owners.map(owner => ({ label: owner.label })) })) } : null;
     },
     runtimeGranted: async (projectId, actorId, session) => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1533,6 +1533,20 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
       return entry ? entry.sessionIds ?? null : "missing";
     },
     signer: sessionLineBusinessActor,
+    signing: async (projectId, sessionId) => {
+      const row = (await pool.query(`SELECT s.role_id, s.actor_id, (SELECT count(*)::int FROM runtime_session o WHERE o.project_id=s.project_id AND o.role_id=s.role_id
+        AND o.state<>'closed') AS live FROM runtime_session s WHERE s.project_id=$1 AND s.session_id=$2`, [projectId, sessionId])).rows[0];
+      if (!row) return "none";
+      const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      const binding = lineRecipientBinding({ projectId, id: sessionId, roleId: row.role_id, actorId: row.actor_id },
+        { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }, row.live);
+      return binding.unresolved !== undefined ? "none" : binding.how.startsWith("its own") ? "own" : "role";
+    },
+    ownSigningEntry: async (projectId, sessionId, sessionActorId) => {
+      const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      return (configured.runtime?.enabled ? configured.runtime.materialCli : []).find(entry => entry.projectId === projectId && entry.sessionId === sessionId
+        && entry.sessionActorId === sessionActorId && entry.taskId === undefined)?.cliActorId ?? null;
+    },
     now: clock.now,
   },
   leaderNotices: {

@@ -82,7 +82,7 @@ because("append-only log or index another reader owns", `operation_journal outbo
 because("the event table itself", "project_event project_event_floor");
 because("the group harness's own bookkeeping of where a task came from and what it told that group's assistant; the task's own rows report the task, and the notice is a session message that reports itself", "task_origin task_origin_seen task_origin_notice session_message_sender group_harness_acting");
 because("group messages a group assistant read, kept only for the send gate's \"already answered\" rule and deleted after the retention days; no page shows them and an event would copy their text", "group_incoming_message");
-because("plans to add a group and the results of their steps: read through the group-plans route and the CLI; the owner's answer, the Session, the group and the team each raise their own events", "group_add_plan", "group_add_step");
+because("plans to add a group and the results of their steps: read through the group-plans route and the CLI; the owner's answer, the Session, the group and the team each raise their own events", "group_add_plan group_add_step");
 because("project setup; the desktop client reads it when it connects", `project team_revision flow_revision loop_policy_revision project_member_name_revision
   business_domain business_domain_revision resident_queue resident_queue_revision resident_queue_budget_revision resident_queue_release_decision
   resident_queue_stop_decision resident_queue_unhold_decision schedule_definition schedule_revision schedule_decision schedule_dispatch_policy
