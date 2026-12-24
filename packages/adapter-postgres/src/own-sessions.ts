@@ -5,22 +5,36 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 
 /**
- * SQL that leaves the owner's own Sessions out of what lists or judges the team's: by the Role a `runtime_session` row
- * carries, or by the Session's ID where the row is not at hand. Arguments are column expressions written in this package.
+ * A column written into a subquery must say its table. Without it the subquery's own column of that name answers, the condition
+ * compares a row with itself, and every row is taken for an own Session's. A parameter ($1) needs none.
  */
-export const teamRoleSql = (project: string, role: string) =>
-  `NOT EXISTS (SELECT 1 FROM own_session_role own_role WHERE own_role.project_id=${project} AND own_role.role_id::text=${role}::text)`;
-export const teamSessionSql = (project: string, session: string) =>
-  `NOT EXISTS (SELECT 1 FROM runtime_session own_run JOIN own_session_role own_role ON own_role.project_id=own_run.project_id
+function withTable(...columns: string[]): void {
+  const bare = columns.find(column => !/^(\$\d+|[a-z_]+\.[a-z_]+)$/.test(column));
+  if (bare !== undefined) throw new Error(`an own-Session filter needs the table of its column: ${bare}`);
+}
+/**
+ * SQL that leaves the owner's own Sessions out of what lists or judges the team's: by the Role a `runtime_session` row
+ * carries, or by the Session's ID where the row is not at hand. Arguments are parameters or `table.column`, written in this package.
+ */
+export const teamRoleSql = (project: string, role: string) => {
+  withTable(project, role);
+  return `NOT EXISTS (SELECT 1 FROM own_session_role own_role WHERE own_role.project_id=${project} AND own_role.role_id::text=${role}::text)`;
+};
+export const teamSessionSql = (project: string, session: string) => {
+  withTable(project, session);
+  return `NOT EXISTS (SELECT 1 FROM runtime_session own_run JOIN own_session_role own_role ON own_role.project_id=own_run.project_id
     AND own_role.role_id::text=own_run.role_id WHERE own_run.project_id=${project} AND own_run.session_id=${session})`;
+};
 
 /**
  * Who reads an own Session: who opened it, by whichever Session its seat has or had. This is the one rule, in SQL for the reads
  * that pick their own rows; `openerOf` answers the same for the rest.
  */
-export const openedBySql = (project: string, session: string, actor: string) =>
-  `EXISTS (SELECT 1 FROM own_session opened WHERE opened.project_id=${project} AND opened.owner_actor_id=${actor} AND (opened.session_id=${session}
+export const openedBySql = (project: string, session: string, actor: string) => {
+  withTable(project, session, actor);
+  return `EXISTS (SELECT 1 FROM own_session opened WHERE opened.project_id=${project} AND opened.owner_actor_id=${actor} AND (opened.session_id=${session}
     OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=opened.project_id AND had.seat_id=opened.seat_id AND had.session_id=${session})))`;
+};
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const record = (r: QueryResultRow): OwnSessionRecord => ({
