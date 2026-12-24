@@ -20,7 +20,7 @@ export function noticeUuid(...parts: string[]): string {
 }
 
 export class GroupNoticeConflict extends Error {
-  constructor(readonly code: "NOTICE_OPERATION_CONFLICT" | "GROUP_NOT_FOUND" | "NOTICE_COPY_WAITING" | "NOTICE_COPY_IN_PROGRESS" | "NOTICE_COPY_RELAYED" | "NOTICE_COPY_NOT_FOUND",
+  constructor(readonly code: "NOTICE_OPERATION_CONFLICT" | "GROUP_NOT_FOUND" | "NOTICE_COPY_WAITING" | "NOTICE_COPY_IN_PROGRESS" | "NOTICE_COPY_RELAYED" | "NOTICE_COPY_NOT_FOUND" | "NOTICE_AUTHOR_GONE",
     message: string) { super(message); }
 }
 /** A message the assistant sent to the gate naming this notice: the gate's verdict and, when it let it through, the send result. */
@@ -39,7 +39,7 @@ export interface GroupNoticeRelay {
 export interface GroupNoticeDelivery {
   groupId: string; groupLabel: string | null; messageId: string; sessionId: string | null; attempts: number; failures: number;
   deliveredAt: string | null; handled: boolean; refusal: string | null; refusedAt: string | null; leftUnhandled: string | null; told: boolean;
-  relayed: GroupNoticeRelay[]; inGroup: boolean;
+  relayed: GroupNoticeRelay[]; inGroup: boolean; mayBeInGroup: boolean;
   earlier: Array<{ messageId: string; sessionId: string | null; deliveredAt: string | null; state: string | null; retriedAt: string }>;
 }
 export interface GroupNotice { noticeId: string; operationId: string; authorActorId: string; text: string; createdAt: string; deliveries: GroupNoticeDelivery[] }
@@ -52,6 +52,11 @@ export interface WaitingGroupNoticeDelivery {
 export class PgGroupNotices {
   constructor(private readonly pool: Pool, readonly projectId: string) {}
 
+  /** Whether a Session can be posted to now: ready, with its native ids (core refuses a post otherwise). */
+  static async sessionReady(pool: Pool, projectId: string, sessionId: string): Promise<boolean> {
+    return (await pool.query(`SELECT 1 FROM runtime_session WHERE project_id=$1 AND session_id=$2 AND state='ready'
+      AND native_thread_id IS NOT NULL AND native_session_id IS NOT NULL`, [projectId, sessionId])).rowCount === 1;
+  }
   /**
    * The projects with something to do: a copy waiting to be posted, one the Leader was not told about yet, or one delivered to a Session the
    * group has since left (to be noted as left unhandled).
@@ -60,7 +65,9 @@ export class PgGroupNotices {
     return (await pool.query(`SELECT DISTINCT d.project_id FROM group_notice_delivery d
       LEFT JOIN message_group g ON g.project_id=d.project_id AND g.group_id=d.group_id
       WHERE (d.posted_at IS NULL AND d.refusal IS NULL) OR (d.told_at IS NULL AND (d.refusal IS NOT NULL OR d.left_unhandled_at IS NOT NULL))
-        OR (d.posted_at IS NOT NULL AND d.left_unhandled_at IS NULL AND d.session_id IS DISTINCT FROM g.session_id)`)).rows.map(r => r.project_id);
+        OR (d.posted_at IS NOT NULL AND d.left_unhandled_at IS NULL AND d.session_id IS DISTINCT FROM g.session_id)
+        OR (d.left_unhandled_at IS NOT NULL AND EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=d.project_id AND m.message_id=d.message_id
+          AND m.state IN ('replied','completed_without_reply')))`)).rows.map(r => r.project_id);
   }
 
   /**
@@ -117,6 +124,8 @@ export class PgGroupNotices {
         rules: Array.isArray(r.rules) ? r.rules : [], sendState: r.send_state ?? null, sentAt: iso(r.sent_at),
         blockedBecause: r.verdict === "blocked" ? (Array.isArray(r.findings) && r.findings[0]?.message ? String(r.findings[0].message) : "被发送闸拦下") : null })),
       inGroup: relays.some(r => r.group_id === row.group_id && r.verdict !== "blocked" && r.send_state === "sent"),
+      // Let through and its send result never came back (the send was cut off, or is still running): it may be in the group.
+      mayBeInGroup: relays.some(r => r.group_id === row.group_id && r.verdict !== "blocked" && (r.send_state === "sent" || r.send_state === "pending")),
       earlier: Array.isArray(row.earlier) ? row.earlier : [] }));
   }
 
@@ -152,6 +161,11 @@ export class PgGroupNotices {
    * message may still be waiting or in hand there, and the Leader decides (notice-retry). Returns how many.
    */
   async noteLeftUnhandled(at: string): Promise<number> {
+    // Handled there after all: no longer left unhandled, and not told about if it was not told yet.
+    await this.pool.query(`UPDATE group_notice_delivery d SET left_unhandled_at=NULL
+      WHERE d.project_id=$1 AND d.left_unhandled_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM session_message m WHERE m.project_id=d.project_id AND m.message_id=d.message_id AND m.state IN ('replied','completed_without_reply'))`,
+      [this.projectId]);
     return (await this.pool.query(`UPDATE group_notice_delivery d SET left_unhandled_at=$2 FROM message_group g
       WHERE d.project_id=$1 AND g.project_id=d.project_id AND g.group_id=d.group_id AND d.posted_at IS NOT NULL AND d.left_unhandled_at IS NULL
         AND d.session_id IS DISTINCT FROM g.session_id
@@ -173,7 +187,7 @@ export class PgGroupNotices {
   }
   /** Told: the next telling of this copy (after a retry that fails again) is a new message. */
   async markTold(noticeId: string, groupId: string, at: string): Promise<void> {
-    await this.pool.query(`UPDATE group_notice_delivery SET told_at=$4, told_count=told_count+1, told_tries=0 WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND told_at IS NULL`,
+    await this.pool.query(`UPDATE group_notice_delivery SET told_at=$4, told_count=told_count+1 WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND told_at IS NULL`,
       [this.projectId, noticeId, groupId, at]);
   }
   /** The Leader's Session was not ready: told again later, under a new operation. */
@@ -196,20 +210,22 @@ export class PgGroupNotices {
    * the Session it went to and whether it reached the group.
    */
   async copy(noticeId: string, groupId: string): Promise<{ refusal: string | null; deliveredAt: string | null; messageId: string; sessionId: string | null;
-    messageState: string | null; messageVersion: number | null; inGroup: boolean; authorActorId: string; earlier: number } | null> {
+    messageState: string | null; messageVersion: number | null; inGroup: boolean; mayBeInGroup: boolean; authorActorId: string; earlier: number } | null> {
     const r = (await this.pool.query(`SELECT d.*, n.author_actor_id, m.state AS message_state, m.version AS message_version,
         EXISTS (SELECT 1 FROM group_notice_relay x JOIN group_outbound o ON o.project_id=x.project_id AND o.outbound_id=x.outbound_id
-          WHERE x.project_id=d.project_id AND x.notice_id=d.notice_id AND x.group_id=d.group_id AND o.verdict<>'blocked' AND o.send_state='sent') AS in_group
+          WHERE x.project_id=d.project_id AND x.notice_id=d.notice_id AND x.group_id=d.group_id AND o.verdict<>'blocked' AND o.send_state='sent') AS in_group,
+        EXISTS (SELECT 1 FROM group_notice_relay x JOIN group_outbound o ON o.project_id=x.project_id AND o.outbound_id=x.outbound_id
+          WHERE x.project_id=d.project_id AND x.notice_id=d.notice_id AND x.group_id=d.group_id AND o.verdict<>'blocked' AND o.send_state IN ('sent','pending')) AS may_be_in_group
       FROM group_notice_delivery d JOIN group_notice n ON n.project_id=d.project_id AND n.notice_id=d.notice_id
       LEFT JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.message_id
       WHERE d.project_id=$1 AND d.notice_id=$2 AND d.group_id=$3`, [this.projectId, noticeId, groupId])).rows[0];
     return r ? { refusal: r.refusal ?? null, deliveredAt: iso(r.posted_at), messageId: r.message_id, sessionId: r.session_id ?? null, messageState: r.message_state ?? null,
-      messageVersion: r.message_version == null ? null : Number(r.message_version), inGroup: r.in_group === true, authorActorId: r.author_actor_id,
+      messageVersion: r.message_version == null ? null : Number(r.message_version), inGroup: r.in_group === true, mayBeInGroup: r.may_be_in_group === true, authorActorId: r.author_actor_id,
       earlier: Array.isArray(r.earlier) ? r.earlier.length : 0 } : null;
   }
   /** Deliver again to one group whose delivery was refused: the same message id under a new operation. False: nothing refused there. */
   async retry(noticeId: string, groupId: string): Promise<boolean> {
-    return ((await this.pool.query(`UPDATE group_notice_delivery SET refusal=NULL, refused_at=NULL, told_at=NULL, told_tries=0, failures=0, attempts=attempts+1
+    return ((await this.pool.query(`UPDATE group_notice_delivery SET refusal=NULL, refused_at=NULL, told_at=NULL, failures=0, attempts=attempts+1
       WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND posted_at IS NULL AND refusal IS NOT NULL`, [this.projectId, noticeId, groupId])).rowCount ?? 0) > 0;
   }
   /**
@@ -219,7 +235,7 @@ export class PgGroupNotices {
   async repost(noticeId: string, groupId: string, fromMessageId: string, newMessageId: string, earlierState: string | null, at: string): Promise<boolean> {
     return ((await this.pool.query(`UPDATE group_notice_delivery SET earlier=earlier || jsonb_build_array(jsonb_build_object('messageId', message_id, 'sessionId', session_id,
         'deliveredAt', posted_at, 'state', $6::text, 'retriedAt', $7::timestamptz)),
-        message_id=$5, session_id=NULL, posted_at=NULL, left_unhandled_at=NULL, told_at=NULL, told_tries=0, failures=0, attempts=attempts+1
+        message_id=$5, session_id=NULL, posted_at=NULL, left_unhandled_at=NULL, told_at=NULL, failures=0, attempts=attempts+1
       WHERE project_id=$1 AND notice_id=$2 AND group_id=$3 AND message_id=$4 AND posted_at IS NOT NULL`,
       [this.projectId, noticeId, groupId, fromMessageId, newMessageId, earlierState, at])).rowCount ?? 0) > 0;
   }

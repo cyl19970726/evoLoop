@@ -141,8 +141,9 @@ test("a group moves to another Session before its copy was handled: noted and to
     assert.equal((await copies(spare)).length, 0, "nothing posted again on its own");
     assert.equal(told.length, 2, "the Leader is told about each, once");
     assert.match(told[0]!, /送到的是旧会话，旧会话还没处理。系统不会自己重发/);
-    const retry = (groupId: string, again = false) => retryNoticeCopy({ store: notices, now: () => new Date().toISOString(),
-      cancel: cancelAsAuthor(workflow, async (_p, actor) => actor === "leader" ? leader : null) }, projectId, noticeId, groupId, again);
+    const author = async (_p: string, actor: string) => actor === "leader" ? leader : null;
+    const retry = (groupId: string, again = false) => retryNoticeCopy({ store: notices, now: () => new Date().toISOString(), author,
+      cancel: cancelAsAuthor(workflow, author) }, projectId, noticeId, groupId, again);
     await assert.rejects(retry(groups[1]!), (error: { code?: string }) => error.code === "NOTICE_COPY_IN_PROGRESS", "the old Session still has it in hand");
     await retry(groups[0]!);
     assert.deepEqual((await copies(sessions[0]!)).filter(c => c.message_id === first!.message_id).map(c => c.state), ["cancelled"], "the waiting copy is withdrawn");

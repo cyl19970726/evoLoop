@@ -4,10 +4,13 @@ import { randomUUID } from "node:crypto";
 import { GroupNoticeConflict, noticeUuid, type PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import type { Principal } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
+import { AUTHOR_GONE } from "./pump.js";
 
 export type RetryStore = Pick<PgGroupNotices, "copy" | "retry" | "repost">;
 export interface RetryDeps {
   store: RetryStore;
+  /** The notice's author read again from the identity file: a copy is posted, and a waiting one cancelled, as its author. */
+  author(projectId: string, actorId: string): Promise<Principal | null>;
   /** Cancel the earlier copy, still waiting in its Session, as the notice's author (only a message's sender may cancel it). */
   cancel(projectId: string, authorActorId: string, messageId: string, expectedVersion: number, reason: string): Promise<{ ok: boolean; code?: string }>;
   now(): string;
@@ -35,12 +38,15 @@ export function cancelAsAuthor(workflow: Pick<WorkflowService, "execute">, autho
 export async function retryNoticeCopy(deps: RetryDeps, projectId: string, noticeId: string, groupId: string, again: boolean): Promise<void> {
   const copy = await deps.store.copy(noticeId, groupId);
   if (!copy) throw new GroupNoticeConflict("NOTICE_COPY_NOT_FOUND", "This notice was not written to this group");
+  if (!await deps.author(projectId, copy.authorActorId)) throw new GroupNoticeConflict("NOTICE_AUTHOR_GONE", AUTHOR_GONE);
   if (copy.refusal) { await deps.store.retry(noticeId, groupId); return; }
   if (!copy.deliveredAt) throw new GroupNoticeConflict("NOTICE_COPY_WAITING", "This copy is still waiting to be delivered: nothing to post again yet");
   if (copy.messageState === "processing" || copy.messageState === "unknown")
     throw new GroupNoticeConflict("NOTICE_COPY_IN_PROGRESS", "旧会话还在处理这条通知，等它结束再补发");
   if (copy.inGroup && !again)
     throw new GroupNoticeConflict("NOTICE_COPY_RELAYED", "这条通知已经转进群里；确实要再发一次，加 --again");
+  if (copy.mayBeInGroup && !again)
+    throw new GroupNoticeConflict("NOTICE_COPY_RELAYED", "这条通知可能已经发进群了（转发时发送结果没回来）；先核对群里，确实没发出再加 --again");
   let state = copy.messageState;
   if ((state === "queued" || state === "manual_pending") && copy.messageVersion !== null) {
     const cancelled = await deps.cancel(projectId, copy.authorActorId, copy.messageId, copy.messageVersion, "统筹补发这条群通知：旧的一条撤掉，发给群现在的会话");

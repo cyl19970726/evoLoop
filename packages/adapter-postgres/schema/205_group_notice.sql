@@ -21,7 +21,7 @@ CREATE TRIGGER group_notice_immutable BEFORE UPDATE OR DELETE ON group_notice FO
 -- `failures` counts unexpected errors of this delivery alone; the fifth gives it up with that error as its refusal. `left_unhandled_at`: the
 -- group moved to another Session before the one this copy went to handled it; nothing is posted again on its own, the Leader decides.
 -- `told_at`: when the Leader was told this copy will not arrive or was left unhandled; `told_count` (tellings so far, each its own message)
--- and `told_tries` (tellings refused because the Leader's Session was not ready, each retried under a new operation). `earlier`: copies the
+-- and `told_tries` (tries refused because the Leader's Session was not ready; never goes back, so no try reuses an earlier operation). `earlier`: copies the
 -- Leader had posted again (notice-retry) under a new message id, with where they went and what became of them.
 CREATE TABLE group_notice_delivery (
   project_id uuid NOT NULL, notice_id uuid NOT NULL, group_id uuid NOT NULL,

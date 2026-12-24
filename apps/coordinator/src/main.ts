@@ -1253,6 +1253,8 @@ const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), 
   tellLeader: async (projectId, content, messageId, operationId) => {
     const target = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId);
     if (!target) return null;
+    // Looked at first: a Leader Session that is not ready gets nothing posted, so no refused operation is left on record each round.
+    if (!await PgGroupNotices.sessionReady(pool, projectId, target.sessionId)) return { ok: false, notReady: true };
     const sender = target.senderActorId ? await harnessPrincipal(projectId, target.senderActorId) : null;
     return postAttentionMessage(service, sender, projectId, target.sessionId, content, messageId, operationId);
   },
@@ -1481,7 +1483,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   taskAttentionPool: pool,
   groupHarnessPool: pool,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
-    retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now,
+    retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now, author: harnessPrincipal,
       cancel: cancelAsAuthor(service, harnessPrincipal) }, projectId, noticeId, groupId, again) },
   groupHarnessSendGate: groupHarnessWiring.sendGate,
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,

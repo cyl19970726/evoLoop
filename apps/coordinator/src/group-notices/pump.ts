@@ -27,10 +27,17 @@ export interface GroupNoticeDeps {
   principal(projectId: string, actorId: string): Promise<Principal | null>;
   post(sender: Principal, projectId: string, sessionId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; definitelyRejected?: boolean; reason?: string }>;
   /** Tell the Leader (its notice Session) once that a copy will not arrive; null: no Leader notice target is configured for the project. */
-  tellLeader?(projectId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; definitelyRejected?: boolean; reason?: string } | null>;
+  /**
+   * Post to the project's Leader notice Session; null when the project has none. `notReady`: that Session was not ready, checked before
+   * posting, so nothing was posted and no operation is on record; told in a later round.
+   */
+  tellLeader?(projectId: string, content: string, messageId: string, operationId: string): Promise<{ ok: boolean; notReady?: boolean; definitelyRejected?: boolean; reason?: string } | null>;
   now(): string;
   onError(error: unknown, context: string): void;
 }
+
+/** What the Leader is told, in the notice that a copy will not arrive and at a retry, when the notice's author is gone. */
+export const AUTHOR_GONE = "写通知的身份已经不在，补不了，请另写一条";
 
 const REASONS: Record<string, string> = {
   GROUP_RETIRED: "这个群已经退役", AUTHOR_UNAVAILABLE: "写通知的人已经不在身份文件里",
@@ -44,7 +51,8 @@ export function undeliveredText(copy: { groupId: string; groupLabel: string | nu
     return [`${group}换了群助手会话：通知送到的是旧会话，旧会话还没处理。系统不会自己重发（旧的那条可能还排着或正在处理，两边都会往群里转）。`, start,
       `要发给新会话就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}：旧的还排着会先撤掉；旧会话正在处理时会被拒绝，等它处理完再说。`].join("\n");
   const why = REASONS[copy.refusal] ?? (copy.refusal.startsWith("ERROR:") ? `连续出错五次（${copy.refusal.slice(6)}），已经放弃` : `被拒绝（${copy.refusal}）`);
-  return [`通知没送到${group}的群助手：${why}。`, start, `要补就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}；先看看原因有没有变。`].join("\n");
+  const next = copy.refusal === "AUTHOR_UNAVAILABLE" ? `${AUTHOR_GONE}。` : `要补就用 evoloop group notice-retry ${copy.noticeId} --group ${copy.groupId}；先看看原因有没有变。`;
+  return [`通知没送到${group}的群助手：${why}。`, start, next].join("\n");
 }
 
 /** The words the assistant gets: the notice as the author wrote it, then how to relay it. */
@@ -120,6 +128,7 @@ export class GroupNoticePump {
         const told = await this.deps.tellLeader(projectId, undeliveredText(copy), noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "message"),
           noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "operation", String(copy.toldTries)));
         if (told === null) return;   // no Leader notice target: nothing to tell to
+        if (told.notReady) return;   // nothing posted; the Leader's Session is looked at again next round
         if (told.ok) await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
         else if (/SESSION_NOT_READY/.test(told.reason ?? "")) await store.countToldTry(copy.noticeId, copy.groupId);
         else if (told.definitelyRejected) {

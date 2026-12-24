@@ -139,14 +139,16 @@ test("a copy whose post went through but was not recorded is recorded as deliver
   fixture.posted.set("m-a", "s-old");   // A's group is retired now, but its copy reached its old Session before
   const posts: string[] = [], tells: Array<{ content: string; messageId: string; operationId: string }> = [];
   let leaderTarget = false;
-  let leaderReady = false;
+  let leaderSession: "not ready" | "refused not ready" | "ready" = "not ready";
   const pump = new GroupNoticePump({ canWrite: () => true, projects: async () => [projectId], store: () => fixture.s, principal: async (_p, actor) => actor === "leader" ? leader : null,
     now: () => "2026-12-24T03:01:00.000Z", onError: error => { throw error; },
     post: async (_sender, _p, sessionId) => { posts.push(sessionId); return { ok: true }; },
     tellLeader: async (_p, content, messageId, operationId) => {
       if (!leaderTarget) return null;
+      if (leaderSession === "not ready") return { ok: false, notReady: true };   // looked at before posting: nothing posted
       tells.push({ content, messageId, operationId });
-      return leaderReady ? { ok: true } : { ok: false, definitelyRejected: true, reason: "MESSAGE_POST_REJECTED:SESSION_NOT_READY" };
+      // Ready when looked at, not any more when posted: refused by core, tried again under a new operation.
+      return leaderSession === "ready" ? { ok: true } : { ok: false, definitelyRejected: true, reason: "MESSAGE_POST_REJECTED:SESSION_NOT_READY" };
     } });
   await pump.tick();
   assert.deepEqual([fixture.outcome.get(groupA), posts], ["posted s-old", ["s-b"]], "A is delivered where it went, not refused as retired");
@@ -154,26 +156,31 @@ test("a copy whose post went through but was not recorded is recorded as deliver
   assert.equal(fixture.moved.calls, 1, "copies left unhandled on an old Session are looked for each round (only noted, never posted again)");
   assert.equal(tells.length, 0, "no Leader notice target: nothing told, the copy waits to be told");
   leaderTarget = true;
+  await pump.tick(); await pump.tick();
+  assert.deepEqual([fixture.told.length, tells.length, fixture.toldTries.size], [0, 0, 0], "the Leader's Session is not ready: nothing posted, nothing counted");
+  leaderSession = "refused not ready";
   await pump.tick();
-  assert.equal(fixture.told.length, 0, "the Leader's Session was not ready: not told yet");
-  leaderReady = true;
+  assert.equal(fixture.told.length, 0, "refused as not ready: not told yet");
+  leaderSession = "ready";
   await pump.tick(); await pump.tick();
   assert.equal(fixture.told.length, 1, "told once it is ready, and once only");
   const [notReady, ready] = tells;
   assert.deepEqual([notReady!.messageId === ready!.messageId, notReady!.operationId === ready!.operationId], [true, false], "the same telling, a new operation");
   tells.splice(0, 1);
   assert.match(tells[0]!.content, /通知没送到「c 群」的群助手：写通知的人已经不在身份文件里。/);
-  assert.match(tells[0]!.content, new RegExp(`evoloop group notice-retry ${noticeId} --group ${groupC}`));
+  assert.match(tells[0]!.content, /写通知的身份已经不在，补不了，请另写一条。$/, "a retry could not help: no retry command offered");
+  assert.match(undeliveredText({ groupId: groupB, groupLabel: null, refusal: "MESSAGE_POST_REJECTED:FORBIDDEN", noticeId, text: "x" }),
+    new RegExp(`evoloop group notice-retry ${noticeId} --group ${groupB}`));
   assert.match(undeliveredText({ groupId: groupA, groupLabel: null, refusal: "ERROR:OPERATION_REUSED", noticeId, text: "x" }), /连续出错五次（OPERATION_REUSED），已经放弃/);
 });
 
 test("posting one group's copy again: refused, waiting, in hand, relayed, still queued (cancelled first), each by its rule", async () => {
   const { retryNoticeCopy } = await import("../src/group-notices/retry.ts");
   const copy = (more: Record<string, unknown>) => ({ refusal: null, deliveredAt: "2026-12-24T03:00:00.000Z", messageId: "m-1", sessionId: "s-old", messageState: "queued",
-    messageVersion: 1, inGroup: false, authorActorId: "leader", earlier: 0, ...more });
+    messageVersion: 1, inGroup: false, mayBeInGroup: false, authorActorId: "leader", earlier: 0, ...more });
   const run = async (state: Record<string, unknown> | null, again = false, cancelOk = true) => {
     const calls: string[] = [];
-    const deps = { now: () => "2026-12-24T04:00:00.000Z",
+    const deps = { now: () => "2026-12-24T04:00:00.000Z", author: async (_p: string, actor: string) => actor === "leader" ? leader : null,
       store: { copy: async () => state === null ? null : copy(state) as never, retry: async () => { calls.push("retry"); return true; },
         repost: async (_n: string, _g: string, from: string, to: string, earlierState: string | null) => { calls.push(`repost ${from}->${to === "m-1" ? "same" : "new"} ${earlierState}`); return true; } },
       cancel: async (_p: string, author: string, messageId: string, version: number) => { calls.push(`cancel ${messageId}@${version} as ${author}`); return cancelOk ? { ok: true } : { ok: false, code: "MESSAGE_NOT_PENDING" }; } };
@@ -188,4 +195,7 @@ test("posting one group's copy again: refused, waiting, in hand, relayed, still 
   assert.deepEqual(await run({}), ["cancel m-1@1 as leader", "repost m-1->new cancelled"], "still queued there: cancelled first, as its author");
   assert.deepEqual(await run({}, false, false), ["cancel m-1@1 as leader", "refused NOTICE_COPY_IN_PROGRESS"], "it started meanwhile: nothing is posted");
   assert.deepEqual(await run(null), ["refused NOTICE_COPY_NOT_FOUND"]);
+  assert.deepEqual(await run({ messageState: "replied", mayBeInGroup: true }), ["refused NOTICE_COPY_RELAYED"], "its send result never came back: it may be in the group");
+  assert.deepEqual(await run({ messageState: "replied", mayBeInGroup: true }, true), ["repost m-1->new replied"]);
+  assert.deepEqual(await run({ refusal: "AUTHOR_UNAVAILABLE", deliveredAt: null, authorActorId: "someone-gone" }), ["refused NOTICE_AUTHOR_GONE"], "nothing a retry could do");
 });
