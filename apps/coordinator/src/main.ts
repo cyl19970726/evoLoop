@@ -124,6 +124,9 @@ import { pgLeaderPacketPorts } from "./leader-results/packet-ports.js";
 import { readDecisionRequest, readDecisionRequestsWaitingAt, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
 import { DecisionDeliveryPump } from "./decision-delivery/pump.js";
 import { ProviderRecoveryPump } from "./provider-recovery/pump.js";
+import { readBuildInfo } from "./milestones/index.js";
+import { CapabilityTrialService } from "./capability-trial/service.js";
+import { capabilitySetup, prepareTrialPlace } from "./capability-trial/place.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
@@ -528,6 +531,8 @@ const roleBusinessSkillPaths = async (projectId: string, roleId: string): Promis
   return current.runtime?.roleSkills.find(value => value.projectId === projectId && value.roleId === roleId)?.paths ??
     [".agents/skills/evoloop-workflow/SKILL.md"];
 };
+const capabilityRoots = async (projectId: string, roleId: string, cwd: string | null) =>
+  ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(projectId, roleId), cwd, home: homedir() });
 /** Claude: the Role's selected skills as local plugins under `pluginRoot`, recomputed from disk before every Turn. */
 const roleSkillPlan = async (binding: RuntimeBinding, pluginRoot: string, contextMode: "project" | "explicit") => {
   const [selection, businessPaths] = await Promise.all([roleSkillSelection(binding.projectId, binding.roleId),
@@ -1276,6 +1281,27 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
   execute: (principal, command) => service.execute(principal, command), nextId: randomUUID, now: () => new Date(clock.now()),
   onNote: line => console.log(line),
   onError: () => console.error("Automatic provider recovery failed this round; the pause stays and is tried again. Inspect runtime_provider_hold_probe.") }) : null;
+// What a Role can really do on its engine is tried outside every Session, one trial at a time and never while the instance is paused.
+const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ pool, service, now: clock.now,
+  engineVersion: provider => runner.engineVersionFor(provider),
+  instanceVersion: async () => (await readBuildInfo(fileURLToPath(new URL("../../..", import.meta.url)))).commit ?? "unversioned",
+  setup: async (projectId, roleId, provider, cwd) => capabilitySetup(await capabilityRoots(projectId, roleId, cwd), await roleSkillSelection(projectId, roleId), provider,
+    provider === "codex" && runtimeConfig.nativeUserInput && runtimeConfig.nativeUserInputRoles.some(item => item.projectId === projectId && item.roleId === roleId)),
+  place: async (projectId, target, cwd) => {
+    const made = await prepareTrialPlace(join(tmpdir(), `evoloop-capability-trial-${port}`), await capabilityRoots(projectId, target.roleId, cwd),
+      await roleSkillSelection(projectId, target.roleId), target.provider, async directory => {
+        const listed = await runner.listCapabilitiesFor("codex", directory);
+        if (!listed) throw new Error("Codex lists no skills");
+        return listed;
+      });
+    return { cwd: made.cwd, remove: made.remove,
+      ask: (prompt, questionReply, signal) => runner.trialTurnFor(target.provider, { model: target.model, cwd: made.cwd, prompt, questionReply, skills: made.skills, signal }) };
+  },
+  canWrite: lease.canWrite,
+  standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
+    : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
+  projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
+  onError: () => console.error("Trying a capability failed this round. Inspect capability_trial.") }) : null;
 // A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
 const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,
   post: async (projectId, sessionId, content, messageId, operationId) => {
@@ -1444,6 +1470,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,
   goalMapPool: pool,
+  capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
@@ -1635,7 +1662,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
@@ -1646,7 +1673,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

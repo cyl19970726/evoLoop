@@ -242,11 +242,11 @@ test("Role YAML: checked the way role plan checks it, then sent as role.revise",
 
 test("Role YAML: what role.yml set besides the text comes along and is read back", async () => {
   const facts = { nowUtc: new Date(now).toISOString(), firstTaskOpen: async () => true };
-  const settings = { version: 2, spec: { skills: ["evoloop-workflow"], can: ["git.commit" as const], runtime: { provider: "codex" as const, models: ["gpt-6.1-sol"] } } };
+  const settings = { version: 2, spec: { skills: ["evoloop-workflow"], can: ["git.commit" as const], runtime: { provider: "codex" as const, models: ["gpt-6.1-sol"] }, needs: ["see-images" as const] } };
   const yaml = roleYaml(role(), { version: 3, proposal: revised }, "改", settings).replace('reason: ""', 'reason: "多一个触发时机"');
   const { parse } = await import("yaml");
   const file = parse(yaml) as Record<string, unknown>;
-  assert.deepEqual([file.skills, file.can, file.runtime, file.settingsVersion], [settings.spec.skills, settings.spec.can, settings.spec.runtime, 2]);
+  assert.deepEqual([file.skills, file.can, file.runtime, file.needs, file.settingsVersion], [settings.spec.skills, settings.spec.can, settings.spec.runtime, settings.spec.needs, 2]);
   const same = await parseRoleYaml(yaml, role(), { ...facts, settings });
   assert.ok(same.ready);
   assert.equal(same.checks.some(check => check.ok === "warn"), false);

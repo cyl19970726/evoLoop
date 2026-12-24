@@ -95,7 +95,10 @@ const rowsIn = (path: string) => { const db = new DatabaseSync(path, { readOnly:
 for (const [what, sql] of Object.entries({
   "its request": "request = 'x{'", "a request that is none": "request = 'null'", "its chat": "target = 'x{'", "its refusal": "error = 'x{'",
 })) test(`one message on its way with ${what} unreadable is passed over and said, and the rest opens`, async t => {
-  const { dir, spaceId } = await killed(t, [chat(1, "direct"), chat(2, "direct"), command(3)]);
+  const { from, dir, spaceId } = await killed(t, [chat(1, "direct"), chat(2, "direct"), command(3)]);
+  // The service does not answer about the command. It never heard of it, and one written this long ago is then let go (outbox.ts): whether that
+  // happened before a client was stopped would be a race, and how many rows the next start finds would go either way.
+  from.hold.set(`/operations/${id(3)}`, new Promise(() => undefined));
   spoil(copyOf(dir, spaceId), `UPDATE outgoing SET ${sql} WHERE operation_id = '${id(2)}'`);
   const again = client(t, dir), app = seeApp(again);
   await again.start();
@@ -113,7 +116,7 @@ for (const [what, sql] of Object.entries({
   assert.ok(rowsIn(copyOf(dir, spaceId)).includes(id(2)), "it stays where it is");
   const later = client(t, dir);
   await later.start();
-  assert.equal(later.opened(spaceId)!.store.outgoing().length, 2);
+  assert.deepEqual(later.opened(spaceId)!.store.outgoing().map(row => row.operationId), [id(1), id(3)]);
   assert.equal(later.view().unreadable, undefined, "once known, not said at every start");
   const still = await later.logout(spaceId, false);
   assert.ok(still.ok && still.value.unreadable, "and still said before it would be deleted");

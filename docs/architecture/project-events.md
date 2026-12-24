@@ -72,7 +72,7 @@ Accept: text/event-stream
 | `task` | 任务详情和任务列表。交付、验收、分派、依赖、计划变了也报成 `task` |
 | `document` | `documents/:id/revisions` 和文档列表 |
 | `goal`、`stage` | `goals/:id`、`stages/:id`。里程碑信息变了报成 `stage`。`stage` 还要重读 `decisions-for-me` |
-| `role`、`discussion` | `roles/:id`、`discussions/:id`；都还要重读 `decisions-for-me`，职责提案和讨论里的提问在那里等人定。任务停在哪也跟着提问变，`discussion` 还要重读 `goal-map` |
+| `role`、`discussion` | `roles/:id`、`discussions/:id`；都还要重读 `decisions-for-me`，职责提案和讨论里的提问在那里等人定。任务停在哪也跟着提问变，`discussion` 还要重读 `goal-map`。职责的试能力有了进展也报成 `role`，开着能力表就重读 `capability-check` |
 | `message` | `session-messages/:id`。使用者和别的会话发来的话从这里来，不走 `chat.item` |
 | `direct_input` | `sessions/:sessionId/direct-inputs/:id`。插进当前一轮的话 |
 | `run` | `runtime/runs/:id` |
