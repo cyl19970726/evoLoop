@@ -18,7 +18,8 @@ import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
 /** What the dialog before ending shows. The last three are newer than some services, which say nothing of them. */
-export type Ending = OwnSessionEnding & { unbranched?: number; unsent?: Array<{ messageId: string; text: string }>; ignored?: { names: string[]; more: number } };
+export type Ending = OwnSessionEnding & { unbranched?: number; unsent?: Array<{ messageId: string; text: string }>; ignored?: { names: string[]; more: number; partial?: string[] };
+  unread?: Array<"checks" | "services" | "terminals"> };
 
 export interface Failure {
   /** The service's own code when it answered with one; otherwise one of `localCodes`. */
