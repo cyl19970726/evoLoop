@@ -12,6 +12,8 @@ export interface Read<T> {
   data: T | null;
   error: string | null;
   reading: boolean;
+  /** Read it once more now. */
+  again(): void;
 }
 export interface Reads {
   "scene.changes": { input: { range: SceneRange }; data: SceneChanges };
