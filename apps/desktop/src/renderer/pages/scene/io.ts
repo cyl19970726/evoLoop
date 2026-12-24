@@ -41,8 +41,7 @@ export interface Terminals {
   close(id: string): Promise<Refused | null>;
   /** Watching attaches; leaving detaches and closes nothing. */
   watch(id: string, listener: (event: TerminalEvent) => void): () => void;
-  /** The answer, when there is one, comes once it has reached the shell or is known not to have. */
-  input(id: string, data: string): Promise<unknown> | void;
+  input(id: string, data: string): void;
   resize(id: string, cols: number, rows: number): void;
 }
 

@@ -45,7 +45,7 @@ const io: SceneIO = {
     running: async () => given.running ?? [],
     close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },
     watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode(given.replay ?? "$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ "), replayed: !!given.replay }); return () => { note("terminal.leave", id); watching.delete(id); }; },
-    input: (id, data) => { note("terminal.input", id, data); return new Promise<void>(done => setTimeout(done, (window as any).h.slowInput ?? 0)); },
+    input: (id, data) => note("terminal.input", id, data),
     resize: (id, cols, rows) => note("terminal.resize", id, cols, rows),
   },
   preview: {

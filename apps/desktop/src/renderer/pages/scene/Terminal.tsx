@@ -110,10 +110,9 @@ function coloured(screen: object): void {
 function Screen({ terminals, terminal, picked, typed, open }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
-  // How the command it was opened for ended, and whether something typed was lost on the way.
+  // How the command it was opened for ended, and what the network did to something typed.
   const [ran, setRan] = useState<number | null>(null);
-  const [unsent, setUnsent] = useState(false);
-  // Something typed has not reached the shell yet and is not known to be lost: the network is slow.
+  const [lost, setLost] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ picked, typed, open });
@@ -141,21 +140,15 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       // screen marks it so, just before it hands it over. Without the mark (another version of it) everything is held back, as the answers must be.
       let replaying = 0, byHand = false;
       (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
-      let waiting = 0;
-      const send = (data: string) => {
-        const sent = terminals.input(id, data);
-        if (!sent) return;
-        waiting += 1;
-        const timer = setTimeout(() => setSlow(true), 500);
-        void sent.finally(() => { clearTimeout(timer); if (!--waiting) setSlow(false); });
-      };
-      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) send(data); });
+      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
       const off = terminals.watch(id, event => {
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);
         else if (event.kind === "reset") screen.reset();
         else if (event.kind === "command") setRan(event.code);
-        else if (event.kind === "unsent") setUnsent(true);
+        else if (event.kind === "unsent") setLost(event.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。");
+        else if (event.kind === "halfLine") setLost("刚才打的没有全送到，那一行可能只有半截。看一眼再按回车。");
+        else if (event.kind === "slow") setSlow(event.waiting);
         else setState(event);
       });
       terminals.resize(id, screen.cols, screen.rows);
@@ -163,8 +156,8 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       const released = () => { if (screen.hasSelection() && screen.getSelection().trim()) latest.current.picked(screen.getSelection()); };
       element.addEventListener("pointerup", released);
       // A key or a paste here is for the shell: the person has gone on. By the key itself, since the screen also sends things nobody typed.
-      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) { setUnsent(false); latest.current.typed(); } };
-      const pasted = () => { setUnsent(false); latest.current.typed(); };
+      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) { setLost(null); latest.current.typed(); } };
+      const pasted = () => { setLost(null); latest.current.typed(); };
       element.addEventListener("keydown", pressed, true);
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
@@ -185,7 +178,7 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
         : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
         : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
       {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
-      {unsent && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">刚才打的可能没送到，没有补发。</p>}
+      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost}</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />

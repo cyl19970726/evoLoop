@@ -450,17 +450,23 @@ test("terminal: what is typed while the old output is still being drawn reaches 
   assert.deepEqual((await calls(page, "terminal.input")).map(call => call[1]), ["\r"]);
 });
 
-test("terminal: while what was typed waits for the network, it says so", { skip, timeout: 60_000 }, async t => {
+test("terminal: what the network does to the typing is said: waiting, not sent or perhaps sent, half a line", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
-  const waiting = page.getByText("网络慢，正在等");
-  await page.locator(".xterm-helper-textarea").press("Enter");
-  await new Promise(done => setTimeout(done, 700));
-  assert.equal(await waiting.count(), 0, "said for an ordinary press");
-  await page.evaluate(() => { (window as any).h.slowInput = 2_000; });
-  await page.locator(".xterm-helper-textarea").press("Enter");
-  await waiting.waitFor();
-  await waiting.waitFor({ state: "detached" });
+  const push = (event: unknown) => page.evaluate((value: unknown) => (window as any).h.terminal("t1", value), event);
+  await push({ kind: "slow", waiting: true });
+  await page.getByText("网络慢，正在等").waitFor();
+  await push({ kind: "slow", waiting: false });
+  await page.getByText("网络慢，正在等").waitFor({ state: "detached" });
+  await push({ kind: "unsent", maybe: false });
+  await page.getByRole("alert").filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  await push({ kind: "unsent", maybe: true });
+  await page.getByRole("alert").filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  await push({ kind: "halfLine" });
+  await page.getByRole("alert").filter({ hasText: "那一行可能只有半截" }).waitFor();
+  // Typing again is having seen it.
+  await page.locator(".xterm-helper-textarea").press("a");
+  await page.getByRole("alert").waitFor({ state: "detached" });
 });
 
 test("terminal: only an address that can be read is a link, and it opens outside", { skip, timeout: 60_000 }, async t => {
@@ -604,7 +610,7 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   await say({ kind: "command", code: 1 });
   await page.getByText("要跑的那条命令结束了（退出码 1）").waitFor();
   // What was typed and lost is said, until something is typed again.
-  await say({ kind: "unsent" });
+  await say({ kind: "unsent", maybe: true });
   const lost = page.getByText("刚才打的可能没送到，没有补发。");
   await lost.waitFor();
   await page.locator(".xterm-helper-textarea").press("a");
