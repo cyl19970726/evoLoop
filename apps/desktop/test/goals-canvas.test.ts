@@ -136,11 +136,18 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
 
 test("what was not read to the end is never called a whole number", () => {
   const numbers = { used: 0, handedOver: 2, all: 9, at: {} as never };
-  assert.deepEqual(said(numbers, false), { words: "9 件，还没有一件真用过", none: true });
-  assert.deepEqual(said(numbers, true), { words: "共至少 9", none: false });
-  // Behind by what was handed over and never really used, not only while nothing at all was used.
-  assert.deepEqual(said({ ...numbers, used: 1, handedOver: 5, all: 41 }, false), { words: "交了 6，其中 5 件没真用", none: true });
-  assert.deepEqual(said({ ...numbers, used: 3, handedOver: 3 }, false), { words: "真用过 3，交了 3，共 9", none: false });
-  assert.deepEqual(said({ ...numbers, used: 3 }, true), { words: "真用过至少 3，共至少 9", none: false });
-  assert.equal(said({ ...numbers, all: 0 }, true).words, "没读到它的任务");
+  assert.deepEqual(said(numbers, true, true), { words: "共至少 9", behind: false });
+  assert.deepEqual(said({ ...numbers, used: 3 }, true, true), { words: "真用过至少 3，共至少 9", behind: false });
+  assert.equal(said({ ...numbers, all: 0 }, true, true).words, "没读到它的任务");
+});
+
+test("a goal is behind when at least five were handed over and less than half of them really used", () => {
+  const of = (used: number, handedOver: number, ofGoal = true) => said({ used, handedOver, all: 41, at: {} as never }, false, ofGoal);
+  assert.deepEqual(of(3, 9), { words: "交了 12 件，真用过 3 件", behind: true });
+  assert.deepEqual(of(0, 5), { words: "交了 5 件，真用过 0 件", behind: true });
+  assert.deepEqual(of(0, 4), { words: "41 件，还没有一件真用过", behind: false });
+  assert.deepEqual(of(1, 3), { words: "真用过 1，交了 3，共 41", behind: false });
+  assert.equal(of(3, 3).behind, false, "half of them is not less than half");
+  assert.equal(of(2, 3).behind, true);
+  assert.deepEqual(of(0, 30, false), { words: "41 件，还没有一件真用过", behind: false });
 });

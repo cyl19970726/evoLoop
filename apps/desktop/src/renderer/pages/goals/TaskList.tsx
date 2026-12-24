@@ -1,5 +1,5 @@
 /** 列表: every Task under the place it stands at. The same Tasks and the same numbers as on the canvas, in plain rows. */
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { goalTitle, placeNames, placesInOrder, type GoalMap, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 import { isShown, longestFirst } from "./layout";
 import { counted, mark, noGoal } from "./look";
@@ -17,15 +17,22 @@ const Row = memo(function Row({ task, goal, time, onOpen }: { task: GoalMapTask;
   );
 });
 
-export function TaskList({ map, now, onlyOpen, only, onAll, focus, find, top, onTop, onOpen }: {
+export function TaskList({ map, now, onlyOpen, only, onAll, byKeys, find, top, onTop, onOpen }: {
   map: GoalMap; now: number; onlyOpen: boolean; /** The Tasks of this place only, and the way to all of them again. */ only: TaskPlace | null; onAll: () => void;
-  /** It was opened with the keyboard. */ focus: boolean; /** Only those with this in their name. */ find: string; top: number; onTop: (top: number) => void; onOpen: (taskId: string) => void;
+  /** What brought the reader here was pressed with the keyboard. */ byKeys: RefObject<boolean>; /** Only those with this in their name. */ find: string; top: number; onTop: (top: number) => void; onOpen: (taskId: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null), began = useRef(top);
   useLayoutEffect(() => { scroller.current!.scrollTop = began.current; }, []);
   const goals = new Map(map.goals.map(goal => [goal.id, goalTitle(goal)])), looked = find.trim().toLowerCase();
   const shown = map.tasks.filter(task => (!only || task.place === only) && isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked));
-  const all = <button type="button" autoFocus={focus} onClick={onAll} className="ml-auto flex h-7 flex-none items-center rounded-md px-2.5 text-label font-normal text-primary hover:bg-selected">看全部任务</button>;
+  // Only as it comes up: what was pressed to get here is gone. Later the keyboard is where the reader puts it, in the search box for one.
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!byKeys.current) return;
+    byKeys.current = false;
+    (back.current ?? scroller.current!.querySelector<HTMLElement>("button[data-task]"))?.focus({ preventScroll: true });
+  }, [byKeys]);
+  const all = <button type="button" ref={back} onClick={onAll} className="ml-auto flex h-7 flex-none items-center rounded-md px-2.5 text-label font-normal text-primary hover:bg-selected">看全部任务</button>;
   // Rows that are not where they were take no press for a moment: it was meant for the one that was there. What the reader scrolls does not count.
   const order = placesInOrder.map(place => longestFirst(shown.filter(task => task.place === place)).map(task => task.id).join()).join(";"), quietUntil = useRef(0);
   useLayoutEffect(() => { quietUntil.current = performance.now() + 500; }, [order]);

@@ -94,7 +94,8 @@ function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof s
   const frame = { ...frameAt, y: top - 8, h: Math.max(y - rowGap, top + leastRow) - top + 16 };
 
   const put = (most: number): PlaceCard[] => { let at = top - 8; return standing.map(({ place, count, named }): PlaceCard => {
-    const listed = named.slice(0, most), left = named.length - listed.length;
+    // Of those handed over only the ones that wait for the reader are named. Pressing this lists all of the place, so all the others are counted.
+    const listed = named.slice(0, most), left = listed.length ? count - listed.length : 0;
     const h = place === "used" ? 62 : headOfPlace + listRow * (listed.length + (left ? 1 : 0)), box = { ...placesAt, y: at, h };
     at += h + 6;
     return { place, box, count, rows: listed, left };

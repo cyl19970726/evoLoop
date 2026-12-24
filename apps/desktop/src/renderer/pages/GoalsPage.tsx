@@ -33,10 +33,10 @@ const intoAt = 1.6, outAt = .72;
 /** A goal is opened at a size its cards can be read in, even when not all of them are in the window then. */
 const readable = .85;
 
-const homeWhole = (size: Size, bounds: Box): View => fit(bounds, size, room);
-/** In a narrow window. */
-const homeNarrow = (size: Size, bounds: Box): View => {
-  const all = homeWhole(size, bounds);
+/** All of it, however small that is. */
+const fitted = (size: Size, bounds: Box): View => fit(bounds, size, room);
+const homeWhole = (size: Size, bounds: Box): View => {
+  const all = fitted(size, bounds);
   // Too small to read: at a size that can be, from the top; the rest is a scroll away.
   return all.scale >= leastWhole ? all : { scale: leastWhole, x: Math.max(room.left, (size.w - bounds.w * leastWhole) / 2) - bounds.x * leastWhole, y: room.top - bounds.y * leastWhole };
 };
@@ -109,15 +109,12 @@ function useMinute(): number {
 }
 
 function Listed({ map, where, change, find, byKeys, onOpenTask }: { map: GoalMap; where: Where; change: (part: Partial<Where>) => void; find: string; byKeys: RefObject<boolean>; onOpenTask: (taskId: string) => void }) {
-  // Once: the next drawing does not take the keyboard with it.
-  const [focus] = useState(() => byKeys.current);
-  useEffect(() => { byKeys.current = false; }, [byKeys]);
   const now = useMinute(), at = useRef(where.listTop), later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const save = useRef(() => undefined as void);
   useLayoutEffect(() => { save.current = () => { clearTimeout(later.current); change({ listTop: at.current }); }; });
   useEffect(() => () => save.current(), []);
   const onTop = useCallback((top: number) => { at.current = top; clearTimeout(later.current); later.current = setTimeout(() => save.current(), 250); }, []);
-  return <TaskList key={where.only ?? "all"} map={map} now={now} onlyOpen={where.onlyOpen} only={where.only} onAll={() => { at.current = 0; change({ only: null, listTop: 0 }); }} focus={focus} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
+  return <TaskList key={where.only ?? "all"} map={map} now={now} onlyOpen={where.onlyOpen} only={where.only} onAll={() => { byKeys.current = keyed(); at.current = 0; change({ only: null, listTop: 0 }); }} byKeys={byKeys} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
 }
 
 function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt, onOpenTask, onTask }: {
@@ -139,16 +136,22 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const rows = useMemo(() => byGoal(map), [map]), goal = where.goal !== undefined && rows.some(row => (row.goal?.id ?? null) === where.goal) ? where.goal : undefined;
   const wide = !!all && all.w >= besideFrom, size = useMemo(() => all && { w: all.w - (goal === undefined && wide ? stuckWide : 0), h: all.h }, [all, goal, wide]);
   const shape = size ? (size.w - room.left - room.right) / (size.h - room.top - room.bottom) : 1;
-  const width = size && !wide ? size.w - room.left - room.right : undefined, homeAll = wide ? homeWhole : homeNarrow;
+  const width = size ? size.w - room.left - room.right : undefined;
+  // 看全图 was asked for: a window of another size shows all of it again, not just what can be read.
+  const askedAll = useRef(false), homeAll = useCallback((seen: Size, bounds: Box) => askedAll.current ? fitted(seen, bounds) : homeWhole(seen, bounds), []);
   const whole = useMemo(() => overviewFor(map, { onlyOpen }, shape, width), [map, onlyOpen, shape, width]);
   const one = useMemo(() => goal === undefined ? null : zoomed(map, goal, { onlyOpen }, shape), [map, goal, onlyOpen, shape]), drawn = one ?? whole;
   const anchors = useMemo(() => anchorsOf(drawn), [drawn]), spots = useMemo(() => spotsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
 
-  const toGoal = useCallback((id: string | null) => { goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas"); setHover(null); change({ goal: id, one: null, task: null }); }, [change]);
+  const toGoal = useCallback((id: string | null) => { goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas, [aria-label=卡住的]"); setHover(null); change({ goal: id, one: null, task: null }); }, [change]);
   const toWhole = useCallback((fresh: boolean) => { setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} }); }, [change]);
   const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
   const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ list: true, only, listTop: 0, task: null }); }, [change, byKeys]);
-  const light = (item: Stuck | null) => { setLit(item?.id ?? null); if (item && !mover.current?.whole) mover.current?.home(); };
+  // What is lit has to be seen: all of the drawing, beside the list where that lies over a narrow canvas.
+  const light = (item: Stuck | null) => {
+    setLit(item?.id ?? null);
+    if (item && size && (!wide || !mover.current?.whole)) mover.current?.glide(fitted(wide ? size : { w: size.w - stuckWide, h: size.h }, drawn.bounds));
+  };
   const litNow = items.find(item => item.id === lit && !item.taskId), on = useMemo(() => found ? new Set(found.map(task => task.id)) : litNow && goal === undefined ? new Set(litNow.taskIds) : null, [found, litNow, goal]);
 
   const task = one && where.task ? live.tasks.find(item => item.id === where.task) ?? null : null;
@@ -189,7 +192,8 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   };
   const chosen = box ? anchorOf(task!.id) : null, kept = one ? where.one : where.whole;
   const rest = (view: View, seen: Size, home: boolean) => {
-    const place = remember(view, seen, anchors, chosen), at = home && place.on[0]?.key !== chosen ? null : place;
+    // All of it, as asked for, is a way of standing to be kept like any other.
+    const place = remember(view, seen, anchors, chosen), at = home && !(askedAll.current && !one) && place.on[0]?.key !== chosen ? null : place;
     write(one ? { one: at } : { whole: at });
   };
   // Handed on without a new function each time: the drawing is only made again when what is on it changed.
@@ -198,8 +202,8 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
       {size && (
         <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeAll} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
-          anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle} // 看全图 is all of it, however small that is in a narrow window.
-          onWhole={() => { if (one) toWhole(true); else if (wide) mover.current?.home(); else mover.current?.glide(homeWhole(size, drawn.bounds)); }} small={!one && !wide}
+          anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle}
+          onWhole={() => { if (one) toWhole(true); else { askedAll.current = true; mover.current?.home(); } }} small={!one && size.w < besideFrom}
           show={task && box ? { anchor: chosen!, box, right: popRoom } : null}>
           {one ? <One drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
             : <Whole drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onList={toList} onHover={onHover} />}

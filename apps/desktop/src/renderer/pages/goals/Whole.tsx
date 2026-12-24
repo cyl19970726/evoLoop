@@ -17,12 +17,14 @@ export function Bar({ numbers: { used, handedOver, all }, truncated }: { numbers
     </span>
   );
 }
-/** The line under a goal. `none`: it is behind, written in red (docs/architecture/goal-map.md, "目标落后"). */
-export function said({ used, handedOver, all }: Numbers, truncated: boolean): { words: string; none: boolean } {
-  if (truncated) return { words: all ? `${used ? `真用过至少 ${used}，` : ""}共至少 ${all}` : "没读到它的任务", none: false };
-  if (!all) return { words: "还没有任务", none: false };
-  if (!used) return { words: `${all} 件，还没有一件真用过`, none: true };
-  return handedOver > used ? { words: `交了 ${used + handedOver}，其中 ${handedOver} 件没真用`, none: true } : { words: `真用过 ${used}，交了 ${handedOver}，共 ${all}`, none: false };
+/** The line under a goal. `behind`: written in red, by the one rule in docs/architecture/goal-map.md, "目标落后". */
+export function said({ used, handedOver, all }: Numbers, truncated: boolean, ofGoal: boolean): { words: string; behind: boolean } {
+  if (truncated) return { words: all ? `${used ? `真用过至少 ${used}，` : ""}共至少 ${all}` : "没读到它的任务", behind: false };
+  if (!all) return { words: "还没有任务", behind: false };
+  const given = used + handedOver;
+  // Not a new goal with little handed over yet, and never the line of those without a goal.
+  if (ofGoal && given >= 5 && used * 2 < given) return { words: `交了 ${given} 件，真用过 ${used} 件`, behind: true };
+  return { words: used ? `真用过 ${used}，交了 ${handedOver}，共 ${all}` : `${all} 件，还没有一件真用过`, behind: false };
 }
 /** What is written at the end of a line about a Task: who it waits for, or since when it stands there. */
 export const beside = (task: GoalMapTask, now: number): string => {
@@ -45,13 +47,13 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
     <span className={head} style={at(drawn.heads.places)}>停在哪</span>
     <div className="absolute rounded-[10px] border border-line-strong bg-background/60" style={at(drawn.frame)} />
     {drawn.rows.map(({ goal, card: box, tasksBox, squares, shown, numbers }) => {
-      const words = said(numbers, truncated), name = goal ? goalTitle(goal) : noGoal;
+      const words = said(numbers, truncated, !!goal), name = goal ? goalTitle(goal) : noGoal;
       return (
         <section key={goal?.id ?? ""} aria-label={name}>
           <button type="button" aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
             <span className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{name}</span>
             <Bar numbers={numbers} truncated={truncated} />
-            <span className="flex items-center gap-2 text-label"><span className={`min-w-0 flex-1 truncate ${words.none ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
+            <span className="flex items-center gap-2 text-label"><span className={`min-w-0 flex-1 truncate ${words.behind ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
               {goal && <span className="flex flex-none items-center gap-1.5 text-muted-foreground"><ChartNoAxesColumn size={14} aria-hidden="true" />还没数</span>}</span>
           </button>
           <div className={card} style={at(tasksBox)} />
