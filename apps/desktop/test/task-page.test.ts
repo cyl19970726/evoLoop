@@ -5,7 +5,7 @@ import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { requestHandler } from "../src/main/requests";
 import { DraftBox } from "../src/renderer/data/draft";
 import type { ResourceTypes } from "../src/shared/resources";
-import { marksIn, taskCheckKey, withMark, withoutMarks } from "../src/shared/task-check";
+import { marksElsewhere, marksIn, onlyOf, sentPlace, taskCheckKey, withMark, withoutMarks } from "../src/shared/task-check";
 import { projectId, uuid } from "./fixture/service";
 import { client, see, seeLink, service, signedIn, tempDir } from "./fixture/setup";
 
@@ -50,6 +50,9 @@ test("marks are kept by Delivery and revision, and what cannot be read is no mar
   assert.deepEqual(marksIn(withMark(text, delivery, "1", null), delivery), { 2: { seen: false, words: "按钮点了没反应" } });
   assert.deepEqual([marksIn(withoutMarks(text, delivery), delivery), marksIn(withoutMarks(text, delivery), next)], [{}, { 1: { seen: false, words: "" } }]);
   assert.equal(withoutMarks(withoutMarks(text, delivery), next), "", "nothing left is no draft");
+  // What was marked elsewhere and never went out is known of, and can be let go without touching this one.
+  assert.deepEqual([marksElsewhere(text, delivery), marksElsewhere(onlyOf(text, delivery), delivery), marksIn(onlyOf(text, delivery), delivery)], [true, false, marksIn(text, delivery)]);
+  assert.equal(marksElsewhere(withMark(withoutMarks(text, next), next, sentPlace, { seen: false, words: "[]" }), delivery), false, "what went out is not called void");
   for (const strange of ["", "不是 JSON", "[1]", "null", JSON.stringify({ [`${delivery.deliveryId}:${delivery.taskRevisionId}`]: { 1: { seen: "yes" }, 2: 3 } })]) assert.deepEqual(marksIn(strange, delivery), {});
 });
 

@@ -7,7 +7,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
-import { marksIn, taskCheckKey, withMark, withoutMarks, type DeliveryRef, type PlaceMark, type TaskMarks } from "../../shared/task-check";
+import { marksElsewhere, marksIn, onlyOf, taskCheckKey, withMark, withoutMarks, type DeliveryRef, type PlaceMark, type TaskMarks } from "../../shared/task-check";
 import { DraftBox } from "./draft";
 import { ask, topicValue, watchTopic } from "./store";
 
@@ -106,6 +106,9 @@ export interface TaskCheck {
   mark(place: string, mark: PlaceMark | null): void;
   /** Once the service took it. */
   clear(): void;
+  /** Something was marked for another Delivery or revision of this Task and never sent. */
+  stale: boolean;
+  dropStale(): void;
 }
 /** What the person has made of each place of this Delivery so far: `shared/task-check`. Still there after a restart, offline too. Used once in a page and handed
  * down: each use holds the whole of it. */
@@ -116,6 +119,7 @@ export function useTaskCheck({ taskId, deliveryId, taskRevisionId }: DeliveryRef
     const of = { taskId, deliveryId, taskRevisionId };
     // From what the box holds at the moment of the press, not at the last drawing: two presses in one frame both count.
     const change = (next: (kept: string) => string) => { const kept = box.kept(); if (kept !== undefined) box.type(next(kept)); };
-    return { marks: text === undefined ? null : marksIn(text, of), mark: (place, mark) => change(kept => withMark(kept, of, place, mark)), clear: () => change(kept => withoutMarks(kept, of)) };
+    return { marks: text === undefined ? null : marksIn(text, of), mark: (place, mark) => change(kept => withMark(kept, of, place, mark)), clear: () => change(kept => withoutMarks(kept, of)),
+      stale: text !== undefined && marksElsewhere(text, of), dropStale: () => change(kept => onlyOf(kept, of)) };
   }, [box, text, taskId, deliveryId, taskRevisionId]);
 }
