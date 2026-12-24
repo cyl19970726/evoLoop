@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { anchored, anchorOf, anchorsOf, moved, remember, restored, reveal, spotsOf } from "../src/renderer/pages/goals/anchor";
 import { aimMs, handMs, isCalm, sameMap } from "../src/renderer/pages/goals/calm";
-import { isShown, overview, overviewFor, zoomed } from "../src/renderer/pages/goals/layout";
+import { isShown, leastWhole, overview, overviewFor, zoomed } from "../src/renderer/pages/goals/layout";
 import { toScreen, toWorld } from "../src/renderer/pages/goals/view";
 import { middleOf, nowhere, readWhere, viewOf } from "../src/renderer/pages/goals/where";
 import { goalMap } from "./fixture/goal-map";
@@ -11,9 +11,10 @@ const now = Date.parse("2026-12-23T08:00:00Z"), all = { onlyOpen: false }, map =
 
 describe("where the reader is", () => {
   it("reads back what was written", () => {
-    const where = { list: true, onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5, w: 900, h: 700, on: [{ key: "task:a", x: 3, y: 4 }] }, one: null, listTop: 120 };
+    const where = { list: true, onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5, w: 900, h: 700, on: [{ key: "task:a", x: 3, y: 4 }] }, one: null, listTop: 120, only: "waiting_you" };
     assert.deepEqual(readWhere(JSON.stringify(where)), where);
     assert.equal("goal" in readWhere(JSON.stringify(nowhere)), false);
+    assert.equal(readWhere('{"list":true,"only":"somewhere"}').only, null);
   });
   it("takes anything else for nothing", () => {
     for (const text of [null, "", "{", "3", "null"]) assert.deepEqual(readWhere(text), nowhere);
@@ -67,6 +68,13 @@ describe("the whole in a window of its shape", () => {
     const narrow = overviewFor(map, all, .5), wide = overviewFor(map, all, 2);
     assert.equal(narrow.bounds.w, overview(map, all).bounds.w);
     assert.ok(wide.bounds.w / wide.bounds.h >= 2 || wide.bounds.w - narrow.bounds.w >= 600);
+    // Too small to read at its narrowest: made to fit the width at the least size there is, and higher for it.
+    const small = overviewFor(map, all, 1.3, 760);
+    assert.ok(small.bounds.w * leastWhole <= 760 && small.bounds.w < overview(map, all).bounds.w);
+    assert.equal(small.rows.reduce((sum, row) => sum + row.squares.length, 0), 300);
+    for (const row of small.rows) for (const { x } of row.squares) assert.ok(x >= row.tasksBox.x && x + 17 <= row.tasksBox.x + row.tasksBox.w);
+    // A window large enough is drawn as before.
+    assert.equal(overviewFor(map, all, 1.3, 4000).bounds.w, overviewFor(map, all, 1.3).bounds.w);
     for (const row of wide.rows) for (const { x } of row.squares) assert.ok(x >= row.tasksBox.x && x + 17 <= row.tasksBox.x + row.tasksBox.w);
     assert.equal(wide.rows.reduce((sum, row) => sum + row.squares.length, 0), 300);
   });
