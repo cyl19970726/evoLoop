@@ -2,11 +2,12 @@ import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, waitingCount, type TeamMember } from "../../shared/team";
+import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
-import { places, samePlace, type Place } from "./places";
+import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { stateNow, waitingForYou } from "./state";
 
@@ -47,6 +48,11 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
   const counted = useTrust(decisions) !== "old" && !!decisions.data;
   // A stop the person can end waits for them like a question does.
   const forYou = (decisions.data ? waitingCount(decisions.data) : 0) + stops.filter(stop => stop.state === "ready" && stop.member.chat).length;
+  // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
+  const map = useResource("goalMap"), mapped = useTrust(map) !== "old" && map.data ? openCount(map.data) : null;
+  // On a Task's page, the place it was opened from stays marked.
+  const at = cameFrom(place);
+  const numbers = { today: counted ? forYou : 0, goals: mapped ?? 0 };
   const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
@@ -78,8 +84,8 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
 
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (
-          <Row key={item.kind} here={place.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
-            side={item.kind === "today" && counted ? forYou || undefined : undefined} />
+          <Row key={item.kind} here={at.kind === item.kind} onOpen={() => onPlace({ kind: item.kind })} name={item.name} mark={<LineIcon name={item.icon} />}
+            side={numbers[item.kind] || undefined} />
         ))}
       </nav>
 
@@ -87,7 +93,7 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
         <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(place, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            <MemberRow key={member.id} member={member} waiting={waiting} offline={link.state === "offline" || link.state === "stopped"} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
           {!team.data && team.error && <p role="status" className="px-2.5 text-label text-warning">团队没读到</p>}
         </nav>

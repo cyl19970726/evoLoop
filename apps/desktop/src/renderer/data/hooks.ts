@@ -7,6 +7,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { AppView, ChatTarget, ChatView, LinkView, PendingOperation, Snapshot, Space, Topic, TopicMessage } from "../../shared/bridge";
 import type { ListName, ObjectName, ResourceName, ResourceRef, ResourceTypes } from "../../shared/resources";
+import { marksIn, taskCheckKey, withMark, withoutMarks, type DeliveryRef, type PlaceMark, type TaskMarks } from "../../shared/task-check";
 import { DraftBox } from "./draft";
 import { ask, topicValue, watchTopic } from "./store";
 
@@ -96,4 +97,25 @@ export async function editMessage(spaceId: string, target: ChatTarget, operation
 export function useDraft(key: string): [text: string, set: (text: string) => void] {
   const { id: spaceId } = useSpace(), box = useMemo(() => new DraftBox(spaceId, key), [spaceId, key]);
   return [useSyncExternalStore(box.subscribe, box.text), box.type];
+}
+
+export interface TaskCheck {
+  /** Null for the few milliseconds until what was kept is read: nothing can be marked before. */
+  marks: TaskMarks | null;
+  /** `mark` null takes it back. Kept with every keystroke, as a draft is. */
+  mark(place: string, mark: PlaceMark | null): void;
+  /** Once the service took it. */
+  clear(): void;
+}
+/** What the person has made of each place of this Delivery so far: `shared/task-check`. Still there after a restart, offline too. Used once in a page and handed
+ * down: each use holds the whole of it. */
+export function useTaskCheck({ taskId, deliveryId, taskRevisionId }: DeliveryRef): TaskCheck {
+  const { id: spaceId } = useSpace(), box = useMemo(() => new DraftBox(spaceId, taskCheckKey(taskId)), [spaceId, taskId]);
+  const text = useSyncExternalStore(box.subscribe, box.kept);
+  return useMemo(() => {
+    const of = { taskId, deliveryId, taskRevisionId };
+    // From what the box holds at the moment of the press, not at the last drawing: two presses in one frame both count.
+    const change = (next: (kept: string) => string) => { const kept = box.kept(); if (kept !== undefined) box.type(next(kept)); };
+    return { marks: text === undefined ? null : marksIn(text, of), mark: (place, mark) => change(kept => withMark(kept, of, place, mark)), clear: () => change(kept => withoutMarks(kept, of)) };
+  }, [box, text, taskId, deliveryId, taskRevisionId]);
 }

@@ -20,7 +20,7 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team` | 不要 | `task`、`document`、`goal`、`seat` | 要（`seat` 用席位 ID） |
+| `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`document`、`goal`、`seat` | 要（前三个用任务 ID，`seat` 用席位 ID） |
 | 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
 
 列表一次读多少（按编号排的，第一页不是最新的）：
@@ -30,8 +30,13 @@ const team = useResource("team");             // 团队里的智能体
 | `tasks`、`documents` | 一页 100 | `nextCursor` 不为空 |
 | `goals` | 500 | `nextCursor` 不为空 |
 | `stages`、`milestones` | 全部 | — |
+| `goalMap`：目标、阶段、每件任务归哪和停在哪（`GET …/goal-map`） | 由服务定 | `truncated` |
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
 | `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+
+`taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。两个都随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，页面开着时自己用 `resource.refresh` 重读，服务最多 15 秒去读一次。
+
+`me` 里的 `mayAccept`：能不能记“看到了什么”。为空是服务没说这个身份是人还是智能体，不显示按钮。能不能验某一件，还要看任务的 `consumer` 是不是 `actorId`，写了要真人的还要 `identityKind` 是 `human`。
 
 有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
 
@@ -89,6 +94,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 
 ```tsx
 const [text, setText] = useDraft(chatDraftKey(target));       // 每个字都交给主进程，退出、重开、断网都在
+const { marks, mark, clear } = useTaskCheck({ taskId, deliveryId, taskRevisionId });   // 验收时每处看到了没有、不对的原话：和草稿存在一处，按交付和修订分开；marks 为 null 时还没读出来，不能点
 const reply = await ask("chat.send", { spaceId, target, content: text, fromBox: true });
 if (!reply.ok) show(reply.error.message);                      // 断网是 OFFLINE：没发，草稿还在
 ```
@@ -225,10 +231,10 @@ apps/desktop/
   scripts/       build.mjs 构建，look.ts 对着假服务开一遍并截图；
                  stand/ 起一套真服务和真实大小的数据，walk.ts 对着它走一遍，measure.ts 量快慢，
                  hour.ts 放一小时再回来，away.ts 量关着窗的开销，
-                 cost.ts 量多一条连接的开销；package.mjs 打包
+                 goals.ts 对着假服务走一遍目标与任务，cost.ts 量多一条连接的开销；package.mjs 打包
 ```
 
-加一页：`pages/` 写页面，`shell/Shell.tsx` 放进去，`shell/places.ts` 加一行。侧栏只列做好的页。
+加一页：`pages/` 写页面，`shell/Shell.tsx` 放进去，`shell/places.ts` 加一行。侧栏只列做好的页。从一页点进任务页，`Place` 里的 `from` 记着从哪来，页头的返回按它回去。没有东西可显示时用 `pages/ReadState.tsx`：服务没有这个接口（`HTTP_404`）写“服务版本旧”，没有权限、找不到、离线、没读到各有一句。
 
 ## 10. 怎样测试
 
