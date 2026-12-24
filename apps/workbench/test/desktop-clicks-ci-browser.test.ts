@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { goalMap } from "../../desktop/test/fixture/goal-map";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
@@ -1509,9 +1508,24 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
   });
 });
 
+/** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
+function projectOf(count: number) {
+  const now = Date.parse(at(0)), shares: Array<[string, number]> = [["used", 38], ["handed_over", 24], ["waiting_you", 6], ["waiting_other", 9], ["rework", 4], ["doing", 7], ["not_started", 8], ["cancelled", 4]];
+  const places = shares.flatMap(([place, share]) => Array.from({ length: share }, () => place));
+  const goals = Array.from({ length: 6 }, (_, n) => ({ id: uuid(6000 + n), outcome: `第 ${n + 1} 个目标：来的人自己就能办完`, measure: null }));
+  const stages = Array.from({ length: 30 }, (_, n) => ({ id: uuid(7000 + n), goalId: goals[n % 6]!.id, name: `第 ${n + 1} 个阶段`, dueOn: new Date(now + (n - 9) * 86_400_000).toISOString().slice(0, 10), status: "in_progress", statusLabel: "进行中", current: n < 6, reviewForYou: false }));
+  const tasks = Array.from({ length: count }, (_, n) => {
+    // 37 and 100 have no common divisor: every hundred Tasks hold each place exactly as often as its share says.
+    const place = places[n * 37 % 100]!, stage = n % 23 === 7 ? null : stages[n * 7 % 30]!;
+    return { id: uuid(100_000 + n), title: `第 ${n + 1} 件要办的事`, goalId: stage?.goalId ?? null, stageId: stage?.id ?? null, place, since: new Date(now - (n * 53 % 300 + 1) * 3_600_000).toISOString(),
+      waitingOn: place === "waiting_other" ? "开发甲" : null, waitingTaskId: null, owner: null, forYou: place === "waiting_you", closed: place === "used", useDueAt: null, sessionId: null, pullRequest: null };
+  });
+  return { asOf: at(0), today: at(0).slice(0, 10), timeZone: "UTC", goals, stages, tasks, truncated: false };
+}
+
 /** 目标与任务 with a project of real size, in a window of this size. */
 async function onGoals(t: TestContext, dist: string, width: number, height: number) {
-  const opening = await open(t, dist, { chat: chatOf([], []), resources: { "resource:goalMap": read(goalMap(600, Date.parse(at(0)))) } }), { page } = opening;
+  const opening = await open(t, dist, { chat: chatOf([], []), resources: { "resource:goalMap": read(projectOf(600)) } }), { page } = opening;
   await page.setViewportSize({ width, height });
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
   await page.getByText("停在哪", { exact: true }).waitFor({ timeout: 5_000 });
