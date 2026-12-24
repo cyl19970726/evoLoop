@@ -41,13 +41,13 @@ describe("new data on the canvas", () => {
     const next = anchored(view, anchorsOf(before), anchorsOf(after), { x: gone.box.x + 5, y: gone.box.y + 5 }), was = new Map(anchorsOf(before).map(item => [item.key, item.box]));
     assert.ok(anchorsOf(after).some(({ key, box }) => { const old = was.get(key)!, a = toScreen(next, box), b = toScreen(view, old); return Math.hypot(a.x - b.x, a.y - b.y) < 1e-9; }));
   });
-  it("waits while the hand is on it, and not for ever in a window nobody works in", () => {
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs + 1, down: false, aiming: false, here: true }), false);
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: false, here: true }), true);
-    assert.equal(isCalm(100_000, { movedAt: 0, down: false, aiming: true, here: true }), false, "on something to press, for as long as somebody is there");
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: true, here: false }), false);
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs, down: false, aiming: true, here: false }), true);
-    assert.equal(isCalm(100_000, { movedAt: -Infinity, down: true, aiming: false, here: true }), false);
+  it("waits while the hand is on it, and not for ever", () => {
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs + 1, down: false, aiming: false }), false);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: false }), true);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs + 1, down: false, aiming: true }), false);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: true }), false);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs, down: false, aiming: true }), true);
+    assert.equal(isCalm(100_000, { movedAt: -Infinity, down: true, aiming: false }), false);
   });
   it("knows the same data read again", () => { assert.equal(sameMap(map, goalMap(300, now)), true); assert.equal(sameMap(map, { ...map, tasks: map.tasks.slice(1) }), false); });
 });

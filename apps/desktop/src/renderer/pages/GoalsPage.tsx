@@ -4,9 +4,9 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { everyMinute } from "../../shared/day";
+import { everyMinute, readTime } from "../../shared/day";
 import type { GoalMap, GoalMapTask } from "../../shared/goal-map";
-import { useResource, useSpace } from "../data/hooks";
+import { useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { anchorOf, anchorsOf, remember, restored, spotsOf } from "./goals/anchor";
@@ -57,7 +57,7 @@ export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void
   return first ? <Page first={first} onOpenTask={onOpenTask} /> : null;
 }
 function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string) => void }) {
-  const read = useResource("goalMap"), [map, region] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
+  const zone = useZone(), read = useResource("goalMap"), [map, region, until] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
   const [find, setFind] = useState<string | null>(null), { list, onlyOpen } = where;
   const count = map && !map.truncated ? { all: map.tasks.length, open: map.tasks.filter(task => isShown(task, { onlyOpen: true })).length } : null;
   const found = useMemo(() => { const looked = find?.trim().toLowerCase(); return map && looked ? map.tasks.filter(task => isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked)) : null; }, [map, find, onlyOpen]);
@@ -77,7 +77,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
           <button type="button" aria-pressed={!list} onClick={() => change({ list: false })} className={toggle}>画布</button>
           <button type="button" aria-pressed={list} onClick={() => change({ list: true })} className={toggle}>列表</button>
         </div>}
-        <Age read={read} />
+        {until ? <span role="status" className="whitespace-nowrap text-caption text-warning">内容截至 {readTime(until, zone)}</span> : <Age read={read} />}
       </PageHead>
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">

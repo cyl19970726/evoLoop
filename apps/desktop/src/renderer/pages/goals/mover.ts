@@ -83,7 +83,7 @@ export class Mover {
   private leave(): void { if (this.resting) clearTimeout(this.resting); this.resting = null; }
   private stop(): void { cancelAnimationFrame(this.frame); this.frame = 0; this.aim = null; }
   /** Says at once how it stands, if that is still to be said: before something else is drawn, whose place this is not. */
-  settle(): void { if (!this.resting) return; clearTimeout(this.resting); this.resting = null; this.deps.onRest(this.aim ?? this.view, this.size, this.atHome); }
+  settle(): void { if (!this.resting) return; clearTimeout(this.resting); this.resting = null; this.deps.onRest(this.stands, this.size, this.atHome); }
   /** How it stands is to be kept, once it stands. */
   rest(): void { if (this.resting) clearTimeout(this.resting); this.resting = setTimeout(() => this.settle(), restMs); }
 
@@ -106,14 +106,15 @@ export class Mover {
     this.frame = requestAnimationFrame(step);
   }
   home(): void { this.glide(this.deps.home(this.size, this.bounds), true); }
-  /** Not by the reader: the drawing changed under it, or the window did. */
-  redrawn(bounds: Box, size: Size, hold: (view: View) => View): void {
+  /** How it stands, or will when it is where it is going. */
+  get stands(): View { return this.aim ?? this.view; }
+  /** Not by the reader: the drawing changed under it, or the window did. `resized`: how it is to stand in a window of another size; null: as at first. */
+  redrawn(bounds: Box, size: Size, hold: (view: View) => View, resized: (atHome: boolean) => View | null): void {
     const same = size.w === this.size.w && size.h === this.size.h;
     this.bounds = bounds;
     if (!same) {
-      const middle = middleOf(this.view, this.size);
-      this.size = size; this.stop();
-      this.put(this.atHome ? this.deps.home(size, bounds) : viewOf(middle, size));
+      const next = resized(this.atHome) ?? this.deps.home(size, bounds);
+      this.size = size; this.stop(); this.put(next);
       return;
     }
     const next = hold(this.view);
@@ -141,12 +142,15 @@ export class Mover {
   /** From the button going down on it to its going up, wherever that is. */
   drag(event: PointerEvent, on: HTMLElement): void {
     if (event.button !== 0 || !event.isPrimary) return;
-    this.stop(); this.dragged = false; this.down = true;
-    const from = this.view, { clientX, clientY, pointerId } = event;
+    this.dragged = false; this.down = true;
+    let from = this.view;
+    const { clientX, clientY, pointerId } = event;
     const move = (next: PointerEvent) => {
       if (next.pointerId !== pointerId) return;
       const dx = next.clientX - clientX, dy = next.clientY - clientY;
-      if (!this.dragged) { if (Math.hypot(dx, dy) < pressed) return; this.dragged = true; on.setPointerCapture(pointerId); on.dataset.dragging = ""; }
+      if (!this.dragged) { if (Math.hypot(dx, dy) < pressed) return;
+        // Only now: a press, or the second one of two, lets it go on to where it is going.
+        this.stop(); from = this.view; this.dragged = true; on.setPointerCapture(pointerId); on.dataset.dragging = ""; }
       this.move({ ...from, x: from.x + dx, y: from.y + dy });
     };
     const up = (next: PointerEvent) => {

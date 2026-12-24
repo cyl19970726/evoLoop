@@ -94,7 +94,7 @@ try {
   const spot = await at(`[data-task="${id}"]`); await mouse("mouseMoved", spot.x, spot.y);
   const place = () => page!.read<string>(`JSON.stringify(document.querySelector("[data-task='${id}']").getBoundingClientRect())`), before = await place();
   const usedBefore = await page!.read<number>(`[...document.querySelectorAll(".goal-card")].filter(card => card.innerText.includes("真用过")).length`);
-  const tasks = service.goalMap!.tasks.map((task, n) => n % 5 || task.id === id ? task : { ...task, place: "used" as const });
+  let tasks = service.goalMap!.tasks.map((task, n) => n % 5 || task.id === id ? task : { ...task, place: "used" as const });
   service.goalMap = { ...service.goalMap!, tasks }; service.emit({ kind: "object.changed", objectType: "task", objectId: id, revision: null, sessionId: null, seatId: null });
   await wait(1200); check("new data: the card under the pointer stays", await place() === before);
   await mouse("mouseMoved", canvas.x + 10, 5); await wait(2600);
@@ -105,6 +105,28 @@ try {
   await mouse("mouseWheel", canvas.x + 300, canvas.y + 300, { deltaX: 60, deltaY: 90 }); await page!.read(`document.querySelector("[aria-label^='看这个目标']").click()`); await wait(700);
   const beside = await view(); await page!.press("列表"); await wait(400); await page!.press("画布"); await wait(600);
   check("moved and at once to another goal: that one stands as it was opened", await view() === beside, `${beside} / ${await view()}`);
+
+  // A card at the edge pressed twice: the second press does not leave it half way in. Then a lower window: it stays in it.
+  await page!.press("看全图"); await wait(900); await click("[aria-label^='看这个目标']"); await wait(900);
+  const edge = await page!.read<string>(`[...document.querySelectorAll(".goal-card")].map(card => ({ card, b: card.getBoundingClientRect() })).filter(({ b }) => b.left < innerWidth - 40 && b.right > innerWidth && b.top > 90 && b.bottom < innerHeight - 260).at(-1).card.dataset.task`);
+  const { x: ex, y: ey } = await page!.read<{ x: number; y: number }>(`(b => ({ x: b.left + 20, y: b.top + 30 }))(document.querySelector("[data-task='${edge}']").getBoundingClientRect())`);
+  await mouse("mouseMoved", ex, ey); for (const clickCount of [1, 2]) { for (const type of ["mousePressed", "mouseReleased"]) await mouse(type, ex, ey, { button: "left", clickCount }); await wait(60); }
+  await wait(900); const rect = () => page!.read<{ l: number; t: number; r: number; b: number }>(`(b => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }))(document.querySelector("[data-task='${edge}']").getBoundingClientRect())`), beside2 = await page!.read<number>(`document.querySelector("[data-pop]").getBoundingClientRect().left`);
+  const twice = await rect(); check("a card at the edge pressed twice is all in the window, beside its card", twice.r <= beside2 + 1, JSON.stringify([twice, beside2]));
+  await mouse("mouseWheel", canvas.x + 300, canvas.y + 300, { deltaX: 0, deltaY: twice.b - (canvas.y + canvas.h - 90) }); await wait(500);
+  await page!.inMain(`electron.BrowserWindow.getAllWindows()[0].setSize(${width}, ${height - 250})`); await wait(700); const low = await rect(), high = await page!.read<number>("innerHeight");
+  check("a lower window: the chosen Task is still in it", low.t >= canvas.y && low.b <= high - 60, JSON.stringify([low, high]));
+  await page!.inMain(`electron.BrowserWindow.getAllWindows()[0].setSize(${width}, ${height})`); await wait(600);
+
+  // The pointer stays on a card: new data is told of, and comes in after ten seconds.
+  const card = await rect(); await mouse("mouseMoved", (card.l + card.r) / 2, (card.t + card.b) / 2); const rested = Date.now(), title2 = "刚改的名字";
+  service.goalMap = { ...service.goalMap!, tasks: service.goalMap!.tasks.map(task => task.id === edge ? { ...task, title: title2 } : task) };
+  service.emit({ kind: "object.changed", objectType: "task", objectId: edge, revision: null, sessionId: null, seatId: null });
+  const named = () => page!.read<boolean>(`document.querySelector("[data-task='${edge}']").innerText.includes("${title2}")`);
+  await wait(3500); check("new data waits under the pointer, and the head says how old this is", !await named() && await page!.read<boolean>(`document.querySelector("header, main").innerText.includes("内容截至")`));
+  await page!.picture(join(out, "13-新数据在等.png"));
+  while (!await named() && Date.now() - rested < 14_000) await wait(50); const took = Date.now() - rested; await wait(200);
+  check("after ten seconds it is there, and nothing is said any more", took > 9_000 && took < 12_500 && !await page!.read<boolean>(`document.body.innerText.includes("内容截至")`), `${took} ms`);
 
   await page!.press("列表"); await page!.until("真用过"); await wait(200);
   const counts = await page!.read<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll("[data-count]")].map(item => [item.dataset.count, item.innerText]))`);

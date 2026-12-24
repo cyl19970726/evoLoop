@@ -1,7 +1,7 @@
 /** The window onto one drawing: what the hand does with it, and what lies over it at the bottom. */
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUpRight, Minus, Plus } from "lucide-react";
-import { anchored, moved as differs, reveal, type Anchor } from "./anchor";
+import { anchored, moved as differs, remember, restored, reveal, type Anchor } from "./anchor";
 import type { Box } from "./layout";
 import { legend, mark } from "./look";
 import { Mover, type MoverDeps } from "./mover";
@@ -76,7 +76,8 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
   useLayoutEffect(() => mover.attach(layer.current!, ground.current!), [mover]);
   // Aimed at before it moved: that press is not for what is there now.
   useLayoutEffect(() => { if (differs(pressable.current, spots)) mover.quiet(); pressable.current = spots; }, [mover, spots]);
-  const shown = show?.anchor;
+  const shown = show?.anchor, right = useRef(0);
+  useLayoutEffect(() => { right.current = show?.right ?? room.right; });
   // Before it is painted: what the pointer is on, or else the chosen one or what is in the middle, keeps its place on the screen.
   useLayoutEffect(() => {
     const was = before.current; before.current = anchors;
@@ -85,9 +86,13 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
       const chosen = pointer.current ? undefined : was.find(item => item.key === shown)?.box, seen = mover.seen;
       const at = chosen && { x: chosen.x + chosen.w / 2, y: chosen.y + chosen.h / 2 }, inside = at && at.x >= seen.x && at.x <= seen.x + seen.w && at.y >= seen.y && at.y <= seen.y + seen.h;
       return anchored(view, was, anchors, inside ? at : toWorld(view, pointer.current ?? mover.middle));
+    }, atHome => {
+      // The chosen one stays in the window, whichever way that got smaller.
+      const place = remember(mover.stands, mover.size, was, shown ?? null);
+      return atHome && (!shown || place.on[0]?.key !== shown) ? null : restored(place, size, anchors, shown ?? null, roomFor(right.current));
     });
   }, [mover, anchors, bounds, size, shown]);
-  const back = useRef(!!deps.start), wide = size.w;
+  const back = useRef(!!deps.start);
   useLayoutEffect(() => {
     // Back from its page: it stands where it stood.
     const stay = back.current; back.current = false;
@@ -96,7 +101,7 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
     if (next !== mover.view) mover.glide(next); else mover.rest();
     // Only when another thing is to be seen: afterwards the reader may move it away.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mover, shown, wide]);
+  }, [mover, shown]);
   useEffect(() => {
     const element = viewport.current!;
     const at = (event: MouseEvent) => { const box = element.getBoundingClientRect(); return { x: event.clientX - box.left, y: event.clientY - box.top }; };
