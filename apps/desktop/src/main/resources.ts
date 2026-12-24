@@ -126,7 +126,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
     case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" }, { name: "goalMap" })];
-    case "discussion": return stale({ name: "discussion", id }, { name: "decisions" });
+    case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];
     case "message": case "direct_input": case "run": return session(event.sessionId);
