@@ -951,6 +951,12 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
   });
 
+  await t.test("nor for who may decide but has no grant to run this Session, as the service says", async t => {
+    const { page } = await open(t, dist, { chat: working(), recovery: { gate: null, hold: null, mayInterrupt: false } });
+    await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
+  });
+
   await t.test("a stopped agent's page has one button to set it going, not two", async t => {
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });

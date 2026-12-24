@@ -122,8 +122,9 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
   const busy = view?.session === "working";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
-  // Stopping is the same right as releasing: a decision on this Session.
-  const mayStop = useResource("me").data?.mayRelease === true;
+  // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
+  const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", sessionId).data?.mayInterrupt === false;
+  const mayStop = mayDecide && !refused;
   const stoppedIds = [...byYou].join();
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
