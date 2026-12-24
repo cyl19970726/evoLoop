@@ -4,7 +4,7 @@ import { ChartNoAxesColumn } from "lucide-react";
 import { goalTitle, placeNames, type GoalMapTask } from "../../../shared/goal-map";
 import { since } from "../today/order";
 import { curve, square, type Box, type Numbers, type Overview } from "./layout";
-import { mark, noGoal, stroke } from "./look";
+import { mark, noGoal, placeOf, stroke } from "./look";
 
 export const at = ({ x, y, w, h }: Box) => ({ left: x, top: y, width: w, height: h });
 export const card = "absolute rounded-lg border border-line-strong bg-card";
@@ -52,7 +52,7 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
           <div className={card} style={at(tasksBox)} />
           <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{shown} 件任务</span>
           {squares.map(({ task, x, y }) => (
-            <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeNames[task.place]}`}
+            <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`}
               onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
               className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[task.place]}`} style={{ left: x, top: y, width: square, height: square }} />
           ))}

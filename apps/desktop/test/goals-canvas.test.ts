@@ -119,12 +119,12 @@ test("two fingers move it, two fingers apart make it larger where the pointer is
 
 test("what is stuck: only what there is, with the Tasks it is about", () => {
   const list = stuck(real, now), of = (id: string) => list.find(item => item.id === id)!, at = (place: string) => real.tasks.filter(task => task.place === place);
-  assert.equal(of("waiting_you").title, `${at("waiting_you").length} 件等你验收`); assert.match(of("waiting_you").more!, /^最久的等了 \d+ 天$/);
+  assert.equal(of("waiting_you").title, `${at("waiting_you").length} 件等你`); assert.match(of("waiting_you").more!, /^最久的等了 \d+ 天$/);
   assert.equal(of("handed_over").title, `${at("handed_over").length} 件交了，还没真用`); assert.equal(of("handed_over").taskIds.length, at("handed_over").length);
   const late = at("rework").filter(task => task.since && now - Date.parse(task.since) > 86_400_000);
   assert.equal(list.filter(item => item.taskId).length, 3); assert.deepEqual(sorted(list.filter(item => item.place === "rework").flatMap(item => item.taskIds)), sorted(late.map(task => task.id)));
   assert.equal(of("rework").title, `还有 ${late.length - 3} 件返工超过一天`);
   assert.equal(of("no_goal").taskIds.length, real.tasks.filter(task => !task.goalId && task.place !== "cancelled").length);
   assert.deepEqual(stuck(goalMap(0, now), now), []);
-  assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你验收`);
+  assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
 });

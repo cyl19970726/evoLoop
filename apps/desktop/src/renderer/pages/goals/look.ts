@@ -1,5 +1,5 @@
 /** The colours of the places on the canvas. Full green is only for what was really used. */
-import type { TaskPlace } from "../../../shared/goal-map";
+import { placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 
 /** A square, or the small mark before a name. */
 export const mark: Record<TaskPlace, string> = {
@@ -14,5 +14,7 @@ export const stroke: Record<TaskPlace, string> = {
   used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--warning)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
 };
 export const legend: ReadonlyArray<readonly [TaskPlace, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["not_started", "没开始"], ["cancelled", "取消"]];
+/** Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it. */
+export const placeOf = (task: GoalMapTask): string => task.place === "handed_over" && task.closed ? "关了，没有真用记录" : placeNames[task.place];
 /** Of the goal, for those that have none. */
 export const noGoal = "没归目标", noStage = "没归阶段";

@@ -3,7 +3,7 @@ import { memo } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
 import { goalTitle, placeNames, placesInOrder, type GoalMapTask } from "../../../shared/goal-map";
 import { curve, type Ghost, type Zoomed } from "./layout";
-import { ink, mark, noGoal, noStage } from "./look";
+import { ink, mark, noGoal, noStage, placeOf } from "./look";
 import { at, Bar, beside, card, said } from "./Whole";
 
 function Beside({ ghost, onGoal }: { ghost: Ghost; onGoal: (goalId: string | null) => void }) {
@@ -45,7 +45,7 @@ export const One = memo(function One({ drawn, now, chosen, on, onGoal, onTask, o
             <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-pressed={here} onClick={() => onTask(task)}
               className={`${card} goal-card flex flex-col justify-center gap-1.5 px-3.5 text-left transition-colors duration-150 ${here ? "border-primary shadow-[0_0_0_1px_var(--accent)]" : "hover:border-text-secondary"}`} style={at(place)}>
               <span className="line-clamp-2 text-[14.5px] font-semibold leading-[1.4]">{task.title}</span>
-              <span className={`flex items-center gap-[7px] text-label ${ink[task.place]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="flex-none">{placeNames[task.place]}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
+              <span className={`flex items-center gap-[7px] text-label ${ink[task.place]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[task.place]}`} /><span className="flex-none">{placeOf(task)}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
             </button>
           );
         })}

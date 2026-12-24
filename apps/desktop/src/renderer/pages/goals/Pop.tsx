@@ -1,13 +1,13 @@
 /** The Task pressed on the canvas (canvas board GoalZoom, at the right): whose it is, how it stands, who does it, and the way to its page. */
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
-import { goalTitle, placeNames, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
+import { goalTitle, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
 import type { TeamMember } from "../../../shared/team";
 import { readTime } from "../../../shared/day";
 import { ask, useZone } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { since } from "../today/order";
-import { ink, noGoal } from "./look";
+import { ink, noGoal, placeOf } from "./look";
 
 /** The width it takes at the right of the canvas, with the space around it. */
 export const popRoom = 350;
@@ -29,7 +29,7 @@ export function Pop({ task, map, now, members, onOpen, onTask, onClose }: {
       </div>
       <dl className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-2 text-[13.5px] leading-[1.5]">
         <Fact name="属于">{goal ? goalTitle(goal) : noGoal}{stage && <span className="block text-text-secondary">{stage.name}</span>}</Fact>
-        <Fact name="现在"><span className={ink[task.place]}>{placeNames[task.place]}{task.since && `，已 ${since(task.since, now)}`}</span></Fact>
+        <Fact name="现在"><span className={ink[task.place]}>{placeOf(task)}{task.since && `，已 ${since(task.since, now)}`}</span></Fact>
         {task.place === "waiting_other" && (task.waitingOn || first) && <Fact name="等谁">{task.waitingOn}{first && <button type="button" onClick={() => onTask(first)} className="block text-left text-primary hover:underline">{first.title}</button>}</Fact>}
         {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
         {doer && <Fact name="谁做的">{doer}</Fact>}

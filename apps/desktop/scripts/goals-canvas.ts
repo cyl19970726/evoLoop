@@ -69,7 +69,7 @@ try {
   check("0 shows the whole again", await view() === home, await view());
 
   await wait(300); await click("[aria-label^='看这个目标']"); await wait(700);
-  const id = await page!.read<string>(`[...document.querySelectorAll(".goal-card")].find(card => { const b = card.getBoundingClientRect(); return card.innerText.includes("等你验收") && b.top > 60 && b.bottom < innerHeight - 80 && b.right < innerWidth; }).dataset.task`), title = taskOf(id)!.title;
+  const id = await page!.read<string>(`[...document.querySelectorAll(".goal-card")].find(card => { const b = card.getBoundingClientRect(); return /等你(?!去)/.test(card.innerText) && b.top > 60 && b.bottom < innerHeight - 80 && b.right < innerWidth; }).dataset.task`), title = taskOf(id)!.title;
   await click(`[data-task="${id}"]`); await page!.until("打开任务"); await wait(700);
   await page!.picture(join(out, "4-点开一件.png"));
   await mouse("mouseWheel", canvas.x + 300, canvas.y + 300, { deltaX: 0, deltaY: 40 }); await wait(500);
@@ -98,7 +98,7 @@ try {
   check("the list is where it was", await page!.read<number>(`document.querySelector(".goal-in.overflow-y-auto").scrollTop`) === 2400);
   await page!.press("画布"); await wait(400); await page!.press("看全图"); await wait(600);
   await page!.read(`[...document.querySelectorAll("aside[aria-label=卡住的] button")][0].click()`); await wait(400);
-  await page!.picture(join(out, "6-点亮等你验收.png"));
+  await page!.picture(join(out, "6-点亮等你.png"));
   const drawn = await page!.read<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll(".goal-canvas section[aria-label$=' 件']")].map(item => item.getAttribute("aria-label").split(" ")))`);
   check("the canvas counts the same as the list", Object.values(drawn).join() === placesInOrder.filter(at => at !== "cancelled").map(at => counts[at]!.split(" ")[0]).join(), JSON.stringify(drawn));
   await page!.read(`[...document.querySelectorAll("aside[aria-label=卡住的] button")][0].click()`);

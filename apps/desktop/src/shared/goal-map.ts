@@ -41,7 +41,7 @@ export interface GoalMap { asOf: string; /** The day it is in `timeZone`, YYYY-M
 export const openPlaces = ["waiting_you", "waiting_other", "rework", "doing", "not_started"] as const satisfies readonly TaskPlace[];
 export const placesInOrder = [...openPlaces, "handed_over", "used", "cancelled"] as const satisfies readonly TaskPlace[];
 export const placeNames: Record<TaskPlace, string> = {
-  waiting_you: "等你验收", waiting_other: "等别人", rework: "返工", doing: "在做", not_started: "没开始", handed_over: "交了，还没真用", used: "真用过", cancelled: "取消",
+  waiting_you: "等你", waiting_other: "等别人", rework: "返工", doing: "在做", not_started: "没开始", handed_over: "交了，还没真用", used: "真用过", cancelled: "取消",
 };
 const open: ReadonlySet<TaskPlace> = new Set(openPlaces);
 /** How many Tasks are not finished. Null: not all of them were read, so there is no number. */
