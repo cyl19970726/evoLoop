@@ -43,7 +43,7 @@ const bridge = `function (given) {
     "draft.read": input => ({ text: drafts.get(input.key) || "" }),
     "draft.under": input => ({ drafts: [...drafts].filter(([key]) => key.startsWith(input.prefix)).map(([key, text]) => ({ key, text })) }),
     "draft.write": input => { if (input.text) drafts.set(input.key, input.text); else drafts.delete(input.key); return null; },
-    "operation.look": input => (given.standings || {})[input.operationId] || { state: "pending" },
+    "operation.look": input => (given.standings || {})[input.operationId] || window.standing || { state: "pending" },
     "operation.dismiss": nothingBack,
     "task.pictures": () => ({ pictures: [], unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
@@ -401,15 +401,15 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     await card.getByRole("button", { name: "发给它" }).click();
     await card.getByText("正在发").waitFor();
     assert.equal(await card.getByText("说给它了").count(), 0, "not said before the service has answered");
-    await page.evaluate(() => (window as any).answer({ state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }));
+    await page.evaluate(() => { const window_ = window as any; window_.standing = { state: "refused", error: { code: "SESSION_CLOSED", message: "这个会话已经关了" } }; window_.answer({}); });
     await card.getByText("没发出去：它的对话已经关闭，不能再收消息。").waitFor();
     assert.equal(await card.getByRole("textbox").inputValue(), "放到侧栏里1", "the words are still there");
     await stood(page);
     await card.getByRole("button", { name: "发给它" }).click();
-    await page.evaluate(() => (window as any).answer({ state: "waiting" }));
+    await page.evaluate(() => { const window_ = window as any; window_.standing = { state: "applied" }; window_.answer({}); });
     await card.getByText("说给它了").waitFor();
     const [said] = await sent("chat.send");
-    assert.deepEqual([said.target, said.content, said.wait], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", true]);
+    assert.deepEqual([said.target, said.content, typeof said.operationId], [{ sessionKey }, "关于“搜索框放哪里”：放到侧栏里1", "string"]);
     assert.equal((await sent("command.run")).length, 0, "the request stays open");
 
     await card.getByText("搜索框放哪里").click();
@@ -1541,6 +1541,44 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     await stood(page);
   };
 
+  await t.test("work is not set going on a reading that is not the latest, nor with no connection", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
+    await start.waitFor({ timeout: 5_000 });
+    const none = { items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] };
+    await push(page, "resource:decisions", { ...read(none), freshness: "checking" });
+    await main.getByText("正在核对有没有要你答的").waitFor({ timeout: 5_000 });
+    assert.equal(await start.isDisabled(), true);
+    for (const freshness of ["failed", "saved"]) {
+      await push(page, "resource:decisions", { ...read(none), freshness });
+      await main.getByText("没读到最新的，先不能开工").waitFor({ timeout: 5_000 });
+      assert.equal(await start.count(), 0);
+    }
+    await push(page, "resource:decisions", read(none));
+    await start.waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "offline" });
+    await main.getByText("现在离线，接上以后才能开工").waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+  });
+
+  await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
+    const used = detail({ deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: "repo:docs/export.md", artifactRevision: "1", projectId: uuid(1), actorId: "owner", technicalEvidence: "跑过了" }],
+      completion: { boundary: "used", met: false, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const { page } = await open(t, dist, scene(used));
+    await toTask(page);
+    const box = page.getByRole("textbox", { name: "用的时候看到了什么" });
+    await box.fill("第三列还是英文");
+    await page.evaluate("window.slow = true");
+    await stood(page);
+    await page.getByRole("button", { name: "不好用" }).click();
+    await toToday(page);
+    await toTask(page);
+    await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "版本变了" }, currentVersion: null }));
+    await page.locator("main form [role=alert]").waitFor({ timeout: 5_000 });
+    assert.equal(await box.inputValue(), "第三列还是英文");
+  });
+
   await t.test("a question about the Task stands on its page once, and work is not set going before it is answered", async t => {
     const asked = { ...request(["按下单时间", "按退款时间"]), title: "时间按哪个算", detail: "时间按哪个算", taskId };
     const { page, sent } = await open(t, dist, scene(detail(), { decisions: [asked] }));
@@ -1575,5 +1613,54 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     await told.getByRole("button", { name: "知道了" }).click();
     await told.waitFor({ state: "detached", timeout: 5_000 });
     assert.deepEqual((await sent("command.run")), [], "nothing is sent by typing or leaving");
+  });
+});
+
+test("words sent from a question card are said once, and what is said of them is true after leaving and after a restart", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "放到侧栏里";
+  const scene = (more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asked], ...more });
+  const left = (mark: "going" | "handed", standing: Record<string, unknown>): Scene => scene({ drafts: { [`ask-say:${asked.id}`]: JSON.stringify({ operationId, said: [text, mark] }) }, standings: { [operationId]: standing } });
+
+  await t.test("left while it is on the way: the box is empty, there is nothing to press again, on 今天 too", async t => {
+    const { page, sent } = await open(t, dist, scene());
+    const card = page.getByRole("region", { name: "需要你选择" });
+    await card.waitFor();
+    await stood(page);
+    await card.getByRole("button", { name: "都不合适，跟它说一句" }).click();
+    await card.getByRole("textbox").fill(text);
+    await page.evaluate("window.hold = true");
+    await card.getByRole("button", { name: "发给它" }).click();
+    await card.getByText("正在发：").waitFor();
+    await toToday(page);
+    await card.getByText("正在发：").waitFor();
+    assert.equal(await card.getByRole("button", { name: "发给它" }).count(), 0);
+    assert.equal(await card.getByRole("textbox").count(), 0);
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
+  await t.test("opened again after a restart: still on the way, got there, turned down, or not known", async t => {
+    for (const [mark, standing, then] of [
+      ["handed", { state: "pending" }, async (page: any) => { await page.getByText("正在发：").waitFor({ timeout: 5_000 }); }],
+      ["handed", { state: "applied" }, async (page: any) => { await page.getByText("说给它了").waitFor({ timeout: 5_000 }); }],
+      ["handed", { state: "refused", error: { code: "SESSION_CLOSED", message: "closed" } }, async (page: any) => {
+        await page.getByText("没发出去：它的对话已经关闭，不能再收消息。").waitFor({ timeout: 5_000 });
+        assert.equal(await page.getByRole("region", { name: "需要你选择" }).getByRole("textbox").inputValue(), text);
+      }],
+      ["going", { state: "applied" }, async (page: any) => { await page.getByRole("alert").filter({ hasText: "不知道发出去没有" }).filter({ hasText: text }).waitFor({ timeout: 5_000 }); }],
+    ] as const) {
+      const { page, sent } = await open(t, dist, left(mark, standing));
+      await then(page);
+      assert.deepEqual(await sent("chat.send"), [], "nothing is said a second time");
+    }
+  });
+
+  await t.test("half typed to a question nothing asks any more: told with the words, and not left to be counted as unsent", async t => {
+    const gone = `ask:${uuid(802)}:p1`;
+    const { page, sent } = await open(t, dist, scene({ drafts: { [gone]: "用第二种" } }));
+    await page.getByRole("alert").filter({ hasText: "现在不问了" }).filter({ hasText: "用第二种" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), gone, { timeout: 5_000 });
+    assert.deepEqual((await sent("draft.write")).filter(written => written.key === `ask:${asked.id}:p1`), []);
   });
 });

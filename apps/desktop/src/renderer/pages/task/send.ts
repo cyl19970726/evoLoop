@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { ChatTarget, OperationStanding } from "../../../shared/bridge";
 import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
 import { DraftBox, writeDraft } from "../../data/draft";
+import { writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -66,32 +67,59 @@ export function useSay(key: string, target: ChatTarget | null) {
 const lostWatchers = new Set<() => void>();
 const lostChanged = () => { for (const each of lostWatchers) each(); };
 /** Written down to be told; false: it could not be, and what it is about must be kept. */
-async function tellLost(spaceId: string, about: string, lost: Lost): Promise<boolean> {
+export async function tellLost(spaceId: string, about: string, lost: Lost): Promise<boolean> {
   const written = await ask("draft.write", { spaceId, key: lostKey(about).slice(0, 200), text: JSON.stringify(lost) });
   if (written.ok) lostChanged();
   return written.ok;
 }
 
 /**
- * Words left in a box of a question card whose question is closed, so that no card comes back for them: dropped when they are the answer
- * that closed it, else told.
+ * Words left with a question that nothing asks any more, so that no card comes back for them: in its boxes, dropped when they are the answer
+ * that closed it, else told; sent from it, let go once the service has them, else told. A question of a running Turn is in no list of closed
+ * ones: it is over when it is no longer among those that wait.
  */
 export function useSettleAsks() {
   const { id: spaceId } = useSpace(), online = useLink().state === "online", read = useResource("decisions");
-  const closed = read.data && read.freshness === "current"
-    ? JSON.stringify([...read.data.recentlyAnswered ?? [], ...read.data.recentlyExpired ?? []].map(item => [item.id, item.answer])) : undefined;
+  const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
+  const now = read.data && read.freshness === "current" ? JSON.stringify({
+    open: [...read.data.items, ...read.data.sessionQuestions ?? []].map(item => item.id),
+    closed: [...read.data.recentlyAnswered ?? [], ...read.data.recentlyExpired ?? []].map(item => [item.id, item.answer]),
+  }) : undefined;
   useEffect(() => {
-    if (closed === undefined || !online) return;
-    const answers = new Map(JSON.parse(closed) as Array<[string, string | null]>);
-    void ask("draft.under", { spaceId, prefix: "ask:" }).then(async found => {
-      for (const { key, text } of found.ok ? found.value.drafts : []) {
+    if (now === undefined || !online) return undefined;
+    let live = true;
+    const at = JSON.parse(now) as { open: string[]; closed: Array<[string, string | null]> };
+    const open = new Set(at.open), answers = new Map(at.closed);
+    void (async () => {
+      const typed = await ask("draft.under", { spaceId, prefix: "ask:" });
+      for (const { key, text } of typed.ok ? typed.value.drafts : []) {
         const id = key.split(":")[1]!;
-        if (!answers.has(id)) continue;
-        if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line: "一个问题上写了一半的话没发出去：它已经定了", words: text })) continue;
+        if (!live || open.has(id)) continue;
+        const line = answers.has(id) ? "一个问题上写了一半的话没发出去：它已经定了" : "一个问题现在不问了，你在它上面写的话在这里";
+        if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line, words: text })) continue;
         writeDraft(spaceId, key, "");
       }
-    });
-  }, [spaceId, online, closed]);
+      const sent = await ask("draft.under", { spaceId, prefix: askSayKey("") });
+      for (const { key, text } of sent.ok ? sent.value.drafts : []) {
+        const kept = readKept(text);
+        // A card on screen hears for itself.
+        if (!live || !kept || going.has(kept.operationId) || DraftBox.shown(spaceId, key)) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "chat" });
+        if (!live || !answer.ok || answer.value.state === "pending") continue;
+        const fate = fateOfWords(answer.value, kept.said[1] === "handed");
+        if (fate !== "said") {
+          // While the question stands, its card says so and takes the words back.
+          if (open.has(key.slice(askSayKey("").length))) continue;
+          const line = fate === "refused" ? "一个问题上跟它说的话没发出去" : "一个问题上跟它说的话，不知道发出去没有，到对话里看一眼";
+          if (!await tellLost(spaceId, key, { line, words: kept.said[0]! })) continue;
+        }
+        else writeNote(askSaidNote(spaceId, key.slice(askSayKey("").length)), "说给它了");
+        writeDraft(spaceId, key, "");
+        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+      }
+    })();
+    return () => { live = false; };
+  }, [spaceId, online, now, operations]);
 }
 
 /** What did not get through and has not been seen yet; `seen` lets one go. */
