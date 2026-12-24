@@ -1,0 +1,73 @@
+import { z } from "zod";
+import type { TurnDiffFile } from "./turn-diffs.js";
+
+/**
+ * The scene of a Session: what changed in its working directory, the tree of files, what it runs. Read by anyone who may read
+ * the Session; writes are for the project owner and only on the owner's own Sessions.
+ */
+const id = z.uuid();
+const tree = z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/);
+
+/** `turn` while the Turn runs: from its start to now. After it ended: from its start to its end, so later edits are not its own. */
+export const sceneRange = z.enum(["turn", "uncommitted", "branch"]);
+export type SceneRange = z.infer<typeof sceneRange>;
+
+/** `mixed`: a terminal was used during the Turn and the two cannot be told apart. `later`: changed again after the Turn ended. */
+export interface SceneKept { path: string; why: "mixed" | "later" }
+export type SceneUndo =
+  | { available: true; turnId: string; files: number;
+      /** What an undo leaves as it is, said before it is pressed. */
+      kept: SceneKept[] }
+  | { available: false; reason: string };
+
+export interface SceneChanges {
+  range: SceneRange; base: string | null; branch: string | null;
+  files: TurnDiffFile[]; truncated: boolean; asOf: string;
+  /** The working tree as read; an undo sends it back and is refused when the tree moved on. */
+  tree: string | null;
+  /** One sentence when this range cannot be given; `files` is then empty. */
+  unavailable: string | null;
+  undo: SceneUndo;
+}
+
+export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
+/** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
+ * `truncated`: the level holds more than was returned. */
+export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean }
+
+/** `include`: paths among the `mixed` ones that the owner names to be undone as well. */
+export const sceneUndoRequest = z.strictObject({ operationId: id, turnId: z.string().min(1).max(200), expectedTree: tree,
+  include: z.array(z.string().min(1).max(4096)).max(1000).optional() });
+export const sceneRestoreRequest = z.strictObject({ operationId: id, expectedTree: tree });
+export type SceneUndoRequest = z.infer<typeof sceneUndoRequest>;
+export type SceneRestoreRequest = z.infer<typeof sceneRestoreRequest>;
+export interface SceneUndone { undoId: string; undone: string[]; kept: SceneKept[]; tree: string }
+export interface SceneRestored { restored: string[]; tree: string }
+
+export interface SceneCommand {
+  /** `turnId` and `nativeItemId` as the timeline entry has them. */
+  entryId: string; turnId: string | null; nativeItemId: string | null;
+  command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
+  startedAt: string | null; endedAt: string | null;
+}
+/** `terminal`: started from the owner's terminal, so not one of the agent's. */
+export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
+/** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
+export interface SceneCheck {
+  command: string;
+  /** Null when the exit code is not the check's own (piped on, or `|| true`). */
+  passed: boolean | null;
+  /** The working tree differs from what it was when the check ended. */
+  staleSinceChange: boolean;
+}
+export interface SceneProcesses {
+  commands: SceneCommand[];
+  services: SceneService[];
+  check: SceneCheck | null;
+  /** One sentence when who started what cannot be told; `services` is then empty. */
+  unavailable: string | null;
+  asOf: string;
+}
+
+/** A live frame only, never stored: read the named parts again. */
+export interface SceneChangedFrame { kind: "scene.changed"; sessionId: string; what: Array<"changes" | "files" | "processes"> }
