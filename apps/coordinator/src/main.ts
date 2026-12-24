@@ -1324,8 +1324,8 @@ const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ 
   standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
     : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
-  tellLeader: onceToLeader(leaderWord({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId) }),
-    (kind, ...parts) => fixedId(`capability-obstacle-${kind}`, ...parts)),
+  tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
+    id: (kind, ...parts) => fixedId(`capability-obstacle-${kind}`, ...parts), note: words => console.error(`Capability trials: ${words}`) }),
   onError: () => console.error("Trying a capability failed this round. Inspect capability_trial.") }) : null;
 // A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
 const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,

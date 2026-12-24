@@ -10,6 +10,7 @@ import { inflateSync } from "node:zlib";
 import type { Principal } from "@evoloop/contracts";
 import type { Capability } from "@evoloop/contracts/capabilities";
 import type { CapabilityTrialTurnResult, RuntimeTurnFailure } from "@evoloop/contracts/runtime";
+import { onceToLeader } from "../../apps/coordinator/src/leader-word.js";
 import { CapabilityTrialService, type CapabilityTrialDeps } from "../../apps/coordinator/src/capability-trial/service.js";
 import { frameColours, glyphs } from "../../apps/coordinator/src/capability-trial/picture.js";
 import { flowProject } from "./flow-fixture.js";
@@ -57,12 +58,14 @@ export async function capabilityProject(t: TestContext) {
   const world = { engine: (async ask => played(ask.cwd, ask.prompt, ask.reply, ["edit-code", "run-commands", "see-images", "open-pages", "ask-in-turn"])) as Engine,
     paused: null as string | null, engineVersion: "codex-cli 1.0.0", instanceVersion: "a".repeat(40), setup: { hash: "one", browserSkill: true, askInTurn: true }, models: {} as Record<string, string>, asked: 0,
     /** Minutes put on the service's clock. */
-    later: 0, told: [] as Array<{ about: string; words: string }> };
+    later: 0, leader: "leader", told: [] as Array<{ messageId: string; to: string; words: string }> };
   // A Session with a model of its own; the database only takes one by way of the runtime.
   const workflow = Object.assign(Object.create(p.workflow) as typeof p.workflow, { listRuntimeSessions: async (principal: Principal, id: string) =>
     (await p.workflow.listRuntimeSessions(principal, id)).map(session => world.models[session.id] ? { ...session, model: world.models[session.id]!, executionProfile: null } : session) });
   const deps: CapabilityTrialDeps = { pool: p.pool, service: workflow, now: () => new Date(Date.now() + world.later * 60_000).toISOString(),
-    tellLeader: async (_projectId, about, words) => { world.told.push({ about, words }); return true; },
+    // As main.ts wires it; only the Leader's Session is played.
+    tellLeader: onceToLeader({ target: async () => ({ sessionId: world.leader }), ready: async () => true, id: (kind, ...parts) => [kind, ...parts].join(":"), note: () => {},
+      post: async (_projectId, target, words, messageId) => { world.told.push({ messageId, to: target.sessionId, words }); return { ok: true }; } }),
     engineVersion: async () => world.engineVersion, instanceVersion: async () => world.instanceVersion, setup: async () => world.setup,
     standsInTheWay: async () => world.paused, projects: async () => [p.projectId], canWrite: () => true, onError: error => { throw error; },
     place: async (_projectId, target) => {

@@ -1,60 +1,98 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { leaderWord, onceToLeader, type LeaderTold } from "../src/leader-word.ts";
+import { DomainError } from "@evoloop/contracts/ports";
+import { onceToLeader, type LeaderTold } from "../src/leader-word.ts";
 
-/** The Leader's Session as the service sees it: a message id is kept once, a refused operation is answered the same way for ever. */
+/**
+ * The Leader's Session as core sees it (packages/core/src/index.ts, session-messages): an operation is bound to its sender and its whole command,
+ * answers again as it did and throws for any other command; a message id is taken once, which is looked at before the Session's state.
+ */
 function world() {
-  const state = { target: true, ready: true, closes: false, refuse: null as string | null, looked: 0 };
-  const operations = new Map<string, LeaderTold>(), messages = new Map<string, string>();
-  const say = leaderWord({
-    target: async () => state.target ? { sessionId: "leader", senderActorId: "sender" } : undefined,
-    ready: async () => { state.looked++; return state.ready; },
-    post: async (_projectId, target, content, messageId, operationId) => {
-      assert.equal(target.sessionId, "leader");
-      const known = operations.get(operationId);
-      if (known) return known;
-      const code = state.closes ? "SESSION_NOT_READY" : state.refuse ?? (messages.has(messageId) ? "MESSAGE_EXISTS" : null);
-      const told: LeaderTold = code ? { ok: false, definitelyRejected: true, reason: `MESSAGE_POST_REJECTED:${code}` } : { ok: true };
-      operations.set(operationId, told);
-      if (told.ok) messages.set(messageId, content);
-      return told;
+  const state = { leader: "leader" as string | null, sender: "sender", ready: true, closes: false, breaks: null as Error | null, forbidden: false, looked: 0 };
+  const operations = new Map<string, { command: string; answer: LeaderTold }>(), messages = new Map<string, { to: string; content: string }>(), notes: string[] = [];
+  const teller = () => onceToLeader({
+    target: async () => state.leader ? { sessionId: state.leader, senderActorId: state.sender } : undefined,
+    ready: async () => { state.looked++; if (state.breaks) throw state.breaks; return state.ready; },
+    post: async (projectId, target, content, messageId, operationId) => {
+      const command = JSON.stringify([projectId, target.senderActorId, target.sessionId, content, messageId]), prior = operations.get(operationId);
+      if (state.forbidden) throw new DomainError("FORBIDDEN", "not granted");
+      if (prior && prior.command !== command) throw new DomainError("OPERATION_REUSED", "Operation ID was used for a different command");
+      if (prior) return prior.answer;
+      const code = messages.has(messageId) ? "ALREADY_EXISTS" : state.closes ? "SESSION_NOT_READY" : null;
+      const answer: LeaderTold = code ? { ok: false, definitelyRejected: true, reason: `MESSAGE_POST_REJECTED:${code}` } : { ok: true };
+      operations.set(operationId, { command, answer });
+      if (answer.ok) messages.set(messageId, { to: target.sessionId, content });
+      return answer;
     },
+    id: (kind, ...parts) => [kind, ...parts].join("|"),
+    note: words => { notes.push(words); },
   });
-  const teller = () => onceToLeader(say, (kind, ...parts) => [kind, ...parts].join("|"));
-  return { state, operations, messages, teller };
+  const got = (session: string) => [...messages.values()].filter(item => item.to === session).length;
+  return { state, operations, messages, notes, teller, got };
 }
+const rounds = async (tell: ReturnType<ReturnType<typeof world>["teller"]>, times: number, words = "words") => { for (let i = 0; i < times; i++) await tell("p", "quota", words); };
 
-test("a Leader Session that is not ready is not told: nothing is posted or kept on record, and it hears of it once when it is ready", async () => {
+test("a Leader Session that is not ready: nothing is posted or kept on record, it is noted once, and it hears of it once when it is ready", async () => {
   const w = world(), tell = w.teller();
   w.state.ready = false;
-  for (let round = 0; round < 5; round++) assert.equal(await tell("p", "quota", "words"), false);
-  assert.deepEqual([w.state.looked, w.operations.size, w.messages.size], [5, 0, 0]);
+  await rounds(tell, 5);
+  assert.deepEqual([w.state.looked, w.operations.size, w.messages.size, w.notes.length], [5, 0, 0, 1]);
+  assert.match(w.notes[0]!, /SESSION_NOT_READY/);
   w.state.ready = true;
-  assert.equal(await tell("p", "quota", "words"), true);
-  assert.deepEqual([...w.messages.values()], ["words"]);
+  await rounds(tell, 5);
+  assert.deepEqual([w.got("leader"), w.operations.size, w.notes.length], [1, 1, 1]);
 });
 
 test("a Session that closes between the look and the post is told later under a new operation, once, also after a restart", async () => {
   const w = world(), tell = w.teller();
   w.state.closes = true;
-  assert.equal(await tell("p", "quota", "words"), false);
-  assert.equal(await tell("p", "quota", "words"), false);
-  assert.equal(w.operations.size, 2, "the refused one stays on record, so each try is a new one");
+  await rounds(tell, 2);
+  assert.deepEqual([w.operations.size, w.notes.length], [2, 1], "each refusal stays on record, so each try is a new one");
   w.state.closes = false;
-  const again = w.teller(); // the service was restarted: it counts from the beginning
-  const rounds: boolean[] = [];
-  while (!rounds.at(-1) && rounds.length < 5) rounds.push(await again("p", "quota", "words"));
-  assert.deepEqual(rounds, [false, false, true]);
-  assert.equal(w.messages.size, 1);
-  assert.equal(await w.teller()("p", "quota", "words"), false, "an old refusal is answered as it was");
-  assert.equal(w.messages.size, 1, "and no second message comes of it");
+  await rounds(w.teller(), 5); // the service was restarted: it counts from the beginning
+  assert.equal(w.got("leader"), 1);
+  await rounds(w.teller(), 5);
+  assert.equal(w.got("leader"), 1);
 });
 
-test("without a Leader nobody was told; another refusal is for good", async () => {
+test("another Leader and a restart: the new one hears of it once, the old one not again, and nothing is thrown", async () => {
+  for (const before of ["told", "refused"] as const) for (const restart of [true, false]) {
+    const w = world();
+    let tell = w.teller();
+    w.state.closes = before === "refused";
+    await rounds(tell, 2);
+    w.state.closes = false; w.state.leader = "next";
+    if (restart) tell = w.teller();
+    await rounds(tell, 5);
+    assert.deepEqual([w.got("leader"), w.got("next")], [before === "told" ? 1 : 0, 1], `${before}, restart ${restart}`);
+  }
+});
+
+test("other words or another sender after a restart: the operation is taken, the message is still there once", async () => {
+  for (const before of ["told", "refused"] as const) {
+    const w = world();
+    w.state.closes = before === "refused";
+    await rounds(w.teller(), 2);
+    w.state.closes = false; w.state.sender = "sender-2";
+    await rounds(w.teller(), 5, "the same thing in other words");
+    assert.equal(w.got("leader"), 1, before);
+  }
+});
+
+test("without a Leader nobody is told; a refusal for good is noted once and not tried again; an error never gets out and is tried again", async () => {
   const w = world(), tell = w.teller();
-  w.state.target = false;
-  assert.equal(await tell("p", "quota", "words"), false);
-  w.state.target = true; w.state.refuse = "FORBIDDEN";
-  assert.equal(await tell("p", "quota", "words"), true);
-  assert.equal(w.messages.size, 0);
+  w.state.leader = null;
+  await rounds(tell, 3);
+  assert.equal(w.state.looked, 0);
+  w.state.leader = "leader"; w.state.breaks = new Error("connection lost");
+  await rounds(tell, 3);
+  assert.deepEqual([w.state.looked, w.notes.length], [3, 1]);
+  w.state.breaks = null;
+  await rounds(tell, 3);
+  assert.equal(w.got("leader"), 1);
+  const other = world(), refused = other.teller();
+  other.state.forbidden = true;
+  await rounds(refused, 3);
+  assert.deepEqual([other.state.looked, other.notes.length], [1, 1]);
+  assert.match(other.notes[0]!, /FORBIDDEN; refused for good/);
 });

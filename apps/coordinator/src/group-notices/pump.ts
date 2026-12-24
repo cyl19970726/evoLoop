@@ -4,18 +4,7 @@
 import type { Principal } from "@evoloop/contracts";
 import type { WaitingGroupNoticeDelivery } from "@evoloop/adapter-postgres/group-notice";
 import { noticeUuid } from "@evoloop/adapter-postgres/group-notice";
-import { DomainError } from "@evoloop/contracts/ports";
-
-/** Refusals core throws that may pass on their own: tried again, as an unexpected error. */
-const PASSING = new Set(["UNAVAILABLE", "VERSION_CONFLICT", "CONFLICT", "RUNTIME_UNAVAILABLE"]);
-/**
- * Core refuses some posts by throwing rather than with a rejected result (an identity not allowed that Session, say): that is the same
- * refusal for good, recorded as one, not counted towards giving up as an error five times.
- */
-function thrownRefusal(error: unknown): { ok: false; notReady?: boolean; definitelyRejected: true; reason: string } {
-  if (error instanceof DomainError && !PASSING.has(error.code)) return { ok: false, definitelyRejected: true, reason: `MESSAGE_POST_REJECTED:${error.code}` };
-  throw error;
-}
+import { thrownRefusal } from "../leader-word.js";
 
 export interface GroupNoticeStore {
   waiting(limit?: number): Promise<WaitingGroupNoticeDelivery[]>;
