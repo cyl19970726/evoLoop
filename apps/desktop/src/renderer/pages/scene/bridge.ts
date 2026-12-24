@@ -63,7 +63,7 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
       close: async id => { const reply = await ask("terminal.close", { ...at, id }); return reply.ok ? null : { message: reply.error.message }; },
       watch: (id, listener) => window.evoloop.subscribe({ kind: "terminal", ...at, id }, listener),
       // What did not reach the shell is said by the `unsent` push, not by this answer.
-      input: (id, data) => void ask("terminal.input", { ...at, id, data }),
+      input: (id, data) => ask("terminal.input", { ...at, id, data }),
       resize: (id, cols, rows) => void ask("terminal.resize", { ...at, id, cols, rows }),
     };
     return {
@@ -76,8 +76,14 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         return detail ? { output: detail.output ?? detail.error ?? "", cut: reply.value.truncated === true } : { message: "服务没有给出这条命令的输出。" };
       },
       undo: async input => {
-        const done = await write(["undo", sessionId, input], operationId => ask("scene.undo", { spaceId, sessionId, operationId, ...input }));
-        return done.ok ? { undoId: done.value.undoId, tree: done.value.tree, files: done.value.undone.length } : done.refused;
+        let unknown = false;
+        const done = await write(["undo", sessionId, input], async operationId => {
+          const reply = await ask("scene.undo", { spaceId, sessionId, operationId, ...input });
+          // The only thing sent that a service may not know the shape of: it says so as a whole request it cannot read.
+          unknown = !reply.ok && !!input.exclude && reply.error.code === "INVALID_INPUT";
+          return reply;
+        });
+        return done.ok ? { undoId: done.value.undoId, tree: done.value.tree, files: done.value.undone.length } : { ...done.refused, ...unknown ? { noExclude: true } : {} };
       },
       restore: async ({ undoId, expectedTree }) => {
         const done = await write(["restore", sessionId, undoId, expectedTree], operationId => ask("scene.restore", { spaceId, sessionId, undoId, operationId, expectedTree }));

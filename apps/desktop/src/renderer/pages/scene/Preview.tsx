@@ -200,7 +200,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
-          {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>用浏览器打开</Button>}
+          {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
           {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>再试一次</Button>}
         </div>
       )}

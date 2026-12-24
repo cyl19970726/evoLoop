@@ -113,6 +113,8 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   // How the command it was opened for ended, and whether something typed was lost on the way.
   const [ran, setRan] = useState<number | null>(null);
   const [unsent, setUnsent] = useState(false);
+  // Something typed has not reached the shell yet and is not known to be lost: the network is slow.
+  const [slow, setSlow] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ picked, typed, open });
   latest.current = { picked, typed, open };
@@ -139,7 +141,15 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       // screen marks it so, just before it hands it over. Without the mark (another version of it) everything is held back, as the answers must be.
       let replaying = 0, byHand = false;
       (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
-      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
+      let waiting = 0;
+      const send = (data: string) => {
+        const sent = terminals.input(id, data);
+        if (!sent) return;
+        waiting += 1;
+        const timer = setTimeout(() => setSlow(true), 500);
+        void sent.finally(() => { clearTimeout(timer); if (!--waiting) setSlow(false); });
+      };
+      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) send(data); });
       const off = terminals.watch(id, event => {
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);
@@ -174,6 +184,7 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       {state.state === "exited" ? <p role="status" className="flex-none px-4 py-1 text-small">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}{state.reason ? `：${state.reason}` : ""}</p>
         : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
         : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
+      {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
       {unsent && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">刚才打的可能没送到，没有补发。</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}

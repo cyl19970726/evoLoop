@@ -41,7 +41,8 @@ export interface Terminals {
   close(id: string): Promise<Refused | null>;
   /** Watching attaches; leaving detaches and closes nothing. */
   watch(id: string, listener: (event: TerminalEvent) => void): () => void;
-  input(id: string, data: string): void;
+  /** The answer, when there is one, comes once it has reached the shell or is known not to have. */
+  input(id: string, data: string): Promise<unknown> | void;
   resize(id: string, cols: number, rows: number): void;
 }
 
@@ -66,7 +67,8 @@ export interface SceneIO {
   useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
-  undo(input: { turnId: string; expectedTree: string; include: string[] }): Promise<{ undoId: string; tree: string; files: number } | Refused>;
+  /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */
+  undo(input: { turnId: string; expectedTree: string; include: string[]; exclude?: string[] }): Promise<{ undoId: string; tree: string; files: number } | (Refused & { noExclude?: boolean })>;
   restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
   pullRequest(): Promise<Refused | null>;
   openExternal(url: string): void;
