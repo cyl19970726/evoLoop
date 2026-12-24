@@ -260,3 +260,21 @@ test("review 8: start times read the same whatever zone the service runs in", as
     assert.ok(Math.abs(Date.parse(me.startedAt) - startedAt) < 3000, `${me.startedAt} vs ${new Date(startedAt).toISOString()}`);
   } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
 });
+
+test("a working directory with Chinese in its path: lsof's answer matches it, so the Session's own port is passed through", async t => {
+  const { spawn } = await import("node:child_process");
+  const { mkdir, realpath } = await import("node:fs/promises");
+  const { portListeners, processCwd } = await import("../src/terminal/processes.ts");
+  const { checkPort, realPortDeps } = await import("../src/terminal/tunnel.ts");
+  const root = await mkdtemp(join(tmpdir(), "term-中文-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const work = join(root, "登录页 修复");
+  await mkdir(work);
+  // A dev server started in that directory.
+  const child = spawn(process.execPath, ["-e", "const s=require('net').createServer().listen(0,'127.0.0.1',()=>console.log(s.address().port))"], { cwd: work, stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => child.kill());
+  const port = await new Promise<number>(resolve => child.stdout!.once("data", d => resolve(Number(String(d).trim()))));
+  assert.deepEqual(await portListeners(port), [child.pid]);
+  assert.equal(await processCwd(child.pid!), await realpath(work), "the path as it is, not \\xe5… escapes");
+  assert.deepEqual(await checkPort(realPortDeps(() => new Set()), work, port), { pids: [child.pid] });
+});

@@ -8,7 +8,9 @@ export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty
 type Run = (file: string, args: string[]) => Promise<string>;
 const run: Run = (file, args) => new Promise((resolve, reject) =>
   // TZ fixed: `ps` prints start times in its own zone, read here as UTC, whatever zone the service and the system each think they are in.
-  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "C", TZ: "UTC" } },
+  // A UTF-8 locale whatever the service has: without one, lsof writes a Chinese path as \xe5… escapes, which never matches the real path
+  // (the tunnel would refuse the Session's own port). The month and weekday names stay English in it.
+  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TZ: "UTC" } },
     (error, stdout) => (error && !stdout ? reject(error) : resolve(stdout))));
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
