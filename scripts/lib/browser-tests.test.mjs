@@ -90,9 +90,13 @@ test("groups are balanced by recorded time, not by number of files", () => {
 
 test("the desktop client's files are dealt one to a group, however the times fall", () => {
   const files = listBrowserTests(), desktop = files.filter(file => file.includes("/desktop-"));
-  assert.equal(desktop.length, 3);
+  assert.ok(desktop.length >= 1);
+  // However many groups and desktop files there are: no group gets one more while another has two fewer.
   for (const seconds of [readTimes(), {}, Object.fromEntries(desktop.map(file => [file, 1]))])
-    assert.deepEqual(splitBrowserTests(files, 3, seconds).map(group => group.filter(file => desktop.includes(file)).length), [1, 1, 1]);
+    for (let count = 1; count <= files.length; count++) {
+      const each = splitBrowserTests(files, count, seconds).map(group => group.filter(file => desktop.includes(file)).length);
+      assert.ok(Math.max(...each) - Math.min(...each) <= 1, `${count} groups: ${each.join(" ")}`);
+    }
 });
 
 test("the command line keeps one group, and refuses a request it cannot read", () => {

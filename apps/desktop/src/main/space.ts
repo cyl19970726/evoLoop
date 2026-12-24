@@ -7,7 +7,8 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
-import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { resourceFits, sceneFits } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
@@ -108,6 +109,8 @@ export class Space {
   private readonly seats: SeatChats;
   private readonly outbox: Outbox;
   private readonly scenes = new Scenes();
+  /** What has been logged once as not put together as agreed. */
+  private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
@@ -290,7 +293,7 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && { data: row.body, readAt: row.readAt, stale: row.stale };
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -338,6 +341,7 @@ export class Space {
     try {
       const body = await source.read(api, info.projectId, id, item.held?.data);
       if (this.closed) return;
+      if (!resourceFits(ref.name, body)) throw this.unfit(ref.name);
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
@@ -361,6 +365,13 @@ export class Space {
     else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
     else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
+  }
+
+  /** By name only: what came is not written anywhere. */
+  private unfit(name: string): ShapeError {
+    if (!this.misshapen.has(name)) console.warn(`服务回的内容和合同对不上：${name}`);
+    this.misshapen.add(name);
+    return new ShapeError();
   }
 
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
@@ -470,8 +481,11 @@ export class Space {
   watchScene(sessionId: string, listener: (push: ScenePush) => void): () => void { return this.scenes.watch(sessionId, listener); }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这些没有存在这台电脑上。" } };
-    try { return { ok: true, value: await this.deps.api.read(projectPath(this.deps.info.projectId, scenePath(sessionId, read))) }; }
-    catch (error) { return { ok: false, error: failureOf(error) }; }
+    try {
+      const value = await this.deps.api.read<SceneReads[N]>(projectPath(this.deps.info.projectId, scenePath(sessionId, read)));
+      if (!sceneFits(read.name, value)) throw this.unfit(`scene.${read.name}`);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** One press on a session of one's own. The page gives the operation ID, so pressing again after no answer does it once. */
   async act<T>(path: string, body: unknown): Promise<Reply<T>> {

@@ -1,6 +1,6 @@
 // What the desktop client's browser tests share. The pages reach the main process only through `window.evoloop`, so a stand-in for it is all they
 // need: what they ask is written down, and what they see is made up here. The tests live with the workbench's because that is where CI's browser
-// job looks, in three files so that no one of them comes near the runner's limit for a file. They need
+// job looks, split so that no one file comes near the runner's limit for a file; CI's groups get as even a share of them as they can. They need
 // EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";

@@ -60,6 +60,8 @@ const team = useResource("team");             // 团队里的智能体
 
 右半边看工作目录（改动、目录、文件、进程）用 `useSceneRead(sessionId, read)`（主进程的 `scene.read`）：只在内存里，不写本机。订阅 `{ kind: "scene" }` 得到哪几部分要重读：服务发 `scene.changed` 时是它说的那几样，断线重连后是全部；页面开着每 10 分钟也再读一次，服务才接着盯着这个目录。撤销、恢复、请它开 PR 是 `scene.undo`、`scene.restore`、`own.pullRequest`，页面给 `operationId`，没收到回话时同一个号再按只做一次。
 
+服务回了“成功”但外形和合同不符（该是数组的不是、该有的列表没有）时，按没读到处理：保留上次的，过一会儿再读，日志里每样记一次名字，不记内容。查的只是页面会遍历的那几层（`src/main/shapes.ts`）；本机存着的不符的副本也不拿来画。
+
 读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
 `freshness` 四种：

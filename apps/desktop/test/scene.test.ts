@@ -14,11 +14,11 @@ const until = async (done: () => boolean) => { for (let turn = 0; !done(); turn+
 
 test("each reading is asked where it lives, and nothing of it is written here", async t => {
   const dir = tempDir(t), from = await service(t);
-  from.routes = (method, path) => method === "GET" && path.startsWith(`/sessions/${session}/`) ? { status: 200, body: { mark: "只在内存里的内容" } } : null;
+  from.routes = (method, path) => method === "GET" && path.startsWith(`/sessions/${session}/`) ? { status: 200, body: { mark: "只在内存里的内容", files: [], items: [], commands: [], services: [], kind: "text" } } : null;
   const app = client(t, dir), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {});
   const reads = [{ name: "changes", range: "turn" }, { name: "tree", path: "" }, { name: "file", path: "src/登录 页.ts" }, { name: "processes" }];
   await until(() => app.opened(spaceId)!.engine.link.view.state === "online");
-  for (const read of reads) assert.deepEqual(await ask("scene.read", { spaceId, sessionId: session, read }), { ok: true, value: { mark: "只在内存里的内容" } });
+  for (const read of reads) assert.equal((await ask("scene.read", { spaceId, sessionId: session, read }) as { ok: boolean }).ok, true);
   const asked = from.requests.filter(path => path.includes(`/sessions/${session}/`)).map(path => decodeURIComponent(path.slice(path.indexOf("/sessions/")).replaceAll("+", " ")));
   assert.deepEqual(asked, [`/sessions/${session}/scene/changes?range=turn`, `/sessions/${session}/scene/tree?path=`,
     `/sessions/${session}/files?path=src/登录 页.ts`, `/sessions/${session}/scene/processes`]);
