@@ -3,16 +3,13 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
-
-/** Pressed again before anything changed, it is the same request: the service does it once. */
-const numbers = new Map<string, string>();
+import { operationFor } from "./operation";
 
 export function Act({ session, what, label }: { session: OwnSession; what: "own.retry" | "own.resume"; label: string }) {
   const { id: spaceId } = useSpace(), link = useLink();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
   const press = async () => {
-    const about = `${what}:${session.id}:${session.version}`, operationId = numbers.get(about) ?? crypto.randomUUID();
-    numbers.set(about, operationId);
+    const operationId = operationFor(`${what}:${session.id}:${session.version}`);
     setBusy(true); setTrouble(null);
     const reply = await ask(what, { spaceId, id: session.id, operationId });
     setBusy(false);
