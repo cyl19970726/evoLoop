@@ -12,13 +12,16 @@ const tree = z.string().regex(/^[a-f0-9]{40}([a-f0-9]{24})?$/);
 export const sceneRange = z.enum(["turn", "uncommitted", "branch"]);
 export type SceneRange = z.infer<typeof sceneRange>;
 
-/** `mixed`: a terminal was used during the Turn and the two cannot be told apart. `later`: changed again after the Turn ended. */
-export interface SceneKept { path: string; why: "mixed" | "later" }
+/** `mixed`: a terminal was used during the Turn and the two cannot be told apart. `later`: changed again after the Turn ended.
+ * `unsaved`: too large to keep a copy of (or a repository of its own), so there is nothing to go back to. */
+export interface SceneKept { path: string; why: "mixed" | "later" | "unsaved" }
 export type SceneUndo =
   | { available: true; turnId: string; files: number;
       /** What an undo leaves as it is, said before it is pressed. */
       kept: SceneKept[] }
-  | { available: false; reason: string };
+  | { available: false; reason: string;
+      /** The latest Turn has been undone and that can be taken back, until the next one starts. */
+      restore: { undoId: string } | null };
 
 export interface SceneChanges {
   range: SceneRange; base: string | null; branch: string | null;
