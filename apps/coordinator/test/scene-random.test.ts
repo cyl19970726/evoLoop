@@ -38,8 +38,8 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
       catch { return at(path.replaceAll("/", "-")); } // Below a link to nowhere.
     };
     const did: string[] = [], act = (who: string) => {
-      const path = any(); if (!path) return; const what = pick(15);
-      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside", "puts a link to its new place where was the directory of", "puts a link to nowhere where was the directory of", "puts a file where was the directory of"][what]} ${path}`);
+      const path = any(); if (!path) return; const what = pick(17);
+      did.push(`${who} ${["makes", "edits", "writes over", "removes", "renames", "copies and removes", "changes .gitignore", "changes .gitattributes", "changes the mode of", "moves over", "moves the directory of", "opens the repository inside", "puts a link to its new place where was the directory of", "puts a link to nowhere where was the directory of", "puts a file where was the directory of", "puts a directory in the place of", "writes at the top of"][what]} ${path}`);
       const others = files().filter(p => p !== path), other = others[pick(Math.max(1, others.length))];
       if (what === 0) writeFileSync(room(place()), `${who} ${n}\n`);
       else if (what === 1) writeFileSync(at(path), `${readFileSync(at(path), "utf8")}${who} ${++n}\n`);
@@ -53,12 +53,14 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
       else if (what === 9) { if (other) renameSync(at(path), at(other)); }
       else if (what === 10) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true, preserveTimestamps: true }); rmSync(at(dir), { recursive: true }); } } }
       else if (what === 14) { const dir = path.split("/")[0]!; if (dir !== path) { rmSync(at(dir), { recursive: true }); writeFileSync(at(dir), `${who} ${++n}\n`); } }
+      else if (what === 15) { rmSync(at(path)); mkdirSync(at(path)); writeFileSync(at(`${path}/in-${++n}.txt`), `${who} ${n}\n`); }
+      else if (what === 16) writeFileSync(at(path), `${who} ${++n}\n${readFileSync(at(path), "utf8")}`);
       else if (what >= 12) { const dir = path.split("/")[0]!; if (dir !== path) { const to = `moved-${++n}`; if (what === 13) rmSync(at(dir), { recursive: true }); else if (pick(2)) renameSync(at(dir), at(to)); else { cpSync(at(dir), at(to), { recursive: true }); rmSync(at(dir), { recursive: true }); } symlinkSync(to, at(dir)); } }
       else rmSync(at("inner/.git"), { recursive: true, force: true });
     };
     const before = everything(w.wt);
     await w.turn(async () => { for (let i = 3 + pick(6); i > 0; i--) act("agent"); });
-    for (let i = pick(3); i > 0; i--) act("owner");
+    for (let i = pick(4); i > 0; i--) act("owner");
     /** Only a name for a file that is somewhere else: when the link goes, the file stays where it is. */
     const links = readdirSync(w.wt, { withFileTypes: true }).filter(item => item.isSymbolicLink()).map(item => `${item.name}/`), named = (path: string) => links.some(link => path.startsWith(link));
     const then = everything(w.wt), now = (await w.get<SceneChanges>("changes")).body, says = () => `round ${round}:\n${did.join("\n")}`;

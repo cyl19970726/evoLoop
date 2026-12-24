@@ -34,13 +34,19 @@ export async function plan(shadow: Shadow, base: string, wanted: Change[], now: 
   if (!wanted.length) return { result: now, changes: [], later: [] };
   const theirs = await shadow.withChanges(base, wanted.map(c => ({ path: c.path, before: c.after, after: c.before })));
   const merged = await shadow.plain(["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "-X", "no-renames", `--merge-base=${base}`, now, theirs], { answers: [0, 1] });
-  const [tree, ...conflicts] = fields(merged.text), later = new Set(conflicts.filter(Boolean)), by = new Map(wanted.map(c => [c.path, c]));
-  // A file in the place of a directory, or the other way round: the merge gives it another name (`dir~…`), and only that name is told.
-  for (const conflict of [...later]) if (!by.has(conflict)) for (const path of by.keys()) if (conflict.startsWith(`${path}~`)) later.add(path);
-  const differing = (await shadow.changes(now, tree!)).filter(c => by.has(c.path));
-  // Whatever a merge says, only what the Turn left is taken away.
-  for (const change of differing) if (!change.after && !alike(change.before, by.get(change.path)!.after)) later.add(change.path);
-  let changes = differing.filter(c => !later.has(c.path));
+  const [tree, ...conflicts] = fields(merged.text), by = new Map(wanted.map(c => [c.path, c])), later = new Set<string>();
+  const outcome = new Map((await shadow.changes(now, tree!)).map(c => [c.path, c])), since = new Map((await shadow.changes(base, now)).map(c => [c.path, c.after]));
+  // What a merge cannot settle it says in more than one way, some of them under names of its own (`dir~…` for a file in the place of a directory). So nothing it says
+  // is taken on trust: each file has to come out as one of two things that are known to be right, and stays as it is otherwise.
+  const strange = [...conflicts.filter(Boolean), ...outcome.keys()].filter(path => !by.has(path)), conflicted = new Set(conflicts);
+  const file = (entry: Entry) => !!entry?.mode.startsWith("100");
+  for (const [path, { before, after }] of by) {
+    const left = since.has(path) ? since.get(path)! : after, result = outcome.has(path) ? outcome.get(path)!.after : left;
+    if (alike(left, before)) { if (!alike(result, left)) later.add(path); continue; } // It is back already.
+    const taken = alike(left, after) && alike(result, before), both = !strange.length && [before, after, left, result].every(file) && !alike(result, left);
+    if (conflicted.has(path) || !taken && !both) later.add(path);
+  }
+  let changes = [...outcome.values()].filter(c => by.has(c.path) && !later.has(c.path));
   // Something no copy knows of stands where a file is to come back.
   const going = new Set(changes.filter(c => !c.after).map(c => c.path));
   for (const change of changes) if (!change.before && !await free(shadow.worktree, change.path, going)) later.add(change.path);
