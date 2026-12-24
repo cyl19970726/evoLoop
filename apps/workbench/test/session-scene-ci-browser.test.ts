@@ -715,6 +715,34 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   await until(async () => (await calls(page, "terminal.close")).length === 1, "an idle one is not closed at once");
 });
 
+test("preview: with nothing to look at, the width button names no height", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.getByText("它还没开能看的服务。").waitFor();
+  assert.equal((await page.getByRole("button", { name: "画面宽度" }).textContent())!.trim(), "390");
+});
+
+test("an ended session says so in every tab, and the live page is put away", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const become = (next: object) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), next);
+  const ended = { ...own, state: "ended", changes: null };
+  const hidden = (await calls(page, "hide")).length;
+  await become(ended);
+  const said = page.getByText("这个会话已经结束。");
+  await said.waitFor();
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed");
+  assert.equal(await page.getByRole("region", { name: "预览画面" }).count(), 0);
+  for (const tab of ["改动", "终端", "文件", "PR"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await said.waitFor();
+    assert.equal(await page.getByRole("tabpanel").textContent(), "这个会话已经结束。", tab);
+  }
+  // A pull request it made is still there to be opened.
+  await become({ ...ended, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" } });
+  await page.getByRole("region", { name: "PR" }).getByRole("button", { name: "打开" }).waitFor();
+  assert.equal(await said.count(), 0);
+});
+
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }));
   await until(async () => (await calls(page, "show")).length > 0, "never shown");
