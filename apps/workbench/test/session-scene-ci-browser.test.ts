@@ -159,41 +159,50 @@ test("changes: what is being written about does not move; the newer ones come wh
   await page.getByText("rewritten").waitFor();
 });
 
-test("changes: the check, 撤销本轮 with what will stay said first, 恢复 until the next Turn, and 提交并创建 PR", { skip, timeout: 60_000 }, async t => {
-  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { available: true, turnId: "turn-1", files: 2, kept: [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }] } }) }));
+test("changes: the check, 撤销本轮 with what goes back and what stays said first, 恢复 as the service keeps it, and 提交并创建 PR", { skip, timeout: 60_000 }, async t => {
+  const offered = { available: true, turnId: "turn-1", files: 2, paths: ["src/login/login.css", "src/login/LoginPage.tsx"], kept: [], running: [] };
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: offered }) }));
+  const set = (undo: unknown, more: Record<string, unknown> = {}) => page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([css], { undo, ...more }));
   await page.getByText("检查通过").waitFor();
+  // Nothing would stay: the names are still shown first, and that edits made meanwhile go back with them.
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = page.getByRole("group", { name: "撤销本轮前" });
-  await asked.getByText("这一轮结束后又被改过").waitFor();
+  await asked.getByText("会退回这 2 个文件：这一轮期间变过的，包括你自己在这段时间改的。").waitFor();
+  assert.deepEqual(await asked.getByRole("list", { name: "会退回的文件" }).getByRole("listitem").allTextContents(), offered.paths);
+  assert.equal(await asked.getByText("这几个不会跟着退").count(), 0);
   assert.deepEqual(await calls(page, "undo"), []);
+  await asked.getByRole("button", { name: "不撤" }).click();
+  // What cannot be told apart can be named and is left unless it is; what has no copy can only be listed. A service still running is said.
+  await set({ ...offered, kept: [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }, { path: "big.bin", why: "unsaved" }], running: [{ pid: 9, name: "node", since: "2026-01-01T00:00:00Z", port: 5173 }] });
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await asked.getByText("这一轮结束后又被改过").waitFor();
+  await asked.getByText("它开的服务还开着（node :5173），撤完它可能又写文件。").waitFor();
+  assert.deepEqual([await asked.getByRole("checkbox").count(), await asked.getByRole("checkbox").isChecked()], [1, false]);
   await asked.getByRole("checkbox").check();
   await asked.getByRole("button", { name: "撤销", exact: true }).click();
-  await page.getByRole("status").filter({ hasText: "已撤销本轮的 2 个文件" }).waitFor();
+  await until(async () => (await calls(page, "undo")).length === 1, "not undone");
   assert.deepEqual(await calls(page, "undo"), [[{ turnId: "turn-1", expectedTree: "tree-1", include: ["a.ts"] }]]);
-  // 恢复 stands where 撤销本轮 did, and is still there after looking elsewhere.
-  const restore = page.getByRole("button", { name: "恢复" });
-  await restore.waitFor();
-  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).count(), 0);
+  await until(async () => (await calls(page, "again")).length > 0, "not read again after the write");
+  // 恢复 stands where 撤销本轮 did, from what the service says: nothing is remembered here.
+  await set({ available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u9", at: "2026-01-01T00:00:00Z", files: 2 } }, { tree: "tree-9" });
+  await page.getByRole("status").filter({ hasText: "已撤销本轮的 2 个文件" }).waitFor();
+  assert.deepEqual([await page.getByRole("button", { name: "撤销本轮" }).count(), await page.getByText("这一轮已经撤销了。").count()], [0, 0]);
   await page.getByRole("tab", { name: "文件" }).click();
   await page.getByRole("tab", { name: "改动" }).click();
-  await restore.click();
+  await page.getByRole("button", { name: "恢复" }).click();
   await until(async () => (await calls(page, "restore")).length === 1, "not restored");
-  assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u1", expectedTree: "after" }]);
-  await page.getByRole("button", { name: "撤销本轮" }).click();
-  // Nothing named: what cannot be told apart stays.
-  await asked.getByRole("button", { name: "撤销", exact: true }).click();
-  await restore.waitFor();
-  assert.deepEqual((await calls(page, "undo")).at(-1), [{ turnId: "turn-1", expectedTree: "tree-1", include: [] }]);
-  // The next Turn begins.
+  assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u9", expectedTree: "tree-9" }]);
+  // The next Turn has begun.
   await page.evaluate((next: unknown) => (window as any).h.setProps({ own: next }), { ...own, activity: "working" });
-  await restore.waitFor({ state: "detached" });
-  // Kept by the service: there even when nothing is remembered here.
+  await page.getByRole("button", { name: "恢复" }).waitFor({ state: "detached" });
   await page.evaluate((next: unknown) => (window as any).h.setProps({ own: next }), { ...own, activity: "idle" });
-  await page.evaluate((next: unknown) => (window as any).h.set("changes:turn", next), changes([css], { tree: "tree-9", undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u9" } } }));
-  await page.getByText("本轮的改动已撤销").waitFor();
-  await restore.click();
-  await until(async () => (await calls(page, "restore")).length === 2, "not restored");
-  assert.deepEqual((await calls(page, "restore"))[1], [{ undoId: "u9", expectedTree: "tree-9" }]);
+  // Why it cannot be done, in the service's words, and asked again while it is on screen.
+  await page.clock.install();
+  await set({ available: false, reason: "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。", restore: null });
+  await page.getByRole("status").filter({ hasText: "进程 123" }).waitFor();
+  const before = (await calls(page, "again")).length;
+  await page.clock.fastForward(5_100);
+  await until(async () => (await calls(page, "again")).length > before, "the reason was not asked about again");
   await page.getByRole("button", { name: "提交并创建 PR" }).click();
   await page.getByRole("button", { name: "已经让它去做" }).waitFor();
 });
@@ -513,6 +522,8 @@ test("in the application: the scene is read through the bridge, and the writes g
   const wanted = (await sent("scene.read")).map(input => input.read);
   assert.deepEqual([wanted.some(read => read.name === "changes" && read.range === "turn"), wanted.some(read => read.name === "processes")], [true, true]);
   await page.getByRole("button", { name: "撤销本轮" }).click();
+  await page.getByRole("group", { name: "撤销本轮前" }).getByRole("button", { name: "撤销", exact: true }).click();
+  // Read again after the write, without waiting to be told.
   await page.getByRole("button", { name: "恢复" }).click();
   await page.getByRole("button", { name: "撤销本轮" }).waitFor();
   await page.getByRole("button", { name: "提交并创建 PR" }).click();
