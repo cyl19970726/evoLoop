@@ -1,0 +1,140 @@
+// Finding a terminal's processes and ending them, and finding who listens on a port and where it runs. Through `ps` and `lsof`, which both
+// macOS and Linux have; every call has a time limit. Start times guard against a pid the system has given to another process since.
+import { execFile } from "node:child_process";
+import { readlink, realpath } from "node:fs/promises";
+import { basename, isAbsolute, relative } from "node:path";
+
+export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null }
+type Run = (file: string, args: string[]) => Promise<string>;
+const run: Run = (file, args) => new Promise((resolve, reject) =>
+  // TZ fixed: `ps` prints start times in its own zone, read here as UTC, whatever zone the service and the system each think they are in.
+  // A UTF-8 locale whatever the service has: without one, lsof writes a Chinese path as \xe5… escapes, which never matches the real path
+  // (the tunnel would refuse the Session's own port). The month and weekday names stay English in it.
+  execFile(file, args, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: { PATH: "/usr/sbin:/usr/bin:/bin:/sbin", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8", TZ: "UTC" } },
+    (error, stdout) => (error && !stdout ? reject(error) : resolve(stdout))));
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** `ps -o lstart` ("Thu Dec 24 08:01:10 2026", printed in UTC: see `run`) as an ISO time. */
+export function startTimeOf(day: string, month: string, date: string, time: string, year: string): string | null {
+  const m = MONTHS.indexOf(month), [h, min, s] = time.split(":").map(Number);
+  if (m < 0 || !day) return null;
+  const at = new Date(Date.UTC(Number(year), m, Number(date), h, min, s));
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+/** Every process this user may see: pid, parent, start time, terminal device ("??" or "?" is none). */
+export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
+  const out = await exec("ps", ["-axww", "-o", "pid=,ppid=,lstart=,tty="]);
+  const facts: ProcessFact[] = [];
+  for (const line of out.split("\n")) {
+    const p = line.trim().split(/\s+/);
+    if (p.length < 8) continue;
+    const startedAt = startTimeOf(p[2]!, p[3]!, p[4]!, p[5]!, p[6]!);
+    if (!startedAt) continue;
+    facts.push({ pid: Number(p[0]), ppid: Number(p[1]), startedAt, tty: p[7] === "??" || p[7] === "?" ? null : p[7]! });
+  }
+  return facts;
+}
+/**
+ * Whether a shell is in front on its terminal: its own process group is the terminal's foreground group. Not by the foreground process's
+ * name: a re-run or a script runs in a shell too, under the same name. null when it cannot be told.
+ */
+export async function shellInFront(pid: number, exec: Run = run): Promise<boolean | null> {
+  const p = (await exec("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)]).catch(() => "")).trim().split(/\s+/);
+  return p.length === 2 && Number(p[1]) > 0 ? p[0] === p[1] : null;
+}
+
+/**
+ * The programs' names: the executable's file name only, never its arguments or a title the program set itself (a password on its command
+ * line stays out). From the executable itself: /proc on Linux, lsof's text entry on macOS.
+ */
+export async function executableNames(pids: number[], exec: Run = run): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (!pids.length) return out;
+  if (process.platform === "linux") {
+    await Promise.all(pids.map(async pid => { const path = await readlink(`/proc/${pid}/exe`).catch(() => null); if (path) out.set(pid, basename(path.replace(/ \(deleted\)$/, ""))); }));
+    return out;
+  }
+  const text = await exec("lsof", ["-a", "-p", pids.join(","), "-d", "txt", "-Fpn"]).catch(() => "");
+  let pid = 0;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid && !out.has(pid)) out.set(pid, basename(line.slice(1)));
+  }
+  return out;
+}
+
+/** Same process: same pid, started within a second of the time recorded (ps shows whole seconds). */
+export const sameStart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 1500;
+
+/**
+ * A terminal's processes: its shell, every descendant of it (a background job sits in a process group of its own, so a process group alone
+ * misses it), and anything else on its device; only those started after the terminal opened (a device the system gave to someone else later
+ * is never theirs).
+ */
+export function terminalProcesses(all: ProcessFact[], shell: { pid: number; startedAt: string }, tty: string | null, openedAt: string): ProcessFact[] {
+  const since = Date.parse(openedAt) - 1500;
+  const root = all.find(p => p.pid === shell.pid && sameStart(p.startedAt, shell.startedAt));
+  const found = new Map<number, ProcessFact>();
+  if (root) {
+    found.set(root.pid, root);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const p of all) if (!found.has(p.pid) && found.has(p.ppid) && Date.parse(p.startedAt) >= since) { found.set(p.pid, p); grew = true; }
+    }
+  }
+  if (tty) for (const p of all) if (p.tty === tty && Date.parse(p.startedAt) >= since) found.set(p.pid, p);
+  return [...found.values()];
+}
+
+/**
+ * What a shell that has just exited left behind: processes started after its terminal opened and before it exited, that descend from it
+ * or from a process already seen as its (their parent links walked up), plus those still on its device that do. A process started later on
+ * a device the system gave to a new terminal window is neither, and is never taken.
+ */
+export function leftByExitedShell(all: ProcessFact[], shell: { pid: number; startedAt: string }, seen: Array<{ pid: number; startedAt: string }>, openedAt: string, exitedAt: number): ProcessFact[] {
+  const since = Date.parse(openedAt) - 1500, until = exitedAt + 1500;
+  const ours = new Map<number, string>([[shell.pid, shell.startedAt], ...seen.map(p => [p.pid, p.startedAt] as [number, string])]);
+  const byPid = new Map(all.map(p => [p.pid, p]));
+  const linked = (p: ProcessFact) => {
+    for (let at: ProcessFact | undefined = p, steps = 0; at && steps < 64; at = byPid.get(at.ppid), steps++) {
+      const known = ours.get(at.pid);
+      if (known && sameStart(known, at.startedAt)) return true;
+      if (at.ppid === shell.pid && !byPid.has(shell.pid)) return true;   // still names the exited shell as parent (its pid not yet reused)
+    }
+    return false;
+  };
+  return all.filter(p => Date.parse(p.startedAt) >= since && Date.parse(p.startedAt) <= until && linked(p));
+}
+
+/**
+ * End processes: SIGHUP to each (a shell passes it to its jobs), then, after `graceMs`, SIGKILL to those still there, each checked again by
+ * its start time first, so a pid reused meanwhile is never killed.
+ */
+export async function endProcesses(targets: Array<{ pid: number; startedAt: string }>, graceMs = 3000, list: () => Promise<ProcessFact[]> = () => listProcesses()): Promise<number> {
+  const send = (pid: number, signal: NodeJS.Signals) => { try { process.kill(pid, signal); return true; } catch { return false; } };
+  const alive = async () => { const now = await list(); return targets.filter(t => now.some(p => p.pid === t.pid && sameStart(p.startedAt, t.startedAt))); };
+  let left = await alive();
+  for (const t of left) send(t.pid, "SIGHUP");
+  const until = Date.now() + graceMs;
+  while (left.length && Date.now() < until) { await new Promise(r => setTimeout(r, 100)); left = await alive(); }
+  for (const t of left) send(t.pid, "SIGKILL");
+  return targets.length;
+}
+
+/** The pids listening on a TCP port of this machine. */
+export async function portListeners(port: number, exec: Run = run): Promise<number[]> {
+  const out = await exec("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"]).catch(() => "");
+  return [...new Set(out.split("\n").filter(l => l.startsWith("p")).map(l => Number(l.slice(1))).filter(n => n > 0))];
+}
+/** Where a process runs (its working directory), as the real path; null when it cannot be read. */
+export async function processCwd(pid: number, exec: Run = run): Promise<string | null> {
+  const out = await exec("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]).catch(() => "");
+  const line = out.split("\n").find(l => l.startsWith("n"));
+  if (!line) return null;
+  try { return await realpath(line.slice(1)); } catch { return null; }
+}
+/** Whether `path` is `root` or inside it, by path segments (no `..` way out, both already real paths). */
+export function inside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}

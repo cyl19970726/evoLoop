@@ -1,0 +1,211 @@
+// A real pseudo-terminal and real WebSockets (skipped where node-pty did not install): Chinese, Ctrl-C, a re-run's exit code; a server left
+// running in the background is gone, and its port free, once the terminal is closed; and over the wire, who gets in and the tunnel.
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { connect, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import Fastify from "fastify";
+import { WebSocket } from "ws";
+import type { TerminalRecord } from "@evoloop/adapter-postgres/terminal";
+import type { GateDeps } from "../src/terminal/gate.ts";
+import { TerminalManager, type ManagerDeps, type Attachment } from "../src/terminal/manager.ts";
+import { loadPty } from "../src/terminal/pty.ts";
+import { endProcesses, listProcesses } from "../src/terminal/processes.ts";
+import { attachTerminalUpgrades, registerTerminalRoutes } from "../src/terminal/routes.ts";
+import { realPortDeps } from "../src/terminal/tunnel.ts";
+
+const pty = loadPty();
+const skip = "problem" in pty ? pty.problem : false;
+const projectId = "10000000-0000-4000-8000-000000000001", sessionId = "20000000-0000-4000-8000-000000000001", token = "o".repeat(32);
+
+function realManager(activity?: ManagerDeps["activity"]) {
+  const rows = new Map<string, TerminalRecord>();
+  let id = 0;
+  return new TerminalManager({ ...(activity ? { activity } : {}), pty: loadPty, host: "test", env: process.env, now: () => new Date().toISOString(),
+    ids: () => `30000000-0000-4000-8000-${String(++id).padStart(12, "0")}`, listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets, 3000),
+    stillAllowed: async () => null, onError: error => { throw error; },
+    store: {
+      claim: async row => { const record = { ...row, pid: null, processStartedAt: null, tty: null, openedAt: row.at, closedAt: null, closeReason: null, exitCode: null, processes: [] };
+        rows.set(row.terminalId, record); return { record, created: true }; },
+      started: async () => {}, snapshot: async () => {}, close: async () => {}, forSession: async () => [], leftOpen: async () => [],
+    } });
+}
+const collect = () => { const got = { out: "", text: [] as unknown[] }; const a: Attachment = { sendBinary: d => { got.out += d.toString("utf8"); }, sendText: f => got.text.push(f), close: () => {} }; return { a, got }; };
+const until = async (what: () => boolean, ms = 15000) => { const end = Date.now() + ms; while (!what() && Date.now() < end) await new Promise(r => setTimeout(r, 50)); return what(); };
+const listening = (port: number) => new Promise<boolean>(resolve => { const s = connect({ host: "127.0.0.1", port }); s.once("connect", () => { s.destroy(); resolve(true); }); s.once("error", () => resolve(false)); });
+const freePort = () => new Promise<number>(resolve => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); }); });
+
+test("a real terminal: Chinese, Ctrl-C, a re-run's exit code; a background server is ended with it and its port freed", { skip }, async () => {
+  const m = realManager(), cwd = await mkdtemp(join(tmpdir(), "term-real-"));
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000001", cols: 100, rows: 30 });
+    const { a, got } = collect();
+    const link = m.attach(projectId, t.id, a);
+    link.input(Buffer.from("printf '中文-%s\\n' ok\r"));
+    assert.ok(await until(() => got.out.includes("中文-ok")), got.out.slice(-300));
+    link.input(Buffer.from("sleep 100\r"));
+    await new Promise(r => setTimeout(r, 300));
+    link.input(Buffer.from([3]));   // Ctrl-C
+    link.input(Buffer.from("echo after-$((40+2))\r"));
+    assert.ok(await until(() => got.out.includes("after-42")), "Ctrl-C stopped sleep and the shell goes on");
+    // A server in the background (its own process group), then the terminal closed: the port must be free.
+    const port = await freePort();
+    link.input(Buffer.from(`${JSON.stringify(process.execPath)} -e "require('net').createServer().listen(${port},'127.0.0.1')" &\r`));
+    assert.ok(await until(() => false, 0) || await (async () => { for (let i = 0; i < 100; i++) { if (await listening(port)) return true; await new Promise(r => setTimeout(r, 100)); } return false; })(), "the server is up");
+    await m.close(projectId, t.id, "closed");
+    let free = false;
+    for (let i = 0; i < 50 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
+    assert.ok(free, "the background server was ended with its terminal");
+    // A re-run: the command runs, its exit code comes from the marker, and the terminal stays for typing.
+    const r = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000002", cols: 100, rows: 30, command: "printf 'run-%s\\n' ok; false" });
+    const run = collect();
+    const rlink = m.attach(projectId, r.id, run.a);
+    assert.ok(await until(() => run.got.text.some(f => (f as { type: string }).type === "commandExit")), run.got.out.slice(-300));
+    assert.deepEqual(run.got.text.find(f => (f as { type: string }).type === "commandExit"), { type: "commandExit", code: 1 });
+    assert.ok(run.got.out.includes("run-ok") && run.got.out.includes("退出码 1"));
+    rlink.input(Buffer.from("echo still-$((1+1))\r"));
+    assert.ok(await until(() => run.got.out.includes("still-2")), "the terminal is still there for typing");
+    await m.stopAll();
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("over the wire: a web page, a wrong Host, no token are refused before the upgrade; the owner's terminal and a tunnel to a port of the Session work", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-wire-"));
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { request.principal = request.headers.authorization === `Bearer ${token}` ? { actorId: "owner", projectIds: [projectId], permissions: ["task"] } as never : null; });
+  const m = realManager();
+  let port = 0, sessionCwd = cwd;
+  const gate: GateDeps = { identities: async () => [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never, owner: async () => "owner",
+    settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd: sessionCwd }), canWrite: () => true };
+  const deps = { gate, manager: m, ports: realPortDeps(() => new Set([port])), log: () => {} };
+  registerTerminalRoutes(app, deps);
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  port = (app.server.address() as { port: number }).port;
+  const detach = attachTerminalUpgrades(app.server, deps);
+  const base = `ws://127.0.0.1:${port}/api/projects/${projectId}/sessions/${sessionId}`;
+  const status = (path: string, headers: Record<string, string>) => new Promise<number>(resolve => {
+    const ws = new WebSocket(`${base}${path}`, { headers });
+    ws.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    ws.once("open", () => { ws.close(); resolve(101); });
+    ws.once("error", () => {});
+  });
+  let echo: Server | null = null;
+  try {
+    const opened = await app.inject({ method: "POST", url: `/api/projects/${projectId}/sessions/${sessionId}/terminals`, headers: { authorization: `Bearer ${token}` },
+      payload: { operationId: "40000000-0000-4000-8000-000000000009", cols: 80, rows: 24 } });
+    assert.equal(opened.statusCode, 200, opened.body);
+    const id = opened.json().id as string;
+    assert.equal(await status(`/terminals/${id}/io`, { authorization: `Bearer ${token}`, origin: `http://127.0.0.1:${port}` }), 403, "a web page, even one of this machine");
+    assert.equal(await status(`/terminals/${id}/io`, {}), 401, "no Origin and no token: refused");
+    assert.equal(await status(`/terminals/30000000-0000-4000-8000-0000000000ff/io`, { authorization: `Bearer ${token}` }), 404);
+    // The owner's terminal: ready, then what the shell prints.
+    const ws = new WebSocket(`${base}/terminals/${id}/io`, { headers: { authorization: `Bearer ${token}` } });
+    let out = "", ready = false;
+    ws.on("message", (data, binary) => { if (binary) out += data.toString(); else if (JSON.parse(data.toString()).type === "ready") ready = true; });
+    await new Promise(r => ws.once("open", r));
+    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
+    ws.send(Buffer.from("echo wire-$((6*7))\r"), { binary: true });
+    assert.ok(await until(() => ready && out.includes("wire-42")), out.slice(-200));
+    ws.close();
+    // The tunnel: a port this process listens on (its directory is the Session's here) passes bytes; the same port for another directory does not.
+    echo = createServer(socket => socket.pipe(socket));
+    await new Promise<void>(r => echo!.listen(0, "127.0.0.1", () => r()));
+    const echoPort = (echo.address() as { port: number }).port;
+    sessionCwd = await realpath(process.cwd());
+    const tunnel = new WebSocket(`${base}/scene/ports/${echoPort}/tunnel`, { headers: { authorization: `Bearer ${token}` } });
+    let back = "";
+    tunnel.on("message", data => { back += data.toString(); });
+    await new Promise(r => tunnel.once("open", r));
+    tunnel.send(Buffer.from("ping-through"), { binary: true });
+    assert.ok(await until(() => back === "ping-through"), back);
+    tunnel.close();
+    sessionCwd = cwd;
+    assert.equal(await status(`/scene/ports/${echoPort}/tunnel`, { authorization: `Bearer ${token}` }), 403, "not a port of this Session's directory");
+    assert.equal(await status(`/scene/ports/${port}/tunnel`, { authorization: `Bearer ${token}` }), 403, "the service's own port");
+  } finally {
+    echo?.close(); await m.stopAll(); detach(); await app.close(); await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a job that ignores SIGHUP (nohup, disowned) is ended both when the terminal is closed and when its shell exits; its port freed", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-nohup-"));
+  try {
+    for (const how of ["close", "exit"] as const) {
+      const m = realManager();
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-00000000010${how === "close" ? 1 : 2}`, cols: 100, rows: 30 });
+      const { a } = collect();
+      const link = m.attach(projectId, t.id, a);
+      const port = await freePort();
+      link.input(Buffer.from(`nohup ${JSON.stringify(process.execPath)} -e "process.on('SIGHUP',()=>{});require('net').createServer().listen(${port},'127.0.0.1')" >/dev/null 2>&1 & disown\r`));
+      let up = false;
+      for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await new Promise(r => setTimeout(r, 100)); }
+      assert.ok(up, "the server is up");
+      if (how === "close") await m.close(projectId, t.id, "closed");
+      else { link.input(Buffer.from("exit\r")); await until(() => m.openTerminals(projectId, sessionId).length === 0); await new Promise(r => setTimeout(r, 200)); }
+      let free = false;
+      for (let i = 0; i < 80 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
+      assert.ok(free, `after ${how}: the job that ignores SIGHUP was ended too`);
+      await m.stopAll();
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("100 terminals opened and closed: the system's terminal devices are back where they were (node-pty 1.1.0 kept one each)", { skip: skip || (process.platform !== "darwin" && "macOS devices") }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const devices = () => Number(execFileSync("sh", ["-c", "ls /dev/ttys* 2>/dev/null | wc -l"]).toString().trim());
+  const m = realManager(), cwd = await mkdtemp(join(tmpdir(), "term-leak-"));
+  try {
+    const before = devices();
+    for (let i = 0; i < 100; i++) {
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`, cols: 80, rows: 24 });
+      await m.close(projectId, t.id, "closed");
+    }
+    await new Promise(r => setTimeout(r, 500));
+    assert.ok(devices() <= before + 1, `devices before ${before}, after ${devices()}`);
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("third review B: a nohup job, then `exit` at once (before any periodic look): the look before the `exit` line finds it; its port freed", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-nohup-quick-"));
+  const m = realManager();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000201", cols: 100, rows: 30 });
+    const link = m.attach(projectId, t.id, collect().a);
+    const port = await freePort();
+    link.input(Buffer.from(`nohup ${JSON.stringify(process.execPath)} -e "process.on('SIGHUP',()=>{});require('net').createServer().listen(${port},'127.0.0.1')" >/dev/null 2>&1 & disown\r`));
+    let up = false;
+    for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await new Promise(r => setTimeout(r, 50)); }
+    assert.ok(up, "the server is up");
+    link.input(Buffer.from("exit\r"));
+    await until(() => m.openTerminals(projectId, sessionId).length === 0);
+    let free = false;
+    for (let i = 0; i < 80 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
+    assert.ok(free, "the job was ended with its shell");
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+
+test("the scene with a real shell: at work while a command runs in front (a sleep, a re-run under zsh -c), done once the prompt is back", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-calm-"));
+  const told: boolean[] = [];
+  const m = realManager(async (_p, _s, _t, active) => { told.push(active); });
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000401", cols: 100, rows: 30 });
+    const link = m.attach(projectId, t.id, collect().a);
+    await new Promise(r => setTimeout(r, 1500));     // the login shell is up
+    link.input(Buffer.from("sleep 2\r"));
+    await new Promise(r => setTimeout(r, 1500));
+    assert.deepEqual(told, [true], "sleep is in front: still at work");
+    await until(() => told.length === 2, 6000);
+    assert.deepEqual(told, [true, false]);
+    told.length = 0;
+    await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000402", cols: 100, rows: 30, command: "sleep 2" });
+    await new Promise(r => setTimeout(r, 1500));
+    assert.deepEqual(told, [true], "the re-run has not finished");
+    await until(() => told.length === 2, 8000);
+    assert.deepEqual(told, [true, false]);
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
