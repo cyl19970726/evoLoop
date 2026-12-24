@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { fixedDocuments, pictureType } from "../src/main/pictures";
 import { requestHandler } from "../src/main/requests";
@@ -19,7 +20,7 @@ import { client, see, seeLink, service, signedIn, tempDir } from "./fixture/setu
 const png = (seed: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, seed, 1, 2, 3]);
 const svg = new TextEncoder().encode('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>');
 const text = new TextEncoder().encode("<html>not a picture</html>");
-const asset = (path: string, mediaType: string, bytes: Uint8Array) => ({ path, mediaType, size: bytes.length, blobId: uuid(1), contentHash: createHash("sha256").update(bytes).digest("hex") });
+const asset = (path: string, mediaType: string, bytes: Uint8Array, n: number) => ({ path, mediaType, size: bytes.length, blobId: uuid(800 + n), contentHash: createHash("sha256").update(bytes).digest("hex") });
 const taskId = uuid(700), good = uuid(710), bad = uuid(720), content = uuid(730);
 const detail = { task: { id: taskId, version: 1 }, links: [], impacts: [], decisions: [],
   revision: { id: uuid(701), taskId, contentDocumentId: content, contentRevisionId: uuid(731), basisSetId: uuid(702),
@@ -32,20 +33,31 @@ const documents: Record<string, Array<{ listed: Uint8Array; sent: Uint8Array; pa
 };
 
 async function open(t: TestContext) {
-  const from = await service(t), dir = tempDir(t), app = client(t, dir), asked: string[] = [];
+  const from = await service(t), dir = tempDir(t), app = client(t, dir);
+  /** What was asked of the service: whose list, and which files. */
+  const lists: string[] = [], files: string[] = [], cannot = new Set<string>();
+  /** Lists that stand on the second page. */
+  const older = new Set<string>();
   from.routes = (method, path) => {
     if (method !== "GET") return null;
     if (path === `/tasks/${taskId}`) return { status: 200, body: detail };
-    const [, documentId] = /^\/documents\/([^/]+)\/revisions\/[^/]+\/original$/.exec(path) ?? [];
+    const [, listOf] = /^\/documents\/([^/]+)\/revisions$/.exec(path) ?? [];
+    if (listOf) {
+      lists.push(listOf);
+      const revisionId = listOf === good ? uuid(711) : uuid(721);
+      if (older.delete(listOf)) return { status: 200, body: { items: [{ id: uuid(999), assetsManifest: [] }], nextCursor: "next" } };
+      return { status: 200, body: { items: [{ id: revisionId, assetsManifest: documents[listOf]!.map((file, n) => asset(file.path, file.mediaType, file.listed, n)) }], nextCursor: null } };
+    }
+    const [, documentId, blobId] = /^\/documents\/([^/]+)\/revisions\/[^/]+\/assets\/([^/]+)$/.exec(path) ?? [];
     if (!documentId) return null;
-    asked.push(documentId);
-    const files = documents[documentId]!;
-    return { status: 200, body: { status: "available", body: "", revision: { assetsManifest: files.map(file => asset(file.path, file.mediaType, file.listed)) },
-      assets: files.map(file => ({ path: file.path, mediaType: file.mediaType, base64: Buffer.from(file.sent).toString("base64") })) } };
+    const file = documents[documentId]!.find((_, n) => uuid(800 + n) === blobId)!;
+    files.push(file.path);
+    if (cannot.has(file.path)) return { status: 409, body: { code: "ORIGINAL_UNAVAILABLE", message: "Fixed resource is unavailable" } };
+    return { status: 200, body: { base64: Buffer.from(file.sent).toString("base64") } };
   };
   const spaceId = await signedIn(app, from);
   await seeLink(app, spaceId).until(link => link.state === "online");
-  return { from, dir, app, spaceId, asked };
+  return { from, dir, app, spaceId, lists, files, cannot, older };
 }
 async function pictures(app: ReturnType<typeof client>, spaceId: string): Promise<TaskPictures> {
   const reply = await requestHandler(app, async () => undefined)("task.pictures", { spaceId, taskId }) as { ok: boolean; value: TaskPictures };
@@ -55,15 +67,17 @@ async function pictures(app: ReturnType<typeof client>, spaceId: string): Promis
 const told = (found: TaskPictures) => found.pictures.map(item => [item.path, item.side, item.evidence, item.bytes ? [...item.bytes].length : item.problem]);
 
 test("only what the revision fixes is read, and only what is the same as it lists is handed to the page", async t => {
-  const { app, spaceId, asked } = await open(t);
+  const { app, spaceId, lists, files, older } = await open(t);
+  older.add(good);
   const found = await pictures(app, spaceId);
   assert.deepEqual(told(found), [["current/before.png", "current", true, 12], ["target/after.svg", "target", true, svg.length],
     ["changed.png", null, false, "这张图和登记的对不上，没有显示。"], ["page.png", null, false, "这个附件不是能显示的图片。"]]);
   assert.equal(found.unread, false);
-  assert.deepEqual(asked, [good, bad], "never the body's own document");
-  // A fixed revision does not change: read whole, not again. One that came out wrong is asked for again.
+  assert.deepEqual(lists, [good, good, bad], "page by page until it is found, and never the body's own document");
+  assert.deepEqual(files.splice(0).sort(), ["changed.png", "current/before.png", "page.png", "target/after.svg"], "nothing that is no picture");
+  // A fixed revision does not change: neither its list nor a picture is read again. One that came out wrong is asked for again.
   await pictures(app, spaceId);
-  assert.deepEqual(asked, [good, bad, bad]);
+  assert.deepEqual([lists.length, files], [3, ["changed.png"]]);
 });
 
 test("offline, what was read is shown and the rest is unread; signed out, it is gone", async t => {
@@ -87,25 +101,59 @@ test("offline, what was read is shown and the rest is unread; signed out, it is 
 });
 
 test("a good picture beside a wrong one is kept for offline, and past the limit a picture is named and said to be left out", async t => {
-  const { from, dir, app, spaceId, asked } = await open(t), before = documents[bad]!;
+  const { from, dir, app, spaceId, files } = await open(t), before = documents[bad]!;
   t.after(() => { documents[bad] = before; });
   const many = Array.from({ length: 30 }, (_, n) => ({ path: `shots/${n}.png`, mediaType: "image/png", listed: png(10 + n), sent: png(10 + n) }));
   documents[bad] = [{ path: "changed.png", mediaType: "image/png", listed: png(2), sent: png(3) }, ...many];
   const page = see(app, spaceId, { name: "task", id: taskId });
   await page.until(item => item.data !== null);
   const found = await pictures(app, spaceId);
-  // Two of the other document, and twenty-eight more: thirty are handed over.
-  assert.equal(found.pictures.filter(item => item.bytes).length, 30);
-  assert.deepEqual(told(found).slice(-3).map(item => [item[0], item[3]]), [["shots/27.png", 12], ["shots/28.png", "图太多，这张没取。"], ["shots/29.png", "图太多，这张没取。"]]);
+  // Thirty are taken up, by the lists: two of the other document, the one that then comes wrong, and twenty-seven more.
+  assert.equal(found.pictures.filter(item => item.bytes).length, 29);
+  assert.deepEqual(told(found).slice(-4).map(item => [item[0], item[3]]), [["shots/26.png", 12], ["shots/27.png", "图太多，这张没取。"], ["shots/28.png", "图太多，这张没取。"], ["shots/29.png", "图太多，这张没取。"]]);
+  // What is not shown is not asked for.
+  assert.equal(files.length, 30);
+  assert.ok(!files.some(path => /shots\/2[789]\.png/.test(path)));
   app.stop();
   from.stranger = { status: 502, body: "gateway" };
   const again = client(t, dir);
   await again.start();
   await seeLink(again, spaceId).until(link => link.state !== "online");
   const offline = await pictures(again, spaceId);
-  assert.equal(offline.pictures.filter(item => item.bytes).length, 30);
+  assert.equal(offline.pictures.filter(item => item.bytes).length, 29);
   assert.equal(offline.pictures.find(item => item.path === "changed.png")!.problem, "这张图还没读到。");
-  assert.deepEqual(asked, [good, bad]);
+  assert.equal(files.length, 30);
+});
+
+test("a picture gone from this computer that the service cannot give takes none of the good ones with it", async t => {
+  const { dir, app, spaceId, lists, files, cannot } = await open(t);
+  await pictures(app, spaceId);
+  app.stop();
+  const copy = new DatabaseSync(join(dir, "spaces", `${spaceId}.sqlite`));
+  copy.prepare("DELETE FROM picture WHERE hash = ?").run(createHash("sha256").update(png(1)).digest("hex"));
+  copy.close();
+  cannot.add("current/before.png");
+  files.length = lists.length = 0;
+  const again = client(t, dir);
+  await again.start();
+  await seeLink(again, spaceId).until(link => link.state === "online");
+  const found = await pictures(again, spaceId);
+  assert.deepEqual(told(found).map(item => [item[0], item[3]]), [["current/before.png", "服务读不出这张图。"], ["target/after.svg", svg.length],
+    ["changed.png", "这张图和登记的对不上，没有显示。"], ["page.png", "这个附件不是能显示的图片。"]]);
+  assert.deepEqual([files.sort(), lists, found.unread], [["changed.png", "current/before.png"], [], false]);
+});
+
+test("large pictures past the size limit are not asked for, and those shown do not push each other out of what is kept", async t => {
+  const { app, spaceId, files } = await open(t), before = documents[bad]!;
+  t.after(() => { documents[bad] = before; });
+  const large = (seed: number) => { const bytes = new Uint8Array(9 * 1024 * 1024); bytes.set(png(seed)); return bytes; };
+  documents[bad] = [1, 2, 3, 4, 5].map(n => { const bytes = large(20 + n); return { path: `large/${n}.png`, mediaType: "image/png", listed: bytes, sent: bytes }; });
+  const found = await pictures(app, spaceId);
+  assert.deepEqual(found.pictures.slice(2).map(item => item.bytes ? "shown" : item.problem), ["shown", "shown", "shown", "图太多，这张没取。", "图太多，这张没取。"]);
+  assert.equal(files.length, 5);
+  files.length = 0;
+  await pictures(app, spaceId);
+  assert.deepEqual(files, [], "all that is shown is still here");
 });
 
 test("a file made to keep a pattern busy is answered at once, and a drawing may open with long comments", () => {

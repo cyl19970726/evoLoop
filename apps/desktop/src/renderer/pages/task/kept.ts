@@ -3,6 +3,7 @@
  * asks what became of that ID; nothing is sent a second time on a guess, and nothing is called done on one.
  */
 import type { OperationStanding } from "../../../shared/bridge";
+import { refusalWords } from "../agent/words";
 
 export interface Kept { operationId: string; said: string[] }
 
@@ -19,6 +20,14 @@ export function keptThenSent<T>(said: string[], keep: (kept: Kept) => void, send
   keep({ operationId, said });
   return send(operationId);
 }
+
+/** Words typed but not sent: of what was seen or thought of a delivery, and in the boxes of a question card. */
+export const wordsKey = (taskId: string, deliveryId: string, what: "use" | "opinion") => `words:${taskId}:${deliveryId}:${what}`;
+export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part}`.slice(0, 200);
+/** Words sent from a question card to the Session that asked, until it is known what became of them. */
+export const askSayKey = (askId: string) => `ask-say:${askId}`.slice(0, 200);
+/** Where the card says that they got there, whichever card of that question is up. */
+export const askSaidNote = (spaceId: string, askId: string) => `sent:${spaceId}:${askId}`;
 
 /** Said in this window already, by what was said of what: the button does not come back to say the same words twice. */
 const told = new Set<string>();
@@ -64,7 +73,7 @@ export const fateOfWords = (standing: OperationStanding, handed: boolean): "said
   standing.state === "refused" ? "refused" : standing.state === "pending" ? "pending" : standing.state === "applied" && handed ? "said" : "unsure";
 
 /** The Task page that is up, with what is current on it: its delivery and its revision. Null: no Task page is up. */
-export type PageUp = { taskId: string; now: readonly string[] } | null;
+export type PageUp = { taskId: string; title: string; now: readonly string[] } | null;
 
 /**
  * Whether a record that no page will come back for can go, given what became of it. Left before the answer, it would count as not sent for as long
@@ -79,4 +88,29 @@ export function finished(key: string, kept: Kept, standing: OperationStanding, p
   } else if (kind === "say" ? fateOfWords(standing, kept.said[1] === "handed") !== "said" : standing.state !== "applied") return false;
   if (kind === "say" && fateOfWords(standing, kept.said[1] === "handed") === "said") told.add(key);
   return true;
+}
+
+/** Words that did not get through and that no page will say so about: which Task and why, and the words themselves. Told until the person has seen it. */
+export interface Lost { line: string; words: string }
+export const lostKey = (operationId: string) => `task-lost:${operationId}`;
+export function readLost(text: string): Lost | null {
+  try {
+    const { line, words } = JSON.parse(text) as Partial<Lost>;
+    return typeof line === "string" && typeof words === "string" ? { line, words } : null;
+  } catch { return null; }
+}
+
+/** What was sent from the Task's page: the verdict on a delivery, how it went in use, an opinion, or words to an agent by a button. */
+export type Sent = "check" | "use" | "opinion" | "say";
+const sentNames = { check: "的验收结果", use: "的使用反馈", opinion: "的意见" } as const;
+
+/** What has to be told of it. Null: it got through, or nothing is known yet. */
+export function lostOf(sent: Sent, title: string, kept: Kept, standing: OperationStanding): Lost | null {
+  const fate = sent === "say" ? fateOfWords(standing, kept.said[1] === "handed") : standing.state === "applied" ? "said" : standing.state === "pending" ? "pending" : "lost";
+  if (fate === "said" || fate === "pending") return null;
+  const [first = "", second = ""] = kept.said;
+  const words = sent === "check" ? second : sent === "use" ? `${first === "good" ? "好用" : "不好用"}：${second}` : first;
+  if (fate === "unsure") return { line: `任务“${title}”上说的话，不知道发出去没有，到对话里看一眼`, words };
+  const why = standing.state === "refused" ? refusalWords(standing.error, "服务没有接受。") : "服务没有收到。";
+  return { line: `任务“${title}”${sent === "say" ? "上说的话" : sentNames[sent]}没有交上去：${why}`, words };
 }

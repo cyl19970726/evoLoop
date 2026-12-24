@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Principal, Project } from "@evoloop/contracts";
-import { chatDraftKey, type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
-import type { TeamView } from "../shared/team";
+import { type AppView, type Failure, type LinkView, type Reply, type SignOut, type Space as SpaceInfo, type Topic } from "../shared/bridge";
 import { isLocal, serviceOrigin } from "./address";
 import { Again } from "./again";
 import { Api, failureOf, projectPath, ServiceError, StrangerError, UnreachableError, type Fetch } from "./api";
@@ -18,6 +17,8 @@ interface Saved {
   version: 1; identities: Identity[]; currentId: string | null;
   /** Copies that hold nothing but words the person did not send, kept after the service took the token or the project away. Only the same identity sees them again. */
   kept?: Array<{ identityId: string; spaceId: string }>;
+  /** Operations whose row cannot be read and about which the person has said that they know. */
+  acknowledged?: string[];
 }
 interface Live { info: SpaceInfo; identityId: string; engine: Space; store: Store }
 
@@ -43,16 +44,11 @@ export interface ClientDeps {
   /** The number of things that wait for the person, all projects together. */
   onWaiting?(total: number): void;
   network?(): boolean;
-  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
+  tuning?: Partial<Pick<SpaceDeps, "gatherMs" | "spacingMs" | "link" | "frameMs" | "saveMs" | "lookupMs" | "againMs" | "overAgainMs" | "inMemory">> & { calmMs?: number; typedMs?: number; mostBytes?: number };
 }
 
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
 const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
-/** Whose boxes and lists hold words that did not get out, by the names the team had when it was last read. */
-function unsentTo(store: Store): string[] {
-  const held = store.unsentKeys(), members = (store.resource("team", "")?.body as TeamView | undefined)?.members ?? [];
-  return members.filter(member => member.chat && held.has(chatDraftKey(member.chat))).map(member => member.name);
-}
 
 const keychainRefused: Failure = { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" };
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
@@ -100,7 +96,24 @@ export class Client {
     return this.saved.identities.flatMap(identity => identity.projects.map(project =>
       ({ id: spaceIdOf(identity.origin, project.id, identity.actorId), origin: identity.origin, projectId: project.id, projectTitle: project.title, actorId: identity.actorId })));
   }
-  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage(), ...this.unopened.size ? { unopened: [...this.unopened] } : {} }; }
+  view(): AppView {
+    const unreadable = this.unreadable();
+    return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage(), ...unreadable ? { unreadable } : {}, ...this.unopened.size ? { unopened: [...this.unopened] } : {} };
+  }
+  /** Rows of what the person sent that cannot be read and that they have not been told of, or have not said they know of. */
+  private untold(): string[] { return [...this.live.values()].flatMap(space => [...space.store.spoilt]).filter(id => !this.saved.acknowledged?.includes(id)); }
+  private unreadable(): Failure | null {
+    if ([...this.live.values()].some(space => space.store.carrying)) return { code: "STORAGE_UNWRITTEN", message: "有一条读不出来的记录没能写回本机，现在退出应用它就没有了。" };
+    return this.untold().length ? { code: "STORAGE_UNREAD", message: "有一条你发过的话或做过的操作读不出来，先跳过了，原样还留在这台电脑上。" } : null;
+  }
+  /** "I know": not said again for the same rows. */
+  acknowledgeUnreadable(): void {
+    const ids = this.untold();
+    if (!ids.length) return;
+    this.saved.acknowledged = [...this.saved.acknowledged ?? [], ...ids];
+    this.writeSaved();
+    this.publishApp();
+  }
   private storage(): Failure | null { return this.indexTrouble ?? [...this.live.values()].find(space => space.store.trouble)?.store.trouble ?? null; }
 
   // ---- Opening ---------------------------------------------------------------------------------------------------------------
@@ -323,16 +336,19 @@ export class Client {
       const info = this.spaces().find(item => item.id === spaceId);
       if (!info) return fail<SignOut>({ code: "SPACE_GONE", message: "这个项目已经退出了。" });
       const identity = this.saved.identities.find(item => item.origin === info.origin && item.actorId === info.actorId)!;
-      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => space.store.unsent()),
+      const elsewhere = [
         // Copies that could not be opened.
-        ...[...this.unopened].filter(id => this.spaces().some(item => item.id === id && item.origin === identity.origin && item.actorId === identity.actorId)).map(id => unsentInCopy(this.storePath(id))),
+        ...[...this.unopened].filter(id => this.spaces().some(item => item.id === id && item.origin === identity.origin && item.actorId === identity.actorId)),
         // Projects that were taken away, with words that are out of sight.
-        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => unsentInCopy(this.storePath(item.spaceId)))];
+        ...(this.saved.kept ?? []).filter(item => item.identityId === identity.id && !this.live.has(item.spaceId)).map(item => item.spaceId),
+      ].map(id => unsentInCopy(this.storePath(id)));
+      const words = [...[...this.live.values()].filter(space => space.identityId === identity.id).map(space => ({ ...space.store.unsent(), ...space.store.addressees() })), ...elsewhere];
       const unsent = words.reduce((sum, item) => sum + item.unsent, 0), unreadable = words.some(item => item.unreadable);
       // One sign-in serves several projects: all of them go, and that is said first.
       const others = identity.projects.filter(project => project.id !== info.projectId).map(project => project.title);
       if ((unsent || unreadable || others.length) && !confirmed) {
-        const names = [...new Set([...this.live.values()].filter(space => space.identityId === identity.id).flatMap(space => unsentTo(space.store)))];
+        // Named only when nobody is left out: one of the words that is to nobody known makes them all a number.
+        const names = words.some(item => item.unnamed) ? [] : [...new Set(words.flatMap(item => item.with))];
         return { ok: true as const, value: { signedOut: false, unsent, unreadable, ...names.length ? { with: names } : {}, ...others.length ? { others } : {} } };
       }
       this.forget(identity, null);

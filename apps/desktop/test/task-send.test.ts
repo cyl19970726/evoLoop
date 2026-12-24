@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { handInOf } from "../src/renderer/pages/task/judge";
-import { fateOfWords, finished, heard, keptThenSent, readKept, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
+import { fateOfWords, finished, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
 import type { Place } from "../src/renderer/pages/task/model";
 import type { OperationStanding } from "../src/shared/bridge";
 import { uuid } from "./fixture/service";
@@ -116,7 +116,7 @@ test("a record left behind is found again and cleared once it is known what beca
   assert.deepEqual((await under()).map(item => item.key).sort(), [current, earlier, other].sort(), "nothing of the chats");
 
   const applied = await settled(() => look(uuid(970))), never = await look(uuid(971)), waiting: OperationStanding = { state: "pending" };
-  const kept = readKept((await under()).find(item => item.key === earlier)!.text)!, page = { taskId: task, now };
+  const kept = readKept((await under()).find(item => item.key === earlier)!.text)!, page = { taskId: task, title: "导出", now };
   // Of an earlier delivery: it goes once anything is known. Of the current one: the page asks for itself.
   assert.deepEqual([finished(earlier, kept, applied, page), finished(earlier, kept, never, page), finished(earlier, kept, waiting, page)], [true, true, false]);
   assert.equal(finished(current, kept, applied, page), false);
@@ -129,6 +129,23 @@ test("a record left behind is found again and cleared once it is known what beca
   await call("draft.write", { key: earlier, text: "" });
   assert.equal((await under()).length, 2);
   assert.ok(from.written.length > 0);
+});
+
+test("what did not get through is told as which Task, why and which words; what did is let go without a word", () => {
+  const refused: OperationStanding = { state: "refused", error: { code: "FORBIDDEN", message: "任务已经换了交付" } };
+  const kept = (...said: string[]): Kept => ({ operationId: uuid(980), said });
+  for (const sent of ["check", "use", "opinion"] as const) assert.deepEqual([lostOf(sent, "导出", kept("failed", "话"), { state: "applied" }), lostOf(sent, "导出", kept("failed", "话"), { state: "pending" })], [null, null]);
+  const use = lostOf("use", "导出", kept("bad", "按钮没了"), refused)!;
+  assert.match(use.line, /^任务“导出”的使用反馈没有交上去：/);
+  assert.equal(use.words, "不好用：按钮没了");
+  assert.deepEqual(lostOf("opinion", "导出", kept("要第二版"), { state: "unknown" }), { line: "任务“导出”的意见没有交上去：服务没有收到。", words: "要第二版" });
+  assert.equal(lostOf("check", "导出", kept("failed", "第 1 处：日期选不了"), { state: "unknown" })!.words, "第 1 处：日期选不了");
+  // Words by a button: found nothing says "got through" only where the client had answered that it has them.
+  assert.equal(lostOf("say", "导出", kept("请安排开工", "handed"), { state: "applied" }), null);
+  assert.deepEqual(lostOf("say", "导出", kept("请安排开工", "going"), { state: "applied" }), { line: "任务“导出”上说的话，不知道发出去没有，到对话里看一眼", words: "请安排开工" });
+  assert.match(lostOf("say", "导出", kept("请安排开工", "handed"), refused)!.line, /上说的话没有交上去：/);
+  assert.deepEqual([readLost(JSON.stringify(use)), readLost("没写成"), readKept(JSON.stringify(use))], [use, null, null], "and it is never taken for a record still to ask about");
+  assert.equal(lostKey(uuid(980)), `task-lost:${uuid(980)}`);
 });
 
 test("words written for a place and not yet said to be wrong stop the hand-in, instead of being left out of it", () => {

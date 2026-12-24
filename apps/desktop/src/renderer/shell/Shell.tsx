@@ -4,7 +4,7 @@ import { useResource } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
-import { useSettleKept } from "../pages/task/send";
+import { useSettleAsks, useSettleKept } from "../pages/task/send";
 import { TodayPage } from "../pages/TodayPage";
 import { places, type Place } from "./places";
 import { Sidebar } from "./Sidebar";
@@ -18,11 +18,12 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const team = useResource("team");
   // On a Task page the page does it, knowing what is current there.
   useSettleKept(place.kind === "task" ? undefined : null);
+  useSettleAsks();
   const memberAt = (id: string) => team.data?.members.find(item => item.id === id);
   const nameOf = (at: Place): string => at.kind === "task" ? "上一个任务" : at.kind === "agent" ? memberAt(at.id)?.name ?? "今天" : places.find(item => item.kind === at.kind)!.name;
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
-    if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} />;
+    if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} />;
     const member = place.kind === "agent" ? memberAt(place.id) : undefined;
     return member ? <AgentPage key={member.id} member={member} onOpenAgent={openAgent} /> : <TodayPage onOpenAgent={openAgent} />;
   };

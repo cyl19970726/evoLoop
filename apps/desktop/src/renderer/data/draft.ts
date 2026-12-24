@@ -1,5 +1,11 @@
 import { ask } from "./store";
 
+/** Puts words into a draft from outside its box, or takes them out (empty): in the box, if one is on screen. */
+export function writeDraft(spaceId: string, key: string, text: string): void {
+  const box = DraftBox.shown(spaceId, key);
+  if (box) box.type(text); else void ask("draft.write", { spaceId, key, text });
+}
+
 /** What one input box shows of a draft, and what the person types into it. */
 export class DraftBox {
   /** The boxes on screen, so words put back into a draft from elsewhere appear there. */

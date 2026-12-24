@@ -17,6 +17,7 @@ import { AgentPage } from "./AgentPage";
 import { Age, NothingYet } from "./ReadState";
 import { refusalWords } from "./agent/words";
 import { useHeld } from "./today/held";
+import { Asks, useTaskAsks } from "./task/Asks";
 import { Before, type Tell } from "./task/Before";
 import { handInOf, observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
@@ -32,11 +33,11 @@ import { Use } from "./task/Use";
 
 type Back = { name: string; go: () => void };
 
-export function TaskPage({ taskId, back }: { taskId: string; /** The page it was opened from. */ back: Back }) {
+export function TaskPage({ taskId, back, onOpenAgent }: { taskId: string; /** The page it was opened from. */ back: Back; onOpenAgent: (memberId: string) => void }) {
   const read = useResource("task", taskId);
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
-      {read.data ? <Loaded detail={read.data} back={back} age={<Age read={read} />} />
+      {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} age={<Age read={read} />} />
         : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
     </div>
   );
@@ -49,7 +50,7 @@ function useNow(): number {
   return now;
 }
 
-function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: ReactNode }) {
+function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const { task, proposal } = detail, taskId = task.id;
   const members = useResource("team").data?.members ?? [];
@@ -75,7 +76,8 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
-  useSettleKept({ taskId, now: [delivery?.id ?? "", detail.revision.id] });
+  useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id] });
+  const asks = useTaskAsks(taskId);
   // While the person is reading or pressing here, what is under their hand stays: the change is offered instead.
   const [held, watch] = useHeld();
   const [shown, setShown] = useState(phase);
@@ -203,14 +205,19 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
             </Tabs>
           )}
         </section>
-        <Tabs value={right} onValueChange={setChosen} className="flex min-w-0 flex-1 flex-col @max-[860px]:min-h-[520px] @max-[860px]:flex-none">
+        {/* What is asked stands first: stacked, the column it is in goes above the other. */}
+        <Tabs value={right} onValueChange={setChosen} className={`flex min-w-0 flex-1 flex-col @max-[860px]:min-h-[520px] @max-[860px]:flex-none ${asks.shown ? "@max-[860px]:order-first @max-[860px]:border-b" : ""}`}>
+          <div className={asks.shown ? "max-h-[65%] flex-none overflow-y-auto border-b border-border px-5 py-4 @max-[860px]:max-h-none" : "hidden"}>
+            <Asks asks={asks} memberOf={sessionId => members.find(member => member.sessionIds.includes(sessionId))}
+              onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} />
+          </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before detail={detail} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before detail={detail} asks={asks.state} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
-          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} onOpenAgent={() => undefined} />}</TabsContent>
+          <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>

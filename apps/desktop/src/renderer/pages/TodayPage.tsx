@@ -17,7 +17,7 @@ import { useHeld } from "./today/held";
 import { progressOf, waitingId, waitingInOrder } from "./today/order";
 import { Doing, Done, Section } from "./today/Work";
 import { useTaskDetails } from "./today/useTaskDetails";
-import { agentOf, answeredHere, forget, remember, useCards, Waiting } from "./today/Waiting";
+import { agentOf, answeredHere, forget, remember, seenAnswered, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList } from "./today/Stopped";
 import { useStops } from "./today/useStops";
@@ -82,11 +82,7 @@ export function TodayPage({ onOpenAgent }: { onOpenAgent: (memberId: string) => 
   const { stops, released, readers: stopReaders } = useStops();
   // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
   const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
-  // A question that is gone says what the service lists as answered, and nothing where it lists nothing.
-  const answeredSeen = (id: string) => {
-    const answer = decisions.data?.recentlyAnswered?.find(item => item.id === id)?.answer;
-    return answer ? { line: `已经定了：${answer}`, below: null } : unseen;
-  };
+  const answeredSeen = (id: string) => seenAnswered(decisions.data, id);
   const releasedSeen = (id: string, name: string) => released(id.split(":")[1]!) ? { line: `${name}接着做了`, below: { question: name, answer: "接着做了" } } : unseen;
   const back = (id: string) => forget(spaceId, id);
   const asks = useSlots(new Set(waiting.map(waitingId)), !!open, answeredSeen, keep, back);

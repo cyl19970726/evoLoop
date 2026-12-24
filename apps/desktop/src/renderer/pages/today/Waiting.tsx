@@ -9,7 +9,8 @@ import { topicValue, watchTopic } from "../../data/store";
 import type { AppView } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { Question } from "../agent/Question";
-import { Kept, Line, Place, type Slots } from "./slots";
+import { Kept, Line, Place, unseen, type Seen, type Slots } from "./slots";
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { Stop } from "./useStops";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
 
@@ -32,6 +33,12 @@ export function remember(spaceId: string, item: Answered): void {
     }, (_before, message) => message);
   }
   answered.set(spaceId, [...answeredHere(spaceId), item]);
+}
+
+/** A question that is gone says what the service lists as answered, and nothing where it lists nothing. */
+export function seenAnswered(decisions: DecisionsForMe | null, id: string): Seen {
+  const answer = decisions?.recentlyAnswered?.find(item => item.id === id)?.answer;
+  return answer ? { line: `已经定了：${answer}`, below: null } : unseen;
 }
 
 const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
@@ -120,10 +127,10 @@ export function useCards(items: Item[], slots: Slots, stops: Stop[], everyStop: 
 
 const isStop = (id: string): boolean => id.startsWith("stop:");
 
-/** `gone`: what to say where a card was and its press did not take it; `said`: what was chosen elsewhere before a press here. */
-export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, onOpenAgent }: {
+/** `single`: one below the other, for a column too narrow for two. `gone`: what to say where a card was and its press did not take it; `said`: what was chosen elsewhere before a press here. */
+export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, onOpenAgent, single = false }: {
   cards: ReturnType<typeof useCards>; region: (element: HTMLElement | null) => (() => void) | undefined; renderStop: (stop: Stop) => ReactNode; gone: (id: string, name: string) => string; said: ReadonlyMap<string, string>;
-  now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void;
+  now: number; memberOf: (sessionId: string) => TeamMember | undefined; onOpenAgent: (memberId: string) => void; single?: boolean;
 }) {
   const online = useLink().state === "online";
   const { layout, byId, titles, slotsOf, done, everyStop, stops, items, held, next, spent } = cards;
@@ -172,7 +179,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
         {spent && <button type="button" onClick={event => cards.relayout(event.detail === 0)} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
       </h2>
       {layout.stops.length > 0 && <div className={`grid items-start gap-3.5 ${layout.stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.stops.map(place)}</div>}
-      {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
+      {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${!single && layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
       {layout.small.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
         {layout.small.map(id => {
           const item = byId.get(id);

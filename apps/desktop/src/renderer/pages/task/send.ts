@@ -1,10 +1,12 @@
 /** The hooks over `./kept`: kept like drafts on this computer, and asked about until the service has said. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatTarget, OperationStanding } from "../../../shared/bridge";
-import { DraftBox } from "../../data/draft";
-import { ask, useLink, useOperations, useSpace } from "../../data/hooks";
+import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
+import { DraftBox, writeDraft } from "../../data/draft";
+import { writeNote } from "../../data/note";
+import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { finished, going, heard, readKept, sayOnce, sayState, type Kept, type PageUp } from "./kept";
+import { askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -61,7 +63,84 @@ export function useSay(key: string, target: ChatTarget | null) {
   return { state: sayState(key, kept), trouble: wrong?.key === key ? wrong.words : null, send };
 }
 
-/** Clears the records no page will come back for, once it is known what became of them. Undefined: somewhere else does it now. */
+/** Who shows what did not get through, to be told when that list changes. */
+const lostWatchers = new Set<() => void>();
+const lostChanged = () => { for (const each of lostWatchers) each(); };
+/** Written down to be told; false: it could not be, and what it is about must be kept. */
+export async function tellLost(spaceId: string, about: string, lost: Lost): Promise<boolean> {
+  const written = await ask("draft.write", { spaceId, key: lostKey(about).slice(0, 200), text: JSON.stringify(lost) });
+  if (written.ok) lostChanged();
+  return written.ok;
+}
+
+/**
+ * Words left with a question that nothing asks any more, so that no card comes back for them: in its boxes, dropped when they are the answer
+ * that closed it, else told; sent from it, let go once the service has them, else told. A question of a running Turn is in no list of closed
+ * ones: it is over when it is no longer among those that wait.
+ */
+export function useSettleAsks() {
+  const { id: spaceId } = useSpace(), online = useLink().state === "online", read = useResource("decisions");
+  const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
+  const now = read.data && read.freshness === "current" ? JSON.stringify({
+    open: [...read.data.items, ...read.data.sessionQuestions ?? []].map(item => item.id),
+    closed: [...read.data.recentlyAnswered ?? [], ...read.data.recentlyExpired ?? []].map(item => [item.id, item.answer]),
+  }) : undefined;
+  useEffect(() => {
+    if (now === undefined || !online) return undefined;
+    let live = true;
+    const at = JSON.parse(now) as { open: string[]; closed: Array<[string, string | null]> };
+    const open = new Set(at.open), answers = new Map(at.closed);
+    void (async () => {
+      const typed = await ask("draft.under", { spaceId, prefix: "ask:" });
+      for (const { key, text } of typed.ok ? typed.value.drafts : []) {
+        const id = key.split(":")[1]!;
+        if (!live || open.has(id)) continue;
+        const line = answers.has(id) ? "一个问题上写了一半的话没发出去：它已经定了" : "一个问题现在不问了，你在它上面写的话在这里";
+        if (text.trim() !== answers.get(id) && !await tellLost(spaceId, key, { line, words: text })) continue;
+        writeDraft(spaceId, key, "");
+      }
+      const sent = await ask("draft.under", { spaceId, prefix: askSayKey("") });
+      for (const { key, text } of sent.ok ? sent.value.drafts : []) {
+        const kept = readKept(text);
+        // A card on screen hears for itself.
+        if (!live || !kept || going.has(kept.operationId) || DraftBox.shown(spaceId, key)) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "chat" });
+        if (!live || !answer.ok || answer.value.state === "pending") continue;
+        const fate = fateOfWords(answer.value, kept.said[1] === "handed");
+        if (fate !== "said") {
+          // While the question stands, its card says so and takes the words back.
+          if (open.has(key.slice(askSayKey("").length))) continue;
+          const line = fate === "refused" ? "一个问题上跟它说的话没发出去" : "一个问题上跟它说的话，不知道发出去没有，到对话里看一眼";
+          if (!await tellLost(spaceId, key, { line, words: kept.said[0]! })) continue;
+        }
+        else writeNote(askSaidNote(spaceId, key.slice(askSayKey("").length)), "说给它了");
+        writeDraft(spaceId, key, "");
+        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+      }
+    })();
+    return () => { live = false; };
+  }, [spaceId, online, now, operations]);
+}
+
+/** What did not get through and has not been seen yet; `seen` lets one go. */
+export function useLost(): [Array<Lost & { key: string }>, seen: (key: string) => void] {
+  const { id: spaceId } = useSpace(), [items, setItems] = useState<Array<Lost & { key: string }>>([]);
+  useEffect(() => {
+    let live = true;
+    const look = () => void ask("draft.under", { spaceId, prefix: lostKey("") }).then(reply => {
+      if (live && reply.ok) setItems(reply.value.drafts.flatMap(({ key, text }) => { const lost = readLost(text); return lost ? [{ key, ...lost }] : []; }));
+    });
+    lostWatchers.add(look);
+    look();
+    return () => { live = false; lostWatchers.delete(look); };
+  }, [spaceId]);
+  return [items, useCallback((key: string) => void ask("draft.write", { spaceId, key, text: "" }).then(lostChanged), [spaceId])];
+}
+
+/**
+ * Clears the records no page will come back for, once it is known what became of them. What did not get through is first written down as
+ * that, and told until the person has seen it. Undefined: somewhere else does it now.
+ */
 export function useSettleKept(page: PageUp | undefined) {
   const { id: spaceId } = useSpace(), online = useLink().state === "online";
   const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
@@ -69,17 +148,46 @@ export function useSettleKept(page: PageUp | undefined) {
   useEffect(() => {
     if (up === undefined || !online) return undefined;
     let live = true;
+    const at = JSON.parse(up) as PageUp;
+    // Through the box on screen when there is one, so that it shows what is written.
+    const read = async (key: string) => {
+      const shown = DraftBox.shown(spaceId, key)?.kept();
+      if (shown !== undefined) return shown;
+      const reply = await ask("draft.read", { spaceId, key });
+      return reply.ok ? reply.value.text : null;
+    };
+    /** `clear` lets the record go: only once what has to be told of it is written down. */
+    const settle = async (sent: Sent, kept: Kept, standing: OperationStanding, clear: () => unknown) => {
+      const lost = at && lostOf(sent, at.title, kept, standing);
+      if (lost && !await tellLost(spaceId, kept.operationId, lost)) return;
+      await clear();
+      if (standing.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+    };
     void (async () => {
       const found = await ask("draft.under", { spaceId, prefix: "task-" });
       for (const { key, text } of found.ok ? found.value.drafts : []) {
         const kept = readKept(text);
         if (!live || !kept) continue;
-        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: key.startsWith("task-say:") ? "chat" : "command" });
-        if (!live || !answer.ok || !finished(key, kept, answer.value, JSON.parse(up) as PageUp)) continue;
-        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
-        const box = DraftBox.shown(spaceId, key);
-        if (box) box.type("");
-        else void ask("draft.write", { spaceId, key, text: "" });
+        const say = key.startsWith("task-say:");
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: say ? "chat" : "command" });
+        if (!live || !answer.ok || !finished(key, kept, answer.value, at)) continue;
+        await settle(say ? "say" : key.endsWith(":use") ? "use" : "opinion", kept, answer.value, () => writeDraft(spaceId, key, ""));
+      }
+      // Words typed of an earlier delivery: its box is gone for good.
+      const typed = at && await ask("draft.under", { spaceId, prefix: `words:${at.taskId}:` });
+      for (const { key, text } of typed && typed.ok ? typed.value.drafts : []) {
+        if (!live || at!.now.includes(key.split(":")[2]!)) continue;
+        if (await tellLost(spaceId, key, { line: `任务“${at!.title}”上写了一半的话没发出去：交付换过了`, words: text })) writeDraft(spaceId, key, "");
+      }
+      // The verdict on a delivery is kept with the marks it was made from, not as a record of its own.
+      if (!at || !live) return;
+      const key = taskCheckKey(at.taskId), current = at.now.join(":").toLowerCase();
+      for (const { part, words } of partsSent(await read(key) ?? "")) {
+        const kept = readKept(words);
+        if (!live || !kept || part === current) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "command" });
+        if (!live || !answer.ok || answer.value.state === "pending") continue;
+        await settle("check", kept, answer.value, async () => { const text = await read(key); if (text !== null) writeDraft(spaceId, key, withoutPart(text, part)); });
       }
     })();
     return () => { live = false; };
