@@ -43,7 +43,11 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "draft.under": input => inSpace(input.spaceId, space => ({ drafts: space.store.draftsUnder(input.prefix) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.typed(input.key, input.text); return null; }),
     "place.read": input => inSpace(input.spaceId, space => ({ text: space.store.place(placeOf(input)) })),
-    "place.write": input => inSpace(input.spaceId, space => { space.store.setPlace(placeOf(input), input.text); return null; }),
+    "place.write": input => flat(input.spaceId, async space => {
+      space.store.setPlace(placeOf(input), input.text);
+      // Writing never throws (a full disk, say): whether it is there is read back, for the page that must not go on without it.
+      return space.store.place(placeOf(input)) === input.text ? done : { ok: false, error: { code: "NOT_KEPT", message: "没能记在这台电脑上。" } };
+    }),
     "external.open": async input => {
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };
@@ -67,6 +71,13 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "scene.undo": ({ spaceId, sessionId, ...body }) => flat(spaceId, space => space.engine.act<SceneUndone>(`/sessions/${sessionId}/scene/undo`, body)),
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
     "own.pullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSession>(`/own-sessions/${id}/pull-request`, body)),
+    "own.create": input => flat(input.spaceId, space => space.engine.actOnSession("/own-sessions", input.create)),
+    "own.retry": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/retry`, body)),
+    "own.resume": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/resume`, body)),
+    "own.find": input => flat(input.spaceId, space => space.engine.findOwn(input.id)),
+    "own.branches": input => flat(input.spaceId, space => space.engine.branches(input.repository, input.q)),
+    "own.ending": input => flat(input.spaceId, space => space.engine.ending(input.id)),
+    "own.end": ({ spaceId, id, end }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/end`, end)),
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {
