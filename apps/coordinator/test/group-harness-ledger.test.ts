@@ -7,7 +7,7 @@ import { GroupHarnessPump, type GroupHarnessDeps } from "../src/group-harness/pu
 import { withHarnessContext } from "../src/group-harness/context.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401", groupId = "50000000-0000-4000-8000-000000000001";
-const entry = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" } }])[0]!;
+const entry = groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "h", defect: { owner: "dev" } }])[0]!;
 
 test("each Turn's observation carries its platform writes and its sends around the gate", async () => {
   const observations: TurnObservation[] = [];

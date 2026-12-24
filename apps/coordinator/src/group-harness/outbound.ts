@@ -1,5 +1,6 @@
 // One message through the send gate (§5.5): who may send for the group, the history the rules read, the verdict, and its record.
 import { cursorAfter, outboundTextHash, type GroupOutbound, type GroupTarget, type NewOutbound, type StoredIncomingMessage } from "@evoloop/adapter-postgres/group-harness";
+import { acts } from "./configuration.js";
 import { DEFAULT_GATE_TUNING, judge, type GateTuning } from "./gate.js";
 
 export interface OutboundStore {
@@ -28,9 +29,12 @@ export const LATE_DETAIL_PREFIX = "闸门不可用时发出";
 
 /** observe: record what the rules would stop and send it all the same; enforce: stop it. */
 export type SendGateMode = "observe" | "enforce";
-/** A project enforces only when its enabled groupHarness entry says sendGate: "enforce"; no entry, a disabled one or the default: observe. */
-export function sendGateModeOf(entries: ReadonlyArray<{ projectId: string; enabled: boolean; sendGate: SendGateMode }>, projectId: string): SendGateMode {
-  return entries.some(entry => entry.enabled && entry.projectId === projectId && entry.sendGate === "enforce") ? "enforce" : "observe";
+/**
+ * A project enforces only when its groupHarness entry is enabled, acts (mode act) and says sendGate: "enforce"; no entry, a disabled one, one
+ * that only records, or the default: observe.
+ */
+export function sendGateModeOf(entries: ReadonlyArray<{ projectId: string; enabled: boolean; mode: "record" | "act"; sendGate: SendGateMode }>, projectId: string): SendGateMode {
+  return entries.some(entry => acts(entry) && entry.projectId === projectId && entry.sendGate === "enforce") ? "enforce" : "observe";
 }
 /** What the gate reads from the project's configuration for one group: its thresholds and the group's owners. */
 export interface GateSettings { tuning: GateTuning; owners: ReadonlyArray<{ senderId: string; label: string }> }

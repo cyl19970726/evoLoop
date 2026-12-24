@@ -1210,6 +1210,7 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   store: projectId => new PgGroupHarness(pool, projectId),
   orders: projectId => new PgGroupOrders(pool, projectId),
   incoming: projectId => new PgGroupOutbound(pool, projectId),
+  pruneLeftoverIncoming: (before, keep) => PgGroupOutbound.pruneLeftoverIncoming(pool, before, keep),
   takeovers: projectId => new PgGroupTakeovers(pool, projectId),
   post: async (entry, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await harnessPrincipal(entry.projectId, entry.actorId), entry.projectId, sessionId, content, messageId, operationId),
