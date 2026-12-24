@@ -9,6 +9,8 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { RuntimeNotSentError, RuntimeUnknownError, type RuntimeBinding } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
 import { SessionSteerLock } from "../src/runtime/session-steer-lock.js";
+import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
+import { followRuntimes } from "../src/scene/compose.js";
 import { registerSceneRoutes } from "../src/scene/routes.js";
 import { withTurnCopies } from "../src/scene/runtime.js";
 import { SceneService, type SceneChanged, type SceneDeps } from "../src/scene/service.js";
@@ -94,6 +96,29 @@ test("a start that did not happen leaves the Turn before it the latest; one whos
   w.put("b.txt", "two\n"); w.state.scene.onTurn(projectId, own, "turn-9", true); w.state.scene.onTurn(projectId, own, "turn-9", false);
   const late = (await w.get<SceneChanges>("changes")).body;
   assert.deepEqual([late.files.map(f => f.path), late.undo.available && late.undo.turnId], [["b.txt"], "turn-9"]);
+});
+test("a start refused because a Turn runs leaves that Turn's record as it is, also when it ends in between", async t => {
+  for (const between of [false, true]) {
+    const w = await world(t); w.state.engine.work = () => w.put("a.txt", "agent\n"); const { id } = await w.engine().startConversationTurn(w.binding(), "words", randomUUID());
+    w.state.engine.fail = new RuntimeNotSentError("turn/start", "busy");
+    const refused = w.engine().startTurn(w.binding(), "words", randomUUID()); if (between) w.state.scene.onTurn(projectId, own, id, false);
+    await assert.rejects(refused); if (!between) w.state.scene.onTurn(projectId, own, id, false); await w.state.scene.uncommitted(w.wt);
+    const { body } = await w.get<SceneChanges>("changes"); assert.deepEqual([body.files.map(f => f.path), body.undo.available && body.undo.turnId], [["a.txt"], id]);
+  }
+});
+test("the real Codex adapter behind the wrapper, against a stand-in for its program", async t => {
+  const w = await world(t), fixture = join(import.meta.dirname, "../../../packages/adapter-codex-app-server/test/fixture.mjs");
+  const adapter = withTurnCopies(new CodexAppServerAdapter({ executable: process.execPath, spawnArgs: [fixture, "full-sequence"], expectedVersion: "codex-cli 0.170.0", initializationTimeoutMs: 5_000 }), w.state.scene);
+  t.after(() => adapter.close()); await adapter.open();
+  const stop = followRuntimes(w.state.scene, { onWorkspaceUpdate: l => adapter.onWorkspaceUpdate(l), onRuntimeEvent: l => adapter.onEvent(l), onWorkspaceDisconnect: l => adapter.onDisconnect(l) }); t.after(stop);
+  const binding = await adapter.create({ actorId: "agent", sessionId: own, roleId: "role", projectId, cwd: "/tmp/evoloop-fixture", authorizationScope: "task:fixture", model: "gpt-6-sol", sandbox: "danger-full-access", approvalPolicy: "never" });
+  for (const n of [1, 2]) {
+    assert.equal((await adapter.qualifyConversationThread(binding)).available, true);
+    assert.equal((await adapter.startConversationTurn(binding, "words", randomUUID())).id, `turn-${n}`);
+    let reason = ""; for (let i = 0; i < 50 && reason !== "这一轮没有改文件"; i++) { await new Promise(done => setTimeout(done, 50)); reason = ((await w.get<SceneChanges>("changes")).body.undo as { reason: string }).reason; }
+    assert.equal(reason, "这一轮没有改文件", "its start, its number and its end were all seen");
+  }
+  assert.deepEqual(w.notes, []);
 });
 test("undo and take it back over HTTP; asked twice it happens once; the next Turn ends the offer", async t => {
   const w = await world(t), before = w.read("a.txt"), theirs = w.theirs();

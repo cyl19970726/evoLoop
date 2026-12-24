@@ -13,6 +13,7 @@ import { authenticate } from "../src/auth.ts";
 import { ProjectEventHub } from "../src/project-events/hub.ts";
 import { LIVE_TEXT_CHARS, LiveChatFeed } from "../src/project-events/live.ts";
 import { registerProjectEventRoutes } from "../src/project-events/routes.ts";
+import type { SceneChanged } from "../src/scene/service.ts";
 
 const projectId = randomUUID(), sessionId = randomUUID(), at = "2026-12-23T00:00:00.000Z";
 const entry = (actorId: string, over: Record<string, unknown> = {}) => ({ actorId, token: actorId,
@@ -46,6 +47,7 @@ async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBuffer
       return { rows, cursor: rows.at(-1)?.event.seq ?? after, head, reset: null, more: found.length > limit };
     },
   };
+  const scenes = new Set<(event: SceneChanged) => void>(), scene = { listeners: scenes, subscribe: (l: (event: SceneChanged) => void) => { scenes.add(l); return () => { scenes.delete(l); }; } };
   const startup = structuredClone(state.credentials), source = new Source(), live = new LiveChatFeed(source, 15), hub = new ProjectEventHub(reads, 15);
   const app = Fastify();
   app.setErrorHandler((error, _request, reply) => error instanceof ZodError ? reply.code(400).send({ code: "INVALID_INPUT" }) : reply.send(error)); // as server.ts does
@@ -55,11 +57,11 @@ async function start(over: { rows?: ProjectEventRow[]; floor?: number; maxBuffer
     if (!principal) return reply.code(401).send({ code: "UNAUTHENTICATED" });
     req.principal = req.headers["x-hub"] ? { ...principal, origin: "hub" } as never : principal;
   });
-  registerProjectEventRoutes(app, { service: { getProject: async () => { await state.admitting; return {}; } }, reads, hub, live, readCredentials: async () => { if (!state.credentials) throw new Error("half-written file"); return state.credentials; },
+  registerProjectEventRoutes(app, { service: { getProject: async () => { await state.admitting; return {}; } }, reads, hub, live, scene, readCredentials: async () => { if (!state.credentials) throw new Error("half-written file"); return state.credentials; },
     beatMs: 40, recheckMs: 25, ...(over.maxBufferedBytes ? { maxBufferedBytes: over.maxBufferedBytes } : {}), ...(over.drainMs ? { drainMs: over.drainMs } : {}) });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const port = (app.server.address() as AddressInfo).port, path = `/api/projects/${projectId}/events/stream`;
-  return { app, state, source, hub, live, port, path, url: `http://127.0.0.1:${port}${path}` };
+  return { app, state, source, hub, live, scene, port, path, url: `http://127.0.0.1:${port}${path}` };
 }
 type Service = Awaited<ReturnType<typeof start>>;
 /** A client that keeps every frame; `until` waits for one. */
@@ -153,6 +155,20 @@ test("chat: text with offsets for who may open the Session, nothing at all for w
     for (const l of s.source.breaks) l("gone");
     await full.until(() => full.of("chat.reset").length === 1);
     for (const c of [plain, scoped]) assert.deepEqual(c.kinds(), ["ready"]);
+  } finally { await s.app.close(); }
+});
+
+test("a change of a Session's scene goes only to who may open that Session, and stops with the connection", async () => {
+  const s = await start();
+  try {
+    const full = await open(s, "full"), plain = await open(s, "plain"), scoped = await open(s, "scoped");
+    for (const send of [...s.scene.listeners]) { send({ projectId: randomUUID(), sessionId, what: ["files"] }); send({ projectId, sessionId, what: ["changes", "files"] }); }
+    await full.until(() => full.of("scene.changed").length === 1);
+    const { at: _at, ...frame } = full.of("scene.changed")[0]!;
+    assert.deepEqual(frame, { kind: "scene.changed", sessionId, sessionKey: `owned:${sessionId}`, seatId: null, what: ["changes", "files"], id: null });
+    for (const c of [plain, scoped]) { const beats = c.of("beat").length; await c.until(() => c.of("beat").length > beats + 1); assert.deepEqual(c.kinds(), ["ready"]); }
+    for (const c of [full, plain, scoped]) c.close();
+    await full.until(() => s.scene.listeners.size === 0);
   } finally { await s.app.close(); }
 });
 

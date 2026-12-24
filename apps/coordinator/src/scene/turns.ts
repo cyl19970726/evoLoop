@@ -56,7 +56,7 @@ export class TurnMarks {
     if (this.current?.operationId === operationId) return !!startOf(this.current);
     let late = false;
     const work = this.serial(async () => {
-      if (this.current && !endOf(this.current)) this.current = null; // Its end was not seen.
+      this.displaced = this.current && !endOf(this.current) ? this.current : null;
       const snapshot = await this.shadow.snapshot();
       if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot);
       return !late;
@@ -76,6 +76,8 @@ export class TurnMarks {
     }
     return saved;
   }
+  /** The Turn that had not ended when the latest one was begun. */
+  private displaced: TurnRecord | null = null;
   private readonly boundLate = new Map<string, string>();
   /** The Turn has its number. */
   bound(operationId: string, turnId: string): Promise<void> {
@@ -103,7 +105,10 @@ export class TurnMarks {
   dropped(operationId: string): Promise<void> {
     return this.serial(async () => {
       if (this.current?.operationId !== operationId) return;
-      await this.shadow.setRef(this.current.ref, null); this.current = null;
+      await this.shadow.setRef(this.current.ref, null);
+      // It was refused because the Turn before it still runs: that one goes on, and may have ended meanwhile.
+      const back = this.current = this.displaced; this.displaced = null;
+      if (back?.turnId && this.endedBefore === back.turnId) void this.ended(back.turnId);
     }).catch(() => undefined);
   }
   ended(turnId: string): Promise<void> {
@@ -112,8 +117,8 @@ export class TurnMarks {
       if (turn && !turn.turnId) this.endedBefore = turnId; // Its number is not saved yet.
       if (!turn || turn.turnId !== turnId || endOf(turn)) return;
       this.lastTurnId = turnId;
-      this.over = turn.operationId;
-      await this.write(turn, "end", startOf(turn) ? await this.shadow.snapshot() : turn.marks.at(-1)!);
+      // It counts as running until its end is written, so that nobody reads it in between as one whose end was not seen.
+      try { await this.write(turn, "end", startOf(turn) ? await this.shadow.snapshot() : turn.marks.at(-1)!); } finally { this.over = turn.operationId; }
       await this.tidy();
     }).catch(error => this.deps.note(`the end of a Turn was not copied: ${words(error)}`));
   }
