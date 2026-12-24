@@ -60,15 +60,17 @@ function useWhere(first: Where, mover: RefObject<Mover | null>): [where: Where, 
 
 /** By project, the Task whose page was opened from here by keyboard, until the keyboard is back where it was pressed. */
 const leftBy = new Map<string, string>();
-/** After each drawing until it is there: the canvas draws a moment after the page. Not taken from where the reader has put it since. */
-function useComeBack(find: (taskId: string) => HTMLElement | null) {
+/**
+ * Looked for once, at the first drawing that is `drawn` (the canvas draws a moment after the page). Not there any more: let go all the same, or the
+ * keyboard would jump to it whenever it came up again. Not taken from where the reader has put it since.
+ */
+function useComeBack(drawn: boolean, find: (taskId: string) => HTMLElement | null) {
   const { id: spaceId } = useSpace();
   useEffect(() => {
-    const taskId = leftBy.get(spaceId);
+    const taskId = drawn ? leftBy.get(spaceId) : undefined;
     if (!taskId) return;
-    const free = document.activeElement === document.body, at = free ? find(taskId) : null;
-    if (at || !free) leftBy.delete(spaceId);
-    at?.focus({ preventScroll: true });
+    leftBy.delete(spaceId);
+    if (document.activeElement === document.body) find(taskId)?.focus({ preventScroll: true });
   });
 }
 
@@ -130,7 +132,7 @@ function Listed({ map, where, change, find, byKeys, onOpenTask }: { map: GoalMap
   const save = useRef(() => undefined as void);
   useLayoutEffect(() => { save.current = () => { clearTimeout(later.current); change({ listTop: at.current }); }; });
   useEffect(() => () => save.current(), []);
-  useComeBack(taskId => document.querySelector<HTMLElement>(`main button[data-task="${taskId}"]`));
+  useComeBack(true, taskId => document.querySelector<HTMLElement>(`main button[data-task="${taskId}"]`));
   const onTop = useCallback((top: number) => { at.current = top; clearTimeout(later.current); later.current = setTimeout(() => save.current(), 250); }, []);
   return <TaskList key={where.only ?? "all"} map={map} now={now} onlyOpen={where.onlyOpen} only={where.only} onAll={() => { byKeys.current = keyed(); at.current = 0; change({ only: null, listTop: 0 }); }} byKeys={byKeys} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
 }
@@ -204,7 +206,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     leftGoal.current = null;
   });
   // The page of a Task opened from the card, or from the drawing.
-  useComeBack(taskId => document.querySelector<HTMLElement>("[data-pop] [data-open]") ?? document.querySelector<HTMLElement>(`.goal-canvas [data-task="${taskId}"]`));
+  useComeBack(!!size, taskId => document.querySelector<HTMLElement>("[data-pop] [data-open]") ?? document.querySelector<HTMLElement>(`.goal-canvas [data-task="${taskId}"]`));
   // Only the drawing it opened takes the keyboard with it, not the next one.
   useEffect(() => { goalByKeys.current = false; byKeys.current = false; });
 

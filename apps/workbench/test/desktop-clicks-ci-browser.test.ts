@@ -2027,6 +2027,19 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     await row.waitFor({ state: "detached", timeout: 3_000 });
     await page.keyboard.press("Escape");
     await page.waitForFunction((task: string) => document.activeElement?.getAttribute("data-task") === task, id, { timeout: 3_000 });
+
+    // Gone by the time of coming back: nothing is waited for, and it does not take the keyboard when it is listed again.
+    const all = projectOf(600);
+    await row.press("Enter");
+    await row.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "resource:goalMap", read({ ...all, tasks: all.tasks.filter(task => task.id !== id) }));
+    await page.keyboard.press("Escape");
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
+    const back = page.locator(`main button[data-task="${id}"]`);
+    assert.equal(await back.count(), 0);
+    await push(page, "resource:goalMap", read(all));
+    await back.waitFor({ timeout: 3_000 });
+    assert.equal((await focused(page)).tag, "BODY");
   });
 
   await t.test("in a narrow window the whole stays readable, 卡住的 opens from the head, and 看全图 follows the window", async t => {
