@@ -411,6 +411,12 @@ test("a file and a directory of the same name: what the owner did there after th
   const four = await make({ "at/x.txt": "x\n" }, w => { gone(w, "at"); symlinkSync("a.txt", join(w.wt, "at")); }, w => { gone(w, "at"); w.put("at", "the owner's\n"); });
   assert.deepEqual([four.w.read("at"), four.done.undone], ["the owner's\n", ["a.txt"]]);
 });
+test("an empty directory that was left in the place of a file does not keep it from coming back; one with something in it does", async t => {
+  const w = await world(t, { at: "file\n", "a.txt": "1\n" }); await w.turn(() => { rmSync(join(w.wt, "at")); mkdirSync(join(w.wt, "at/deep/er"), { recursive: true }); w.put("a.txt", "agent\n"); });
+  assert.deepEqual([(await undo(w)).undone, w.read("at")], [["a.txt", "at"], "file\n"]);
+  await w.turn(() => { rmSync(join(w.wt, "at")); w.put(".gitignore", "*.log\n"); w.put("at/deep/mine.log", "agent\n"); }); const done = await undo(w);
+  assert.equal(why(done.kept, "at"), "later"); assert.equal(w.read("at/deep/mine.log"), "agent\n");
+});
 test("a file renamed out of a directory that cannot come back stays under its new name, also when it was edited", async t => {
   const make = async (more: (w: World) => void = () => {}) => { const w = await world(t, { "dir/x.txt": lines(20), "dir/y.txt": "y\n", "a.txt": "1\n" });
     await w.turn(() => { renameSync(join(w.wt, "dir/x.txt"), join(w.wt, "moved.txt")); rmSync(join(w.wt, "dir"), { recursive: true }); rmSync(join(w.wt, "moved.txt")); w.put("moved.txt", `${lines(20)}agent\n`); w.put("dir", "a file now\n"); w.put("a.txt", "agent\n"); more(w); }); return w; };

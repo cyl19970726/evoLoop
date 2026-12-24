@@ -263,7 +263,9 @@ export class UndoJournal {
       if (!resume) for (const { path } of todo) await this.writable(path);
       for (const change of [...todo].sort((a, b) => Number(!!a.after) - Number(!!b.after) || (a.after ? 0 : b.path.length - a.path.length))) {
         await this.deps.beforeSwap?.(change.path);
-        const at = join(shadow.worktree, change.path), info = await entryAt(shadow.worktree, change.path), was = seen.get(change.path);
+        const at = join(shadow.worktree, change.path), found = await entryAt(shadow.worktree, change.path), was = seen.get(change.path);
+        // An empty directory in the place of a file that comes back is nothing, and goes.
+        const info = found?.isDirectory() && change.after && !was && await clear(at) ? null : found;
         if ((info?.mtimeMs ?? null) !== (was?.mtimeMs ?? null) || (info?.size ?? null) !== (was?.size ?? null)) {
           if (resume) { left.push(change.path); continue; }
           throw new DomainError("SCENE_CHANGED", "撤销的时候文件又变了，已经退回原样，请重新看一遍");
@@ -317,6 +319,14 @@ async function put(from: string, at: string): Promise<void> {
     const beside = `${at}.evoloop-scene`;
     try { if ((await lstat(from)).isSymbolicLink()) await symlink(await readlink(from), beside); else await copyFile(from, beside, constants.COPYFILE_FICLONE); await rename(beside, at); } catch (failure) { await rm(beside, { force: true }); throw failure; }
   }
+}
+/** Takes a directory away that has nothing but directories in it. */
+async function clear(at: string): Promise<boolean> {
+  const inside = await readdir(at, { withFileTypes: true, recursive: true });
+  if (!inside.every(item => item.isDirectory())) return false;
+  // One by one, so that a file somebody writes in there meanwhile stops it.
+  for (const dir of [...inside.map(item => join(item.parentPath, item.name)).sort((a, b) => b.length - a.length), at]) if (!await rmdir(dir).then(() => true, () => false)) return false;
+  return true;
 }
 async function drop(at: string, root: string): Promise<void> {
   await rm(at, { force: true });
