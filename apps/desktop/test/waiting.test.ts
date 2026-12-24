@@ -1,0 +1,103 @@
+/** The one number of what waits for the person: the application's icon, the project menu, and the number beside 今天. */
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { Client } from "../src/main/client";
+import type { Snapshot } from "../src/shared/bridge";
+import type { GoalMap, GoalMapTask } from "../src/shared/goal-map";
+import type { ResourceTypes } from "../src/shared/resources";
+import type { TeamView } from "../src/shared/team";
+import { settledTasks, sinceStop, stateOfStop, todayCount } from "../src/shared/waiting";
+import { goalMap } from "./fixture/goal-map";
+import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
+import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
+
+const stuck = uuid(204);
+/** Three Tasks wait, one of them also listed as a decision; one agent is stopped and can be set going. */
+async function waits(t: TestContext) {
+  const from = await service(t);
+  (from.tokens.get(token)! as { decisions?: boolean }).decisions = true;
+  const map = goalMap(8, Date.now());
+  const task = (n: number): GoalMapTask => ({ ...map.tasks[0]!, id: uuid(700 + n), place: n < 3 ? "waiting_you" : "doing", since: null });
+  from.goalMap = { ...map, truncated: false, tasks: [task(0), task(1), task(2), task(3)] };
+  from.decisions = [{ ...from.decisions[0]!, taskId: uuid(700) }, from.decisions[1]!];
+  from.routes = (_method, path) => path === `/runtime/sessions/${stuck}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/sessions/${stuck}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: "RECOVERY_BLOCKED", detail: "会话停住了。", observedAt: new Date().toISOString(), canRelease: true } } : null;
+  return from;
+}
+/** Two decisions, two Tasks that are not among them, one stop. */
+const all = 5;
+const tuned = (tallyMs: number) => ({ tuning: { gatherMs: 5, spacingMs: 0, tallyMs, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, link: { firstWaitMs: 20, silenceMs: 2000 } } });
+const maps = (from: FakeService, project: string) => from.requests.filter(path => path.startsWith(`/api/projects/${project}/goal-map`)).length;
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+const changed = (from: FakeService, project = projectId) => from.emit({ kind: "object.changed", objectType: "task", objectId: uuid(702), revision: 2, seatId: null, sessionId: null } as never, project);
+
+/** What 今天 and the number beside it work out, from what the pages are given. */
+async function beside(app: Client, spaceId: string): Promise<number | null> {
+  const current = <T>(name: "decisions" | "goalMap" | "team" | "me") => see<T>(app, spaceId, { name }).until(item => item.freshness === "current", name);
+  const decisions = await current<DecisionsForMe>("decisions"), map = await current<GoalMap>("goalMap"), team = await current<TeamView>("team"), me = await current<ResourceTypes["me"]>("me");
+  const stops = team.data!.members.filter(member => member.state === "blocked" && member.chat);
+  let ready = 0;
+  for (const member of stops) {
+    const read: Snapshot<ResourceTypes["recovery"]> = await see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: member.sessionId! }).until(item => item.data !== null);
+    if (stateOfStop(sinceStop(read), me.data!.mayRelease) === "ready") ready += 1;
+  }
+  return todayCount(decisions.data, settledTasks(undefined, decisions, map), map, { decisions: false, map: false }, ready);
+}
+
+test("the icon, the project menu and the number beside 今天 are one number, open or not", async t => {
+  const from = await waits(t), totals: number[] = [];
+  from.tokens.get(token)!.projectIds = [projectId, otherProjectId];
+  const dir = tempDir(t), app = client(t, dir, testCipher, { ...tuned(5), onWaiting: total => totals.push(total) }), seen = seeApp(app);
+  const first = await signedIn(app, from), second = app.view().spaces[1]!.id;
+  await seen.until(item => item.waiting[first] === all && item.waiting[second] === all, "both projects");
+  assert.equal(totals.at(-1), 2 * all);
+  // Nobody looks at either map: none of it is kept on this computer.
+  const stored = () => readdirSync(join(dir, "spaces")).filter(name => name.endsWith(".sqlite")).map(name => {
+    const db = new DatabaseSync(join(dir, "spaces", name), { readOnly: true }), found = db.prepare("SELECT count(*) AS n FROM resource WHERE name = 'goalMap'").get()!.n; db.close(); return found;
+  });
+  assert.deepEqual(stored(), [0, 0]);
+  assert.equal(await beside(app, first), all);
+  await pause(50);
+  assert.equal(seen.last!.waiting[first], all);
+  assert.equal(totals.at(-1), 2 * all);
+
+  // The one in the background reads the map again for a change, not at once but not lost either.
+  app.stop();
+  const slow = client(t, dir, testCipher, tuned(400)), again = seeApp(slow);
+  await slow.start();
+  await again.until(item => item.waiting[second] === all, "read once after connecting");
+  const before = maps(from, otherProjectId);
+  from.goalMap = { ...from.goalMap!, tasks: from.goalMap!.tasks.slice(0, 2) };
+  changed(from, otherProjectId); changed(from, otherProjectId); changed(from, otherProjectId);
+  await pause(100);
+  assert.equal(maps(from, otherProjectId), before, "held back");
+  await again.until(item => item.waiting[second] === all - 1, "and read after the last change");
+  assert.equal(maps(from, otherProjectId), before + 1, "once for all of them");
+});
+
+test("what the person settles here is off the number at once, and no number is given without a connection or a whole reading", async t => {
+  const from = await waits(t), totals: number[] = [], app = client(t, tempDir(t), testCipher, { ...tuned(60_000), onWaiting: total => totals.push(total) }), seen = seeApp(app);
+  const spaceId = await signedIn(app, from);
+  await seen.until(item => item.waiting[spaceId] === all);
+  // Accepted here: the map is read again without waiting out the minute.
+  from.goalMap = { ...from.goalMap!, tasks: from.goalMap!.tasks.filter(task => task.id !== uuid(702)) };
+  await app.opened(spaceId)!.engine.run({ type: "task.observation.record", operationId: uuid(900) });
+  await seen.until(item => item.waiting[spaceId] === all - 1, "off at once");
+
+  from.goalMap = { ...from.goalMap!, truncated: true };
+  await app.opened(spaceId)!.engine.run({ type: "task.observation.record", operationId: uuid(901) });
+  await seen.until(item => !(spaceId in item.waiting), "not all of it was read: no number");
+  assert.equal(totals.at(-1), 0);
+
+  from.goalMap = { ...from.goalMap!, truncated: false };
+  await app.opened(spaceId)!.engine.run({ type: "task.observation.record", operationId: uuid(902) });
+  await seen.until(item => item.waiting[spaceId] === all - 1);
+  await from.close();
+  await seeLink(app, spaceId).until(item => item.state !== "online");
+  await seen.until(item => !(spaceId in item.waiting), "offline: no number, and none from before");
+  assert.equal(totals.at(-1), 0);
+});

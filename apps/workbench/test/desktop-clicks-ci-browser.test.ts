@@ -685,6 +685,16 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.doesNotMatch(await page.getByRole("main").innerText(), /要你点/);
   });
 
+  await t.test("the open project's row in the menu gives the number beside 今天, another project's the one counted for it", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const here = "a".repeat(32), there = "b".repeat(32), space = (id: string, projectTitle: string) => ({ id, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle, actorId: "owner" });
+    await push(page, "app", { spaces: [space(here, "示例项目"), space(there, "另一个项目")], currentId: here, waiting: { [here]: 9, [there]: 4 }, notice: null, storage: null });
+    assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
+    await page.getByRole("button", { name: "示例项目" }).click();
+    await page.getByRole("menuitem", { name: /示例项目.*1 件等你/ }).waitFor({ timeout: 3_000 });
+    await page.getByRole("menuitem", { name: /另一个项目.*4 件等你/ }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("with what waits not read, the sidebar gives no number for it, and offline the chat says it cannot tell", async t => {
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
     const entries = page.getByRole("navigation", { name: "入口" });
