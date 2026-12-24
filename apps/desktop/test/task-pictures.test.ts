@@ -66,6 +66,14 @@ async function pictures(app: ReturnType<typeof client>, spaceId: string): Promis
 }
 const told = (found: TaskPictures) => found.pictures.map(item => [item.path, item.side, item.evidence, item.bytes ? [...item.bytes].length : item.problem]);
 
+test("a Document's revision gives its own attachments and no other document's", async t => {
+  const { app, spaceId, lists, files } = await open(t);
+  const reply = await requestHandler(app, async () => undefined)("document.pictures", { spaceId, documentId: bad, revisionId: uuid(721) }) as { ok: boolean; value: TaskPictures };
+  assert.equal(reply.ok, true);
+  assert.deepEqual(reply.value.pictures.map(item => item.path), ["changed.png", "page.png"]);
+  assert.deepEqual([lists, files.sort()], [[bad], ["changed.png", "page.png"]]);
+});
+
 test("only what the revision fixes is read, and only what is the same as it lists is handed to the page", async t => {
   const { app, spaceId, lists, files, older } = await open(t);
   older.add(good);

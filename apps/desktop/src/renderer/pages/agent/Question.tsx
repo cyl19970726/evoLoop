@@ -108,7 +108,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     onPress?.(parts.map(part => part.title).join(" / "), said);
     // Words of one's own are written down with their operation: a question gone later is then not told as words that never left.
     const own = parts.filter(part => part.other).flatMap(part => [askWordsKey(pendingId(pending), part.id), answers[part.id]!]);
-    const record = askSentKey(pendingId(pending)), operationId = crypto.randomUUID();
+    const operationId = crypto.randomUUID(), record = askSentKey(pendingId(pending), operationId);
     if (own.length) writeDraft(spaceId, record, JSON.stringify({ operationId, said: own }));
     const reply = await ask("command.run", { spaceId, command: own.length ? { ...command, operationId } : command });
     if (own.length && !(reply.ok && reply.value.status === "unconfirmed")) writeDraft(spaceId, record, "");
