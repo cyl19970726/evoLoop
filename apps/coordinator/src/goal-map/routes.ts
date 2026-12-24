@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
+import { hasDecisionAuthority, hasPermission, type Principal } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
 import { goalMapQuerySchema, type GoalMap } from "@evoloop/contracts/goal-map";
@@ -15,7 +15,8 @@ export async function readGoalMap(pool: Pool, projectId: string, principal: Prin
   const canReview = hasDecisionAuthority(principal, projectId, "task");
   const facts = await readGoalMapFacts(pool, projectId,
     { actorId: principal.actorId, subject: canReview ? principal.decisionSubject ?? null : null }, limit);
-  return buildGoalMap(facts, { actorId: principal.actorId, canReview }, new Date().toISOString(), timeZone);
+  const reader = { actorId: principal.actorId, canReview, canAccept: hasPermission(principal, projectId, "task"), human: principal.identityKind === "human" };
+  return buildGoalMap(facts, reader, new Date().toISOString(), timeZone);
 }
 
 /** `GET /api/projects/:projectId/goal-map?timeZone=`: read only, under the project's read permission. */
