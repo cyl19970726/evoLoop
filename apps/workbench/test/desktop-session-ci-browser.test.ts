@@ -193,4 +193,160 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByRole("heading", { name: "核对口径" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: /新会话/ }).count(), 0);
   });
+
+  const offered = (repositories: unknown[]) => read({ allowed: true, reason: null, repositories, terminal: false,
+    models: [{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一个模型", runtime: "codex", default: false }] });
+  const starting = { "resource:ownOptions": offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]), "resource:ownSessions": sessions };
+  /** The service's side of making one: `window.lost` while no answer comes back. */
+  const making = (page: any) => page.evaluate((made: unknown) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: any) => {
+      const reply = await request(name, input);
+      if (name === "own.branches") return { ok: true, value: [{ name: "fix/a", lastAt: "2025-12-31T02:00:00Z", checkedOutAt: null }, { name: "fix/b", lastAt: "2025-12-30T02:00:00Z", checkedOutAt: "/elsewhere" }] };
+      if (name !== "own.create") return reply;
+      return (window as any).lost ? { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } } : { ok: true, value: { ...made as object, id: input.create.id } };
+    };
+  }, session(20, "金额换行了", { state: "preparing", firstMessage: { messageId: uuid(2), text: "金额换行了，修一下" } }));
+
+  await t.test("a new one is made with what was chosen, and its page is gone into", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    const rows = page.getByRole("region", { name: "接着做" }).getByRole("button");
+    await rows.first().waitFor({ timeout: 5_000 });
+    // The ones put aside are picked up here; the ones ended are not offered.
+    assert.deepEqual((await rows.allInnerTexts()).map((item: string) => item.split("\n")[0]), ["导出退款记录", "登录页修一下", "还在建的", "没建成的", "核对口径", "先放下的"]);
+    const box = page.getByRole("textbox", { name: "第一句话" }), send = page.getByRole("button", { name: "发送" });
+    assert.ok(await send.isDisabled());
+    await box.fill("金额换行了，修一下");
+    await page.getByRole("button", { name: "怎么开：另开一份代码改" }).click();
+    await page.getByRole("menuitem", { name: /接着已有的分支改/ }).click();
+    assert.equal(await page.getByRole("menuitem", { name: /fix\/b/ }).getAttribute("aria-disabled"), "true");
+    await page.getByRole("textbox", { name: "找分支" }).pressSequentially("fix");
+    await page.getByRole("menuitem", { name: /fix\/a/ }).click();
+    assert.equal((await sent("own.branches")).at(-1).q, "fix");
+    await page.getByRole("button", { name: "模型：示例模型" }).click();
+    await page.getByRole("menuitem", { name: "另一个模型" }).click();
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    await page.getByText("金额换行了，修一下").waitFor({ timeout: 5_000 });
+    const { create } = (await sent("own.create"))[0];
+    assert.deepEqual({ ...create, operationId: 0, id: 0, messageId: 0 }, { operationId: 0, id: 0, messageId: 0, text: "金额换行了，修一下", mode: "branch_existing", repositoryId: "r", branch: "fix/a", model: "n" });
+    assert.deepEqual((await sent("draft.write")).at(-1).text, "");
+    // What was chosen stays for the next one, the branch apart.
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("button", { name: "模型：另一个模型" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "怎么开：接着已有的分支改" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("textbox", { name: "第一句话" }).inputValue(), "");
+  });
+
+  await t.test("with no answer the words stay, and sent again they go under the same numbers", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await page.getByRole("button", { name: "模型：示例模型" }).waitFor({ timeout: 5_000 });
+    await box.fill("金额换行了，修一下");
+    await page.evaluate(() => { (window as any).lost = true; });
+    await box.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "不会建出两个" }).waitFor({ timeout: 5_000 });
+    assert.equal(await box.inputValue(), "金额换行了，修一下");
+    // Written down before it left, so a restart sends the same.
+    const order = await page.evaluate(() => (window as any).sent.map((item: any) => item[0]).filter((name: string) => name === "place.write" || name === "own.create"));
+    assert.deepEqual(order.slice(-2), ["place.write", "own.create"]);
+    await page.evaluate(() => { (window as any).lost = false; });
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    const [first, second] = await sent("own.create");
+    assert.deepEqual(second, first);
+  });
+
+  await t.test("one that is in the list after all, though no answer came, is not sent again after a restart", async t => {
+    const sentBefore = { ids: { operationId: uuid(3), id: uuid(601), messageId: uuid(4) }, body: { text: "金额换行了，修一下", mode: "talk", model: "m" } };
+    const { page } = await open(t, dist, { chat: chat(), resources: starting, drafts: { "new-session": "金额换行了，修一下" } });
+    await remembered(page, { mode: "talk", repositoryId: null, branch: null, model: "m", sent: sentBefore });
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("button", { name: "模型：示例模型" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (document.querySelector("textarea[aria-label=第一句话]") as HTMLTextAreaElement).value === "", undefined, { timeout: 5_000 });
+  });
+
+  await t.test("with no repository there is only talking", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": offered([]), "resource:ownSessions": read([]) } });
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("textbox", { name: "第一句话" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: /^仓库/ }).count(), 0);
+    assert.equal(await page.getByRole("region", { name: "接着做" }).count(), 0);
+  });
+
+  await t.test("one that was never made is tried again; one put aside or over has no box and says what can be done", async t => {
+    const all = read([session(4, "没建成的", { state: "failed", problem: "准备命令没跑过。" }), session(6, "先放下的", { state: "kept" }), session(7, "结束了的", { state: "ended" })]);
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": all } });
+    await enter(page, "没建成的");
+    await page.getByRole("status").filter({ hasText: "没建成：准备命令没跑过。" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "再试" }).click();
+    await page.getByRole("button", { name: "再试" }).click();
+    const [first, second] = await sent("own.retry");
+    assert.equal(first.id, uuid(604));
+    assert.deepEqual(second, first, "pressed again with nothing changed, it is the same request");
+    // The ones put aside are reached from the page of a new one.
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("region", { name: "接着做" }).getByRole("button", { name: /先放下的/ }).click();
+    await page.getByRole("button", { name: "接着做", exact: true }).click();
+    assert.equal((await sent("own.resume"))[0].id, uuid(606));
+    assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).count(), 0);
+    await push(page, "resource:ownSessions", { ...all, data: [session(6, "先放下的", { version: 2 }), session(7, "结束了的", { state: "ended" })] });
+    await page.getByRole("textbox", { name: "给它发消息" }).waitFor({ timeout: 5_000 });
+  });
+
+  /** The service's side of ending: what stands, and `window.moved` when the files changed since that was read. */
+  const ends = (page: any, stands: unknown) => page.evaluate((given: unknown) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: unknown) => {
+      const reply = await request(name, input);
+      if (name === "own.ending") return { ok: true, value: given };
+      if (name !== "own.end") return reply;
+      return (window as any).moved ? { ok: false, error: { code: "CHANGES_MOVED", message: "改动在你看的时候又变了，再看一眼。" } } : { ok: true, value: {} };
+    };
+  }, stands);
+  const standing = { changes: { files: 3, added: 24, removed: 9 }, unpushed: 0, checks: { command: "npm test", passed: true, staleSinceChange: false },
+    services: [{ pid: 1, name: "vite", port: 5173 }], terminals: [{ id: "t", title: "终端" }], tree: "abc" };
+
+  await t.test("ending shows what stands, and each way is sent for what was shown; throwing changes away asks again", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
+    await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await dialog.getByRole("listitem").allInnerTexts()).map((item: string) => item.replace(/\s+/g, " ").trim()),
+      ["3 个文件，还没提交 +24 −9", "检查 通过", "开发服务 结束后停掉", "终端 1 结束后关掉"]);
+    assert.equal(await dialog.getByRole("button", { name: "结束会话" }).count(), 0, "with changes there is no plain ending");
+    await dialog.getByRole("button", { name: /丢掉这些改动/ }).click();
+    const sure = page.getByRole("alertdialog", { name: "丢掉 3 个文件的改动？" });
+    await sure.getByRole("button", { name: "取消" }).click();
+    assert.equal((await sent("own.end")).length, 0);
+    await page.evaluate(() => { (window as any).moved = true; });
+    await dialog.getByRole("button", { name: /提交并创建 PR/ }).click();
+    await dialog.getByRole("alert").filter({ hasText: "又变了" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.ending")).length, 2, "read when opened, and again after it had moved");
+    await page.evaluate(() => { (window as any).moved = false; });
+    await dialog.getByRole("button", { name: /丢掉这些改动/ }).click();
+    await sure.getByRole("button", { name: "丢掉并结束" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    const asked = (await sent("own.end")).map(({ id, end }: any) => ({ id, ...end, operationId: typeof end.operationId }));
+    assert.deepEqual(asked, ["pull_request", "discard"].map(how => ({ id: uuid(605), operationId: "string", expectedVersion: 1, expectedTree: "abc", how })));
+  });
+
+  await t.test("with nothing left it is simply ended, or put aside", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: own });
+    await ends(page, { changes: { files: 0, added: 0, removed: 0 }, unpushed: 0, checks: null, services: [], terminals: [], tree: "abc" });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束这个会话" });
+    await dialog.getByRole("button", { name: /先留着/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByRole("button", { name: /PR|丢掉/ }).count(), 0);
+    await dialog.getByRole("button", { name: "结束会话" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal((await sent("own.end"))[0].end.how, "plain");
+  });
 });

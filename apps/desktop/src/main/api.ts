@@ -56,11 +56,19 @@ export class Api {
     return this.deps.fetch(this.deps.origin + path, { ...init, redirect: "error", credentials: "omit", cache: "no-store",
       headers: { Accept: "application/json", ...init.headers, Authorization: `Bearer ${this.deps.token}` } });
   }
+  /** A WebSocket of the service, under the same token. It takes no `Origin`, and only the main process can make one. */
+  socket(path: string): WebSocket {
+    if (this.deps.token === null) throw new Error("no token yet");
+    // The header is Node's own addition to the standard constructor; the service takes the token nowhere else.
+    return new (WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket)(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` } });
+  }
   read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }
   /** An `UnreachableError` here says nothing about whether it was done. */
   write<T>(path: string, body: unknown, timeoutMs = this.deps.timeoutMs ?? 15_000): Promise<T> {
     return this.exchange(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }, timeoutMs);
   }
+  /** As a write: an `UnreachableError` says nothing about whether it was done. */
+  remove<T>(path: string): Promise<T> { return this.exchange(path, { method: "DELETE" }, this.deps.timeoutMs ?? 15_000); }
   /** A picture, by the types the service itself takes for one, and no more of it than the service keeps. What is not wanted is not read to its end. */
   async picture(path: string): Promise<Picture> {
     const stop = new AbortController(), signal = AbortSignal.any([stop.signal, AbortSignal.timeout(this.deps.timeoutMs ?? 30_000)]);

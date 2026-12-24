@@ -1,3 +1,6 @@
+import type { Terminal, TerminalList, TerminalOpenRequest } from "@evoloop/contracts/terminal";
+import type { TerminalPush } from "../shared/terminal";
+import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
@@ -8,9 +11,9 @@ import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
-import { resourceFits, sceneFits } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
@@ -21,6 +24,8 @@ import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
+import { duplexOver } from "./tunnel";
+import { Terminals } from "./terminals";
 import type { Store } from "./store";
 import { withSessionState } from "./team";
 
@@ -109,6 +114,10 @@ export class Space {
   private readonly seats: SeatChats;
   private readonly outbox: Outbox;
   private readonly scenes = new Scenes();
+  private readonly terminals = new Terminals({
+    socket: (sessionId, id) => this.deps.api.socket(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/terminals/${id}/io`)),
+    list: async sessionId => { const reply = await this.listTerminals(sessionId); return reply.ok ? reply.value : null; },
+  });
   /** What has been logged once as not put together as agreed. */
   private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
@@ -169,6 +178,7 @@ export class Space {
   halt(error: Failure): void { this.link.halt(error); }
   /** `deleting`: nothing more is written to the copy. */
   close(deleting = false): void {
+    this.terminals.stop();
     if (deleting) this.chats.abandon(); else this.chats.close();
     this.outbox.close();
     this.seats.close();
@@ -479,6 +489,22 @@ export class Space {
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   watchScene(sessionId: string, listener: (push: ScenePush) => void): () => void { return this.scenes.watch(sessionId, listener); }
+
+  // ---- Terminals of one's own sessions -------------------------------------------------------------------------------------------
+
+  watchTerminal(sessionId: string, id: string, listener: (push: TerminalPush) => void): () => void { return this.terminals.watch(sessionId, id, listener); }
+  typeInTerminal(sessionId: string, id: string, data: string): void { this.terminals.input(sessionId, id, data); }
+  resizeTerminal(sessionId: string, id: string, cols: number, rows: number): void { this.terminals.resize(sessionId, id, { cols, rows }); }
+  listTerminals(sessionId: string): Promise<Reply<TerminalList>> { return this.ask("terminals", `/sessions/${sessionId}/terminals`, terminalsFit); }
+  async openTerminal(sessionId: string, request: TerminalOpenRequest): Promise<Reply<Terminal>> {
+    const reply = await this.act<Terminal>(`/sessions/${sessionId}/terminals`, request);
+    return !reply.ok || terminalFits(reply.value) ? reply : { ok: false, error: this.unfit("terminal").failure };
+  }
+  async closeTerminal(sessionId: string, id: string): Promise<Reply<null>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有关。" } };
+    try { await this.deps.api.remove(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/terminals/${id}`)); return { ok: true, value: null }; }
+    catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这些没有存在这台电脑上。" } };
     try {
@@ -496,6 +522,30 @@ export class Space {
       this.touched({ name: "ownSessions" }, 0);
       return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** Making, retrying or taking up again a session of one's own: the answer is that session. */
+  async actOnSession(path: string, body: unknown): Promise<Reply<OwnSession>> {
+    const reply = await this.act<OwnSession>(path, body);
+    return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
+  }
+  /** Asked of the service each time: which of them are in use changes without a word. */
+  branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
+    return this.ask("ownBranches", `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`, branchesFit);
+  }
+  /** What there is to deal with before one is ended, as it is at this moment. */
+  ending(id: string): Promise<Reply<OwnSessionEnding>> { return this.ask("ownEnding", `/own-sessions/${id}/ending`, endingFits); }
+  private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean): Promise<Reply<T>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
+    try {
+      const value = await this.deps.api.read<T>(projectPath(this.deps.info.projectId, path));
+      if (!fits(value)) throw this.unfit(name);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A connection to a port a session's own development server listens on, on the service's machine. */
+  openTunnel(sessionId: string, port: number): Promise<Duplex> {
+    if (!this.mayRead()) return Promise.reject(new Error("offline"));
+    return duplexOver(this.deps.api.socket(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/scene/ports/${port}/tunnel`)));
   }
   async documentWords(documentId: string, revisionId: string): Promise<Reply<{ words: string; html: boolean; whole: boolean }>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份文档没有存在这台电脑上。" } };

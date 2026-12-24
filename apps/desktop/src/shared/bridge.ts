@@ -4,6 +4,9 @@
  *
  * Every call and subscription names its `spaceId`, so words typed for one project can never reach another after a switch.
  */
+import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
+import type { TerminalPush } from "./terminal";
+import { previewPath, previewPort, previewRect, type PickedElement, type PreviewState, type PreviewStill } from "./preview";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { ImageType } from "@evoloop/contracts/session-media";
@@ -11,7 +14,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
@@ -175,6 +178,10 @@ export const topicSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("operations"), spaceId }),
   /** What to read again of one session's scene. */
   z.strictObject({ kind: z.literal("scene"), spaceId, sessionId: z.uuid() }),
+  /** Where one session's preview stands: its address, its title, whether it is loading. */
+  z.strictObject({ kind: z.literal("preview"), spaceId, sessionId: z.uuid() }),
+  /** One terminal's output. Watching attaches to it; leaving detaches and ends nothing. */
+  z.strictObject({ kind: z.literal("terminal"), spaceId, sessionId: z.uuid(), id: z.uuid() }),
 ]);
 export type Topic = z.infer<typeof topicSchema>;
 export type TopicMessage<T extends Topic> =
@@ -184,6 +191,8 @@ export type TopicMessage<T extends Topic> =
   : T extends { kind: "chat" } ? ChatPush
   : T extends { kind: "operations" } ? PendingOperation[]
   : T extends { kind: "scene" } ? ScenePush
+  : T extends { kind: "preview" } ? PreviewState
+  : T extends { kind: "terminal" } ? TerminalPush
   : never;
 
 // ---- Requests: one answer each -------------------------------------------------------------------------------------------------
@@ -271,7 +280,31 @@ export const requestSchemas = {
   "scene.undo": sceneUndoRequest.extend({ spaceId, sessionId: z.uuid() }),
   "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
   /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
+  /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
+  "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
+  "preview.hide": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  /** A picture of it, which is then out of the way until `preview.live`. */
+  "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
+  "preview.live": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  /** Terminals (contracts/terminal.ts). What is typed and the size go over the connection that watching made. */
+  "terminal.list": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "terminal.open": z.strictObject({ spaceId, sessionId: z.uuid(), open: terminalOpenRequest }),
+  "terminal.close": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid() }),
+  "terminal.input": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), data: z.string().max(1_000_000) }),
+  "terminal.resize": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), cols: z.number().int().min(1).max(1000), rows: z.number().int().min(1).max(1000) }),
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  /** The same request again is answered by what it did the first time: keep it until there is an answer. */
+  "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
+  "own.retry": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  "own.resume": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  "own.branches": z.strictObject({ spaceId, repository: z.string().min(1).max(100), q: z.string().max(250) }),
+  "own.ending": z.strictObject({ spaceId, id: z.uuid() }),
+  /** `expectedTree` and `expectedVersion` are the ones the person was shown: the service refuses when either moved. */
+  "own.end": z.strictObject({ spaceId, id: z.uuid(), end: ownSessionEndRequest }),
   /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
   "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
@@ -281,8 +314,8 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session"]), id: z.uuid().optional() }),
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session"]), id: z.uuid().optional(), text: z.string().max(16_000) }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional() }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session"]), id: z.uuid().optional(), text: z.string().max(16_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
 } as const;
@@ -317,7 +350,26 @@ export interface RequestValues {
   "scene.read": SceneReads[keyof SceneReads];
   "scene.undo": SceneUndone;
   "scene.restore": SceneRestored;
+  "preview.show": null;
+  "preview.hide": null;
+  "preview.go": null;
+  "preview.back": null;
+  "preview.reload": null;
+  "preview.still": PreviewStill | null;
+  "preview.at": PickedElement | null;
+  "preview.live": null;
+  "terminal.list": TerminalList;
+  "terminal.open": Terminal;
+  "terminal.close": null;
+  "terminal.input": null;
+  "terminal.resize": null;
   "own.pullRequest": OwnSession;
+  "own.create": OwnSession;
+  "own.retry": OwnSession;
+  "own.resume": OwnSession;
+  "own.branches": OwnSessionBranch[];
+  "own.ending": OwnSessionEnding;
+  "own.end": OwnSession;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };

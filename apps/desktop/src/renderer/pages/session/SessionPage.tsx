@@ -1,5 +1,6 @@
 /** One session of one's own (canvas boards DevTerm, DevEnd): the conversation on the left, what it works on to the right. */
 import { useCallback, useMemo, useState } from "react";
+import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
@@ -9,13 +10,16 @@ import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
 import { Said } from "../agent/Said";
 import { Scene } from "../scene/Scene";
+import { Act } from "./Act";
+import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
+import { justMade } from "./made";
 
-interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void }
+interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onNew: () => void }
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
   const list = useResource("ownSessions");
-  const session = list.data?.find(item => item.id === id);
+  const session = list.data?.find(item => item.id === id) ?? justMade.get(id);
   if (session) return <Open key={session.id} session={session} {...props} />;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -25,7 +29,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   );
 }
 
-function Open({ session, back, onOpenAgent }: Props & { session: OwnSession }) {
+function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSession }) {
   const { id: spaceId } = useSpace(), link = useLink(), me = useResource("me").data;
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
@@ -33,9 +37,13 @@ function Open({ session, back, onOpenAgent }: Props & { session: OwnSession }) {
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";
-  const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好" : null;
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
+  const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
+  const [ending, setEnding] = useState(false);
+  const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
+    : over === "kept" ? "先留着了，接着做以后才能说" : over ? "会话已经结束" : null;
   // Once the words are in the Session the list no longer has them, and the conversation is read a moment later: they stay until it shows them.
   const [first, setFirst] = useState(session.firstMessage);
   if (session.firstMessage && session.firstMessage.messageId !== first?.messageId) setFirst(session.firstMessage);
@@ -50,8 +58,16 @@ function Open({ session, back, onOpenAgent }: Props & { session: OwnSession }) {
     point(null);
     return null;
   };
-  const head = <PageHead title={session.title} back={back} long actions={right.open ? undefined
-    : <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>} />;
+  const mayEnd = session.state !== "preparing" && session.state !== "ended";
+  const head = <>
+    <PageHead title={session.title} back={back} long actions={<>
+      {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
+      {!right.open && <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>}
+    </>} />
+    {/* What the service could not do when last asked, such as a pull request that was not made. */}
+    {session.problem && session.state !== "failed" && <p role="status" className="flex-none border-b border-border px-7 py-2 text-label text-warning">{session.problem}</p>}
+    {ending && <EndDialog session={session} onClose={() => setEnding(false)} />}
+  </>;
   // One's own session begins with words: it never asks for the first ones.
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
@@ -60,8 +76,16 @@ function Open({ session, back, onOpenAgent }: Props & { session: OwnSession }) {
         {coming ? <>
           {head}
           {opening}
-          <p role="status" className={`px-7 pb-5 ${session.state === "failed" ? "text-warning" : "text-text-secondary"}`}>{session.state === "failed" ? `没建成${session.problem ? `：${session.problem}` : ""}` : "正在准备"}</p>
+          <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+            <p role="status" className={session.state === "failed" ? "text-warning" : "text-text-secondary"}>{session.state === "failed" ? `没建成${session.problem ? `：${session.problem}` : ""}` : "正在准备"}</p>
+            {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
+          </div>
         </> : <Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
+          footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
+            <p role="status" className="text-text-secondary">{over === "kept" ? "先留着了，接着做以后能继续说。" : over === "ending" ? "正在结束。" : "已经结束。要接着做，开一个新会话。"}</p>
+            {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
+            {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
+          </div> : undefined}
           composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point } } : {} }} />}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
