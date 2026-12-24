@@ -9,10 +9,10 @@ import { DomainError } from "@evoloop/contracts/ports";
  * Git and `gh` for own Sessions. Every call is an argument list without a shell; a branch name is a string the user chose, so it
  * is checked as a ref before git sees it and is never where an option could be read.
  */
-export interface CommandOptions { cwd: string; env?: NodeJS.ProcessEnv | undefined; timeoutMs?: number | undefined }
+export interface CommandOptions { cwd: string; env?: NodeJS.ProcessEnv | undefined; timeoutMs?: number | undefined; signal?: AbortSignal | undefined }
 const run = (file: string, args: readonly string[], options: CommandOptions): Promise<string> => new Promise((resolve, reject) => {
   execFile(file, [...args], { cwd: options.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...options.env },
-    timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+    signal: options.signal, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
     if (!error) return resolve(stdout);
     const said = stderr.trim().split("\n").slice(-4).join(" ").slice(0, 600);
     reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code }));
@@ -106,8 +106,8 @@ export async function makeWorkingCopy(copy: WorkingCopy): Promise<void> {
 }
 
 /** `prepare` of the configuration, once, in the new worktree. */
-export async function prepareWorkingCopy(cwd: string, argv: readonly string[]): Promise<void> {
-  await run(argv[0]!, argv.slice(1), { cwd, timeoutMs: 600_000 });
+export async function prepareWorkingCopy(cwd: string, argv: readonly string[], signal?: AbortSignal): Promise<void> {
+  await run(argv[0]!, argv.slice(1), { cwd, timeoutMs: 600_000, signal });
 }
 
 export interface WorkingState { changes: OwnSessionChanges; tree: string; head: string; dirty: boolean }

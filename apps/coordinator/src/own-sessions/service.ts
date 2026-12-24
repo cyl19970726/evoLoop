@@ -75,6 +75,7 @@ export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
   private timer: NodeJS.Timeout | undefined;
   private stopped = false;
+  private readonly halt = new AbortController();
   private cleanedAt = 0;
   constructor(private readonly deps: OwnSessionServiceDeps) {}
 
@@ -85,6 +86,8 @@ export class OwnSessionService {
   }
   async stop(): Promise<void> {
     this.stopped = true;
+    // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
+    this.halt.abort();
     if (this.timer) clearInterval(this.timer);
     await Promise.allSettled([...this.running.values()]);
   }
@@ -430,8 +433,12 @@ export class OwnSessionService {
         await repo.makeWorkingCopy({ mode: record.mode, repository: record.repository?.path ?? null, cwd: record.cwd,
           branch: record.branch, baseCommit: record.baseCommit });
         const prepare = config.repositories.find(value => value.id === record.repository?.id)?.prepare;
-        if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare);
-      } catch (error) { await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` }); return; }
+        if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare, this.halt.signal);
+      } catch (error) {
+        // Cut off by the service stopping: nothing failed.
+        if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
+        return;
+      }
       record = await this.move(record, { prepared: true });
       if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
     }

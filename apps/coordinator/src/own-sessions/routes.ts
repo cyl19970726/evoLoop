@@ -28,11 +28,11 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   app.get(`${base}/branches`, async request => {
     const s = scope(request);
     const query = parse(z.strictObject({ repository: z.string().min(1).max(100), q: z.string().max(250).default("") }), request.query);
-    return { items: await service.branches(s.principal, s.projectId, query.repository, query.q) };
+    return service.branches(s.principal, s.projectId, query.repository, query.q);
   });
   app.get(base, async request => {
     const s = scope(request);
-    return { items: await service.list(s.principal, s.projectId, parse(z.strictObject({ state: state.optional() }), request.query).state) };
+    return service.list(s.principal, s.projectId, parse(z.strictObject({ state: state.optional() }), request.query).state);
   });
   app.post(base, async request => {
     const s = scope(request);

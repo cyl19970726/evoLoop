@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import Fastify from "fastify";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
+import type { OwnSession, OwnSessionBranch, OwnSessionEnding, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
@@ -22,6 +24,7 @@ import { readWorkBoard } from "../src/work-board.ts";
 import { workingState } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
+import { registerOwnSessionRoutes } from "../../../apps/coordinator/src/own-sessions/routes.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -158,6 +161,21 @@ test("a worktree half made when the service stopped is made again, and there is 
   assert.equal(git(tree, "rev-parse", "--abbrev-ref", "HEAD"), made.branch);
 });
 
+test("stopping the service does not wait for a long prepare, and the Session is made after the next start", async () => {
+  const project = config.projects[0]!;
+  const slow = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(),
+    ownSessions: { projects: [{ ...project, repositories: [{ ...project.repositories[0]!, prepare: ["sleep", "30"] }] }] } }) });
+  const made = await slow.create(owner, projectId, request("装依赖很久"));
+  void slow.kick(projectId, made.id);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  const began = Date.now();
+  await slow.stop();
+  assert.ok(Date.now() - began < 5000, "stopping waited for the prepare command");
+  assert.equal((await service.get(owner, projectId, made.id)).state, "preparing");
+  assert.equal((await open({ id: made.id, sessionId: made.sessionId })).state, "open");
+  assert.equal((await posted("装依赖很久")).length, 1);
+});
+
 test("only the owner opens, reads and speaks, and a branch is one the list offers", async () => {
   assert.equal((await service.options(other, projectId)).allowed, false);
   await assert.rejects(service.create(other, projectId, request("x")), code("FORBIDDEN"));
@@ -247,4 +265,55 @@ test("own Sessions and their Role stay out of the team's lists, and its trial co
   const [made] = (await service.list(owner, projectId)).filter(value => value.state === "open");
   await assert.rejects(seats.assign(owner, projectId, made!.seatId,
     { operationId: randomUUID(), sessionId: made!.sessionId, expectedSeq: 1, reason: "x" }), code("FORBIDDEN"));
+});
+
+test("each route answers with the contract's shape; the two lists are bare arrays", async () => {
+  const app = Fastify();
+  app.addHook("onRequest", async request => { request.principal = owner; });
+  registerOwnSessionRoutes(app, service);
+  const base = `/api/projects/${projectId}/own-sessions`;
+  const call = async <T>(method: "GET" | "POST", path: string, payload?: Record<string, unknown>): Promise<T> => {
+    const answer = await app.inject({ method, url: `${base}${path}`, ...(payload ? { payload } : {}) });
+    assert.equal(answer.statusCode, 200, `${method} ${path}: ${answer.body}`);
+    return answer.json() as T;
+  };
+  const fields = (value: object, expected: object) => assert.deepEqual(Object.keys(value).sort(), Object.keys(expected).sort());
+  const session = { projectId: 1, id: 1, seatId: 1, sessionId: 1, sessionKey: 1, title: 1, mode: 1, repository: 1, branch: 1, model: 1, state: 1,
+    problem: 1, firstMessage: 1, activity: 1, waitingYou: 1, changes: 1, pullRequest: 1, createdAt: 1, lastAt: 1, version: 1 } satisfies Record<keyof OwnSession, 1>;
+
+  const options = await call<OwnSessionOptions>("GET", "/options");
+  fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
+  fields(options.repositories[0]!, { id: 1, name: 1, defaultBranch: 1 });
+  fields(options.models[0]!, { model: 1, name: 1, runtime: 1, default: 1 });
+
+  const branches = await call<OwnSessionBranch[]>("GET", "/branches?repository=app&q=");
+  assert.ok(Array.isArray(branches) && branches.length > 0);
+  fields(branches[0]!, { name: 1, lastAt: 1, checkedOutAt: 1 } satisfies Record<keyof OwnSessionBranch, 1>);
+
+  const made = request("看外形");
+  const created = await call<OwnSession>("POST", "", made);
+  fields(created, session);
+  await open(created);
+  const all = await call<OwnSession[]>("GET", "");
+  assert.ok(Array.isArray(all) && all.length > 1);
+  assert.ok(Array.isArray(await call("GET", "?state=kept")));
+  fields(all.find(value => value.id === made.id)!, session);
+  const view = await call<OwnSession>("GET", `/${made.id}`);
+  fields(view, session);
+  fields(view.model, { model: 1, name: 1, runtime: 1 });
+  fields(view.repository!, { id: 1, name: 1 });
+  fields(view.changes!, { files: 1, added: 1, removed: 1 });
+
+  const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
+  fields(renamed, session);
+  const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
+  fields(ending, { changes: 1, unpushed: 1, checks: 1, services: 1, terminals: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  const kept = await call<OwnSession>("POST", `/${made.id}/end`,
+    { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
+  fields(kept, session);
+  fields(await call<OwnSession>("POST", `/${made.id}/resume`, { operationId: randomUUID() }), session);
+  fields(await call<OwnSession>("POST", `/${made.id}/pull-request`, { operationId: randomUUID() }), session);
+  await pool.query("UPDATE own_session SET state='failed',pull_request_message_id=NULL,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, made.id]);
+  fields(await call<OwnSession>("POST", `/${made.id}/retry`, { operationId: randomUUID() }), session);
+  await app.close();
 });
