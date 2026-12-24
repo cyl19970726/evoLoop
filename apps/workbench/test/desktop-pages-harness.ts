@@ -92,8 +92,9 @@ const bridge = `function (given) {
       file: { kind: "text", path: input.read.path, byteSize: 0, text: "", truncated: false },
       processes: { commands: [], services: [], check: null, unavailable: null, asOf: "2026-01-01T00:00:00Z" },
     })[input.read.name],
-    "scene.undo": () => ({ undoId: "u1", undone: [], kept: [], tree: "after" }),
-    "scene.restore": () => ({ restored: [], tree: "before" }),
+    // As the service does: what is read after an undo offers to take it back, and after that the undo again.
+    "scene.undo": () => { const was = (given.sceneReads || {}).changes; if (was) { given.before = was; given.sceneReads.changes = { ...was, tree: "after", undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u1", at: "2026-01-01T00:00:00Z", files: 1 } } }; } return { undoId: "u1", undone: [], kept: [], tree: "after" }; },
+    "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
     "own.pullRequest": () => null,
     "account.logout": () => window.signOut,
     "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),

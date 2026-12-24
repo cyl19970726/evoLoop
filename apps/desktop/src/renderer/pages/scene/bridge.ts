@@ -15,7 +15,7 @@ const missing = "这一版还读不到";
 function useReading<N extends keyof Reads>(sessionId: string, name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]> {
   const read = input && { name: name.slice("scene.".length), ...input } as SceneRead;
   const got = useSceneRead(sessionId, read);
-  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, reading: got.reading };
+  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, reading: got.reading, again: got.again };
 }
 
 export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO {

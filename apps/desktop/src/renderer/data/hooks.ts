@@ -1,6 +1,6 @@
 /** How a page gets data: docs/architecture/desktop-data-layer.md. A page uses only what is exported here. */
 import type { Zone } from "../../shared/day";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatDraftKey } from "../../shared/bridge";
 import { applyChat } from "../../shared/chat";
 import type { SessionKey } from "@evoloop/contracts/session-work";
@@ -70,9 +70,11 @@ const lookAgainMs = 10 * 60_000;
 export interface Reading<T> { /** The last that was read; it stays while it is read again. */ data: T | null; error: Failure | null; reading: boolean }
 
 /** One reading of a session's scene, read again when the service says that part changed. Null: nothing is read. Kept only while it is on screen. */
-export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read: (SceneRead & { name: N }) | null): Reading<SceneReads[N]> {
+export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read: (SceneRead & { name: N }) | null): Reading<SceneReads[N]> & { again(): void } {
   const { id: spaceId } = useSpace(), key = read && JSON.stringify([sessionId, read]);
   const [state, setState] = useState<Reading<SceneReads[N]> & { key: string | null }>({ key: null, data: null, error: null, reading: false });
+  const now = useRef<() => void>(() => undefined);
+  const again = useCallback(() => now.current(), []);
   useEffect(() => {
     if (!key) return;
     const [id, wanted] = JSON.parse(key) as [string, SceneRead];
@@ -92,10 +94,11 @@ export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read
     };
     const leave = window.evoloop.subscribe({ kind: "scene", spaceId, sessionId: id }, push => { if (push.what?.includes(partOf[wanted.name])) void run(); });
     const timer = setInterval(() => void run(), lookAgainMs);
+    now.current = () => void run();
     void run();
-    return () => { gone = true; clearInterval(timer); leave(); };
+    return () => { gone = true; now.current = () => undefined; clearInterval(timer); leave(); };
   }, [key, spaceId]);
-  return state.key === key ? state : { data: null, error: null, reading: key !== null };
+  return { ...state.key === key ? state : { data: null, error: null, reading: key !== null }, again };
 }
 
 /**

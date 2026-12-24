@@ -52,7 +52,7 @@ function Side(props: SceneProps) {
         {tab === "changes" && <Changes props={props} focus={focus} />}
         {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
         {tab === "files" && <Files props={props} chosen={file} choose={setFile} showChanges={path => { setFocus(path); props.onTab("changes"); }} />}
-        {tab === "pr" && props.own && <Pr own={props.own} />}
+        {tab === "pr" && props.own && <Pr sessionId={props.sessionId} own={props.own} />}
       </div>
     </section>
   );
