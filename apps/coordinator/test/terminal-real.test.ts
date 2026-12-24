@@ -228,3 +228,24 @@ test("Ctrl-C (and Ctrl-\\) during a re-run stops the command only (a shell loop 
     }
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("a shell killed with kill -9 (plain, or a re-run's): its exit is told, and none of the launch script reaches the page", { skip }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const cwd = await mkdtemp(join(tmpdir(), "term-kill9-"));
+  const m = realManager();
+  try {
+    for (const [n, command] of [[1, undefined], [2, "sleep 30"]] as const) {
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-00000000060${n}`, cols: 200, rows: 30, ...(command ? { command } : {}) });
+      const run = collect();
+      m.attach(projectId, t.id, run.a);
+      await new Promise(r => setTimeout(r, 1500));
+      // The owner's shell (or the re-run's script) is the holder's child.
+      const shell = Number(execFileSync("pgrep", ["-P", String(m.terminalPids(sessionId).at(-1))]).toString().trim().split("\n")[0]);
+      execFileSync("kill", ["-9", String(shell)]);
+      assert.ok(await until(() => run.got.text.some(f => (f as { type: string }).type === "exit"), 8000), "the exit is told");
+      // What the page shows, without the invisible markers.
+      const shown = run.got.out.replace(/\u001b\]777;[^\u0007]*\u0007/g, "");
+      for (const word of ["Killed", "trap", "EVOLOOP_RUN", "evoloop", "/bin/sh"]) assert.ok(!shown.includes(word), `the page shows ${JSON.stringify(word)}: ${JSON.stringify(shown.slice(-300))}`);
+    }
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});

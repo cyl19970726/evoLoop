@@ -85,8 +85,8 @@ interface Live {
   chain: Promise<void>;
   /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
   active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
-  /** The owner's shell inside the holder (its child), once known; when it was last looked at, and whether a look is under way. */
-  inner: number | null; lookedAt: number; looking: boolean;
+  /** The owner's shell inside the holder (its child), once known. */
+  inner: number | null;
 }
 
 export class TerminalManager {
@@ -154,7 +154,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null, lookedAt: 0, looking: false };
+      checking: false, inner: null };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -309,15 +309,14 @@ export class TerminalManager {
     const decoder = new TextDecoder("utf-8");
     return {
       // In the order typed. A line (Enter) waits only for the scene to hear the owner is at work, when it has not yet, at most BEFORE_LINE_MS:
-      // slow or failing, the line goes on all the same. A paste of many lines waits once; held-down Enter never piles up. The processes are
-      // looked at in the background, at most once a second; never waited for.
+      // slow or failing, the line goes on all the same. A paste of many lines waits once; held-down Enter never piles up. Processes are not
+      // looked at for a line: ending them does not rely on it (the holding sh keeps the device until they are ended).
       input: data => {
         if (live.state !== "open" || live.attachment !== attachment) return;
         const text = decoder.decode(data, { stream: true });
         const line = /[\r\n]/.test(text);
         live.chain = live.chain.then(async () => {
           if (line) {
-            this.lookSoon(live);
             if (this.deps.activity && !live.active) {
               let timer: NodeJS.Timeout | undefined;
               await Promise.race([this.atWork(live).catch(() => {}), new Promise(r => { timer = setTimeout(r, BEFORE_LINE_MS); })]);
@@ -395,19 +394,12 @@ export class TerminalManager {
   /** One terminal's processes looked at now (and the owner's shell inside the holder found). */
   private async look(live: Live): Promise<void> {
     if (live.state !== "open" || !live.shell) return;
-    live.lookedAt = Date.now();
     const all = await this.deps.listProcesses();
     if (live.state !== "open" || !live.shell) return;
     const mine = terminalProcesses(all, live.shell, live.tty, live.openedAt);
     live.seen = mine.map(p => ({ pid: p.pid, startedAt: p.startedAt }));
     const holder = live.shell.pid;
     live.inner ??= mine.find(p => p.ppid === holder)?.pid ?? null;
-  }
-  /** A look in the background, unless one is under way or was made within the last second. */
-  private lookSoon(live: Live): void {
-    if (live.looking || Date.now() - live.lookedAt < 1000) return;
-    live.looking = true;
-    void this.look(live).catch(() => {}).finally(() => { live.looking = false; });
   }
 
   /** Each open terminal's processes, looked at (one ps for all), kept in memory. */

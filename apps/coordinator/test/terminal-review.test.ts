@@ -401,6 +401,14 @@ test("heartbeat: a client's ping is answered; a connection silent past the limit
     ws.once("open", () => resolve({ ws, texts, closed }));
     ws.once("error", reject);
   });
+  // The machine the service runs on sleeps (here: nothing runs for longer than the limit): on waking, it pings before it judges.
+  const sleeper = await connectTo(true);
+  const until = Date.now() + 800;
+  while (Date.now() < until) { /* asleep */ }
+  await delay(400);
+  assert.equal(sleeper.ws.readyState, WebSocket.OPEN, "kept: it answered the ping sent on waking");
+  sleeper.ws.close();
+  await sleeper.closed;
   const answering = await connectTo(true);
   answering.ws.send(JSON.stringify({ type: "ping", id: "beat-1" }));
   await delay(700);
