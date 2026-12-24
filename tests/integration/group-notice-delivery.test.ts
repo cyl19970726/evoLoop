@@ -158,3 +158,39 @@ test("a group moves to another Session before its copy was handled: noted and to
     await moveGroup(groups[1]!, sessions[1]!); await moveGroup(groups[0]!, sessions[0]!);
   }
 });
+
+test("a send recorded late relays its notice through the real route and store: kept against the group the notice was written to, not against another; one with no result is possibly in the group", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { ZodError } = await import("zod");
+  const { DomainError } = await import("@evoloop/contracts/ports");
+  const { registerGroupHarnessRoutes } = await import("../../apps/coordinator/src/group-harness/routes.ts");
+  const notices = new PgGroupNotices(pool, projectId);
+  const noticeId = randomUUID();
+  await notices.create({ noticeId, operationId: randomUUID(), authorActorId: "leader", text: "周六停机维护", groupIds: [groups[0]!], at: new Date().toISOString() });
+  const app = Fastify();
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { request.principal = leader; });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof DomainError) return reply.code(error.code === "FORBIDDEN" ? 403 : error.code === "NOT_FOUND" ? 404 : 409).send({ code: error.code });
+    if (error instanceof ZodError) return reply.code(400).send({ code: "INVALID_INPUT" });
+    return reply.code(500).send({ code: "INTERNAL", message: String(error) });
+  });
+  registerGroupHarnessRoutes(app, workflow, pool);
+  const late = (groupId: string, sent: boolean | null) => app.inject({ method: "POST", url: `/api/projects/${projectId}/group-harness/outbound/${randomUUID()}/late`,
+    payload: { groupId, text: "各位：周六上午停机维护两小时。", sent, detail: sent === null ? "120 秒没有结束" : "ok", sentAt: new Date().toISOString(), noticeId } });
+  // To another group the notice was not written to: the send is recorded, the notice gets nothing.
+  const elsewhere = await late(groups[1]!, true);
+  assert.equal(elsewhere.statusCode, 200, elsewhere.body);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM group_notice_relay WHERE project_id=$1 AND notice_id=$2`, [projectId, noticeId])).rows[0].n, 0);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM group_outbound WHERE project_id=$1 AND group_id=$2 AND text LIKE '%周六上午停机%'`, [projectId, groups[1]])).rows[0].n, 1,
+    "the send itself is still recorded");
+  // Its end never seen: let through with no result, so the notice may be in the group, and a retry wants --again.
+  const unseen = await late(groups[0]!, null);
+  assert.equal(unseen.statusCode, 200, unseen.body);
+  let copy = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+  assert.deepEqual([copy.relayed.map(r => r.sendState), copy.inGroup, copy.mayBeInGroup], [["pending"], false, true]);
+  assert.equal((await late(groups[0]!, true)).statusCode, 200);
+  copy = (await notices.notice(noticeId))!.deliveries.find(d => d.groupId === groups[0])!;
+  assert.deepEqual([copy.relayed.length, copy.inGroup], [2, true]);
+  await app.close();
+});

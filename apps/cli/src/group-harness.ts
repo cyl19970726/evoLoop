@@ -13,7 +13,7 @@ export class GroupUsageError extends Error { readonly code = "INVALID_INPUT"; }
  * nothing was sent.
  */
 export class GroupSendError extends Error {
-  constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED" | "SEND_UNCERTAIN" | "GATE_UNAVAILABLE" | "OPERATION_REUSE" | "JOURNAL_UNREADABLE" | "JOURNAL_UNWRITABLE", message: string, readonly data?: unknown) { super(message); }
+  constructor(readonly code: "SEND_BLOCKED" | "SEND_FAILED" | "SEND_UNCERTAIN" | "GATE_UNAVAILABLE" | "OPERATION_REUSE" | "JOURNAL_UNREADABLE" | "JOURNAL_UNWRITABLE" | "NOTICE_ALREADY_RELAYED", message: string, readonly data?: unknown) { super(message); }
 }
 /** What `group send` needs from the machine it runs on: the text, the private send command (the text on its standard input) and its journal. */
 export interface GroupSendIO {
@@ -59,7 +59,7 @@ export const groupHelp = [
   "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
-  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
+  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID [--again (relay a notice this machine relayed to the group before)]] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
@@ -90,10 +90,13 @@ const refusedForGood = (error: unknown): error is CliApiError => error instanceo
  * would repeat (a 4xx) is kept as gaveUp and not offered again; any other failure keeps the entry for a later run. Never sends again.
  */
 async function recordSendResult(client: GroupClient, base: string, journal: GroupSendJournal, entry: GroupSendRecord): Promise<{ recorded: unknown } | { gaveUp: string } | null> {
-  if (entry.resultRecorded || entry.gaveUp !== undefined || (entry.state !== "sent" && entry.state !== "failed")) return null;
+  // A send whose end was never seen is recorded too when the gate was away (the coordinator has no record of it at all): with no result, as
+  // possibly in the group. A judged one already waits there with no result.
+  if (entry.resultRecorded || entry.gaveUp !== undefined) return null;
+  if (entry.state !== "sent" && entry.state !== "failed" && !(entry.state === "uncertain" && entry.gate === "unavailable")) return null;
   try {
     const recorded = entry.gate === "unavailable"
-      ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "sent",
+      ? await client.post(`${base}/outbound/${entry.outboundId}/late`, { groupId: entry.groupId, text: entry.text, kind: entry.kind, sent: entry.state === "uncertain" ? null : entry.state === "sent",
         detail: entry.detail?.slice(0, 450) ?? null, sentAt: entry.endedAt ?? entry.startedAt, ...(entry.noticeId ? { noticeId: entry.noticeId } : {}) })
       : await client.post(`${base}/outbound/${entry.outboundId}/result`, { sent: entry.state === "sent", detail: entry.detail });
     await journal.update(entry.outboundId, { resultRecorded: true });
@@ -290,6 +293,14 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     // Kept in the journal from the start, so a send made while the gate was away is recorded later against the notice too.
     const forNotice = args.option("for-notice");
     const noticeId = forNotice === undefined ? undefined : uuid(forNotice, "Notice");
+    // Relayed before from this machine, possibly not recorded yet (sent while the gate was away, or its end never seen): the coordinator cannot
+    // know, so this is where a second relay into the group is stopped. --again when the group really is to get it once more.
+    if (noticeId && !prior && !args.has("again")) {
+      const before = (await readJournal(() => journal.relayedNotice(projectId, groupId, noticeId))).filter(r => r.outboundId !== outboundId);
+      if (before.length)
+        throw new GroupSendError("NOTICE_ALREADY_RELAYED", `这条通知（${noticeId}）本机已经往这个群转过（${before.map(r => `${r.outboundId}：${r.state === "sent" ? "已发出" : "可能已经发出"}${r.resultRecorded ? "" : "，还没补记到协调者"}`).join("；")}）。先核对群里，确实要再发一次，加 --again。`,
+          { outboundId, earlier: before.map(r => r.outboundId) });
+    }
     if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
       resultRecorded: false, startedAt: now(), endedAt: null, ...(noticeId ? { noticeId } : {}) }));
 
