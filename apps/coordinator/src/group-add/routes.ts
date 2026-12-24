@@ -11,6 +11,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { MessageGroup } from "@evoloop/contracts/message-groups";
 import type { WorkflowService } from "@evoloop/core";
 import { GroupAddConflict, planUuid, type GroupAddPlanRecord, type GroupAddStepKey, type PgGroupAddPlans } from "@evoloop/adapter-postgres/group-add";
+import { changeLine, senderPlaceholder, type ConfigChange } from "./config-changes.js";
 import { APPROVE, DECLINE, GroupAddRefused, approvalQuestion, groupAddInputSchema, teamHasPlanned, workOutPlan, type GroupAddInput, type WorkedOutPlan } from "./plan.js";
 
 export type GroupAddStore = Pick<PgGroupAddPlans, "create" | "plan" | "byOperation" | "plans" | "steps" | "recordStep" | "approval" | "session" | "group">;
@@ -34,7 +35,7 @@ export interface GroupAddDeps {
    * How a Session signs now: through its own runtime.materialCli entry (`own`), or through its Role's entry while it is the Role's only live
    * Session (`role`: a second live Session of that Role takes it away), or not at all.
    */
-  signing(projectId: string, sessionId: string): Promise<"own" | "role" | "none">;
+  signing(projectId: string, sessionId: string): Promise<{ how: "own" | "role" | "none"; command: string | null }>;
   /** The identity a Session's own runtime.materialCli entry names (its ID and the identity that reserved it), if there is one. */
   ownSigningEntry(projectId: string, sessionId: string, sessionActorId: string): Promise<string | null>;
   now(): string;
@@ -91,31 +92,44 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const templateSessionId = templateGroup?.sessionId ?? body.input.likeSession ?? body.input.session!;
     const profile = async (sessionId: string) => {
       const session = await deps.service.getRuntimeSession(principal, p.projectId, sessionId);
-      return { roleId: session.roleId, cwd: session.cwd, authorizationScope: session.authorizationScope, state: session.state,
+      return { roleId: session.roleId, cwd: session.cwd, authorizationScope: session.authorizationScope, state: session.state, actorId: session.actorId,
         // The profile in force, when the Session has one: the model and effort it runs with now.
         model: session.executionProfile?.revision.model ?? session.model ?? null, reasoningEffort: session.executionProfile?.revision.reasoningEffort ?? null };
     };
-    const team = await deps.teamNow(p.projectId);
+    const team = await deps.teamNow(p.projectId), harness = await deps.harness(p.projectId);
+    // Carrying on from a plan voided halfway: its Session and its registered group are used as they are, not opened or registered again.
+    let resume: { planId: string; sessionId: string | null; groupId: string | null } | null = null;
+    if (body.input.resume) {
+      const voided = await store.plan(body.input.resume);
+      if (!voided) throw new DomainError("NOT_FOUND", `没有清单 ${body.input.resume}`);
+      const group = await store.group(voided.groupId);
+      resume = { planId: voided.planId, sessionId: await store.session(voided.sessionId) ? voided.sessionId : null,
+        groupId: group && group.state !== "retired" ? voided.groupId : null };
+    }
+    const templateProfile = await profile(templateSessionId);
+    if (templateProfile.state === "closed") throw new DomainError("CONFLICT", `模板会话 ${templateSessionId} 已经关了：换一个在用的群助手当模板`);
+    const existingId = body.input.session ?? resume?.sessionId ?? null;
+    const existingProfile = existingId ? await profile(existingId) : null;
+    if (existingProfile?.state === "closed") throw new DomainError("CONFLICT", `会话 ${existingId} 已经关了：用不了`);
     const plan = await conflict(async () => workOutPlan(body.input, {
-      projectId: p.projectId, planId, creator: principal.actorId, roster, templateSessionId, templateSession: await profile(templateSessionId),
-      existingSession: body.input.session ? await profile(body.input.session) : null,
-      team: team ? { version: team.version, spec: team.spec } : null, harnessActorId: (await deps.harness(p.projectId))?.actorId ?? null }));
+      projectId: p.projectId, planId, creator: principal.actorId, roster, templateSessionId, templateSession: templateProfile, existingSession: existingProfile,
+      team: team ? { version: team.version, spec: team.spec } : null, harnessActorId: harness?.actorId ?? null, resume }));
     // A second live Session of the template's Role takes a Role-level signing entry away from the template: stopped here, before anything.
-    if (!plan.existingSession && await deps.signing(p.projectId, templateSessionId) !== "own") {
+    const templateSigning = await deps.signing(p.projectId, templateSessionId);
+    if (!plan.existingSession && templateSigning.how !== "own") {
       const template = await deps.service.getRuntimeSession(principal, p.projectId, templateSessionId);
       throw new DomainError("CONFLICT", `模板会话 ${templateSessionId} 不是靠它自己的 runtime.materialCli 签名的：新会话一开，这个职责就有两个在用的会话，模板会签不了名，正在用的群助手会停下。`
         + `先给模板会话加上它自己的一项再出清单：${JSON.stringify({ projectId: p.projectId, sessionId: templateSessionId, sessionActorId: template.actorId, cliActorId: plan.assistantActorId })}`);
     }
-    if (body.input.session && (await deps.service.getRuntimeSession(principal, p.projectId, body.input.session)).state === "closed")
-      throw new DomainError("CONFLICT", `会话 ${body.input.session} 已经关了：用不了`);
     if (!plan.existingSession && await deps.directory(plan.cwd) === "not-empty") throw new DomainError("CONFLICT", `新会话的目录 ${plan.cwd} 已经有东西了：换一个 --short 或 --cwd`);
+    plan.changes = await changesFor(p.projectId, plan, principal.actorId, existingProfile?.actorId ?? null, templateSigning.command, !!harness);
     const owner = await deps.owner(p.projectId);
     if (!owner) throw new DomainError("CONFLICT", "这个项目没有配置所有者（projectOwners）：没有人能同意加群");
     let approvalRequestId: string | null = null;
     if (owner !== principal.actorId) {
       approvalRequestId = planUuid(p.projectId, planId, "approval");
       const asked = await command(request, { type: "decision.request.create", projectId: p.projectId, operationId: planUuid(p.projectId, planId, "approval", "operation"),
-        requestId: approvalRequestId, requestedFrom: owner, subject: `加一个群：${plan.group.label}`.slice(0, 240), question: approvalQuestion(plan, principal.actorId),
+        requestId: approvalRequestId, requestedFrom: owner, subject: `加一个群：${plan.group.label}`.slice(0, 240), question: approvalQuestion(plan, principal.actorId, planId),
         options: [APPROVE, DECLINE] });
       if (!asked.ok) throw new DomainError("CONFLICT", `没能问项目所有者（${asked.code}）：${asked.message}`);
     }
@@ -153,9 +167,15 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       throw new DomainError("CONFLICT", approval.state === "waiting" ? `项目所有者（${approval.from}）还没同意这份清单：等回答“加一个群”那条决定请求` :
         approval.state === "declined" ? "项目所有者选了先不加：要加就改好以后重新出一份清单" : "问所有者的那条请求已经撤回：重新出一份清单");
     const plan = record.plan as unknown as WorkedOutPlan;
-    // The new Session is reserved by whoever applies, and its own signing entry names that identity: the plan names the writer's.
-    if (!plan.existingSession && principal.actorId !== record.createdBy)
-      throw new DomainError("CONFLICT", `这份清单按 ${record.createdBy} 的授权和签名配置算的：由 ${record.createdBy} 来 apply`);
+    // First of all, before anything is opened or registered: a team changed since the plan voids it, and nothing is done.
+    const teamFirst = await deps.teamNow(p.projectId);
+    if (plan.team && !teamHasPlanned(teamFirst?.spec ?? null, plan.team.spec, plan.memberName, plan.sessionId) && teamFirst?.version !== record.teamVersion)
+      throw new DomainError("CONFLICT", `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamFirst?.version ?? 0}），这份清单作废，这次什么都没做。`
+        + `重新出一份接着做：同样填一遍，加上 --resume ${record.planId}（它开过的会话、登记过的群会接着用）`);
+    // The new Session is reserved by whoever applies, and its own signing entry names that identity: until it is opened, only the writer.
+    // Once it is there, anyone who may decide carries on.
+    if (!plan.existingSession && principal.actorId !== record.createdBy && !await store.session(plan.sessionId))
+      throw new DomainError("CONFLICT", `这份清单的新会话按 ${record.createdBy} 的授权和签名配置算的：会话开之前由 ${record.createdBy} 来 apply`);
     const steps = await store.steps(record.planId);
     const run = async (step: GroupAddStepKey, body: Record<string, unknown>): Promise<boolean> => {
       const operationId = planUuid(p.projectId, record.planId, step, String(steps[step]?.attempts ?? 0));
@@ -185,6 +205,33 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     return view(p.projectId, record);
   });
 
+  /**
+   * The private lines a person adds for this plan, worked out once when it is written: the owner reads exactly these, and each read of the
+   * plan shows them again. Placeholders stand for what evoLoop cannot know (paths, WeChat sender ids); no token is ever one of them.
+   */
+  async function changesFor(projectId: string, plan: WorkedOutPlan, writer: string, existingActor: string | null, command: string | null, harnessEntry: boolean): Promise<ConfigChange[]> {
+    const changes: ConfigChange[] = [];
+    if (!plan.existingSession) changes.push({ file: "integrations", at: "runtime.grants", add: { projectId, actorId: writer, roleId: plan.session.roleId,
+      authorizationScope: plan.session.authorizationScope, cwd: plan.cwd, sandbox: "danger-full-access", approvalPolicy: "never", ...(plan.session.model ? { model: plan.session.model } : {}) } });
+    if (Array.isArray(await deps.identitySessions(projectId, plan.assistantActorId)))
+      changes.push({ file: "identities", actorId: plan.assistantActorId, projectId, addSessionId: plan.sessionId });
+    // The Session's own signing entry, for the identity that reserved it; the command as the template's entry has it.
+    const sessionActor = plan.existingSession ? existingActor : writer;
+    if (!sessionActor || await deps.ownSigningEntry(projectId, plan.sessionId, sessionActor) !== plan.assistantActorId)
+      changes.push({ file: "integrations", at: "runtime.materialCli", add: { projectId, sessionId: plan.sessionId, sessionActorId: sessionActor ?? "<预留这个会话的身份>",
+        cliActorId: plan.assistantActorId, command: command ?? "/path/to/evoloop-cli" } });
+    changes.push({ file: "integrations", at: "groupHarness.groups", projectId,
+      add: { groupId: plan.groupId, owners: plan.ownerLabels.map(label => ({ senderId: senderPlaceholder(label), label })), dailyTodo: plan.group.audience !== "agency" },
+      ...(harnessEntry ? {} : { entryIfMissing: { projectId, enabled: false, mode: "record", actorId: "<群助手 harness 的身份>", defect: { owner: "<缺陷任务的负责人（开发职责）>" }, groups: [] } }) });
+    if (plan.group.wake === "doorbell") {
+      const key = plan.memberName.replace(/^group-/, "").replace(/[^a-z0-9-]/g, "-").replace(/^[^a-z]+/, "").slice(0, 41) || "group";
+      changes.push({ file: "doorbell", whole: { mode: "dry-run", groupKey: key, groupId: plan.groupId, conversationId: plan.group.conversationId, projectId,
+        sessionId: plan.sessionId, owner: plan.group.ownerActorId, wechatPath: "/<填：wechat.py 的绝对路径>", cliPath: `/<填：以 ${plan.group.reporterActorId} 身份运行的 evoloop CLI 的绝对路径>`,
+        stateDir: "/<填：这个群门铃的状态目录>", pollSeconds: 30, unansweredSeconds: plan.group.replyLimitMinutes * 60, unansweredDecisions: true, healthTimeZone: "Asia/Shanghai" } });
+    }
+    return changes;
+  }
+
   async function approvalOf(store: GroupAddStore, record: GroupAddPlanRecord): Promise<GroupAddView["approval"]> {
     if (!record.approvalRequestId) return { state: "approved", requestId: null, from: record.createdBy, answeredAt: record.createdAt };
     const asked = await store.approval(record.approvalRequestId);
@@ -205,11 +252,8 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     // The Session's own signing entry names the identity that reserved it: the plan's writer for a new one, the Session's own for an existing one.
     const sessionActor = plan.existingSession ? session?.actorId ?? null : record.createdBy;
     const signingEntry = sessionActor ? await deps.ownSigningEntry(projectId, plan.sessionId, sessionActor) : null;
-    const signingLine = `私有 integrations 的 runtime.materialCli 加一项：${JSON.stringify({ projectId, sessionId: plan.sessionId, sessionActorId: sessionActor ?? "<预留这个会话的身份>", cliActorId: plan.assistantActorId })}`;
-    const identityLine = `私有身份文件：身份 ${plan.assistantActorId} 的 sessionIds 加上 "${plan.sessionId}"`;
-    const harnessLine = `私有 integrations 的 groupHarness.groups 加一项：${JSON.stringify({ groupId: plan.groupId, owners: input.ownerLabels.map(label => ({ senderId: `<${label} 的微信发言人标识>`, label })),
-      dailyTodo: plan.group.audience !== "agency" })}`;
-    const doorbellLine = `实例上的门铃配置加上这个群：${plan.group.provider} 连接 ${plan.group.connectionId}，会话号 ${plan.group.conversationId} → 群 ${plan.groupId}，群助手会话 ${plan.sessionId}`;
+    // The lines a person adds, exactly as the owner read them (worked out when the plan was written).
+    const linesOf = (pick: (change: ConfigChange) => boolean) => (plan.changes ?? []).filter(pick).map(changeLine);
     const refused = (step: GroupAddStepKey) => done[step]?.state === "refused" ? done[step]!.refusal! : null;
     const steps: GroupAddStepView[] = [];
 
@@ -221,9 +265,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     steps.push({ key: "grant", title: STEP_TITLES.grant, by: "person", status: session || (granted && dir === "empty") ? "done" : "todo",
       detail: session ? "会话已经开了" : [dir === "missing" ? `目录 ${plan.cwd} 还没建` : dir === "not-empty" ? `目录 ${plan.cwd} 已经有东西，不能用` : `目录 ${plan.cwd} 已建好，是空的`,
         granted ? `${record.createdBy} 在这个目录开这类会话的授权已经配好` : `还没有 ${record.createdBy} 在这个目录开这类会话的运行时授权`].join("；"),
-      lines: [`mkdir -p ${plan.cwd}`, `私有 integrations 的 runtime.grants 加一项：${JSON.stringify({ projectId, actorId: record.createdBy, roleId: plan.session.roleId,
-        authorizationScope: plan.session.authorizationScope, cwd: plan.cwd, sandbox: "danger-full-access", approvalPolicy: "never", ...(plan.session.model ? { model: plan.session.model } : {}) })}`,
-        `目录要在本机允许的根目录里（allowedRoots）`] });
+      lines: [`mkdir -p ${plan.cwd}`, ...linesOf(c => c.file === "integrations" && c.at === "runtime.grants"), `目录要在本机允许的根目录里（allowedRoots）`] });
     }
 
     const listed = identity === null || (Array.isArray(identity) && identity.includes(plan.sessionId));
@@ -233,7 +275,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       detail: identity === "missing" ? `身份文件里没有 ${plan.assistantActorId}` : [listed ? `身份 ${plan.assistantActorId} 可以用这个会话` : `身份 ${plan.assistantActorId} 的 sessionIds 还没列上 ${plan.sessionId}`,
         session ? (signs ? "会话用这个身份签名" : `会话签名的身份是 ${signer ?? "（读不出）"}，不是 ${plan.assistantActorId}：给它加上自己的 runtime.materialCli 一项`)
           : signs ? "会话自己的 runtime.materialCli 一项已经配好" : "会话还没有自己的 runtime.materialCli 一项：和模板同职责，没有它就签不了名，加成员会一直被拒"].join("；"),
-      lines: [...(identity === null ? [] : [identityLine]), signingLine] });
+      lines: linesOf(c => c.file === "identities" || (c.file === "integrations" && c.at === "runtime.materialCli")) });
 
     if (plan.existingSession) steps.push({ key: "session", title: STEP_TITLES.session, by: "evoLoop", status: session?.ready ? "done" : "waiting",
       detail: !session ? `现有会话 ${plan.sessionId} 不在了：这份清单用不了，重新出一份` : session.ready ? `用现有会话 ${plan.sessionId}，已经 ready` : `现有会话 ${plan.sessionId} 现在是 ${session.state}，等它 ready` });
@@ -242,14 +284,14 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
         : refused("session") ?? `apply 时开会话 ${plan.sessionId}（职责 ${plan.session.roleId}${plan.session.model ? `，模型 ${plan.session.model}` : ""}，目录 ${plan.cwd}）` });
 
     steps.push({ key: "group", title: STEP_TITLES.group, by: "evoLoop", status: group?.state === "retired" ? "refused" : group ? "done" : refused("group") ? "refused" : "todo",
-      detail: group?.state === "retired" ? `群 ${plan.groupId} 已经退役（终态）：这份清单不再往下做` : group ? `群 ${plan.groupId} 已登记（${group.state}）` : refused("group") ?? `apply 时把「${plan.group.label}」登记成试用，会话 ${plan.sessionId}` });
+      detail: group?.state === "retired" ? `群 ${plan.groupId} 已经退役（终态）：这份清单不再往下做；还要加这个群就重新出一份清单` : group ? `群 ${plan.groupId} 已登记（${group.state}）` : refused("group") ?? `apply 时把「${plan.group.label}」登记成试用，会话 ${plan.sessionId}` });
 
     const teamMoved = !!plan.team && !inTeam && !!teamNow && teamNow.version !== record.teamVersion;
     const waitsSigner = !!session?.ready && signer !== plan.assistantActorId;
     steps.push({ key: "team", title: STEP_TITLES.team, by: "evoLoop",
       status: teamDone ? "done" : teamMoved ? "refused" : refused("team") ? "refused" : (session && !session.ready) || waitsSigner || (inTeam && plan.team) ? "waiting" : "todo",
-      detail: teamDone ? `团队里已经有 ${plan.memberName} 和清单上的通道` : teamMoved ? `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamNow!.version}），这份清单作废：重新出一份`
-        : inTeam && plan.team ? `团队里有 ${plan.memberName}，但清单上的通道没有都在：${plan.team.lines.join("；")}`
+      detail: teamDone ? `团队里已经有 ${plan.memberName} 和清单上的通道` : teamMoved ? `团队在出清单以后改过（版本 ${record.teamVersion} → ${teamNow!.version}），这份清单作废：同样填一遍，加上 --resume ${record.planId} 重新出一份接着做`
+        : inTeam && plan.team ? `团队里有 ${plan.memberName}，但清单上的路线或通道没有都在：由统筹用 team.configure 补齐（照清单的团队配置），或者加 --resume ${record.planId} 重新出一份清单`
         : !plan.team ? `出清单时会话是成员 ${plan.memberName}，现在不在团队里了：重新出一份清单`
         : waitsSigner ? `会话签名的身份还不是 ${plan.assistantActorId}：先做“群助手身份”那一步，再 apply` :
         refused("team") ?? `${session?.ready ? "apply 时" : "会话 ready 以后"}在团队里加上：${plan.team?.lines.join("；")}` });
@@ -258,7 +300,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     steps.push({ key: "harness", title: STEP_TITLES.harness, by: "person", status: harness?.enabled && harnessGroup && harnessGroup.owners.length ? "done" : "todo",
       detail: !harness ? "这个项目没有配群助手 harness" : !harness.enabled ? "群助手 harness 的条目没开（enabled: false）" : harnessGroup ? (harnessGroup.owners.length ? `群助手配置里有这个群，负责人 ${harnessGroup.owners.map(o => o.label).join("、")}` : "群助手配置里有这个群，但没配负责人（owners）")
         : "群助手配置里还没有这个群",
-      lines: [harnessLine] });
+      lines: linesOf(c => c.file === "integrations" && c.at === "groupHarness.groups") });
 
     // Only this group's own health, reported after the plan, by the identity the plan names: another group's doorbell ringing proves nothing here.
     const reported = !!group?.healthReportedAt && group.healthReportedAt >= record.createdAt;
@@ -266,14 +308,15 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     steps.push({ key: "doorbell", title: STEP_TITLES.doorbell, by: "person", status: rang ? "done" : "todo",
       detail: rang ? `这个群的门铃报过健康（${group!.healthReportedAt}，${group!.healthReportedBy}）`
         : reported ? `这个群的健康是 ${group!.healthReportedBy} 报的，不是清单里的 ${plan.group.reporterActorId}：核对门铃用的身份` : "这个群的门铃还没报过健康",
-      lines: [doorbellLine,
+      lines: [...linesOf(c => c.file === "doorbell"),
         `门铃以 ${plan.group.reporterActorId} 报健康（清单里写的报告身份；登记的群只收它报的）`] });
 
     const pending = steps.find(s => s.status !== "done");
     const next = approval.state === "waiting" ? `等项目所有者（${approval.from}）回答“加一个群：${plan.group.label}”；先把人做的几步做了也行`
       : approval.state === "declined" ? "所有者选了先不加；要加就改好以后重新出一份清单" : approval.state === "withdrawn" ? "问所有者的请求撤回了：重新出一份清单"
       : !pending ? `都好了。群还在试用；改成正式（message.group.update，state active）由统筹决定，群助手 act 另外问使用者`
-      : pending.by === "evoLoop" ? `evoloop group apply ${record.planId}` : `先做“${pending.title}”：${pending.detail}`;
+      // apply only when it can move a step on; a step that is refused or waits on something else says what to do instead.
+      : pending.by === "evoLoop" && pending.status === "todo" ? `evoloop group apply ${record.planId}` : `先处理“${pending.title}”：${pending.detail}`;
     const undo: string[] = [];
     if (plan.team && inTeam) undo.push(`团队：去掉成员 ${plan.memberName} 和清单加的通道（team.configure，以当时的团队文件为准）`);
     if (group && group.state !== "retired") undo.push(`群名册：群 ${plan.groupId} 改成 retired（message.group.update，写明原因；退役是终态，记录保留）`);

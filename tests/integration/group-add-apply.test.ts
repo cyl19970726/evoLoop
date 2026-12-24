@@ -96,7 +96,7 @@ test("from a plan to a registered group and a team member: asked once, each step
   registerGroupAddRoutes(app, { service: workflow, store: project => new PgGroupAddPlans(pool, project), roster: async project => (await readMessageGroupRoster(pool, project)).items,
     teamNow: project => uow.read(project, async reader => await reader.team?.current() ?? null), owner: async () => "boss", harness: async () => null,
     runtimeGranted: async () => true, directory: async () => "missing", identitySessions: async () => null,
-    signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, signing: async () => "own", ownSigningEntry: async () => "assistant",
+    signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, signing: async () => ({ how: "own" as const, command: "/opt/evoloop/bin/evoloop" }), ownSigningEntry: async () => "assistant",
     now: () => new Date().toISOString() });
   const call = async (method: "GET" | "POST", path: string, payload?: unknown) => {
     const response = await app.inject({ method, url: `/api/projects/${projectId}/group-plans${path}`, headers: { authorization: "Bearer lead" }, ...(payload ? { payload } : {}) });
@@ -150,7 +150,7 @@ test("a group whose assistant's Session already runs: no Session opened; registe
   registerGroupAddRoutes(app, { service: workflow, store: project => new PgGroupAddPlans(pool, project), roster: async project => (await readMessageGroupRoster(pool, project)).items,
     teamNow: project => uow.read(project, async reader => await reader.team?.current() ?? null), owner: async () => "lead", harness: async () => null,
     runtimeGranted: async () => false, directory: async () => "missing", identitySessions: async () => null,
-    signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, signing: async () => "own", ownSigningEntry: async () => "assistant",
+    signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, signing: async () => ({ how: "own" as const, command: "/opt/evoloop/bin/evoloop" }), ownSigningEntry: async () => "assistant",
     now: () => new Date().toISOString() });
   const call = async (method: "GET" | "POST", path: string, payload?: unknown) => {
     const response = await app.inject({ method, url: `/api/projects/${projectId}/group-plans${path}`, headers: { authorization: "Bearer lead" }, ...(payload ? { payload } : {}) });

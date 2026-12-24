@@ -1536,11 +1536,17 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
     signing: async (projectId, sessionId) => {
       const row = (await pool.query(`SELECT s.role_id, s.actor_id, (SELECT count(*)::int FROM runtime_session o WHERE o.project_id=s.project_id AND o.role_id=s.role_id
         AND o.state<>'closed') AS live FROM runtime_session s WHERE s.project_id=$1 AND s.session_id=$2`, [projectId, sessionId])).rows[0];
-      if (!row) return "none";
+      if (!row) return { how: "none", command: null };
       const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      const materialCli = configured.runtime?.enabled ? configured.runtime.materialCli : [];
       const binding = lineRecipientBinding({ projectId, id: sessionId, roleId: row.role_id, actorId: row.actor_id },
-        { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }, row.live);
-      return binding.unresolved !== undefined ? "none" : binding.how.startsWith("its own") ? "own" : "role";
+        { materialCli, roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }, row.live);
+      if (binding.unresolved !== undefined) return { how: "none", command: null };
+      const own = binding.how.startsWith("its own");
+      // The CLI command of the entry it signs with: a new Session of the same Role signs through the same command.
+      const entry = materialCli.find(e => e.projectId === projectId && e.sessionActorId === row.actor_id && e.taskId === undefined
+        && (own ? e.sessionId === sessionId : e.sessionId === undefined && e.roleId === row.role_id));
+      return { how: own ? "own" : "role", command: entry?.command ?? null };
     },
     ownSigningEntry: async (projectId, sessionId, sessionActorId) => {
       const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);

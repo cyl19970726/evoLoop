@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import { planUuid } from "@evoloop/adapter-postgres/group-add";
 import type { MessageGroup, MessageGroupAudience } from "@evoloop/contracts/message-groups";
 import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { changeLine } from "./config-changes.js";
 import { z } from "zod";
 
 /** As core checks a group's connection and conversation ids: refused here, before a Session is opened, not at registration after it. */
@@ -36,6 +37,8 @@ export const groupAddInputSchema = z.strictObject({
   superior: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(),
   member: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/).optional(),
   cwd: z.string().min(2).max(1024).regex(/^\//).optional(),
+  /** A plan voided halfway (the team changed): this one carries on from it, its Session and its registered group used as they are. */
+  resume: z.uuid().optional(),
 }).refine(v => !!(v.like || v.likeSession || v.session), "Name the template: --like GROUP, --like-session SESSION, or --session for a group whose Session exists")
   .refine(v => !(v.like && v.likeSession), "Use --like or --like-session, not both")
   .refine(v => !(v.session && v.cwd), "--cwd is for a new Session; an existing one keeps its own");
@@ -52,6 +55,8 @@ export interface GroupAddFacts {
   team: { version: number; spec: Team | null } | null;
   /** The group harness's identity in this project, when it has one: it may reach the new assistant like the template's. */
   harnessActorId: string | null;
+  /** With `resume`: what the voided plan left: its Session (when it was opened) and its group (when registered and not retired). */
+  resume: { planId: string; sessionId: string | null; groupId: string | null } | null;
 }
 /** What was worked out, stored with the plan and shown as it is. */
 export interface WorkedOutPlan {
@@ -63,7 +68,10 @@ export interface WorkedOutPlan {
     ownerActorId: string; sessionId: string; conversationKind: "group" | "private"; state: "trial"; reporterActorId: string; replyLimitMinutes: number;
     connectionLabel: string | null; trialUntil: null };
   /** Null: the Session's member is in the team already; nothing to change there. `lines`: the change in words (teamLines). */
-  team: { expectedVersion: number; spec: Team; lines: string[]; change: Omit<TeamChange, "spec"> } | null;
+  team: { expectedVersion: number; spec: Team; lines: string[]; gains: string[] } | null;
+  /** The private lines a person adds (config-changes.ts), the same the owner reads; filled in by the route, which reads those files. */
+  changes: import("./config-changes.js").ConfigChange[];
+  resumedFrom: string | null;
   /** The team member whose Role and identity the new member takes (null when the Session was a member already). */
   templateMember: string | null;
   ownerLabels: string[]; templateLabel: string; notes: string[];
@@ -85,70 +93,43 @@ export function plannedCwd(templateCwd: string, short: string, given?: string): 
   return { cwd, base };
 }
 
-/** What the team change gives the new member, in words the owner reads: whom it may reach and how, who may reach it. */
-export interface TeamChange {
-  spec: Team;
-  /** Channels it may send on: joined (it was added to a channel the template sends on) or added (a new message-only one to its superior). */
-  reaches: Array<{ to: string; steer: boolean; start: boolean; how: "joined" | "added" }>;
-  /** Who may send to it: copied from the template's, or added (its superior, the harness). */
-  reachedBy: Array<{ from: string[]; steer: boolean; start: boolean; how: "copied" | "added" }>;
-  routes: Array<{ from: string; to: string; via: string }>;
-  /** Rights the shared identity did not have before (granted by identity, so every Session of that identity gets them). */
-  identityGains: string[];
-}
-
 /**
  * The team with the new member added as the template member is: the same Role and identity, its own Session; each route and channel the
  * template has, the new member has too; and, if not already so, a message-only channel to its superior and from its superior and the harness.
  * Never more than that: a channel to the superior that also steers or starts is not joined, a new message-only one is made instead.
  */
 export function teamWithMember(spec: Team, template: Team["members"][number], added: { name: string; sessionId: string }, superior: Team["members"][number],
-  harnessActorId: string | null): TeamChange {
+  harnessActorId: string | null): Team {
   type Channel = NonNullable<Team["channels"]>[number];
   type Direct = Extract<Channel, { to: string }>;
   const member = { name: added.name, roleId: template.roleId, actorId: template.actorId, sessionId: added.sessionId };
   const actorOf = (name: string) => spec.members.find(m => m.name === name)?.actorId ?? name;
-  const routes = [...spec.routes], copiedRoutes: TeamChange["routes"] = [];
+  const routes = [...spec.routes];
   for (const route of spec.routes) {
-    if (route.from === template.name) { routes.push({ ...route, from: added.name }); copiedRoutes.push({ ...route, from: added.name }); }
-    if (route.to === template.name) { routes.push({ ...route, to: added.name }); copiedRoutes.push({ ...route, to: added.name }); }
+    if (route.from === template.name) routes.push({ ...route, from: added.name });
+    if (route.to === template.name) routes.push({ ...route, to: added.name });
   }
-  const reaches: TeamChange["reaches"] = [], reachedBy: TeamChange["reachedBy"] = [], identityGains: string[] = [];
   const kept: Channel[] = [], copies: Channel[] = [];
   for (const channel of spec.channels ?? []) {
     if ("between" in channel) { kept.push(channel.between.includes(template.name) ? { ...channel, between: [...channel.between, added.name] } : channel); continue; }
-    if (channel.from.includes(template.name)) {
-      kept.push({ ...channel, from: [...channel.from, added.name] });
-      reaches.push({ to: channel.to, steer: channel.steer, start: channel.start, how: "joined" });
-    } else kept.push(channel);
-    if (channel.to === template.name) {
-      copies.push({ ...channel, to: added.name });
-      reachedBy.push({ from: channel.from, steer: channel.steer, start: channel.start, how: "copied" });
-    }
+    kept.push(channel.from.includes(template.name) ? { ...channel, from: [...channel.from, added.name] } : channel);
+    if (channel.to === template.name) copies.push({ ...channel, to: added.name });
   }
   const fixed: Channel[] = [...kept, ...copies];
   const direct = (c: Channel): c is Direct => !("between" in c);
   // By name or by identity: the template's identity, shared, may already reach the superior on its own.
   const reachesBy = (channels: Channel[], to: string, names: string[], actor: string) =>
     channels.some(c => direct(c) && c.to === to && c.from.some(f => names.includes(f) || f === actor || actorOf(f) === actor));
-  if (!reachesBy(fixed, superior.name, [added.name, template.name], template.actorId)) {
+  if (!reachesBy(fixed, superior.name, [added.name, template.name], template.actorId))
     fixed.push({ from: [added.name], to: superior.name, steer: false, start: false });
-    reaches.push({ to: superior.name, steer: false, start: false, how: "added" });
-    if (!reachesBy(spec.channels ?? [], superior.name, [template.name], template.actorId))
-      identityGains.push(`给 ${superior.name} 发消息（身份 ${template.actorId} 原来没有这条）`);
-  }
-  if (!reachesBy(fixed, added.name, [superior.name], superior.actorId)) {
+  if (!reachesBy(fixed, added.name, [superior.name], superior.actorId))
     fixed.push({ from: [superior.actorId], to: added.name, steer: false, start: false });
-    reachedBy.push({ from: [superior.name], steer: false, start: false, how: "added" });
-  }
-  if (harnessActorId && harnessActorId !== template.actorId && !reachesBy(fixed, added.name, [], harnessActorId)) {
+  if (harnessActorId && harnessActorId !== template.actorId && !reachesBy(fixed, added.name, [], harnessActorId))
     fixed.push({ from: [harnessActorId], to: added.name, steer: false, start: false });
-    reachedBy.push({ from: [`群助手 harness（${harnessActorId}）`], steer: false, start: false, how: "added" });
-  }
   const next = { ...spec, members: [...spec.members, member], routes, ...(fixed.length ? { channels: fixed } : {}) };
   const parsed = teamSchema.safeParse(next);
   if (!parsed.success) refuse(`加上新成员以后团队配置不成立：${parsed.error.issues.slice(0, 3).map(i => `${i.path.join(".")}: ${i.message}`).join("；")}`);
-  return { spec: parsed.data!, reaches, reachedBy, routes: copiedRoutes, identityGains };
+  return parsed.data!;
 }
 
 /**
@@ -167,16 +148,49 @@ export function teamHasPlanned(current: Team | null, planned: Team, name: string
   return routesDone && channelsDone;
 }
 
-/** One channel's rights in words. */
-const rights = (c: { steer: boolean; start: boolean }) => ["发消息", ...(c.steer ? ["打断正在跑的一轮"] : []), ...(c.start ? ["开一轮"] : [])].join("、");
-/** The team change, line by line, as the plan shows it and the owner reads it. */
-export function teamLines(memberName: string, template: string, change: Pick<TeamChange, "reaches" | "reachedBy" | "routes" | "identityGains">): string[] {
-  return [
-    ...change.reaches.map(r => r.how === "joined" ? `${memberName} 能找 ${r.to}（${rights(r)}；并进 ${template} 原来那条通道）` : `${memberName} 能找 ${r.to}（只能发消息；新建一条）`),
-    ...change.reachedBy.map(r => `${r.from.join("、")} 能找 ${memberName}（${rights(r)}；${r.how === "copied" ? `照 ${template} 抄的` : "新建一条"}）`),
-    ...change.routes.map(r => `路线 ${r.from}→${r.to}（${r.via}，照 ${template} 抄的）`),
-    change.identityGains.length ? `共用身份的其他群助手会跟着多出：${change.identityGains.join("；")}` : `共用身份的其他群助手不会多出权限`,
-  ];
+/**
+ * What an identity may do to each other member under a team, by every rule that names it: channels naming the identity or any member that
+ * signs as it (authorization is by identity, so a channel written for another assistant of the same identity counts), `between` channels it is
+ * in, and routes. Members of the identity itself are left out.
+ */
+export function reachOf(spec: Team, actorId: string): Map<string, Set<string>> {
+  const own = new Set(spec.members.filter(m => m.actorId === actorId).map(m => m.name));
+  const signsAs = (f: string) => f === actorId || own.has(f);
+  const out = new Map<string, Set<string>>();
+  const add = (to: string, right: string) => { if (!own.has(to)) out.set(to, (out.get(to) ?? new Set()).add(right)); };
+  for (const c of spec.channels ?? []) {
+    if ("between" in c) { if (c.between.some(signsAs)) for (const n of c.between) add(n, c.within === "project" ? "随时互发消息" : "同一任务里互发消息"); continue; }
+    if (!c.from.some(signsAs)) continue;
+    add(c.to, "发消息");
+    if (c.steer) add(c.to, "打断正在跑的一轮");
+    if (c.start) add(c.to, "开一轮");
+  }
+  for (const r of spec.routes) if (signsAs(r.from)) add(r.to, `交接（${r.via}）`);
+  return out;
+}
+/** Who may do what to one member under a team: senders by name, identities that are not members as they are. */
+export function reachedBy(spec: Team, name: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (from: string, right: string) => { if (from !== name) out.set(from, (out.get(from) ?? new Set()).add(right)); };
+  for (const c of spec.channels ?? []) {
+    if ("between" in c) { if (c.between.includes(name)) for (const n of c.between) add(n, c.within === "project" ? "随时互发消息" : "同一任务里互发消息"); continue; }
+    if (c.to !== name) continue;
+    for (const f of c.from) { add(f, "发消息"); if (c.steer) add(f, "打断正在跑的一轮"); if (c.start) add(f, "开一轮"); }
+  }
+  for (const r of spec.routes) if (r.to === name) add(r.from, `交接（${r.via}）`);
+  return out;
+}
+const said = (m: Map<string, Set<string>>) => [...m].map(([who, rights]) => `${who}（${[...rights].join("、")}）`).join("；") || "没有";
+
+/** The team change in words, worked out from the team before and after: what the new member may do and to whom, who may reach it, and what its identity gains. */
+export function teamLines(before: Team, after: Team, name: string, actorId: string): { lines: string[]; gains: string[] } {
+  const was = reachOf(before, actorId), now = reachOf(after, actorId);
+  const gains = [...now].flatMap(([to, rights]) => [...rights].filter(r => !was.get(to)?.has(r)).map(r => `${to}：${r}`));
+  return { gains, lines: [
+    `${name}（身份 ${actorId}）能找：${said(now)}`,
+    `能找 ${name} 的：${said(reachedBy(after, name))}`,
+    gains.length ? `身份 ${actorId} 多出的（共用这个身份的其他群助手也会有）：${gains.join("；")}` : `身份 ${actorId} 不会多出权限：共用这个身份的其他群助手不受影响`,
+  ] };
 }
 
 /** Work out the plan. Refused, with the reason, when the group is already on the roster, the template is not usable, or names clash. */
@@ -185,26 +199,28 @@ export function workOutPlan(input: GroupAddInput, facts: GroupAddFacts): WorkedO
     : facts.roster.find(g => g.sessionId === facts.templateSessionId) ?? null;
   const notes: string[] = [];
   if (!template) notes.push(`模板会话 ${facts.templateSessionId} 的群自己还没登记：群的连接、叫醒方式、服务谁、报健康的身份都照填的来，不替它登记`);
-  const existing = input.session ?? null;
+  const existing = input.session ?? facts.resume?.sessionId ?? null, carried = facts.resume?.groupId ?? null;
   if (existing && !facts.existingSession) refuse(`会话 ${existing} 不在这个项目里`);
   const provider = input.provider ?? template?.provider ?? refuse("模板群还没登记：用 --provider 写明是哪个软件（比如 wechat）");
   const connectionId = input.connectionId ?? template?.connectionId ?? refuse("模板群还没登记：用 --connection 写明连接");
   const audience = input.audience ?? template?.audience ?? refuse("模板群还没登记：用 --audience 写明服务谁（agency、customer、internal）");
   const reporter = input.reporter ?? template?.reporterActorId ?? refuse("写明这个群由谁报健康：--reporter <门铃或连接器的身份>（模板群没有可照抄的；门铃一个群一个进程时，各用各的身份也可能，不猜）");
   const taken = facts.roster.find(g => g.provider === provider && g.connectionId === connectionId && g.conversationId === input.conversationId);
-  if (taken) refuse(`这个会话号已经在群名册上：「${taken.label}」（${taken.id}）`);
+  if (taken && taken.id !== carried) refuse(`这个会话号已经在群名册上：「${taken.label}」（${taken.id}）`);
   const sameLabel = facts.roster.find(g => g.label === input.label);
   if (sameLabel) notes.push(`名册上已经有一个叫「${input.label}」的群（${sameLabel.id}），确认不是同一个`);
   const spec = facts.team?.spec ?? refuse("项目还没有团队配置：先把模板的群助手配进团队");
-  const sessionId = existing ?? planUuid(facts.projectId, facts.planId, "session"), groupId = planUuid(facts.projectId, facts.planId, "group");
+  const sessionId = existing ?? planUuid(facts.projectId, facts.planId, "session"), groupId = carried ?? planUuid(facts.projectId, facts.planId, "group");
   if (existing) {
     const serving = facts.roster.find(g => g.sessionId === existing);
-    if (serving) refuse(`会话 ${existing} 已经在服务群「${serving.label}」：一个会话只服务一个群`);
+    if (serving && serving.id !== carried) refuse(`会话 ${existing} 已经在服务群「${serving.label}」：一个会话只服务一个群`);
   }
   const superior = input.superior ? spec.members.find(m => m.name === input.superior) ?? refuse(`团队里没有成员 ${input.superior}`)
     : spec.members.find(m => m.actorId === facts.creator && m.sessionId) ?? refuse("写清单的身份不是团队里绑了会话的成员：用 --superior 指定群助手出事时找谁（团队成员名）");
   if (!superior.sessionId) refuse(`上级 ${superior.name} 没有绑会话，群助手找不到它：换一个绑了会话的成员`);
   const inTeam = existing ? spec.members.find(m => m.sessionId === existing) : undefined;
+  if (facts.resume) notes.push(`接着作废的清单 ${facts.resume.planId} 做：${[facts.resume.sessionId ? `用它开的会话 ${facts.resume.sessionId}` : "",
+    facts.resume.groupId ? `用它登记的群 ${facts.resume.groupId}` : ""].filter(Boolean).join("，") || "它什么都还没做"}`);
   let team: WorkedOutPlan["team"] = null, memberName: string, assistantActorId: string, templateMemberName: string | null = null;
   if (inTeam) {
     memberName = inTeam.name; assistantActorId = inTeam.actorId;
@@ -217,8 +233,7 @@ export function workOutPlan(input: GroupAddInput, facts: GroupAddFacts): WorkedO
     if (spec.members.some(m => m.name === memberName)) refuse(`团队里已经有成员 ${memberName}：换一个 --short 或 --member`);
     assistantActorId = templateMember.actorId;
     const changed = teamWithMember(spec, templateMember, { name: memberName, sessionId }, superior, facts.harnessActorId);
-    const { spec: changedSpec, ...change } = changed;
-    team = { expectedVersion: facts.team!.version, spec: changedSpec, lines: teamLines(memberName, templateMember.name, change), change };
+    team = { expectedVersion: facts.team!.version, spec: changed, ...teamLines(spec, changed, memberName, templateMember.actorId) };
     templateMemberName = templateMember.name;
   }
   const placed = existing ? { cwd: facts.existingSession!.cwd, base: null }
@@ -232,25 +247,29 @@ export function workOutPlan(input: GroupAddInput, facts: GroupAddFacts): WorkedO
       audience, ownerActorId: input.ownerActorId ?? template?.ownerActorId ?? facts.creator, sessionId, conversationKind: input.conversationKind,
       state: "trial", reporterActorId: reporter, replyLimitMinutes: input.replyLimitMinutes ?? template?.replyLimitMinutes ?? 10,
       connectionLabel: template && connectionId === template.connectionId ? template.connectionLabel : null, trialUntil: null },
-    team, templateMember: templateMemberName, ownerLabels: input.ownerLabels, templateLabel: template ? `「${template.label}」` : `群助手会话 ${facts.templateSessionId}（它的群还没登记）`, notes,
+    team, templateMember: templateMemberName, changes: [], resumedFrom: facts.resume?.planId ?? null, ownerLabels: input.ownerLabels, templateLabel: template ? `「${template.label}」` : `群助手会话 ${facts.templateSessionId}（它的群还没登记）`, notes,
   };
 }
 
-/** What the owner is asked, in plain words: what evoLoop will do once they agree, with which identity and rights, and what stays with people. */
-export function approvalQuestion(plan: WorkedOutPlan, creator: string): string {
+/**
+ * What the owner is asked, in plain words: the plan by its id; what evoLoop will do once they agree, with which identity and rights (worked out
+ * from the team before and after); and the private lines a person adds, exactly as the plan gives them (placeholders, never a secret).
+ */
+export function approvalQuestion(plan: WorkedOutPlan, creator: string, planId: string): string {
   const session = plan.session, g = plan.group;
   const profile = `职责 ${session.roleId}，身份 ${plan.assistantActorId}${plan.templateMember ? `（和 ${plan.templateMember} 共用）` : ""}，模型 ${session.model ?? "默认"}，思考档位 ${session.reasoningEffort ?? "默认"}，目录 ${plan.cwd}`;
   const steps = [
     plan.existingSession ? `用这个群现有的群助手会话 ${plan.sessionId}，不开新会话（${profile}）。`
       : `开一个新的群助手会话 ${plan.sessionId}（${profile}）。开会话会用模型额度。`,
     `把这个群登记到群名册（${g.provider}，连接 ${g.connectionId}，会话号 ${g.conversationId}），先是试用（trial）；由 ${g.reporterActorId} 报健康，本群负责人 ${g.ownerActorId}，群助手出事找 ${plan.superior.name}。`,
-    plan.team ? [`团队里加成员 ${plan.memberName}，职责和身份照 ${plan.templateMember}：`, ...plan.team.lines.map(line => `   - ${line}`)].join("\n")
+    plan.team ? [`团队里加成员 ${plan.memberName}，职责和身份照 ${plan.templateMember}。加完以后：`, ...plan.team.lines.map(line => `   - ${line}`)].join("\n")
       : `团队不用改：这个会话已经是成员 ${plan.memberName}。`,
   ];
   return [
-    `${creator} 想照${plan.templateLabel}的样子加一个群「${g.label}」。你同意以后，系统做这几件事：`,
+    `清单 ${planId}${plan.resumedFrom ? `（接着作废的清单 ${plan.resumedFrom} 做）` : ""}：${creator} 想照${plan.templateLabel}的样子加一个群「${g.label}」。你同意以后，系统做这几件事：`,
     ...steps.map((step, i) => `${i + 1}. ${step}`),
-    `另外几件要改实例上的私有配置（${plan.existingSession ? "" : "运行时授权和目录、"}身份和签名、群助手配置、门铃），清单里写好了要加的几行，照着做，不再另问。`,
+    `另外要由人改实例上的私有配置，照下面这几行加，不再另问（尖括号里的是要填的占位，不含任何令牌）：`,
+    ...plan.changes.map(change => `   - ${changeLine(change)}`),
     `群助手正式开始干预（act）会另外问你。群从试用改成正式由统筹决定。`,
   ].join("\n");
 }

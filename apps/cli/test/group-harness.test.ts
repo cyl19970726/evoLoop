@@ -391,7 +391,7 @@ test("at the deadline the whole send command stops, not only /bin/sh: a program 
 
 test("group plan sends what was filled in, owner labels only: the sender ids stay in the lines printed here; plan, plans and apply read and apply", async () => {
   const like = "20000000-0000-4000-8000-000000000001", plan = "50000000-0000-4000-8000-000000000001";
-  const placeholder = { steps: [{ key: "harness", lines: [`groupHarness.groups 加一项：{"owners":[{"senderId":"<王经理 的微信发言人标识>","label":"王经理"}]}`] }] };
+  const placeholder = { steps: [{ key: "harness", lines: [`groupHarness.groups 加一项：{"owners":[{"senderId":"<王经理的发言人标识>","label":"王经理"}]}`] }] };
   const calls: Array<[string, string, unknown?]> = [];
   const c = { calls, get: async (path: string) => { calls.push(["GET", path]); return {}; }, post: async (path: string, body: unknown) => { calls.push(["POST", path, body]); return placeholder; } };
   const options = { like, short: "b", conversation: "b@chatroom", label: "乙群", operation: "add-b", owners: "王经理=wxid_abc,李四", audience: "agency", "reply-minutes": "15", superior: "lead", private: true as const };
