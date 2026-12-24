@@ -69,11 +69,13 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, above, composer, opening }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> | undefined;
+export function Chat({ who, target, head, onOpenAgent, above, composer, opening, footer }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void; above?: ReadonlySet<string> | undefined;
   /** What the box of this page has beyond words. */
   composer?: ComposerExtras;
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
-  opening?: ReactNode }) {
+  opening?: ReactNode;
+  /** Stands where the box does, on a page where nothing can be said now. */
+  footer?: ReactNode }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id;
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -207,9 +209,9 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening 
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
-      {maySpeak
+      {footer ?? (maySpeak
         ? <Composer target={target} name={who.name} busy={busy} hold={hold} onSent={() => list.current?.toEnd()} {...composer} />
-        : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>}
+        : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </ChatContext.Provider>
   );
 }
