@@ -435,7 +435,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("what else goes with it is said, and ending without a pull request takes back the words that were shown", async t => {
     const stands = { changes: { files: 0, added: 0, removed: 0 }, unpushed: 2, unbranched: 2, checks: null, services: [], terminals: [], tree: "abc",
       unsent: [{ messageId: uuid(11), text: "再跑一遍" }, { messageId: uuid(12), text: "顺便看看日志" }], ignored: { names: [".env", "dist/"], partial: ["node_modules/"], more: 3 },
-      repositories: ["tools/inner"], moreRepositories: 2, unread: ["checks"] };
+      repositories: ["tools/inner"], moreRepositories: 2, submoduleCommits: ["vendor/lib"], unread: ["checks"] };
     const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "只看的", { mode: "look", branch: null, problem: "看完以后又有改动，没有结束。" })]) } });
     await ends(page, stands);
     await enter(page, "只看的");
@@ -445,7 +445,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
     await dialog.getByText("看完以后又有改动，没有结束。").waitFor({ timeout: 5_000 });
     const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
-    for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个",
+    for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个", "子模块里没推的提交，删之前存一份，留 7 天 vendor/lib",
       "结束会删掉，不留底 .env dist/ node_modules/ 这个目录里还有别的改动，没一一列出 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     assert.ok(!shown.includes("还没推"), "with no branch there is nothing to push");
     await dialog.getByRole("button", { name: "结束会话" }).click();

@@ -19,7 +19,7 @@ import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 
 /** What the dialog before ending shows. The last three are newer than some services, which say nothing of them. */
 export type Ending = OwnSessionEnding & { unbranched?: number; unsent?: Array<{ messageId: string; text: string }>; ignored?: { names: string[]; more: number; partial?: string[] };
-  unread?: Array<"checks" | "services" | "terminals">; repositories?: string[]; moreRepositories?: number };
+  unread?: Array<"checks" | "services" | "terminals">; repositories?: string[]; moreRepositories?: number; submoduleCommits?: string[] };
 
 export interface Failure {
   /** The service's own code when it answered with one; otherwise one of `localCodes`. */

@@ -366,7 +366,8 @@ export class OwnSessionService {
       ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
         more: Math.max(0, ignored.names.length - IGNORED_NAMED) + Math.max(0, ignored.partial.length - IGNORED_NAMED) },
       repositories: state?.repositories.slice(0, IGNORED_NAMED) ?? [],
-      moreRepositories: Math.max(0, (state?.repositories.length ?? 0) - IGNORED_NAMED), checks, services, terminals, unread };
+      moreRepositories: Math.max(0, (state?.repositories.length ?? 0) - IGNORED_NAMED),
+      submoduleCommits: state?.submoduleCommits ?? [], checks, services, terminals, unread };
   }
 
   async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
@@ -656,7 +657,7 @@ export class OwnSessionService {
         try {
           // A worktree that was never finished holds nothing of the user's.
           if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
-          if (state?.nested.length) await repo.keepNested(record.cwd, record.id, state.nested);
+          if (state?.inner.length) await repo.keepNested(record.cwd, record.id, state.inner);
           if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
           if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
         } catch (error) {

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 
@@ -157,7 +157,7 @@ export interface WorkingState {
   /** Stands for all of it, what is inside submodules included: two equal marks are the same content. */
   mark: string;
   dirty: boolean;
-  /** Submodules holding changes or commits that exist nowhere else. */
+  /** Submodules holding changes that are not committed. */
   nested: string[];
 }
 async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string }> {
@@ -272,7 +272,7 @@ export async function workingState(cwd: string): Promise<WorkingState> {
     const at = join(cwd, path), state = await one(at);
     inside.push(`${path}\0${state.tree}\0${state.head}`);
     changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
-    if (state.files || await unbranched(at)) nested.push(path);
+    if (state.files) nested.push(path);
   }
   const mark = inside.length ? createHash("sha1").update([own.tree, ...inside].join("\0")).digest("hex") : own.tree;
   return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested };
@@ -288,6 +288,55 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
   const from = remote ?? baseCommit;
   return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
+}
+
+// ---- git directories that go with the worktree: its submodules', checked out or not ----
+// The rule: whatever git directory is removed with the worktree, the commits in it that its remote lacks are listed and saved.
+
+/** One of them. `checkout` is its working directory where one is left. */
+export interface InnerGit { name: string; directory: string; checkout: string | null }
+/** Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. */
+async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<InnerGit[]> {
+  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"]));
+  const found = new Map<string, InnerGit>();
+  const add = async (name: string, checkout: string) => {
+    const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"]));
+    if (!found.has(directory)) found.set(directory, { name, directory, checkout });
+    return directory;
+  };
+  for (const path of await submodules(cwd)) await add(path, join(cwd, path));
+  const store = async (folder: string, under: string) => {
+    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
+      // A submodule's name may hold slashes; its own submodules are kept inside it.
+      if (!existsSync(join(directory, "HEAD"))) { await store(directory, name); continue; }
+      if (!found.has(directory)) found.set(directory, { name, directory, checkout: null });
+      await store(join(directory, "modules"), name);
+    }
+  };
+  await store(join(own, "modules"), "");
+  for (const path of repositories) {
+    const checkout = join(cwd, path);
+    if (!(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
+    const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"])).catch(() => null);
+    if (directory?.startsWith(`${own}${sep}`)) await add(path, checkout);
+  }
+  return [...found.values()];
+}
+/** Run in the directory itself: what it says of its working directory may name one that is gone. */
+const inGit = (inner: InnerGit, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) =>
+  git(inner.directory, ["--git-dir", inner.directory, "--work-tree", inner.directory, ...args], options);
+/** A read that fails counts as having some: saving it then either works or says why, and nothing is removed. */
+const hasLocal = async (inner: InnerGit, from: readonly string[]) =>
+  (await inGit(inner, ["rev-list", "-n1", ...from, "--not", "--remotes"]).catch(() => "unreadable")).trim() !== "";
+/** The commit each pointer of the index stands at, those of submodules too, by path. */
+async function pointedAt(cwd: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const path of ["", ...await submodules(cwd)])
+    for (const row of (await git(join(cwd, path), ["ls-files", "--stage", "-z"])).split("\0"))
+      if (row.startsWith("160000 ")) found.set(`${path ? `${path}/` : ""}${row.slice(row.indexOf("\t") + 1)}`, row.split(" ")[1]!);
+  return found;
 }
 
 // ---- ignored files: not saved with the rest, so the owner is told of those that are new ----
@@ -372,11 +421,13 @@ export async function newIgnored(cwd: string): Promise<NewIgnored> {
  */
 export function markOf(content: string, ignored: NewIgnored | string | null): string {
   const part = typeof ignored === "string" ? ignored.slice(ignored.indexOf(".") < 0 ? ignored.length : ignored.indexOf("."))
-    : ignored && (ignored.names.length || ignored.partial.length || ignored.repositories?.length)
+    : ignored && (ignored.names.length || ignored.partial.length || ignored.repositories?.some(Boolean))
       ? `.${createHash("sha1").update([...ignored.names, "", ...ignored.partial, "", ...ignored.stamps ?? [], "", ...ignored.repositories ?? []].join("\0")).digest("hex").slice(0, 20)}` : "";
   return part ? `${content.slice(0, 40)}${part}` : content;
 }
-export type Standing = WorkingState & { ignored: NewIgnored; repositories: string[] };
+export type Standing = Omit<WorkingState, "nested"> & { ignored: NewIgnored; repositories: string[];
+  /** The git directories to bundle before the worktree goes, and the names of those whose commits the owner is shown. */
+  inner: InnerGit[]; submoduleCommits: string[] };
 /**
  * Everything ending has to look at: what is uncommitted, the repositories of its own to keep whole, what goes unsaved (ignored
  * and new, or a repository too large to keep, which comes first), and one mark for all of it.
@@ -384,7 +435,8 @@ export type Standing = WorkingState & { ignored: NewIgnored; repositories: strin
 export async function standing(cwd: string): Promise<Standing> {
   const state = await workingState(cwd), ignored = await newIgnored(cwd);
   const repositories: string[] = [], unsaved: string[] = [];
-  for (const path of await ownRepositories(cwd)) {
+  const all = await ownRepositories(cwd);
+  for (const path of all) {
     // Sorted, so the one around it came first; packed whole, it has this one in it.
     if (repositories.some(outer => path.startsWith(`${outer}/`))) continue;
     if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
@@ -396,7 +448,19 @@ export async function standing(cwd: string): Promise<Standing> {
     stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
   }
   const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
-  return { ...state, ignored: gone, repositories, mark: markOf(state.mark, { ...gone, repositories }) };
+  const inner: InnerGit[] = [], submoduleCommits: string[] = [], pointed = await pointedAt(cwd);
+  for (const one of await innerGitDirectories(cwd, all)) {
+    const at = pointed.get(one.name);
+    // Shown: on a ref (stashes and tags too), at HEAD, or pointed at. Saved: also what only the reflog still holds.
+    const shown = await hasLocal(one, ["--exclude=refs/evoloop/*", "--all"]) ||
+      !!at && !!(await inGit(one, ["rev-list", "-n1", at, "--not", "--remotes"]).catch(() => "")).trim();
+    if (shown) submoduleCommits.push(one.name);
+    if (shown || state.nested.includes(one.name) || await hasLocal(one, ["--all", "--reflog"])) inner.push(one);
+  }
+  submoduleCommits.sort();
+  const { nested: _dirty, ...rest } = state;
+  return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
+    mark: markOf(state.mark, { ...gone, repositories: [...repositories, "", ...submoduleCommits] }) };
 }
 
 // ---- what is kept of a worktree that goes ----
@@ -430,13 +494,23 @@ async function listed(directory: string, list: string, kind: string, paths: read
  * A submodule's history lives in the worktree and goes with it, so what is only there is written, history and all, to a
  * bundle in the repository's own git directory, kept as long as the other discarded work.
  */
-export async function keepNested(cwd: string, id: string, paths: readonly string[]): Promise<void> {
-  const common = await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const directory = join(common, BESIDE, id);
-  for (const [file, path] of await listed(directory, "submodules", "bundle", paths)) {
-    const at = join(cwd, path);
-    await git(at, ["update-ref", DISCARDED, await commitOf(at, (await one(at)).tree, `discarded in submodule of own session ${id}`)]);
-    await git(at, ["bundle", "create", join(directory, file), DISCARDED], { timeoutMs: 600_000 });
+export async function keepNested(cwd: string, id: string, inner: readonly InnerGit[]): Promise<void> {
+  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  const files = await listed(directory, "submodules", "bundle", inner.map(one => one.name));
+  for (const [n, [file]] of files.entries()) {
+    const module = inner[n]!;
+    if (module.checkout) {
+      const state = await one(module.checkout);
+      if (state.files) await git(module.checkout, ["update-ref", DISCARDED,
+        await commitOf(module.checkout, state.tree, `discarded in submodule of own session ${id}`)]);
+    }
+    // A bundle takes refs: what only the reflog or an older stash holds is given one first, in the copy that is about to go.
+    const rows = (await inGit(module, ["rev-list", "--parents", "--all", "--reflog", "--not", "--remotes"])).split("\n")
+      .filter(Boolean).map(row => row.split(" "));
+    const parents = new Set(rows.flatMap(row => row.slice(1)));
+    for (const [tip, at] of rows.map(row => row[0]!).filter(sha => !parents.has(sha)).map((sha, at) => [sha, at] as const))
+      await inGit(module, ["update-ref", `refs/evoloop/kept/${at}`, tip]);
+    await inGit(module, ["bundle", "create", join(directory, file), "--all"], { timeoutMs: 600_000 });
   }
 }
 /** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */

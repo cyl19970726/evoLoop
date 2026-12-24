@@ -158,7 +158,7 @@ test("what stands before ending is read as it is now, and ending is sent as the 
   // A service that lists the repositories inside the worktree, and one from before that says nothing of them.
   answer = { ...stands, repositories: ["tools/inner"] };
   assert.deepEqual(await ask("own.ending", { spaceId, id }), { ok: true, value: answer });
-  for (const bad of [{ ...stands, repositories: "tools/inner" }, { ...stands, moreRepositories: "3" }, { changes: null }]) {
+  for (const bad of [{ ...stands, repositories: "tools/inner" }, { ...stands, moreRepositories: "3" }, { ...stands, submoduleCommits: "sub" }, { changes: null }]) {
     answer = bad;
     assert.equal((await ask("own.ending", { spaceId, id }) as { error: { code: string } }).error.code, "SERVICE_SHAPE");
   }

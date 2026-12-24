@@ -314,7 +314,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
   fields(renamed, session);
   const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
-  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, repositories: 1, moreRepositories: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, repositories: 1, moreRepositories: 1, submoduleCommits: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
   const kept = await call<OwnSession>("POST", `/${made.id}/end`,
     { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
   fields(kept, session);
@@ -826,6 +826,107 @@ test("17 repositories past those listed are counted, and saved like the rest", a
   await finishWith(view.id, "discard");
   assert.equal((await drive(view.id)).state, "ended");
   assert.ok(keptFile(view.id, "many/r99"));
+});
+
+test("18 commits only a submodule's git directory holds are listed and saved, however the submodule is left", async t => {
+  const library = join(directory, "lib18");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n");
+  git(library, "add", "-A");
+  git(library, "commit", "-m", "lib");
+  const commit = (at: string, text: string) => {
+    writeFileSync(join(at, "lib.txt"), `${text}\n`);
+    git(at, "commit", "-am", text);
+    return git(at, "rev-parse", "HEAD");
+  };
+  type Case = { name: string; listed?: boolean; how?: "plain" | "discard"; leave: (tree: string, at: string) => string[] };
+  const cases: Case[] = [
+    { name: "a branch of its own, the pointer committed", leave: (tree, at) => {
+      git(at, "checkout", "-q", "-b", "local18");
+      const made = commit(at, "分支上");
+      git(tree, "commit", "-am", "pointer");
+      return [made];
+    } },
+    { name: "rm --cached, the checkout stays", how: "discard", leave: (tree, at) => {
+      const made = commit(at, "摘出索引");
+      git(tree, "rm", "--cached", "-q", "sub18");
+      return [made];
+    } },
+    { name: "the .gitmodules entry removed", how: "discard", leave: (tree, at) => {
+      const made = commit(at, "摘出登记");
+      git(tree, "config", "-f", ".gitmodules", "--remove-section", "submodule.sub18");
+      return [made];
+    } },
+    { name: "deinit, the checkout gone", leave: (tree, at) => {
+      const made = commit(at, "收起检出");
+      git(tree, "commit", "-am", "pointer");
+      git(tree, "submodule", "deinit", "-f", "sub18");
+      return [made];
+    } },
+    { name: "two stashes", leave: (_, at) => ["一", "二"].map(text => {
+      writeFileSync(join(at, "lib.txt"), `${text}\n`);
+      git(at, "stash");
+      return git(at, "rev-parse", "stash@{0}");
+    }) },
+    // Left behind by moving away: nothing is shown for it, and it is saved all the same.
+    { name: "only the reflog holds it", listed: false, leave: (_, at) => {
+      git(at, "checkout", "-q", "--detach");
+      const made = commit(at, "走开了");
+      git(at, "checkout", "-q", "--detach", "origin/main");
+      return [made];
+    } },
+    { name: "nothing of its own", listed: false, leave: () => [] },
+  ];
+  for (const one of cases) await t.test(one.name, async () => {
+    const { view, tree } = await started(`子模块：${one.name}`);
+    git(tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub18");
+    git(tree, "commit", "-am", "带子模块");
+    const made = one.leave(tree, join(tree, "sub18"));
+    const seen = await service.ending(owner, projectId, view.id);
+    assert.deepEqual(seen.submoduleCommits, one.listed === false ? [] : ["sub18"]);
+    await finishWith(view.id, one.how ?? "plain", { dropUnsent: [] });
+    assert.equal((await drive(view.id)).state, "ended");
+    const bundle = keptFile(view.id, "sub18", "submodules");
+    if (!made.length) return assert.equal(bundle, null);
+    const back = mkdtempSync(join(directory, "back18-"));
+    git(back, "init", "-q");
+    git(back, "fetch", "-q", bundle!, "+refs/*:refs/back/*");
+    for (const sha of made) assert.equal(git(back, "cat-file", "-t", sha), "commit");
+  });
+});
+
+test("19 a submodule inside a submodule, under a name with a slash, after both checkouts are gone", async () => {
+  const make = (name: string) => {
+    const at = join(directory, name);
+    mkdirSync(at);
+    git(at, "init", "-b", "main");
+    writeFileSync(join(at, "lib.txt"), `${name}\n`);
+    git(at, "add", "-A");
+    git(at, "commit", "-m", name);
+    return at;
+  };
+  const deep = make("deep19"), outer = make("lib19");
+  git(outer, "-c", "protocol.file.allow=always", "submodule", "add", deep, "deep");
+  git(outer, "commit", "-am", "deep");
+  const { view, tree } = await started("套着的子模块");
+  git(tree, "-c", "protocol.file.allow=always", "submodule", "add", outer, "libs/a");
+  git(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive");
+  git(tree, "commit", "-am", "两层");
+  const at = join(tree, "libs", "a", "deep");
+  git(at, "checkout", "-q", "-b", "local19");
+  writeFileSync(join(at, "lib.txt"), "只在最里面\n");
+  git(at, "commit", "-am", "只在最里面");
+  const made = git(at, "rev-parse", "HEAD");
+  git(tree, "submodule", "deinit", "-f", "libs/a");
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.deepEqual(seen.submoduleCommits, ["libs/a/deep"]);
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  const back = mkdtempSync(join(directory, "back19-"));
+  git(back, "init", "-q");
+  git(back, "fetch", "-q", keptFile(view.id, "libs/a/deep", "submodules")!, "+refs/*:refs/back/*");
+  assert.equal(git(back, "cat-file", "-t", made), "commit");
 });
 
 test("10 what was not read is said to be not read, and never looks like nothing", async () => {

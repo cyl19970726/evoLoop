@@ -98,6 +98,9 @@ export interface OwnSessionEnding {
    * `moreRepositories` counts those not listed; they are packed all the same. */
   repositories: string[];
   moreRepositories: number;
+  /** Submodules, checked out or not, with commits their remote does not have (on a branch, at HEAD, stashed or pointed at): the
+   * worktree's copy of their history goes with it, so each is bundled whole first. */
+  submoduleCommits: string[];
   checks: SceneCheck | null;
   services: Array<Pick<SceneService, "pid" | "name" | "port">>;
   terminals: Array<{ id: string; title: string }>;
