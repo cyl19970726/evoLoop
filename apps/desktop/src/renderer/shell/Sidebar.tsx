@@ -4,7 +4,8 @@ import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
-import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
+import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
+import { sinceStop, stateOfStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
@@ -62,6 +63,8 @@ function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
 function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), zone = useZone();
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
+  // One that reads as stuck may only be waiting for the words of who stopped it.
+  const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
   return (
     <div className="flex max-h-[45%] flex-none flex-col">
       <div className="flex h-8 flex-none items-center justify-between px-2.5">
@@ -70,7 +73,9 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
       </div>
       <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto">
         {going.map(item => {
-          const state = ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          // Only while it reads as stuck: an earlier reading of its stop says nothing once it goes on.
+          const stopped = item.activity === "blocked" && stateOfStop(sinceStop(reads.get(item.sessionId)), true) === "words";
+          const state = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
           return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass}
             mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
         })}

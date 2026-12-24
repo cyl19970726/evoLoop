@@ -118,9 +118,11 @@ export function messageFailure(reason: string | null | undefined): string {
 const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环境还没准备好", SESSION_BUSY: "对方正忙", MESSAGE_GRANT_MISSING: "缺少消息授权，补上之前不会送达", DRAINING: "服务正在收尾，稍后送到" };
 /**
  * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
- * button to set it going; without one, a reason that asks for the button says only that it stands.
+ * button to set it going; without one, a reason that asks for the button says only that it stands. `own`: the reader stopped it, which
+ * the line above the box says, with what ends it.
  */
-export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true): string {
+export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true, own = false): string {
+  if (own && code === "RECOVERY_BLOCKED") return "";
   if (code && waits[code]) return waits[code];
   const said = serviceWords(code, reason);
   return !releasable && said.includes("让它接着做") ? "它停着" : said;

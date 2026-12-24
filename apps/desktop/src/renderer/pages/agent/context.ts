@@ -19,6 +19,8 @@ export interface ChatActions {
   releasable: boolean;
   /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
   boxed: boolean;
+  /** The one reading stopped it: what they say next sets it going. */
+  ownStop: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */

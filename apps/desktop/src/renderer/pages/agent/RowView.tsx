@@ -79,13 +79,13 @@ function Dispatched({ task, at, body }: { task: string; at: string | null; body:
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone();
-  const { me, withdraw, held, releasable } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop } = useChatActions();
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const pictures = usePictures(entry);
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
-  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable), wrong = messageFailure(entry.failureReason);
+  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Dispatched task={task} at={entry.occurredAt} body={entry.body} />;

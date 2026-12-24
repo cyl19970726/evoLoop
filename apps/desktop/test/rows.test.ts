@@ -105,3 +105,9 @@ test("a number chooses only while the person is in no box and no word is being c
   assert.equal(press({ isComposing: true }), null);
   assert.equal(press({ keyCode: 229 }), null);
 });
+
+test("words kept by one's own stop only say they are waiting: the line above the box says why", () => {
+  assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false, true), "");
+  assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false), "它停着");
+  assert.equal(waitReason("SESSION_BUSY", null, false, true), "对方正忙");
+});

@@ -138,11 +138,11 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
   const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
-  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} onWithdrawn={withdrawn} /></div>
+  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
-    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak,
+    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words",
     toggle: id => {
       const open = new Set(kept(name).open);
       // What a closed step held is let go: it is read again if it is opened again.
@@ -206,7 +206,7 @@ export function Chat({ who, target, head, onOpenAgent, above, composer, opening,
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
-                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} onWithdrawn={withdrawn} />)}
+                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} onWithdrawn={withdrawn} />)}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
@@ -248,8 +248,8 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
 
 const sendStates: Record<OutgoingMessage["state"], string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去", waiting: "排队中" };
 /** `begun`: the Turn these words began is under way, so they are not waiting. */
-function Outgoing({ message, target, begun = false, releasable, onWithdrawn }: {
-  message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; onWithdrawn: (message: OutgoingMessage) => void;
+function Outgoing({ message, target, begun = false, releasable, ownStop, onWithdrawn }: {
+  message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; onWithdrawn: (message: OutgoingMessage) => void;
 }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
   // "Sending" is said only when it takes a moment.
@@ -260,7 +260,7 @@ function Outgoing({ message, target, begun = false, releasable, onWithdrawn }: {
   // The service has the words and cannot say whether the agent got them: saying them again is the person's call, it may hear them twice.
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   // A saved reason reads "CODE: words": the words are for the person.
-  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message, releasable) : state === "refused" ? refusalWords(message.error) : "";
+  const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message, releasable, ownStop) : state === "refused" ? refusalWords(message.error) : "";
   // Queued when the service says why it waits, or when a moment has passed and nothing has begun on it: then it can be taken back.
   const unsaid = state === "waiting" && !message.error, waits = state === "waiting" && (!!message.error || !begun && late);
   const going = state === "sending" || unsaid && !waits;
