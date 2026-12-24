@@ -15,6 +15,8 @@ export function duplexOver(socket: WebSocket): Promise<Duplex> {
   return new Promise((resolve, reject) => {
     let open = false;
     const stream = new Duplex({
+      // As a socket of node's: the far end's end is ours too. A connection a server has closed while idle would otherwise be kept and used again.
+      allowHalfOpen: false,
       read() { if (socket.isPaused) socket.resume(); },
       write(chunk: Buffer, _encoding, done) {
         for (let at = 0; at < chunk.length || at === 0; at += piece) socket.send(chunk.subarray(at, at + piece), at + piece >= chunk.length ? error => done(error ?? undefined) : undefined);
