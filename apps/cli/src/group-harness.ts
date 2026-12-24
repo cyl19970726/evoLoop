@@ -59,10 +59,14 @@ export const groupHelp = [
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
+  "group plan --project UUID --like GROUP_UUID --short NAME --conversation ID --label NAME --operation KEY [--private] [--audience agency|customer|internal] [--owner ACTOR] [--owners NAME=SENDER_ID,...] [--reply-minutes N] [--connection ID] [--superior MEMBER] [--member NAME] [--cwd PATH] (add a group like an existing one: the seven steps, and one question to the project owner; nothing else is written. Sender ids stay in the lines printed here, never sent)",
+  "group plan PLAN_UUID --project UUID (the plan, each step looked at again now: what is done, what waits, the lines to add, how to undo)",
+  "group plans --project UUID [--limit N]",
+  "group apply PLAN_UUID --project UUID (once the owner agreed: open the Session, register the group, add the member and its channels; each as your own command, done ones skipped)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
-export const groupSwitches = ["all", "every-group", "daily-todo"] as const;
+export const groupValueOptions = ["like", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
+export const groupSwitches = ["all", "every-group", "daily-todo", "private"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
   if (!value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new GroupUsageError(`${label} must be a UUID.`);
@@ -104,8 +108,47 @@ async function recordLateSends(client: GroupClient, base: string, journal: Group
   return { recorded: results.filter(r => r && "recorded" in r).length, gaveUp: results.filter(r => r && "gaveUp" in r).length, left: results.filter(r => r === null).length };
 }
 
+/**
+ * `--owners 名字=发言人标识,…`: the labels go to evoLoop; the WeChat sender identifiers stay here, put into the printed config lines only
+ * (they belong in the private configuration, never in evoLoop's records).
+ */
+export function groupOwners(value: string | undefined): Array<{ label: string; senderId: string | null }> {
+  return list(value).map(item => {
+    const at = item.lastIndexOf("=");
+    const label = (at > 0 ? item.slice(0, at) : item).trim(), senderId = at > 0 ? item.slice(at + 1).trim() : null;
+    if (!label || label.length > 100) throw new GroupUsageError("--owners: NAME=SENDER_ID, each name 1 to 100 characters.");
+    if (senderId !== null && !/^[^\s\x00-\x1f\x7f]{1,200}$/.test(senderId)) throw new GroupUsageError(`--owners: the sender id of ${label} has spaces or control characters.`);
+    return { label, senderId };
+  });
+}
+/** The plan as the coordinator returned it, with the sender identifiers this run was given put into its printed lines. */
+function withSenderIds(view: unknown, owners: Array<{ label: string; senderId: string | null }>): unknown {
+  if (!owners.some(o => o.senderId)) return view;
+  let text = JSON.stringify(view);
+  for (const owner of owners) if (owner.senderId) text = text.split(JSON.stringify(`<${owner.label} 的微信发言人标识>`).slice(1, -1)).join(JSON.stringify(owner.senderId).slice(1, -1));
+  return JSON.parse(text);
+}
+
 export async function groupCommand(args: GroupArgs, client: GroupClient, projectId: string, send?: GroupSendIO): Promise<unknown> {
   const [, noun, verb, target] = args.words;
+  const plans = `/api/projects/${projectId}/group-plans`;
+  if (noun === "plans") return client.get(`${plans}${query({ limit: args.option("limit") })}`);
+  if (noun === "apply") return client.post(`${plans}/${uuid(verb, "Plan")}/apply`, {});
+  if (noun === "plan" && verb) return client.get(`${plans}/${uuid(verb, "Plan")}`);
+  if (noun === "plan") {
+    const required = (name: string) => args.option(name) ?? (() => { throw new GroupUsageError(`group plan needs --${name}.`); })();
+    const key = required("operation"), owners = groupOwners(args.option("owners"));
+    const minutes = args.option("reply-minutes");
+    if (minutes !== undefined && !/^\d{1,4}$/.test(minutes)) throw new GroupUsageError("--reply-minutes is a whole number of minutes.");
+    const audience = args.option("audience");
+    if (audience !== undefined && !["agency", "customer", "internal"].includes(audience)) throw new GroupUsageError("--audience is agency, customer or internal.");
+    const input = { like: uuid(required("like"), "--like"), shortName: required("short"), conversationId: required("conversation"), label: required("label"),
+      conversationKind: args.has("private") ? "private" : "group", ownerLabels: owners.map(o => o.label),
+      ...Object.fromEntries(([["audience", audience], ["ownerActorId", args.option("owner")], ["connectionId", args.option("connection")], ["superior", args.option("superior")],
+        ["member", args.option("member")], ["cwd", args.option("cwd")]] as const).filter(([, value]) => value !== undefined)),
+      ...(minutes !== undefined ? { replyLimitMinutes: Number(minutes) } : {}) };
+    return withSenderIds(await client.post(plans, { operationId: groupSendOperationId(projectId, "group-plan", key), input }), owners);
+  }
   const base = `/api/projects/${projectId}/group-harness`;
   if (noun === "cards") return client.get(`${base}/problem-cards${query({ includeSuperseded: args.has("all") ? "true" : undefined })}`);
   if (noun === "card") {

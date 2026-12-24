@@ -4,7 +4,7 @@ import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
 import { GitDocumentSource, repositoryRegistrationProblem } from "@evoloop/adapter-git-documents";
-import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,6 +128,7 @@ import { readBuildInfo } from "./milestones/index.js";
 import { CapabilityTrialService } from "./capability-trial/service.js";
 import { capabilitySetup, prepareTrialPlace } from "./capability-trial/place.js";
 import { readMessageGroupRoster } from "@evoloop/adapter-postgres/message-groups";
+import { PgGroupAddPlans } from "@evoloop/adapter-postgres/group-add";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
@@ -1494,6 +1495,32 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
     if (command.type === "team.configure") void seatPump.nudge();
   },
   messageGroups: projectId => readMessageGroupRoster(pool, projectId),
+  // Adding a group in a few lines: the private files are read, never written; each step evoLoop takes goes through POST /api/commands.
+  groupAdd: {
+    store: projectId => new PgGroupAddPlans(pool, projectId),
+    roster: async projectId => (await readMessageGroupRoster(pool, projectId)).items,
+    teamNow: projectId => uow.read(projectId, async reader => await reader.team?.current() ?? null),
+    owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+    harness: async projectId => {
+      const entry = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness?.find(value => value.projectId === projectId);
+      return entry ? { actorId: entry.actorId, groups: entry.groups.map(group => ({ groupId: group.groupId, owners: group.owners.map(owner => ({ label: owner.label })) })) } : null;
+    },
+    runtimeGranted: async (projectId, actorId, session) => {
+      const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+      return current.hasRuntimeGrant({ projectId, actorId, roleId: session.roleId, authorizationScope: session.authorizationScope, cwd: session.cwd,
+        sandbox: "danger-full-access", model: session.model, approvalPolicy: "never" }) && await current.allowedRuntimeCwd(projectId, session.cwd);
+    },
+    directory: async cwd => {
+      try { return (await readdir(cwd)).length ? "not-empty" : "empty"; }
+      catch (error) { if ((error as { code?: string }).code === "ENOENT") return "missing"; throw error; }
+    },
+    identitySessions: async (projectId, actorId) => {
+      const entry = (await currentIdentity()).find(value => value.actorId === actorId && value.projectIds.includes(projectId));
+      return entry ? entry.sessionIds ?? null : "missing";
+    },
+    signer: sessionLineBusinessActor,
+    now: clock.now,
+  },
   leaderNotices: {
     packet: async (projectId, packetId) => {
       const result = await uow.read(projectId, async reader => {

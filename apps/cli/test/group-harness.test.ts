@@ -388,3 +388,28 @@ test("at the deadline the whole send command stops, not only /bin/sh: a program 
     assert.equal(process.listenerCount("SIGHUP"), 0, "its signal handlers are gone once the run ended");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("group plan sends what was filled in, owner labels only: the sender ids stay in the lines printed here; plan, plans and apply read and apply", async () => {
+  const like = "20000000-0000-4000-8000-000000000001", plan = "50000000-0000-4000-8000-000000000001";
+  const placeholder = { steps: [{ key: "harness", lines: [`groupHarness.groups 加一项：{"owners":[{"senderId":"<王经理 的微信发言人标识>","label":"王经理"}]}`] }] };
+  const calls: Array<[string, string, unknown?]> = [];
+  const c = { calls, get: async (path: string) => { calls.push(["GET", path]); return {}; }, post: async (path: string, body: unknown) => { calls.push(["POST", path, body]); return placeholder; } };
+  const options = { like, short: "b", conversation: "b@chatroom", label: "乙群", operation: "add-b", owners: "王经理=wxid_abc,李四", audience: "agency", "reply-minutes": "15", superior: "lead", private: true as const };
+  const shown = await groupCommand(args(["plan"], options), c, projectId) as typeof placeholder;
+  const [method, path, body] = calls[0]!;
+  assert.deepEqual([method, path], ["POST", `/api/projects/${projectId}/group-plans`]);
+  assert.deepEqual((body as { input: unknown }).input, { like, shortName: "b", conversationId: "b@chatroom", label: "乙群", conversationKind: "private", ownerLabels: ["王经理", "李四"],
+    audience: "agency", superior: "lead", replyLimitMinutes: 15 });
+  assert.ok(!JSON.stringify(body).includes("wxid_abc"), "a sender id never goes to evoLoop");
+  assert.match(shown.steps[0]!.lines[0]!, /"senderId":"wxid_abc"/, "it is put into the printed line");
+  await groupCommand(args(["plan"], options), c, projectId);
+  assert.equal((calls[1]![2] as { operationId: string }).operationId, (body as { operationId: string }).operationId, "the same KEY is the same plan");
+  for (const bad of [{ ...options, like: "not-a-uuid" }, { ...options, owners: "王经理=has space" }, { ...options, audience: "vip" }, { like, short: "b", label: "乙群", operation: "k" }])
+    await assert.rejects(groupCommand(args(["plan"], bad), client(), projectId), GroupUsageError);
+  const reads = client();
+  await groupCommand(args(["plan", plan]), reads, projectId);
+  await groupCommand(args(["plans"], { limit: "5" }), reads, projectId);
+  await groupCommand(args(["apply", plan]), reads, projectId);
+  assert.deepEqual(reads.calls, [["GET", `/api/projects/${projectId}/group-plans/${plan}`], ["GET", `/api/projects/${projectId}/group-plans?limit=5`],
+    ["POST", `/api/projects/${projectId}/group-plans/${plan}/apply`, {}]]);
+});

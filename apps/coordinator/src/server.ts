@@ -70,6 +70,7 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerObjectJumpRoutes } from "./object-jump/routes.js";
 import { registerGoalMapRoutes } from "./goal-map/routes.js";
 import { registerCapabilityRoutes } from "./capability-trial/routes.js";
@@ -258,6 +259,8 @@ export async function buildServer(options: {
   onCommandApplied?: (command: Command, principal: Principal) => void;
   /** 群名册: every group an assistant serves that is not retired (any project member may read it). */
   messageGroups?: (projectId: string) => Promise<unknown>;
+  /** 群助手, adding a group in a few lines (group-add/routes.ts). */
+  groupAdd?: Omit<import("./group-add/routes.js").GroupAddDeps, "service">;
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
@@ -1155,6 +1158,7 @@ export async function buildServer(options: {
   if (options.milestones) registerMilestoneRoutes(app, { service: options.service, ...options.milestones });
   if (options.leaderNotices) registerLeaderNoticeRoutes(app, options.service, options.leaderNotices);
   if (options.taskAttentionPool) registerTaskAttentionRoutes(app, options.service, options.taskAttentionPool);
+  if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool);

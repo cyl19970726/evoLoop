@@ -1,0 +1,196 @@
+// Adding a group in a few lines (docs/architecture/group-assistant-harness.md §5.9): the plan worked out from a template group, and the routes
+// with a stand-in for POST /api/commands. The real core path is tests/integration/group-add-apply.test.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import Fastify from "fastify";
+import { ZodError } from "zod";
+import type { Principal } from "@evoloop/contracts";
+import { DomainError } from "@evoloop/contracts/ports";
+import type { MessageGroup } from "@evoloop/contracts/message-groups";
+import type { Team } from "@evoloop/contracts/team-spec";
+import { planUuid, type GroupAddPlanRecord, type GroupAddStepRecord } from "@evoloop/adapter-postgres/group-add";
+import { APPROVE, DECLINE, approvalQuestion, plannedCwd, workOutPlan, type GroupAddInput } from "../src/group-add/plan.ts";
+import { registerGroupAddRoutes, type GroupAddDeps, type GroupAddStore, type GroupAddView } from "../src/group-add/routes.ts";
+
+const projectId = "10000000-0000-4000-8000-000000000001", templateGroup = "20000000-0000-4000-8000-000000000001";
+const templateSession = "30000000-0000-4000-8000-000000000001", leaderSession = "30000000-0000-4000-8000-000000000002", roleId = "40000000-0000-4000-8000-000000000001";
+const group = (more: Partial<MessageGroup> = {}): MessageGroup => ({ projectId, id: templateGroup, provider: "wechat", connectionId: "wx-main", conversationId: "a@chatroom",
+  label: "甲群", conversationKind: "group", audience: "customer", ownerActorId: "lead", sessionId: templateSession, wake: "doorbell", reporterActorId: "doorbell",
+  replyLimitMinutes: 10, connectionLabel: "主号", state: "active", trialUntil: null, stateNote: null, changedBy: "lead", health: null, healthReportedAt: null,
+  healthReportedBy: null, registeredBy: "lead", version: 1, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", ...more });
+const team: Team = {
+  members: [{ name: "lead", roleId, actorId: "lead", sessionId: leaderSession }, { name: "group-a", roleId, actorId: "assistant", sessionId: templateSession }],
+  routes: [{ from: "group-a", to: "lead", via: "direct" }],
+  channels: [{ from: ["harness"], to: "group-a", steer: false, start: false }, { from: ["group-a"], to: "lead", steer: false, start: false }],
+};
+const input = (more: Partial<GroupAddInput> = {}): GroupAddInput => ({ like: templateGroup, shortName: "b", conversationId: "b@chatroom", label: "乙群",
+  conversationKind: "group", ownerLabels: ["王经理"], ...more });
+const facts = { projectId, planId: "50000000-0000-4000-8000-000000000001", creator: "lead", roster: [group()],
+  templateSession: { roleId, cwd: "/work/groups/a", authorizationScope: "project", model: "gpt-x", reasoningEffort: "high" },
+  team: { version: 3, spec: team }, harnessActorId: "harness" };
+
+test("the plan copies the template: Role, identity, model, directory beside it, the template's routes and channels, and the way to and from its superior", () => {
+  const plan = workOutPlan(input(), facts);
+  assert.deepEqual([plan.memberName, plan.assistantActorId, plan.cwd, plan.session.model, plan.session.reasoningEffort], ["group-b", "assistant", "/work/groups/b", "gpt-x", "high"]);
+  assert.equal(plan.sessionId, planUuid(projectId, facts.planId, "session"));
+  assert.deepEqual([plan.group.provider, plan.group.connectionId, plan.group.wake, plan.group.reporterActorId, plan.group.state, plan.group.audience, plan.group.connectionLabel],
+    ["wechat", "wx-main", "doorbell", "doorbell", "trial", "customer", "主号"], "the doorbell that reports health is the template's: the superior is a team channel, not the reporter");
+  const spec = plan.team.spec;
+  assert.deepEqual(spec.members.at(-1), { name: "group-b", roleId, actorId: "assistant", sessionId: plan.sessionId });
+  assert.deepEqual(spec.routes, [...team.routes, { from: "group-b", to: "lead", via: "direct" }]);
+  assert.deepEqual(spec.channels, [
+    { from: ["harness"], to: "group-a", steer: false, start: false },
+    { from: ["group-a", "group-b"], to: "lead", steer: false, start: false },   // it→superior, as the template
+    { from: ["harness"], to: "group-b", steer: false, start: false },             // harness→it, copied
+    { from: ["lead"], to: "group-b", steer: false, start: false },                // superior→it, added
+  ]);
+  assert.equal(plan.team.expectedVersion, 3);
+  assert.match(approvalQuestion(plan, "lead"), /照「甲群」的样子加一个群「乙群」[\s\S]*目录 \/work\/groups\/b[\s\S]*act/);
+  assert.deepEqual([APPROVE, DECLINE], ["同意照这份做", "先不加"]);
+});
+
+test("the plan is refused, nothing written, when the group is already on the roster, the template unusable, a name taken, or the directory outside", () => {
+  const refused = (more: Partial<GroupAddInput>, f = facts) => assert.throws(() => workOutPlan(input(more), f), { code: "GROUP_ADD_REFUSED" });
+  refused({ conversationId: "a@chatroom" });
+  refused({ like: "20000000-0000-4000-8000-0000000000ff" });
+  refused({ member: "group-a" });
+  refused({ superior: "nobody" });
+  refused({ cwd: "/elsewhere/b" });
+  refused({ cwd: "/work/groups" });
+  refused({}, { ...facts, creator: "someone-else" });   // the writer is not a member: name the superior
+  refused({}, { ...facts, team: { version: 0, spec: null as never } });
+  assert.deepEqual(plannedCwd("/work/groups/a", "b", "/work/groups/sub/b"), { cwd: "/work/groups/sub/b", base: "/work/groups" });
+  assert.match(workOutPlan(input({ label: "甲群", shortName: "c" }), facts).notes[0]!, /已经有一个叫「甲群」的群/);
+  assert.equal(workOutPlan(input({ connectionId: "wx-other" }), facts).group.connectionLabel, null);
+});
+
+// A store in memory and the facts the routes look at.
+function fixture() {
+  const plans: GroupAddPlanRecord[] = [], steps = new Map<string, GroupAddStepRecord>();
+  const state = { approval: { state: "open", answer: null as string | null }, session: null as { state: string; ready: boolean } | null,
+    group: null as { state: string; version: number; healthReportedAt: string | null; healthReportedBy: string | null } | null, team: { version: 3, spec: team } as { version: number; spec: Team },
+    harness: null as Awaited<ReturnType<GroupAddDeps["harness"]>>, granted: false, directory: "missing" as "missing" | "empty" | "not-empty",
+    identity: ["x"] as string[] | null | "missing", signer: null as string | null };
+  const store: GroupAddStore = {
+    create: async plan => { const found = plans.find(p => p.operationId === plan.operationId); if (found) return found; plans.push(plan); return plan; },
+    plan: async id => plans.find(p => p.planId === id) ?? null,
+    byOperation: async id => plans.find(p => p.operationId === id) ?? null,
+    plans: async () => plans,
+    steps: async () => Object.fromEntries([...steps].map(([k, v]) => [k, v])),
+    recordStep: async (_p, step, result) => { steps.set(step, { step, attempts: (steps.get(step)?.attempts ?? 0) + (result.state === "refused" ? 1 : 0), ...result }); },
+    approval: async () => ({ ...state.approval, answeredBy: "boss", answeredAt: null, requestedFrom: "boss" }),
+    session: async () => state.session,
+    group: async () => state.group,
+  };
+  const deps: Omit<GroupAddDeps, "service"> = { store: () => store, roster: async () => [group()], teamNow: async () => state.team, owner: async () => "boss",
+    harness: async () => state.harness, runtimeGranted: async () => state.granted, directory: async () => state.directory,
+    identitySessions: async () => state.identity, signer: async () => state.signer, now: () => "2026-12-24T08:00:00.000Z" };
+  return { plans, steps, state, store, deps };
+}
+const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["task", "session", "management"], decisions: true };
+
+async function server(f: ReturnType<typeof fixture>, refuse: (command: Record<string, unknown>) => string | null = () => null) {
+  const app = Fastify();
+  const principals: Record<string, Principal> = { lead, member: { actorId: "m", projectIds: [projectId], permissions: ["task"] }, hub: { ...lead, origin: "hub" } };
+  app.decorateRequest("principal", null);
+  app.addHook("onRequest", async request => { request.principal = principals[String(request.headers.authorization ?? "").replace("Bearer ", "")] ?? null; });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ZodError) return reply.code(400).send({ code: "INVALID" });
+    if (error instanceof DomainError) return reply.code(error.code === "FORBIDDEN" ? 403 : error.code === "NOT_FOUND" ? 404 : 409).send({ code: error.code, message: error.message });
+    return reply.code(500).send({ code: "ERROR", message: String(error) });
+  });
+  const commands: Array<Record<string, unknown> & { as: string }> = [];
+  app.post("/api/commands", async (request, reply) => {
+    const body = request.body as Record<string, unknown>;
+    commands.push({ ...body, as: request.principal!.actorId });
+    const code = refuse(body);
+    return code ? reply.code(409).send({ status: "rejected", code, message: "refused" }) : { status: "applied" };
+  });
+  registerGroupAddRoutes(app, { ...f.deps, service: {
+    getProject: async () => ({}) as never,
+    getRuntimeSession: async () => ({ roleId, cwd: "/work/groups/a", authorizationScope: "project", model: "gpt-x", executionProfile: null }) as never } });
+  const call = async (as: string, method: "GET" | "POST", url: string, payload?: unknown) => {
+    const response = await app.inject({ method, url: `/api/projects/${projectId}/group-plans${url}`, headers: { authorization: `Bearer ${as}` }, ...(payload ? { payload } : {}) });
+    return { status: response.statusCode, body: response.json() as GroupAddView & { code?: string; message?: string } };
+  };
+  return { app, commands, call };
+}
+const operationId = "60000000-0000-4000-8000-000000000001";
+
+test("writing a plan asks the owner once and writes nothing else; the Leader only, never a Hub-signed identity", async () => {
+  const f = fixture(), { commands, call } = await server(f);
+  const created = await call("lead", "POST", "", { operationId, input: input() });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.deepEqual(commands.map(c => [c.type, c.as, c.requestedFrom, c.options]), [["decision.request.create", "lead", "boss", [APPROVE, DECLINE]]]);
+  assert.equal(created.body.approval.state, "waiting");
+  assert.match(created.body.next, /等项目所有者（boss）回答/);
+  assert.equal((await call("lead", "POST", "", { operationId, input: input() })).status, 200);
+  assert.equal(commands.length, 1, "the same operation reads the plan back, asks nothing again");
+  assert.equal((await call("member", "POST", "", { operationId, input: input() })).status, 403);
+  assert.equal((await call("hub", "POST", "", { operationId, input: input() })).status, 403);
+  f.state.directory = "not-empty";
+  assert.match((await call("lead", "POST", "", { operationId: "60000000-0000-4000-8000-000000000002", input: input() })).body.message!, /已经有东西了/);
+});
+
+test("apply waits for the owner's yes; then opens the Session, registers the group, and adds the member once the Session is ready; done steps are skipped", async () => {
+  const f = fixture();
+  let refuseReserve = true;
+  const { commands, call } = await server(f, command => command.type === "runtime.session.reserve" && refuseReserve ? "FORBIDDEN" : null);
+  const planId = (await call("lead", "POST", "", { operationId, input: input() })).body.planId;
+  commands.length = 0;
+  assert.match((await call("lead", "POST", `/${planId}/apply`)).body.message!, /还没同意/);
+  f.state.approval = { state: "answered", answer: DECLINE };
+  assert.match((await call("lead", "POST", `/${planId}/apply`)).body.message!, /先不加/);
+  assert.equal(commands.length, 0, "nothing sent without the owner's yes");
+  f.state.approval = { state: "answered", answer: APPROVE };
+  // The grant is not there yet: the reserve is refused and recorded; the next try is a new operation.
+  let view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.deepEqual([view.steps.find(s => s.key === "session")!.status, commands.map(c => c.type)], ["refused", ["runtime.session.reserve"]]);
+  refuseReserve = false;
+  await call("lead", "POST", `/${planId}/apply`);
+  assert.notEqual(commands[0]!.operationId, commands[1]!.operationId, "a refused try is not replayed under its operation");
+  assert.equal(commands[1]!.operationId, planUuid(projectId, planId, "session", "1"));
+  assert.deepEqual(commands.slice(1).map(c => c.type), ["runtime.session.reserve", "message.group.register"], "the group is registered once the Session is reserved");
+  f.state.session = { state: "reserved", ready: false };
+  f.state.group = { state: "trial", version: 1, healthReportedAt: null, healthReportedBy: null };
+  view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.equal(commands.length, 3, "nothing more until the Session is ready");
+  assert.equal(view.steps.find(s => s.key === "team")!.status, "waiting", "the team binds only a ready Session");
+  f.state.session = { state: "ready", ready: true };
+  await call("lead", "POST", `/${planId}/apply`);
+  const configure = commands.at(-1)!;
+  assert.deepEqual([configure.type, configure.expectedVersion, (configure.spec as Team).members.at(-1)!.name], ["team.configure", 3, "group-b"]);
+  f.state.team = { version: 4, spec: configure.spec as Team };
+  const before = commands.length;
+  view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.equal(commands.length, before, "everything evoLoop does is done: nothing sent again");
+  assert.deepEqual(view.steps.filter(s => s.by === "evoLoop").map(s => s.status), ["done", "done", "done"]);
+  assert.equal(view.undo.length, 3, "how to undo: team, group, Session");
+});
+
+test("a team changed after the plan voids it; the people's steps are looked at again on each read", async () => {
+  const f = fixture(), { commands, call } = await server(f);
+  const planId = (await call("lead", "POST", "", { operationId, input: input() })).body.planId;
+  f.state.approval = { state: "answered", answer: APPROVE };
+  f.state.session = { state: "ready", ready: true };
+  f.state.group = { state: "trial", version: 1, healthReportedAt: null, healthReportedBy: null };
+  f.state.team = { version: 5, spec: team };
+  commands.length = 0;
+  let view = (await call("lead", "POST", `/${planId}/apply`)).body;
+  assert.deepEqual(commands, [], "not sent against another team");
+  assert.match(view.steps.find(s => s.key === "team")!.detail, /团队在出清单以后改过（版本 3 → 5），这份清单作废/);
+  const people = () => Object.fromEntries(view.steps.filter(s => s.by === "person").map(s => [s.key, s.status]));
+  f.state.session = null;
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.deepEqual(people(), { grant: "todo", identity: "todo", harness: "todo", doorbell: "todo" });
+  const harnessLine = view.steps.find(s => s.key === "harness")!.lines![0]!;
+  assert.match(harnessLine, /<王经理 的微信发言人标识>/, "sender ids are never known here: a placeholder");
+  f.state.granted = true; f.state.directory = "empty"; f.state.identity = [view.plan.sessionId];
+  f.state.harness = { actorId: "harness", groups: [{ groupId: view.plan.groupId, owners: [{ label: "王经理" }] }] };
+  f.state.group = { state: "trial", version: 1, healthReportedAt: "2026-12-24T09:00:00.000Z", healthReportedBy: "doorbell" };
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.deepEqual(people(), { grant: "done", identity: "done", harness: "done", doorbell: "done" });
+  f.state.session = { state: "ready", ready: true }; f.state.signer = "someone-else";
+  view = (await call("lead", "GET", `/${planId}`)).body;
+  assert.match(view.steps.find(s => s.key === "identity")!.detail, /会话签名的身份是 someone-else，不是 assistant/);
+});
