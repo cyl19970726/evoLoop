@@ -120,8 +120,6 @@ export const namesOf = (members: TeamView["members"], keys: ReadonlySet<string>)
 
 /** Said until the application ends: it does not pass by itself. */
 const lasting = new Set(["STORAGE_REBUILT", "STORAGE_UNREAD"]);
-/** A row that was written by the person, or for them, and cannot be read any more. */
-const unreadRow: Failure = { code: "STORAGE_UNREAD", message: "有一条你发过的话或做过的操作读不出来，先跳过了，原样还留在这台电脑上。" };
 export interface StoreDeps {
   /** What is wrong with storing changed. */
   onTrouble?(trouble: Failure | null): void;
@@ -152,6 +150,11 @@ export class Store {
   private inMemory = false;
   private missed = false;
   private readonly unwritten: Words = { drafts: new Map(), outgoing: new Map() };
+  /** Rows of what the person sent that cannot be read, by operation. They stay where they are. */
+  readonly spoilt = new Set<string>();
+  /** Such rows of a file that had to be removed, not yet written into the new one. */
+  private carried: Array<Record<string, unknown>> = [];
+  get carrying(): boolean { return this.carried.length > 0; }
   private gathering = false;
   private failedAt = 0;
   /** Set aside, and the words in them are not on disk here yet. */
@@ -229,11 +232,14 @@ export class Store {
         const done = work();
         for (const [key, text] of this.unwritten.drafts) this.writeDraft(key, text);
         for (const [id, row] of this.unwritten.outgoing) this.writeOutgoing(id, row);
+        // In memory they would be written nowhere that lasts.
+        if (!this.inMemory) for (const row of this.carried) this.run(`INSERT OR IGNORE INTO outgoing(${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`, ...Object.values(row) as Array<string | number | null>);
         for (const file of this.moving) this.run("INSERT OR IGNORE INTO taken(file) VALUES (?)", basename(file));
         return done;
       });
       for (const file of this.moving.splice(0)) this.settled(file);
       this.missed = false; this.unwritten.drafts.clear(); this.unwritten.outgoing.clear(); this.again.clear();
+      if (!this.inMemory && this.carried.length) { this.carried = []; this.tell(); }
       if (this.trouble && !this.inMemory && !lasting.has(this.trouble.code) && Date.now() - this.failedAt >= (this.deps.calmMs ?? 30_000)) { this.trouble = null; this.tell(); }
       return value;
     } catch (error) {
@@ -264,12 +270,15 @@ export class Store {
   private wipe(work: () => void): void {
     if (this.keep(() => { work(); return true; }, false) || this.inMemory) return;
     const drafts = this.drafts(), outgoing = this.outgoing(), permissions = this.permissions();
+    // What nothing here can read is moved as it is: it may be the person's words.
+    this.carried.push(...this.all("SELECT * FROM outgoing").filter(row => { try { storedOutgoing(row); return false; } catch { return true; } }));
     this.db.close(); this.prepared.clear();
     // Neither written nor deleted: the client does it again at its next start (client.ts, `cleanKept`).
     try { removeFiles(this.path); this.db = open(this.path); } catch (error) { this.db = open(":memory:"); this.inMemory = true; this.moving = []; this.trouble = storageFailure(error); this.tell(); }
     for (const [key, text] of drafts) this.unwritten.drafts.set(key, text);
     for (const row of outgoing) this.unwritten.outgoing.set(row.operationId, row);
     this.keep(() => { if (permissions) this.setPermissions(permissions); }, undefined);
+    if (this.carried.length) this.tell();
   }
 
   private statement(sql: string): StatementSync {
@@ -352,7 +361,7 @@ export class Store {
     // Nobody uses this copy now, so nobody is told about a file that never can be read. It does not stay for ever.
     for (const file of this.unread) if (setAsideAt(file) < Date.now() - keptDays * 86_400_000) removeFiles(file);
     // A row that cannot be read may be the person's words too.
-    return this.inMemory || this.drafts().size > 0 || this.outgoing().length > 0 || this.all("SELECT * FROM outgoing").length > 0 || setAside(this.path, "moving").length > 0;
+    return this.inMemory || this.carrying || this.drafts().size > 0 || this.outgoing().length > 0 || this.all("SELECT * FROM outgoing").length > 0 || setAside(this.path, "moving").length > 0;
   }
   /**
    * What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. Also those in
@@ -470,14 +479,15 @@ export class Store {
   outgoing(kind?: StoredOutgoing["kind"]): StoredOutgoing[] {
     const rows = new Map(this.all("SELECT * FROM outgoing").flatMap(row => {
       // One that cannot be read must not take the others with it. It stays where it is.
-      try { const item = storedOutgoing(row); return [[item.operationId, item] as const]; } catch { this.cannotRead(); return []; }
+      try { const item = storedOutgoing(row); return [[item.operationId, item] as const]; } catch { this.cannotRead(String(row.operation_id)); return []; }
     }));
     for (const [id, row] of this.unwritten.outgoing) if (row) rows.set(id, row); else rows.delete(id);
     return [...rows.values()].filter(row => !kind || row.kind === kind).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.operationId.localeCompare(b.operationId));
   }
-  private cannotRead(): void {
-    if (this.trouble === unreadRow || this.inMemory) return;
-    this.trouble = unreadRow; this.tell();
+  /** Said beside what is wrong with the disk, not instead of it, and until the person has seen it (client.ts). */
+  private cannotRead(operationId: string): void {
+    if (this.spoilt.has(operationId)) return;
+    this.spoilt.add(operationId); this.tell();
   }
   putOutgoing(row: StoredOutgoing): void { this.own(() => this.unwritten.outgoing.set(row.operationId, row)); }
   /** `againIn`: the person says these words again in this chat, or has them back in its draft. Otherwise the message is settled. */
@@ -527,7 +537,7 @@ export class Store {
     if (this.typing) clearTimeout(this.typing);
     this.typing = null;
     // The last letters, and what could not be written before: there may be room by now.
-    if (this.unwritten.drafts.size || this.unwritten.outgoing.size) this.keep(() => undefined, undefined);
+    if (this.unwritten.drafts.size || this.unwritten.outgoing.size || this.carried.length) this.keep(() => undefined, undefined);
     if (this.db.isOpen) this.db.close();
   }
   /** Closes the copy and removes its files. */

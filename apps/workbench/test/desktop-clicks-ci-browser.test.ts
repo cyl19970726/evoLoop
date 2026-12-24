@@ -45,6 +45,7 @@ const bridge = `function (given) {
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
     "account.dismissNotice": nothingBack,
+    "storage.acknowledge": nothingBack,
     "space.select": nothingBack,
     "link.retry": nothingBack,
     "network.back": nothingBack,
@@ -184,6 +185,17 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
       if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("a row that cannot be read is said beside what is wrong with the disk, until the person says they know", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    const app = { spaces: [{ id: "a".repeat(32), origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: "a".repeat(32), waiting: {}, notice: null };
+    await push(page, "app", { ...app, storage: { code: "STORAGE_FULL", message: "磁盘满了。" }, unreadable: { code: "STORAGE_UNREAD", message: "有一条读不出来。" } });
+    await page.getByRole("alert").filter({ hasText: "磁盘满了。" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("alert").filter({ hasText: "有一条读不出来。" }).getByRole("button", { name: "知道了" }).click();
+    assert.equal((await sent("storage.acknowledge")).length, 1);
+    await push(page, "app", { ...app, storage: null });
+    await page.getByText("有一条读不出来。").waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {

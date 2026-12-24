@@ -18,6 +18,8 @@ interface Saved {
   version: 1; identities: Identity[]; currentId: string | null;
   /** Copies that hold nothing but words the person did not send, kept after the service took the token or the project away. Only the same identity sees them again. */
   kept?: Array<{ identityId: string; spaceId: string }>;
+  /** Operations whose row cannot be read and about which the person has said that they know. */
+  acknowledged?: string[];
 }
 interface Live { info: SpaceInfo; identityId: string; engine: Space; store: Store }
 
@@ -99,7 +101,24 @@ export class Client {
     return this.saved.identities.flatMap(identity => identity.projects.map(project =>
       ({ id: spaceIdOf(identity.origin, project.id, identity.actorId), origin: identity.origin, projectId: project.id, projectTitle: project.title, actorId: identity.actorId })));
   }
-  view(): AppView { return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage(), ...this.unopened.size ? { unopened: [...this.unopened] } : {} }; }
+  view(): AppView {
+    const unreadable = this.unreadable();
+    return { spaces: this.spaces(), currentId: this.saved.currentId, waiting: Object.fromEntries(this.waiting), notice: this.notice, storage: this.storage(), ...unreadable ? { unreadable } : {}, ...this.unopened.size ? { unopened: [...this.unopened] } : {} };
+  }
+  /** Rows of what the person sent that cannot be read and that they have not been told of, or have not said they know of. */
+  private untold(): string[] { return [...this.live.values()].flatMap(space => [...space.store.spoilt]).filter(id => !this.saved.acknowledged?.includes(id)); }
+  private unreadable(): Failure | null {
+    if ([...this.live.values()].some(space => space.store.carrying)) return { code: "STORAGE_UNREAD", message: "有一条读不出来的记录没能写回本机，现在退出应用它就没有了。" };
+    return this.untold().length ? { code: "STORAGE_UNREAD", message: "有一条你发过的话或做过的操作读不出来，先跳过了，原样还留在这台电脑上。" } : null;
+  }
+  /** "I know": not said again for the same rows. */
+  acknowledgeUnreadable(): void {
+    const ids = this.untold();
+    if (!ids.length) return;
+    this.saved.acknowledged = [...this.saved.acknowledged ?? [], ...ids];
+    this.writeSaved();
+    this.publishApp();
+  }
   private storage(): Failure | null { return this.indexTrouble ?? [...this.live.values()].find(space => space.store.trouble)?.store.trouble ?? null; }
 
   // ---- Opening ---------------------------------------------------------------------------------------------------------------
