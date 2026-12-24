@@ -49,6 +49,7 @@ const bridge = `function (given) {
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
     "account.dismissNotice": nothingBack,
+    "storage.acknowledge": nothingBack,
     "space.select": nothingBack,
     "link.retry": nothingBack,
     "network.back": nothingBack,
@@ -188,6 +189,21 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
       assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
       if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
     }
+  });
+
+  await t.test("a row that cannot be read is said beside what is wrong with the disk, until the person says they know", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    const app = { spaces: [{ id: "a".repeat(32), origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: "a".repeat(32), waiting: {}, notice: null };
+    await push(page, "app", { ...app, storage: { code: "STORAGE_FULL", message: "磁盘满了。" }, unreadable: { code: "STORAGE_UNREAD", message: "有一条读不出来。" } });
+    await page.getByRole("alert").filter({ hasText: "磁盘满了。" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("alert").filter({ hasText: "有一条读不出来。" }).getByRole("button", { name: "知道了" }).click();
+    assert.equal((await sent("storage.acknowledge")).length, 1);
+    await push(page, "app", { ...app, storage: null });
+    await page.getByText("有一条读不出来。").waitFor({ state: "detached", timeout: 5_000 });
+    // Not written yet: it stands there with nothing to wave it away.
+    await push(page, "app", { ...app, storage: null, unreadable: { code: "STORAGE_UNWRITTEN", message: "一条没能写回。" } });
+    await page.getByRole("alert").filter({ hasText: "一条没能写回。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "知道了" }).count(), 0);
   });
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
@@ -1768,7 +1784,53 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     const toWhole = page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: /看全图/ });
     await toWhole.click();
     const small = await zoomed(page, percent => percent < 80, "看全图 is all of it");
+
+    // Into one goal and back: the whole is as at first again, not still all of it.
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent >= 80, "back from a goal");
+    await toWhole.click();
+    await zoomed(page, percent => percent < 80, "asked for again");
+
+    // Moved by hand since it was asked for: that place is the one to come back to.
+    await page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: "放大" }).click();
+    await page.waitForTimeout(600);
+    const mine = await zoomOf(page);
+    assert.ok(mine < 80, `${mine}`);
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent === mine, "back where the reader had put it");
+    await toWhole.click();
+    await zoomed(page, percent => percent < mine, "asked for once more");
     await page.setViewportSize({ width: 1600, height: 900 });
     await zoomed(page, percent => percent > small, "a wider window shows all of it larger");
+  });
+
+  await t.test("scrolled down and then made wider, the goals' names are not cut off at the left", async t => {
+    const { page } = await onGoals(t, dist, 1200, 700);
+    await stood(page);
+    const canvas = page.getByRole("application"), goal = page.getByRole("button", { name: /^看这个目标：/ }).first();
+    await canvas.hover({ position: { x: 300, y: 300 } });
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(400);
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.getByRole("complementary", { name: "卡住的" }).waitFor({ timeout: 3_000 });
+    await page.waitForTimeout(400);
+    assert.ok((await goal.boundingBox())!.x >= (await canvas.boundingBox())!.x, JSON.stringify([await goal.boundingBox(), await canvas.boundingBox()]));
+  });
+
+  await t.test("in the narrowest window the head keeps everything apart with the search box open", async t => {
+    const { page } = await onGoals(t, dist, 1024, 700);
+    await page.getByRole("button", { name: "搜索任务" }).click();
+    await page.getByRole("textbox", { name: "搜索任务" }).waitFor({ timeout: 3_000 });
+    const boxes = await page.locator("header button, header input").evaluateAll((list: Element[]) => list.map(item => ({ name: item.getAttribute("aria-label") ?? (item as HTMLElement).innerText, left: item.getBoundingClientRect().left, right: item.getBoundingClientRect().right })));
+    boxes.sort((a: any, b: any) => a.left - b.left);
+    for (const [n, box] of boxes.entries()) assert.ok(box.right <= 1024 && (!n || box.left >= boxes[n - 1].right - 1), JSON.stringify(boxes));
+    await page.getByRole("button", { name: "列表", exact: true }).click({ timeout: 2_000 });
+    await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
   });
 });

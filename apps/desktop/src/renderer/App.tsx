@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { SpaceProvider, useApp } from "./data/hooks";
+import { ask } from "./data/store";
 import { LoginPage } from "./login/LoginPage";
 import { Refused } from "./shell/Refused";
 import { Shell } from "./shell/Shell";
@@ -22,6 +23,9 @@ export function App() {
         <Refused key={`refused:${space.id}`} />
       </SpaceProvider>
       {app.storage && <p role="alert" className="border-t border-border bg-surface px-4 py-2 text-destructive">{app.storage.message}</p>}
+      {app.unreadable && <p role="alert" className="flex items-center gap-3 border-t border-border bg-surface px-4 py-2 text-destructive"><span className="min-w-0 flex-1">{app.unreadable.message}</span>
+        {/* What is not written yet cannot be waved away. */}
+        {app.unreadable.code === "STORAGE_UNREAD" && <button type="button" onClick={() => void ask("storage.acknowledge", {})} className="flex h-7 flex-none items-center rounded-md border border-line-strong px-2.5 text-label text-foreground hover:bg-selected">知道了</button>}</p>}
     </div>
   );
 }
