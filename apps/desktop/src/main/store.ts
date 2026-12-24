@@ -302,6 +302,9 @@ export class Store {
   markStale(name: string, id: string, version: number | null): boolean {
     return this.write("UPDATE resource SET stale = 1 WHERE name = ? AND id = ? AND (? IS NULL OR version IS NULL OR version < ?)", name, id, version, version);
   }
+  /** Where the person was on a page. Among what came from the service: it names its objects, and goes with them. No page can ask for a resource of this name. */
+  place(page: string): string | null { const body = this.resource("place", page)?.body; return typeof body === "string" ? body : null; }
+  setPlace(page: string, text: string): void { this.putResource("place", page, { body: text, version: null, stale: false }); }
   deleteResource(name: string, id: string): void { this.write("DELETE FROM resource WHERE name = ? AND id = ?", name, id); }
   touchResource(name: string, id: string): void { this.write("UPDATE resource SET used_at = ? WHERE name = ? AND id = ?", new Date().toISOString(), name, id); }
 

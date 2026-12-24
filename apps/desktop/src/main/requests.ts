@@ -36,6 +36,8 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.typed(input.key, input.text); return null; }),
+    "place.read": input => inSpace(input.spaceId, space => ({ text: space.store.place(input.page) })),
+    "place.write": input => inSpace(input.spaceId, space => { space.store.setPlace(input.page, input.text); return null; }),
     "external.open": async input => {
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };
