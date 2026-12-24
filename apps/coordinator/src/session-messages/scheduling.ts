@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { hasDecisionAuthority, isProjectMember, type Principal, type ResidentQueue, type ResidentQueueEntry }
   from '@evoloop/contracts';
+import { DomainError } from '@evoloop/contracts/ports';
 import type { DiscussionEvent } from '@evoloop/contracts/discussions';
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
 import type { WorkflowService } from '@evoloop/core';
@@ -51,9 +52,17 @@ export function sessionMessageCanStart(deps:SessionMessageSchedulingDeps){
       const answerKey=pairs.map(p=>`${p.questionEventId}:${p.answerEventId}`).join('|');
       const runId=queueIntentId('answered-run',queue.id,entry.id,last.runId,answerKey);
       const operationId=queueIntentId('answered-operation',queue.id,entry.id,last.runId,answerKey);
-      const result=await deps.workflow.execute(lead,{type:'queue.continue',projectId:message.projectId,
-        queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,runId,runOperationId:operationId,
-        operationId,reason:'Continue original Task from its fixed answered question',answeredQuestions:pairs});
+      let result;
+      try{
+        result=await deps.workflow.execute(lead,{type:'queue.continue',projectId:message.projectId,
+          queueId:queue.id,entryId:entry.id,claimId:entry.claimId!,runId,runOperationId:operationId,
+          operationId,reason:'Continue original Task from its fixed answered question',answeredQuestions:pairs});
+      }catch(error){
+        // Not journalled, so it is evaluated afresh each round and goes on by itself once the capability is there. Until then the message says what it waits for.
+        if(!(error instanceof DomainError)||error.code!=='CAPABILITY_LACKING'&&error.code!=='CAPABILITY_UNTRIED')throw error;
+        await deps.service.noteBlocked(message.projectId,message.id,`${error.code}: 原来的任务要先接着做，它在等能力，这条消息跟着等。${error.message}`);
+        return false;
+      }
       if(result.status==='rejected'){
         await deps.service.noteBlocked(message.projectId,message.id,`Original Task answer awaiting review: ${result.code}`);
         deps.onError(new Error(`queue.continue ${result.code}`));

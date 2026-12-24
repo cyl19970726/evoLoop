@@ -35,7 +35,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", ...groupValueOptions]);
+const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
@@ -94,7 +94,7 @@ const help = {
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
     "list documents --project UUID [--kind brief|organization_review|delivery_report|other_report|task|spec|discussion|issue|report] [--status draft|published|archived|active] [--search TITLE_TEXT] [--limit 1..100 --cursor OPAQUE_CURSOR] (read only; newest current revision first)",
     "list discussions --project UUID [--kind allocation|direction|task_collaboration] [--limit 1..100 --cursor UUID] (read only)",
-    "capability show --project UUID (--role UUID | --session UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
+    "capability show --project UUID (--role UUID | --session UUID | --task UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
     "capability try [edit-code,run-commands,see-images,open-pages,ask-in-turn] --project UUID (--role UUID | --session UUID) [--task UUID] [--operation UUID] [--until-done] (project management; really tries on the engine, outside every Session, and spends its quota; without a list: what the Role and Task need; always possible again)",
     "capability history --project UUID [--role UUID] [--limit 1..100] | capability trial TRIAL_UUID --project UUID (every trial with its results, newest first; nothing is overwritten)",
     "goal map --project UUID [--time-zone IANA_NAME] (read only: goals, stages and where every Task stands, as the server sends it)",
@@ -160,7 +160,8 @@ const help = {
     "role runtime show ROLE_UUID --project UUID (bound runtime and the skills the Role has now, read live)",
     "role runtime set ROLE_UUID --project UUID [--provider codex|claude] [--project-skills on|off] [--personal on|off] [--builtin on|off] [--add NAMES|none] [--remove NAMES|none] --reason TEXT [--operation UUID] (binds the runtime once; afterwards only skills change; reads back)",
     "work message MESSAGE_UUID --project UUID; work profile KEY|assignment TASK_UUID --project UUID [--history --limit 1..50 --cursor VERSION]",
-    "task UUID --project UUID [--revision UUID | --history]", "context TASK_UUID --project UUID [--revision UUID] (current todo includes observed planning pointers; use original for exact source bytes)",
+    "task UUID --project UUID [--revision UUID | --history]",
+    "origin TASK_UUID --project UUID [(--message MESSAGE_UUID | --session SESSION_UUID) --reason TEXT] (the group that raised a task, its earlier records and notices; with --message or --session, set it afterwards; a task created with command run --for-message MESSAGE_UUID records it at once)", "context TASK_UUID --project UUID [--revision UUID] (current todo includes observed planning pointers; use original for exact source bytes)",
     "materials TASK_UUID --project UUID --revision UUID (bounded fixed Task and sealed basis catalog)",
     "handoff RUN_UUID --project UUID --hash SHA256 (verified v2 goal, full acceptance, changes and fixed material catalog)",
     "run-input RUN_UUID --project UUID --hash SHA256 [--cursor BYTE --limit 1..8192 | --out NEW_FILE] (exact reserved Run instruction, including queue answers)",
@@ -254,7 +255,14 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new UsageError("EVOLOOP_TIMEOUT_MS must be 1..300000.");
   const apiUrl = env.EVOLOOP_API_URL || "http://127.0.0.1:4318", token = env.EVOLOOP_TOKEN;
   let client: ApiClient;
-  try { client = new ApiClient({ apiUrl, token, timeoutMs }); }
+  // A group assistant says which Session it runs in (its Codex thread, or the evoLoop Session the Claude adapter gives its commands): several
+  // group assistants may share one identity, and the server records a message's sender and a created task's group from it.
+  const uuidValue = (value: string | undefined) => value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim()) ? value.trim() : null;
+  const callerHeaders: Record<string, string> = {};
+  const thread = uuidValue(env.CODEX_THREAD_ID), ownSession = uuidValue(env.EVOLOOP_SESSION_ID);
+  if (thread) callerHeaders["x-evoloop-caller-thread"] = thread;
+  else if (ownSession) callerHeaders["x-evoloop-caller-session"] = ownSession;
+  try { client = new ApiClient({ apiUrl, token, timeoutMs, headers: callerHeaders }); }
   catch { throw new UsageError("EVOLOOP_API_URL must be an HTTP(S) origin without credentials, path, query or fragment."); }
   const origin = new URL(apiUrl).origin;
   const verifiedActor = async (): Promise<VerifiedActor> => {
@@ -643,7 +651,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "get") { check(args, 2); return client.get(args.words[1]!); }
   if (action === "command") {
     const file = args.words[1] === "run" ? args.words[2] : args.words[1];
-    check(args, args.words[1] === "run" ? 3 : 2);
+    check(args, args.words[1] === "run" ? 3 : 2, ["for-message"]);
+    // A task created for a group's message: the group that sent it is recorded as the task's origin and told what becomes of it.
+    const forMessage = option(args, "for-message");
+    if (forMessage !== undefined && !uuidValue(forMessage)) throw new UsageError("--for-message takes the UUID of the message the task answers.");
+
     if (!file) throw new UsageError("command run requires a JSON file.");
     const source = JSON.parse(await readFile(file, "utf8"));
     const business = isManifestCommand(source) ? manifestCommandSchema.safeParse(source) : commandSchema.safeParse(source), orchestration = business.success ? null : orchestrationCommandSchema.safeParse(source);
@@ -657,6 +669,17 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     }
     const command = business.success ? business.data : orchestration?.success ? orchestration.data : null;
     if (!command) throw new UsageError("Input does not match a command schema.");
+    if (forMessage) {
+      if (command.type !== "task.create") throw new UsageError("--for-message goes with a task.create command.");
+      // Say at once when the message's group is not known, before the task exists without one.
+      try { await client.get(`/api/projects/${command.projectId}/messages/${forMessage.trim()}/origin-group`); }
+      catch (error) {
+        if (error instanceof CliApiError && error.status === 404)
+          throw new UsageError("No group is known for this message (its sender's Session was not recorded, or it is no group assistant's): create the task without --for-message, then set its origin with origin TASK --session SESSION --reason TEXT.");
+        throw error;
+      }
+      client = client.with({ "x-evoloop-origin-message": forMessage.trim() });
+    }
     const orchestrationRoute = !business.success;
     return dispatchMutation(client, store, origin, token, { id: command.operationId, operationId: command.operationId,
       projectId: command.projectId, kind: command.type, path: orchestrationRoute ? "/api/orchestration/commands" : "/api/commands", body: command, confirmation: "command",
@@ -834,8 +857,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const mode = args.words[1];
     const of = (): Record<string, string> => {
       const role = option(args, "role"), session = option(args, "session"), task = option(args, "task");
-      if (!role === !session) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
-      return { ...(role ? { roleId: uuid(role, "Role") } : { sessionId: uuid(session, "Session") }), ...(task ? { taskId: uuid(task, "Task") } : {}) };
+      if (role && session || !role && !session && !(mode === "show" && task)) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
+      return { ...(role ? { roleId: uuid(role, "Role") } : session ? { sessionId: uuid(session, "Session") } : {}), ...(task ? { taskId: uuid(task, "Task") } : {}) };
     };
     if (mode === "show") { check(args, 2, ["project", "role", "session", "task"]); return client.get(`${prefix}/capability-check?${new URLSearchParams(of())}`); }
     if (mode === "trial") { check(args, 3, ["project"]); return client.get(`${prefix}/capability-trials/${uuid(args.words[2], "Trial")}`); }
@@ -921,6 +944,18 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if (action === "evaluation") {
     check(args, 2, ["project", "revision"]); const rev = revision();
     return client.get(`${prefix}/evaluations/${uuid(args.words[1], "Evaluation")}${rev ? `?revision=${rev}` : ""}`);
+  }
+  if (action === "origin") {
+    check(args, 2, ["project", "message", "session", "reason"]);
+    const task = uuid(args.words[1], "Task"), message = option(args, "message"), session = option(args, "session"), reason = option(args, "reason");
+    const path = `${prefix}/tasks/${task}/group-origin`;
+    if (message === undefined && session === undefined) {
+      if (reason !== undefined) throw new UsageError("--reason goes with --message or --session.");
+      return client.get(path);
+    }
+    if ((message === undefined) === (session === undefined)) throw new UsageError("origin takes one of --message or --session.");
+    if (!reason?.trim()) throw new UsageError("Setting an origin needs --reason TEXT: it is kept with the record.");
+    return client.put(path, { ...(message !== undefined ? { messageId: uuid(message, "Message") } : { sessionId: uuid(session, "Session") }), reason: reason.trim() });
   }
   if (action === "evaluation-source") {
     check(args, 2, ["project"]);

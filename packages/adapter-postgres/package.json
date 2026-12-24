@@ -38,7 +38,8 @@
     "./decision-delivery": "./dist/decision-delivery.js",
     "./superseded-messages": "./dist/superseded-messages.js",
     "./session-attention": "./dist/session-attention.js",
-    "./group-harness": "./dist/group-harness.js"
+    "./group-harness": "./dist/group-harness.js",
+    "./task-origin": "./dist/task-origin.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

@@ -49,9 +49,12 @@ test("a database of migration 202 with Tasks in it upgrades to 203: every old ro
   const before = await rows(), read = async () => Promise.all(tasks.map(taskId => service.getTask(lead, projectId, taskId))), old = await read();
 
   await migrate(url!, schema);
-  const { capability_trial, capability_result, ...now } = await rows();
-  assert.deepEqual([capability_trial, capability_result], [0, 0]);
-  assert.deepEqual({ ...now, pgmigrations: before.pgmigrations }, before, "no old row was added, taken away or moved");
+  // Later migrations add tables of their own: what was there keeps its rows, and every table that came with the upgrade is empty.
+  const now = await rows(), added = Object.keys(now).filter(name => !(name in before));
+  assert.ok(added.includes("capability_trial") && added.includes("capability_result"));
+  assert.deepEqual(added.filter(name => now[name] !== 0), [], "a new table starts empty");
+  assert.deepEqual({ ...Object.fromEntries(Object.keys(before).map(name => [name, now[name]])), pgmigrations: before.pgmigrations }, before,
+    "no old row was added, taken away or moved");
   assert.equal((now.pgmigrations as number) - (before.pgmigrations as number), readdirSync(migrations).filter(name => /^\d{3}_.*\.mjs$/.test(name) && Number(name.slice(0, 3)) > 202).length);
   assert.deepEqual(await read(), old, "an old Task reads the same");
   assert.deepEqual(await readCapabilityNeeds(pool, projectId, roleId, tasks[0]!), { role: [], task: [] });

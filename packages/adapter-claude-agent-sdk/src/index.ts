@@ -53,7 +53,7 @@ const CHILD_ENV_KEYS = [
   // minutes without a result (CLI 2.1.319 against a mock API); a low value settles it as authentication_failed.
   "CLAUDE_CODE_MAX_RETRIES",
 ] as const;
-const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS"]);
+const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS", "EVOLOOP_SESSION_ID"]);
 
 export interface ClaudeAgentSdkAdapterOptions {
   /** Dedicated CLAUDE_CONFIG_DIR for every child (login, settings, transcripts); also holds the Turn ledger. */
@@ -173,7 +173,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   private readonly childEnv: Record<string, string>;
   private readonly bindings = new Map<string, RuntimeBinding>();
   private readonly live = new Map<string, LiveTurn>();
-  /** Trial Turns under way; `gone` says whether the process really ended. */
+  /** Trial Turns under way, and those that are over but whose process would not end, until it does; `gone` says whether it ended in time. */
   private readonly trials = new Set<{ stop(): void; gone: Promise<boolean> }>();
   private readonly attempted = new Set<string>();
   /** Fresh ordinary-conversation admissions, keyed like live Turns; consumed by the next start. */
@@ -666,7 +666,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     return {
       abortController: live.controller,
       cwd: binding.cwd,
-      env: { ...this.childEnv },
+      // The evoLoop Session this Turn belongs to, for the commands it runs: Claude gives them no thread of its own (Codex sets CODEX_THREAD_ID),
+      // and the evoLoop CLI tells the server which Session it runs in (a group assistant's messages and tasks, §5.7 of the harness design).
+      env: { ...this.childEnv, EVOLOOP_SESSION_ID: binding.sessionId },
       ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
       spawnClaudeCodeProcess: spawnOptions => {
         const child = spawnClaudeProcess(spawnOptions, {
@@ -1008,7 +1010,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const own = { stop, gone: new Promise<boolean>(done => { gone = done; }) };
     this.trials.add(own);
     const plan = spec.skills.claudePlan;
-    try {
+    // The SDK ends its stream only once the process is gone; one that does not go must not keep the trial, or the service's stop, for good.
+    const cut = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("the trial was cut off")), { once: true }));
+    const read = async (): Promise<CapabilityTrialTurnResult> => {
       const trial = query({ prompt: spec.prompt, options: {
         abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
         settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
@@ -1019,7 +1023,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
         ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
         ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
-        spawnClaudeCodeProcess: spawnOptions => (spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true })),
+        spawnClaudeCodeProcess: spawnOptions => {
+          if (controller.signal.aborted) throw new Error("the trial was cut off");
+          return spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true });
+        },
       } });
       for await (const message of trial) {
         if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
@@ -1030,7 +1037,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
           : classified.status === "failed" ? { outcome: "refused", failure: classified.error, usage } : { outcome: "error", detail: "the trial was interrupted", usage };
       }
       return { outcome: "error", detail: "the trial ended without a result", usage: null };
-    } catch {
+    };
+    try { return await Promise.race([read(), cut]); }
+    catch {
       return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : controller.signal.aborted ? "the trial was stopped" : "Claude process failed during the trial", usage: null };
     } finally {
       clearTimeout(timer);
@@ -1038,7 +1047,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       controller.abort();
       // It has a Session's full rights: the trial is over only when its process is.
       const ended = spawned.child ? await endGroup(spawned.child) : true;
-      this.trials.delete(own);
+      // Whoever closes this adapter later still has to hear of one that is left.
+      if (ended) this.trials.delete(own); else spawned.child!.once("exit", () => this.trials.delete(own));
       gone(ended);
     }
   }
@@ -1053,7 +1063,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     for (const trial of trials) trial.stop();
     if (!await settledWithin(Promise.allSettled(turns.map(live => live.done)), 3_000))
       for (const live of turns) if (live.child) signalGroup(live.child, "SIGKILL");
-    // The caller gives up the instance after this. A trial that is still running then must keep it from doing so.
+    // The caller gives up the instance after this. A trial that is still running then is an error it has to hear of.
     const left = (await Promise.all(trials.map(trial => trial.gone))).includes(false);
     if (wasReady) for (const listener of this.disconnects) { try { listener("adapter closed"); } catch { /* teardown continues */ } }
     if (left) throw new RuntimeUnknownError("close", null, "a trial's process did not exit");
