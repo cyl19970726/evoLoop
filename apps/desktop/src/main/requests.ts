@@ -1,5 +1,7 @@
 import { requestSchemas, topicSchema, type Failure, type Reply, type RequestName, type RequestValues, type Topic } from "../shared/bridge";
 import type { z } from "zod";
+import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
 
 type Parsed<N extends RequestName> = z.output<(typeof requestSchemas)[N]>;
@@ -61,6 +63,10 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
     "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
+    "scene.read": input => flat(input.spaceId, space => space.engine.readScene(input.sessionId, input.read)),
+    "scene.undo": ({ spaceId, sessionId, ...body }) => flat(spaceId, space => space.engine.act<SceneUndone>(`/sessions/${sessionId}/scene/undo`, body)),
+    "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
+    "own.pullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSession>(`/own-sessions/${id}/pull-request`, body)),
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {

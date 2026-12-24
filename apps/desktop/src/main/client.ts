@@ -444,6 +444,7 @@ export class Client {
     if (topic.kind === "link") send(space.engine.link.view);
     else if (topic.kind === "resource") watcher.leave = space.engine.watch(topic.ref, send);
     else if (topic.kind === "chat") watcher.leave = space.engine.watchChat(topic.target, send);
+    else if (topic.kind === "scene") watcher.leave = space.engine.watchScene(topic.sessionId, send);
     else watcher.leave = space.engine.watchOperations(send);
   }
   private publishApp(): void { const view = this.view(); for (const { topic, send } of this.watchers.values()) if (topic.kind === "app") send(view); }

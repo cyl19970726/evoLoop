@@ -21,8 +21,12 @@ export class UnreachableError extends Error {
 export class StrangerError extends UnreachableError {
   constructor(readonly status: number) { super(`${status} from something else`); }
 }
+/** The service answered yes, with something that is not put together as agreed (main/shapes.ts). */
+export class ShapeError extends Error {
+  readonly failure: Failure = { code: "SERVICE_SHAPE", message: "服务回的内容和这个客户端对不上。" };
+}
 export const failureOf = (error: unknown): Failure =>
-  error instanceof ServiceError || error instanceof UnreachableError || error instanceof NotShownError ? error.failure : { code: "CLIENT_ERROR", message: "客户端内部出错。" };
+  error instanceof ServiceError || error instanceof UnreachableError || error instanceof NotShownError || error instanceof ShapeError ? error.failure : { code: "CLIENT_ERROR", message: "客户端内部出错。" };
 
 /** The service's own codes for "not with this token" and "not for you". No other answer with these two numbers is taken for one. */
 const ownCodes: Record<number, string> = { 401: "UNAUTHENTICATED", 403: "FORBIDDEN" };

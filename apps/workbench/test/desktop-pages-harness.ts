@@ -1,6 +1,6 @@
 // What the desktop client's browser tests share. The pages reach the main process only through `window.evoloop`, so a stand-in for it is all they
 // need: what they ask is written down, and what they see is made up here. The tests live with the workbench's because that is where CI's browser
-// job looks, in three files so that no one of them comes near the runner's limit for a file. They need
+// job looks, split so that no one file comes near the runner's limit for a file; CI's groups get as even a share of them as they can. They need
 // EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE; EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH picks a browser.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -156,6 +156,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
     app: { spaces: [{ id: spaceId, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: spaceId, waiting: {}, notice: null, storage: null },
     link: { state: "online", chat: true },
     operations: [],
+    scene: { what: [] },
     chat: { kind: "snapshot", snapshot: read(scene.chat) },
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),

@@ -85,3 +85,26 @@ test("its conversation says whether it works or is held, though it is nobody of 
   from.send({ kind: "chat.turn", at: "", sessionId, sessionKey, seatId, turn: { id: "t", state: "running", startedAt: null, completedAt: null, origin: null } });
   await chat.until(() => now() === "working");
 });
+
+test("an answer not put together as agreed is taken as not read: what was read stays, and it is logged once", async t => {
+  const from = await service(t), state = { body: [] as unknown }, logged: unknown[][] = [];
+  from.routes = (method, path) => method === "GET" && path === "/own-sessions" ? { status: 200, body: state.body } : null;
+  t.mock.method(console, "warn", (...said: unknown[]) => { logged.push(said); });
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  state.body = { items: [] };
+  const list = see<unknown>(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "failed");
+  assert.equal(list.last!.data, null);
+  assert.equal(list.last!.error?.code, "SERVICE_SHAPE");
+  const one = { id: uuid(600), seatId: uuid(700), sessionId: uuid(800), title: "只留在内存的名字" };
+  state.body = [one];
+  from.drop();
+  await list.until(item => item.freshness === "current");
+  state.body = { items: [one] };
+  from.drop();
+  await list.until(item => item.freshness === "failed");
+  assert.deepEqual(list.last!.data, [one]);
+  assert.deepEqual(logged, [["服务回的内容和合同对不上：ownSessions"]]);
+  // And the rest of the project goes on.
+  await see(app, spaceId, { name: "team" }).until(item => item.freshness === "current");
+});

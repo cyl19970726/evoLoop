@@ -7,8 +7,12 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
-import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { resourceFits, sceneFits } from "./shapes";
+import { scenePath, Scenes } from "./scene";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { SceneChangedFrame } from "@evoloop/contracts/scene";
+import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
@@ -104,6 +108,9 @@ export class Space {
   private readonly chats: Chats;
   private readonly seats: SeatChats;
   private readonly outbox: Outbox;
+  private readonly scenes = new Scenes();
+  /** What has been logged once as not put together as agreed. */
+  private readonly misshapen = new Set<string>();
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
@@ -128,7 +135,7 @@ export class Space {
       open: (after, signal) => api.request(projectPath(info.projectId, `/events/stream${after === null ? "" : `?after=${after}`}`), { signal, headers: { Accept: "text/event-stream" } }),
       position: () => store.position(),
       heardAt: () => store.heardAt(),
-      wants: kind => this.inFront || !kind.startsWith("chat."),
+      wants: kind => this.inFront || !kind.startsWith("chat.") && !kind.startsWith("scene."),
       onFrame: frame => this.frame(frame),
       onView: view => { this.linkChanged(view); },
       onRefused: deps.onRefused,
@@ -174,9 +181,14 @@ export class Space {
 
   // ---- The event stream -------------------------------------------------------------------------------------------------------
 
-  private frame(frame: ProjectStreamFrame): void {
+  private frame(frame: ProjectStreamFrame | SceneChangedFrame): void {
     const { store } = this.deps;
     switch (frame.kind) {
+      case "scene.changed":
+        this.scenes.changed(frame);
+        // What a session of one's own has uncommitted is said in the list of them too.
+        this.touched({ name: "ownSessions" });
+        return;
       case "object.changed": case "decision.changed": case "session.state": {
         // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
         // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
@@ -201,6 +213,7 @@ export class Space {
         this.running.clear();
         this.chats.interrupted();
         this.outbox.resumed();
+        this.scenes.missed();
         for (const ref of afresh) { store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0); }
         return;
       case "beat":
@@ -209,6 +222,7 @@ export class Space {
       case "reset":
         store.keep(() => { store.markAllStale(); store.setPosition(frame.head, frame.at); }, undefined);
         for (const item of this.open.values()) this.touched(item.ref);
+        this.scenes.missed();
         return;
       case "closed":
         if (frame.code === "PERMISSIONS_CHANGED") this.deps.onPermissionsChanged();
@@ -279,7 +293,7 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && { data: row.body, readAt: row.readAt, stale: row.stale };
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -327,6 +341,7 @@ export class Space {
     try {
       const body = await source.read(api, info.projectId, id, item.held?.data);
       if (this.closed) return;
+      if (!resourceFits(ref.name, body)) throw this.unfit(ref.name);
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
@@ -350,6 +365,13 @@ export class Space {
     else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
     else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
+  }
+
+  /** By name only: what came is not written anywhere. */
+  private unfit(name: string): ShapeError {
+    if (!this.misshapen.has(name)) console.warn(`服务回的内容和合同对不上：${name}`);
+    this.misshapen.add(name);
+    return new ShapeError();
   }
 
   // ---- What waits, and who works -------------------------------------------------------------------------------------------------
@@ -454,6 +476,25 @@ export class Space {
       const entry = await this.deps.api.read<WorkspaceEntry>(projectPath(this.deps.info.projectId, `/session-work/${encodeURIComponent(sessionKey)}/timeline/items/${encodeURIComponent(itemId)}?${new URLSearchParams({ turnId })}`));
       if (entry.kind === "message") this.chats.whole(sessionKey, entry);
       return { ok: true, value: entry };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  watchScene(sessionId: string, listener: (push: ScenePush) => void): () => void { return this.scenes.watch(sessionId, listener); }
+  async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这些没有存在这台电脑上。" } };
+    try {
+      const value = await this.deps.api.read<SceneReads[N]>(projectPath(this.deps.info.projectId, scenePath(sessionId, read)));
+      if (!sceneFits(read.name, value)) throw this.unfit(`scene.${read.name}`);
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** One press on a session of one's own. The page gives the operation ID, so pressing again after no answer does it once. */
+  async act<T>(path: string, body: unknown): Promise<Reply<T>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有做。" } };
+    try {
+      // Undoing writes files, and a pull request is asked of the agent: longer than a reading may take.
+      const value = await this.deps.api.write<T>(projectPath(this.deps.info.projectId, path), body, 60_000);
+      this.touched({ name: "ownSessions" }, 0);
+      return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async documentWords(documentId: string, revisionId: string): Promise<Reply<{ words: string; html: boolean; whole: boolean }>> {
