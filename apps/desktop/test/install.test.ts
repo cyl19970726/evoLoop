@@ -385,6 +385,7 @@ test("signing out counts what may not have arrived", async t => {
   from.loseRequest = true;
   assert.ok((await request("chat.send", { spaceId, target, content: "不知道到没到", whenBusy: "queue" })).ok);
   await chat.until(item => item.data!.outgoing[0]?.state === "unconfirmed");
+  await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the names of the seats are read");
   assert.deepEqual(await app.logout(spaceId, false), { ok: true, value: { signedOut: false, unsent: 1, unreadable: false, with: ["统筹"] } });
 });
 
