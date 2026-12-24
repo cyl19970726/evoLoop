@@ -4,7 +4,7 @@ import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import type { AppView, ChatTarget } from "../src/shared/bridge";
+import type { ChatTarget } from "../src/shared/bridge";
 import type { TeamView } from "../src/shared/team";
 import { ChatLog } from "../src/main/chat-log";
 import { Link } from "../src/main/link";
@@ -328,7 +328,9 @@ test("no more room on the disk: it is said, the connection stays, the chat goes 
     await pause(8);
   }
   await chat.until(item => bodies(item).length === 25);
-  await view.until((item: AppView) => item.storage?.code === "STORAGE_FULL");
+  // Told at some point, not necessarily last: a write that still fits takes the line away at once here (`calmMs: 0`; for the person it stays
+  // half a minute), and waiting for it to come back lasts until the silent stream is given up and opened again.
+  await view.until(() => view.all.some(item => item.storage?.code === "STORAGE_FULL"));
   await request("draft.write", { spaceId, key, text: "字".repeat(9000) });
   assert.deepEqual(await request("draft.read", { spaceId, key }), { ok: true, value: { text: "字".repeat(9000) } }, "in memory it is there");
   assert.equal(link.last!.state, "online");
