@@ -44,6 +44,8 @@ export interface AppView {
   notice: (Failure & { origin: string }) | null;
   /** This computer cannot keep what comes in, or a damaged copy was made anew: said wherever the person is. The chats go on. Null: all is kept. */
   storage: Failure | null;
+  /** Spaces whose copy on this computer could not be opened: said instead of their pages, which would wait for ever. */
+  unopened?: string[];
 }
 
 /** The connection of one space. */
