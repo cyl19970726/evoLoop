@@ -156,6 +156,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
     app: { spaces: [{ id: spaceId, origin: "http://127.0.0.1", projectId: uuid(1), projectTitle: "示例项目", actorId: "owner" }], currentId: spaceId, waiting: {}, notice: null, storage: null },
     link: { state: "online", chat: true },
     operations: [],
+    scene: { what: [] },
     chat: { kind: "snapshot", snapshot: read(scene.chat) },
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
