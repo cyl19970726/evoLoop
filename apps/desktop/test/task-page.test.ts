@@ -5,7 +5,7 @@ import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { requestHandler } from "../src/main/requests";
 import { DraftBox } from "../src/renderer/data/draft";
 import type { ResourceTypes } from "../src/shared/resources";
-import { marksElsewhere, marksIn, onlyOf, sentPlace, taskCheckKey, withMark, withoutMarks } from "../src/shared/task-check";
+import { marksElsewhere, marksIn, onlyOf, partsSent, sentPlace, taskCheckKey, withMark, withoutMarks, withoutPart } from "../src/shared/task-check";
 import { projectId, uuid } from "./fixture/service";
 import { client, see, seeLink, service, signedIn, tempDir } from "./fixture/setup";
 
@@ -81,4 +81,15 @@ test("marks are there after the client was closed, and gone with the identity", 
   assert.deepEqual(reply, { ok: true, value: { text } });
   const out = await ask(second, "account.logout", { spaceId, discardUnsent: false });
   assert.deepEqual(out.ok && { ...(out.value as object), others: [] }, { signedOut: false, unsent: 1, unreadable: false, others: [] });
+});
+
+test("a verdict that went out for an earlier delivery is not dropped with the marks that never did", () => {
+  const of = (deliveryId: string) => ({ taskId: "t1", deliveryId, taskRevisionId: "R1" });
+  let text = withMark("", of("D1"), sentPlace, { seen: false, words: "记下的" });
+  text = withMark(text, of("D2"), "1", { seen: true });
+  const now = of("D3");
+  assert.equal(marksElsewhere(text, now), true);
+  text = onlyOf(text, now);
+  assert.deepEqual([partsSent(text), marksElsewhere(text, now)], [[{ part: "d1:r1", words: "记下的" }], false]);
+  assert.equal(withoutPart(text, "d1:r1"), "");
 });

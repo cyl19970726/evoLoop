@@ -34,7 +34,10 @@ export const marksIn = (text: string, of: DeliveryRef): TaskMarks => parse(text)
 export const sentPlace = "sent";
 /** Whether something was marked for another Delivery or revision and never went out: it counts for nothing now. */
 export const marksElsewhere = (text: string, of: DeliveryRef): boolean => Object.entries(parse(text)).some(([part, marks]) => part !== partOf(of) && !marks[sentPlace]);
-export const onlyOf = (text: string, of: DeliveryRef): string => { const part = partOf(of), mine = parse(text)[part]; return written(mine ? { [part]: mine } : {}); };
+export const onlyOf = (text: string, of: DeliveryRef): string => { const part = partOf(of); return written(Object.fromEntries(Object.entries(parse(text)).filter(([key, marks]) => key === part || marks[sentPlace]))); };
+/** What went out and was not yet heard about, by the Delivery and revision it is of (`part`). */
+export const partsSent = (text: string): Array<{ part: string; words: string }> => Object.entries(parse(text)).flatMap(([part, marks]) => { const mark = marks[sentPlace]; return mark && !mark.seen ? [{ part, words: mark.words }] : []; });
+export const withoutPart = (text: string, part: string): string => { const { [part]: _, ...others } = parse(text); return written(others); };
 /** `mark` null: the place is as if not looked at. The marks of the oldest other Deliveries go when there is no room for all. */
 export function withMark(text: string, of: DeliveryRef, place: string, mark: PlaceMark | null): string {
   const { [partOf(of)]: before = {}, ...others } = parse(text), { [place]: _, ...marks } = before;
@@ -45,7 +48,4 @@ export function withMark(text: string, of: DeliveryRef, place: string, mark: Pla
   return all(rest);
 }
 /** After the service took it. */
-export function withoutMarks(text: string, of: DeliveryRef): string {
-  const { [partOf(of)]: _, ...others } = parse(text);
-  return written(others);
-}
+export const withoutMarks = (text: string, of: DeliveryRef): string => withoutPart(text, partOf(of));
