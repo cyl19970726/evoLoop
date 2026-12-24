@@ -129,15 +129,17 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
       if (scene.seen.length > 40) scene.seen.shift();
     }, true);
   });
-  // While the drawer is open nothing under it takes the pointer, the report's frame included. The report is another process, and the browser
-  // learns that it takes presses again only with the next frame this page draws: a press sent before that lands on the iframe element and the
-  // report never gets it. Playwright waits for a still element inside the frame only, so it does not wait for that.
+  // While the drawer is open nothing under it takes the pointer, the report's frame included.
   const closeDrawer = async () => {
     await page.getByRole("button", { name: "关闭右栏" }).click();
     await page.getByRole("dialog").waitFor({ state: "detached" });
-    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
+  // Every press into the report goes through here. The report is another process, and the browser sends a press into it by what this page
+  // last drew: right after the page changed around the frame (a drawer closed, a scrollTo, a new frame height) the press lands on the iframe
+  // element and the report never gets it. Playwright waits for a still element inside the frame only, so it does not wait for that. Two
+  // frames, because after one a press was still lost now and then.
   const followAnchor = async (at: string) => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const before = await page.evaluate(() => (window as unknown as { scene: { moving: boolean } }).scene.moving);
     await frame.getByRole("link", { name: "跳到末段" }).click();
     try { await page.waitForFunction(() => scrollY > 1000); }
