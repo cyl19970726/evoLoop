@@ -112,7 +112,7 @@ test("the shell's own process group back in front for half a second: the scene h
   const asked: number[] = [];
   const made: Fake[] = [];
   const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made),
-    inFront: async pid => { asked.push(pid); return front; } });
+    calmTickMs: 100, shellIdle: async pid => { asked.push(pid); return front; } });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(4));
@@ -133,7 +133,7 @@ test("the shell's own process group back in front for half a second: the scene h
 test("a re-run is at work until its exit marker, even with the shell's group in front (zsh -c runs it under the shell's name)", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellIdle: async () => true });
   const cwd = await folder();
   try {
     await m.open(projectId, sessionId, "owner", cwd, { ...opening(9), command: "npm test" });
@@ -151,7 +151,7 @@ test("a re-run is at work until its exit marker, even with the shell's group in 
 test("another line starts the half second again", async () => {
   const told: boolean[] = [];
   const made: Fake[] = [];
-  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), inFront: async () => true });
+  const { m, made: madeHere } = manager({ activity: async (_p, _s, _t, active) => { told.push(active); }, listProcesses: shells(made), calmTickMs: 100, shellIdle: async () => true });
   const cwd = await folder();
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, opening(10));

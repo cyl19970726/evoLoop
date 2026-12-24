@@ -8,7 +8,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { executableNames, leftByExitedShell, shellInFront, terminalProcesses, type ProcessFact } from "./processes.js";
+import { executableNames, leftByExitedShell, shellIdle, terminalProcesses, type ProcessFact } from "./processes.js";
 
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
@@ -60,7 +60,10 @@ export interface ManagerDeps {
    */
   activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
   /** Whether a shell is in front on its terminal (its process group is the foreground one); null: cannot tell. Default: `ps`. */
-  inFront?(shellPid: number): Promise<boolean | null>;
+  /** Whether a shell is idle on its terminal, as at its prompt (see `shellIdle`); null: cannot tell. Default: `ps`. */
+  shellIdle?(shellPid: number): Promise<boolean | null>;
+  /** How often the owner's shell is looked at while the owner is at work (default 1 second; tests shorten it). */
+  calmTickMs?: number;
   /** Programs' names (the executable's file name only). Default: /proc or lsof. */
   names?(pids: number[]): Promise<Map<number, string>>;
   onError(error: unknown, context: string): void;
@@ -85,6 +88,8 @@ interface Live {
   chain: Promise<void>;
   /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
   active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; checking: boolean;
+  /** The shell's first prompt has been seen (idle, output quiet); and when output last came. Before that nothing counts as done. */
+  prompted: boolean; lastOutputAt: number;
   /** The owner's shell inside the holder (its child), once known. */
   inner: number | null;
 }
@@ -154,7 +159,7 @@ export class TerminalManager {
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
       kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
       chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
-      checking: false, inner: null };
+      checking: false, inner: null, prompted: false, lastOutputAt: Date.now() };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -176,6 +181,7 @@ export class TerminalManager {
   }
 
   private output(live: Live, data: string): void {
+    live.lastOutputAt = Date.now();
     const bytes = Buffer.from(data, "utf8");
     live.kept.push(bytes); live.keptBytes += bytes.length;
     while (live.keptBytes > REPLAY_BYTES && live.kept.length > 1) { live.keptBytes -= live.kept.shift()!.length; live.dropped = true; }
@@ -183,7 +189,8 @@ export class TerminalManager {
     const seen = live.tail + data;
     if (live.command !== null && live.commandExit === null) {
       const code = exitMarker(seen, live.nonce);
-      if (code !== null) { live.commandExit = code; live.attachment?.sendText({ type: "commandExit", code }); }
+      // The re-run is over; the interactive shell that follows loads its settings first: its first prompt is waited for again.
+      if (code !== null) { live.commandExit = code; live.prompted = false; live.calmSince = null; live.attachment?.sendText({ type: "commandExit", code }); }
     }
     if (live.state === "open") {
       const code = shellEndMarker(seen, live.nonce);
@@ -361,14 +368,14 @@ export class TerminalManager {
     live.calmSince = null;            // another line: the owner is at work again, whatever was seen before
     if (live.active) return;
     live.active = true;
-    live.calmTimer ??= setInterval(() => this.watchCalm(live), 250);
+    live.calmTimer ??= setInterval(() => this.watchCalm(live), this.deps.calmTickMs ?? 1000);
     live.calmTimer.unref();
     await this.deps.activity(live.projectId, live.sessionId, live.id, true);
   }
   /**
-   * The owner's shell back in front for CALM_MS: the owner is done here. A re-run is at work until its exit marker. Otherwise the shell is in
-   * front when its own process group is the terminal's foreground group (a command it started is not); a loop the shell runs itself
-   * (`while …; do …; done` of builtins) cannot be told from the prompt (see the document).
+   * The owner's shell idle again, as at its prompt, at two looks in a row (a second apart): the owner is done here. Never before the shell's
+   * first prompt (while its settings load, its own group is in front and a line typed ahead has not run yet). A re-run is at work until its
+   * exit marker. What cannot be told is taken as still at work: later, never early.
    */
   private watchCalm(live: Live): void {
     if (!live.active || live.state !== "open" || !live.pty) { this.calm(live); return; }
@@ -377,9 +384,11 @@ export class TerminalManager {
     live.checking = true;
     void (async () => {
       if (live.inner === null) await this.look(live).catch(() => {});
-      const front = live.inner === null ? null : await (this.deps.inFront ?? shellInFront)(live.inner).catch(() => null);
+      const idle = live.inner === null ? null : await (this.deps.shellIdle ?? shellIdle)(live.inner).catch(() => null);
       if (!live.active || live.state !== "open") return;
-      if (front !== true) { live.calmSince = null; return; }
+      if (idle !== true) { live.calmSince = null; return; }
+      // The first prompt: idle with the output quiet. From the next look on, idle counts.
+      if (!live.prompted) { if (Date.now() - live.lastOutputAt >= 300) live.prompted = true; return; }
       live.calmSince ??= Date.now();
       if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
     })().finally(() => { live.checking = false; });

@@ -35,12 +35,19 @@ export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
   return facts;
 }
 /**
- * Whether a shell is in front on its terminal: its own process group is the terminal's foreground group. Not by the foreground process's
- * name: a re-run or a script runs in a shell too, under the same name. null when it cannot be told.
+ * Whether a shell is idle on its terminal, as at its prompt: its own process group is the terminal's foreground group, it is asleep (not
+ * running a loop of its own), and nothing else is in its process group (`x=$(sleep 3)` runs sleep there; a job it started in the foreground
+ * or the background has a group of its own, the foreground one then not the shell's). Not by any process's name: a re-run or a script runs in
+ * a shell too, under the same name. null when it cannot be told.
  */
-export async function shellInFront(pid: number, exec: Run = run): Promise<boolean | null> {
-  const p = (await exec("ps", ["-o", "pgid=,tpgid=", "-p", String(pid)]).catch(() => "")).trim().split(/\s+/);
-  return p.length === 2 && Number(p[1]) > 0 ? p[0] === p[1] : null;
+export async function shellIdle(pid: number, exec: Run = run): Promise<boolean | null> {
+  const out = await exec("ps", ["-axww", "-o", "pid=,pgid=,tpgid=,stat="]).catch(() => "");
+  const rows = out.split("\n").map(line => line.trim().split(/\s+/)).filter(p => p.length >= 4);
+  const shell = rows.find(p => Number(p[0]) === pid);
+  if (!shell || !(Number(shell[2]) > 0)) return null;
+  const group = shell[1];
+  if (shell[2] !== group || !/^[SI]/.test(shell[3]!)) return false;
+  return !rows.some(p => p[1] === group && Number(p[0]) !== pid);
 }
 
 /**
