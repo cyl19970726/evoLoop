@@ -99,6 +99,18 @@ test("a terminal's processes: its shell's descendants (a background job's own gr
   assert.deepEqual(terminalProcesses(all, { pid: 10, startedAt: "2026-12-24T08:00:00.000Z" }, null, "2026-12-24T10:00:00.000Z"), [], "a reused pid is not the shell");
 });
 
+test("Linux's ps may show a start up to 2 s early: the shell inside is still found by its parent, a stranger on the device is not", () => {
+  const all: ProcessFact[] = [
+    { pid: 10, ppid: 1, startedAt: "2026-12-24T09:59:58.000Z", tty: "pts/3" },    // the holder, opened at 10:00:00
+    { pid: 11, ppid: 10, startedAt: "2026-12-24T09:59:58.000Z", tty: "pts/3" },   // the owner's shell in it
+    { pid: 12, ppid: 11, startedAt: "2026-12-24T09:59:58.000Z", tty: null },      // what its profile started
+    { pid: 13, ppid: 1, startedAt: "2026-12-24T09:59:58.000Z", tty: "pts/3" },    // the previous terminal's, on the same device
+    { pid: 14, ppid: 12, startedAt: "2026-12-24T09:00:00.000Z", tty: null },      // an older program a debugger in here holds: macOS shows the debugger as its parent
+    { pid: 15, ppid: 14, startedAt: "2026-12-24T09:00:01.000Z", tty: null },      // that program's own child
+  ];
+  assert.deepEqual(terminalProcesses(all, { pid: 10, startedAt: "2026-12-24T09:59:58.000Z" }, "pts/3", "2026-12-24T10:00:00.000Z").map(p => p.pid).sort(), [10, 11, 12]);
+});
+
 // A stand-in pseudo-terminal and store.
 function fakePty() {
   const spawned: Array<{ file: string; args: string[]; env: Record<string, string>; cwd: string; p: PtyProcess & { emit(data: string): void; exit(code: number): void; written: string[]; killed: string[] } }> = [];
