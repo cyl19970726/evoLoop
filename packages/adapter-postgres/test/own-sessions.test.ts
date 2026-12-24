@@ -314,7 +314,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const renamed = await call<OwnSession>("POST", `/${made.id}/rename`, { operationId: randomUUID(), expectedVersion: view.version, title: "新名字" });
   fields(renamed, session);
   const ending = await call<OwnSessionEnding>("GET", `/${made.id}/ending`);
-  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, repositories: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
+  fields(ending, { changes: 1, unpushed: 1, unbranched: 1, unsent: 1, ignored: 1, checks: 1, services: 1, terminals: 1, unread: 1, repositories: 1, moreRepositories: 1, tree: 1 } satisfies Record<keyof OwnSessionEnding, 1>);
   const kept = await call<OwnSession>("POST", `/${made.id}/end`,
     { operationId: randomUUID(), expectedVersion: renamed.version, expectedTree: ending.tree, how: "keep" });
   fields(kept, session);
@@ -543,10 +543,16 @@ function inner(tree: string, name: string, commit = true) {
   writeFileSync(join(at, "loose.txt"), "没提交\n");
   return at;
 }
-const keptFile = (id: string, name: string) => join(repository, ".git", "evoloop-discarded", id, `${encodeURIComponent(name)}.tar.gz`);
+/** What was saved of a directory inside the worktree: the files have short names, listed beside them. */
+function keptFile(id: string, name: string, list = "repositories") {
+  const at = join(repository, ".git", "evoloop-discarded", id);
+  if (!existsSync(join(at, `${list}.json`))) return null;
+  const found = Object.entries(JSON.parse(readFileSync(join(at, `${list}.json`), "utf8")) as Record<string, string>).find(([, path]) => path === name);
+  return found && existsSync(join(at, found[0])) ? join(at, found[0]) : null;
+}
 function unpack(id: string, name: string) {
   const to = mkdtempSync(join(directory, "unpack-"));
-  execFileSync("tar", ["-xzf", keptFile(id, name), "-C", to]);
+  execFileSync("tar", ["-xzf", keptFile(id, name)!, "-C", to]);
   return join(to, name);
 }
 
@@ -598,7 +604,7 @@ test("11d repositories inside one of them go with it, and one that appears after
   await finishWith(view.id, "discard");
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal(readFileSync(join(unpack(view.id, "outer"), "deeper", "loose.txt"), "utf8"), "没提交\n");
-  assert.equal(existsSync(keptFile(view.id, "later")), true);
+  assert.ok(keptFile(view.id, "later"));
 });
 
 test("11c a repository too large to keep is named in the box as not saved", async () => {
@@ -611,7 +617,7 @@ test("11c a repository too large to keep is named in the box as not saved", asyn
   assert.deepEqual(seen.repositories, []);
   await finishWith(view.id, "discard");
   assert.equal((await drive(view.id)).state, "ended");
-  assert.equal(existsSync(keptFile(view.id, "huge")), false);
+  assert.equal(keptFile(view.id, "huge"), null);
 });
 
 test("8 an ignored file that appears after the owner looked refuses the ending, whenever it appears", async () => {
@@ -743,6 +749,85 @@ test("13b projectOwners and ownerActorId naming two people turns only this featu
   assert.deepEqual(two.projectOwners, [{ projectId, actorId: "owner" }]);
 });
 
+test("14 entries of .gitmodules with nothing behind them, and a pointer with no entry inside a submodule, stop nothing", async () => {
+  const library = join(directory, "lib14");
+  mkdirSync(library);
+  git(library, "init", "-b", "main");
+  writeFileSync(join(library, "lib.txt"), "原样\n");
+  inner(library, "deep");
+  git(library, "add", "lib.txt", "deep");
+  git(library, "commit", "-m", "lib with a bare pointer");
+  writeFileSync(join(repository, ".gitmodules"), '[submodule "gone"]\n\tpath = gone\n\turl = ../gone\n');
+  git(repository, "add", ".gitmodules");
+  git(repository, "commit", "-m", "an entry left behind");
+  git(repository, "push", "origin", "main");
+  try {
+    const { view, tree } = await started("登记着但不在索引里");
+    assert.equal((await service.ending(owner, projectId, view.id)).changes!.files, 0);
+    git(tree, "-c", "protocol.file.allow=always", "submodule", "add", library, "sub14");
+    git(tree, "commit", "-am", "子模块");
+    writeFileSync(join(tree, "sub14", "lib.txt"), "改了\n");
+    assert.equal((await service.ending(owner, projectId, view.id)).changes!.files, 1);
+    await finishWith(view.id, "discard");
+    assert.equal((await drive(view.id)).state, "ended");
+  } finally {
+    git(repository, "rm", "-q", ".gitmodules");
+    git(repository, "commit", "-m", "drop it");
+    git(repository, "push", "origin", "main");
+  }
+});
+
+test("15 long names are kept under short ones; what cannot be saved is said, nothing is removed, and ending again saves it", async () => {
+  const name = "很长的目录名".repeat(5);
+  const { view, tree } = await started("名字很长的仓库");
+  inner(tree, name);
+  const place = join(repository, ".git", "evoloop-discarded"), aside = `${place}.aside`;
+  mkdirSync(place, { recursive: true });
+  renameSync(place, aside);
+  writeFileSync(place, "在这里放个文件，什么都存不进去\n");
+  try {
+    await finishWith(view.id, "discard");
+    const stuck = await drive(view.id, {}, 4);
+    assert.equal(stuck.state, "ending");
+    assert.match(stuck.problem!, /没存下来/);
+    assert.equal(existsSync(join(tree, name, "loose.txt")), true);
+  } finally { rmSync(place); renameSync(aside, place); }
+  // Asked again by the owner: tried at once.
+  await finishWith(view.id, "discard");
+  const ended = await drive(view.id);
+  assert.equal(ended.state, "ended");
+  assert.equal(ended.problem, null);
+  assert.equal(readFileSync(join(unpack(view.id, name), "loose.txt"), "utf8"), "没提交\n");
+});
+
+test("16 a repository made in a directory the outer one tracks is kept too", async () => {
+  const { view, tree } = await started("在跟踪着的目录里 init");
+  mkdirSync(join(tree, "docs", "deep"), { recursive: true });
+  writeFileSync(join(tree, "docs", "deep", "page.md"), "外层跟踪的\n");
+  git(tree, "add", "-A");
+  git(tree, "commit", "-m", "docs");
+  git(join(tree, "docs"), "init", "-b", "main");
+  git(join(tree, "docs"), "add", "-A");
+  git(join(tree, "docs"), "commit", "-m", "只在里面的历史");
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.equal(seen.changes!.files, 0);
+  assert.deepEqual(seen.repositories, ["docs"]);
+  await finishWith(view.id, "plain");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.equal(git(unpack(view.id, "docs"), "log", "--format=%s"), "只在里面的历史");
+});
+
+test("17 repositories past those listed are counted, and saved like the rest", async () => {
+  const { view, tree } = await started("里面的仓库很多");
+  for (let n = 0; n < 101; n++) { mkdirSync(join(tree, "many", `r${n}`), { recursive: true }); git(join(tree, "many", `r${n}`), "init", "-q"); }
+  const seen = await service.ending(owner, projectId, view.id);
+  assert.equal(seen.repositories.length, 100);
+  assert.equal(seen.moreRepositories, 1);
+  await finishWith(view.id, "discard");
+  assert.equal((await drive(view.id)).state, "ended");
+  assert.ok(keptFile(view.id, "many/r99"));
+});
+
 test("10 what was not read is said to be not read, and never looks like nothing", async () => {
   const { view } = await started("三项没接上");
   assert.deepEqual((await service.ending(owner, projectId, view.id)).unread, ["checks", "services", "terminals"]);
@@ -789,7 +874,7 @@ test("7 edits inside a submodule are seen and saved, and a worktree with one can
   await end("discard", again.tree);
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal(existsSync(tree), false);
-  const bundle = join(repository, ".git", "evoloop-discarded", view.id, "sub.bundle"), back = join(directory, "back");
+  const bundle = keptFile(view.id, "sub", "submodules")!, back = join(directory, "back");
   git(directory, "clone", library, "back");
   git(back, "fetch", bundle, "refs/evoloop/discarded");
   assert.equal(git(back, "show", "FETCH_HEAD:lib.txt"), "第二版");

@@ -87,6 +87,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
                 <ul aria-label="另有的仓库" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
                   {stands.repositories.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
                 </ul>
+                {!!stands.moreRepositories && <p className="text-label text-text-secondary">另有 {stands.moreRepositories} 个</p>}
               </div>
             </li>}
             {!!(goneCount || partial.length) && <li className="flex gap-3 border-b border-border py-2.5 text-small">

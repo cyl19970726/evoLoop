@@ -86,6 +86,8 @@ export class OwnSessionService {
   private cleanedAt = 0;
   /** Sessions whose close was refused: the next try is a new operation, or the same refusal would be replayed for ever. */
   private readonly refused = new Map<string, { count: number; at: number }>();
+  /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
+  private readonly unkept = new Map<string, { at: number; version: number }>();
   constructor(private readonly deps: OwnSessionServiceDeps) {}
 
   start(intervalMs = 2000): void {
@@ -363,7 +365,8 @@ export class OwnSessionService {
       unsent: (await this.unsent(record)).map(({ messageId, text }) => ({ messageId, text })),
       ignored: { names: ignored.names.slice(0, IGNORED_NAMED), partial: ignored.partial.slice(0, IGNORED_NAMED),
         more: Math.max(0, ignored.names.length - IGNORED_NAMED) + Math.max(0, ignored.partial.length - IGNORED_NAMED) },
-      repositories: state?.repositories.slice(0, IGNORED_NAMED) ?? [], checks, services, terminals, unread };
+      repositories: state?.repositories.slice(0, IGNORED_NAMED) ?? [],
+      moreRepositories: Math.max(0, (state?.repositories.length ?? 0) - IGNORED_NAMED), checks, services, terminals, unread };
   }
 
   async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
@@ -647,11 +650,22 @@ export class OwnSessionService {
       const there = await repo.directoryExists(record.cwd);
       // Saved once, while the worktree is whole: a second look at a half-removed one would save the deletions over it.
       if (!record.removing && there) {
-        // A worktree that was never finished holds nothing of the user's.
-        if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
-        if (state?.nested.length) await repo.keepNested(record.cwd, record.id, state.nested);
-        if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
-        if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
+        // Not packed over again every round; asked to end once more (another version), it is tried at once.
+        const tried = this.unkept.get(record.id);
+        if (tried && tried.version === record.version && Date.now() - tried.at < 60_000) return;
+        try {
+          // A worktree that was never finished holds nothing of the user's.
+          if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
+          if (state?.nested.length) await repo.keepNested(record.cwd, record.id, state.nested);
+          if (record.prepared && state?.repositories.length) await repo.keepRepositories(record.cwd, record.id, state.repositories);
+          if (record.prepared && await repo.unbranched(record.cwd)) await repo.keepCommits(record.cwd, record.id);
+        } catch (error) {
+          const problem = `改动没存下来，什么都没删，会再试：${said(error).slice(0, 400)}`;
+          if (record.problem !== problem) record = await this.move(record, { problem });
+          this.unkept.set(record.id, { at: Date.now(), version: record.version });
+          return;
+        }
+        this.unkept.delete(record.id);
         record = await this.move(record, { removing: true });
       }
       try { await repo.removeWorkingCopy(repository, record.cwd, !record.prepared); }

@@ -187,28 +187,51 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     return { tree, files, added, removed, head };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
-/** Submodules checked out in this worktree, nested ones too. */
-async function submodules(cwd: string): Promise<string[]> {
-  if (!existsSync(join(cwd, ".gitmodules"))) return [];
-  // Asked by path: a repository committed as a pointer with no entry in .gitmodules would otherwise fail the whole listing.
-  const registered = (await attempt(cwd, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
-    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []);
-  if (!registered.length) return [];
-  const out = await git(cwd, ["submodule", "status", "--recursive", "--", ...registered]);
-  return out.split("\n").flatMap(row => row.startsWith("-") ? [] : /^[ +U]?[0-9a-f]{40,64} (.*?)(?: \([^()]*\))?$/.exec(row)?.[1] ?? []);
+/** What the index holds only as a pointer to another repository's commit. */
+const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"])).split("\0")
+  .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
+/**
+ * Submodules checked out in this worktree, nested ones too: a pointer of the index that .gitmodules names. Read one level at a time,
+ * since `git submodule status` fails as a whole on an entry of either that the other does not have.
+ */
+async function submodules(cwd: string, under = ""): Promise<string[]> {
+  const root = join(cwd, under);
+  if (!existsSync(join(root, ".gitmodules"))) return [];
+  const registered = new Set((await attempt(root, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
+    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []));
+  const found: string[] = [];
+  for (const path of await pointers(root)) {
+    if (!registered.has(path) || !existsSync(join(root, path, ".git"))) continue;
+    const full = under ? `${under}/${path}` : path;
+    found.push(full, ...await submodules(cwd, full));
+  }
+  return found;
 }
+
 // ---- repositories inside the worktree that are not its submodules: git saves at most a pointer to one ----
 
 const untrackedRepositories = async (root: string) => (await git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))
   .split("\0").flatMap(name => name.endsWith("/") ? [name.slice(0, -1)] : []);
-/** Each of them, untracked or committed as a pointer, those inside submodules too. Ignored ones are among the ignored files. */
+/** Every directory the index has files in: a `git init` inside one of them shows nowhere in the outer repository. */
+async function trackedDirectories(root: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const file of (await git(root, ["ls-files", "-z"])).split("\0"))
+    for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
+      const directory = file.slice(0, at);
+      if (found.has(directory)) break;
+      found.add(directory);
+    }
+  return found;
+}
+/**
+ * Every directory with a `.git` of its own, whether the outer repository tracks it, points at it or knows nothing of it, those inside
+ * submodules too. Ignored ones are among the ignored files.
+ */
 async function ownRepositories(cwd: string): Promise<string[]> {
   const modules = await submodules(cwd), found: string[] = [];
   for (const path of ["", ...modules]) {
     const root = join(cwd, path);
-    const pointers = (await git(root, ["ls-files", "--stage", "-z"])).split("\0")
-      .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
-    for (const name of new Set([...await untrackedRepositories(root), ...pointers])) {
+    for (const name of new Set([...await untrackedRepositories(root), ...await pointers(root), ...await trackedDirectories(root)])) {
       const full = path ? `${path}/${name}` : name;
       if (!modules.includes(full) && existsSync(join(cwd, full, ".git"))) found.push(full);
     }
@@ -361,8 +384,11 @@ export type Standing = WorkingState & { ignored: NewIgnored; repositories: strin
 export async function standing(cwd: string): Promise<Standing> {
   const state = await workingState(cwd), ignored = await newIgnored(cwd);
   const repositories: string[] = [], unsaved: string[] = [];
-  for (const path of await ownRepositories(cwd))
+  for (const path of await ownRepositories(cwd)) {
+    // Sorted, so the one around it came first; packed whole, it has this one in it.
+    if (repositories.some(outer => path.startsWith(`${outer}/`))) continue;
     if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+  }
   const stamps: string[] = [];
   for (const name of ignored.names) {
     if (name.endsWith("/")) continue;
@@ -391,25 +417,33 @@ export async function keepCommits(cwd: string, id: string): Promise<void> {
   await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${head.slice(0, 12)}`, head]);
 }
 /**
+ * Short file names for what is saved of directories, since a path written out can pass what a file name may hold. Which is which is
+ * listed beside them, in `<list>.json`.
+ */
+async function listed(directory: string, list: string, kind: string, paths: readonly string[]): Promise<Array<[string, string]>> {
+  await mkdir(directory, { recursive: true });
+  const names = paths.map((path, n): [string, string] => [`${n + 1}-${createHash("sha1").update(path).digest("hex").slice(0, 12)}.${kind}`, path]);
+  await writeFile(join(directory, `${list}.json`), JSON.stringify(Object.fromEntries(names), null, 2));
+  return names;
+}
+/**
  * A submodule's history lives in the worktree and goes with it, so what is only there is written, history and all, to a
  * bundle in the repository's own git directory, kept as long as the other discarded work.
  */
 export async function keepNested(cwd: string, id: string, paths: readonly string[]): Promise<void> {
   const common = await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const directory = join(common, BESIDE, id);
-  await mkdir(directory, { recursive: true });
-  for (const path of paths) {
+  for (const [file, path] of await listed(directory, "submodules", "bundle", paths)) {
     const at = join(cwd, path);
     await git(at, ["update-ref", DISCARDED, await commitOf(at, (await one(at)).tree, `discarded in submodule of own session ${id}`)]);
-    await git(at, ["bundle", "create", join(directory, `${encodeURIComponent(path)}.bundle`), DISCARDED], { timeoutMs: 600_000 });
+    await git(at, ["bundle", "create", join(directory, file), DISCARDED], { timeoutMs: 600_000 });
   }
 }
 /** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */
 export async function keepRepositories(cwd: string, id: string, paths: readonly string[]): Promise<void> {
   const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
-  await mkdir(directory, { recursive: true });
-  for (const path of paths) await run("tar", ["-czf", join(directory, `${encodeURIComponent(path)}.tar.gz`), "-C", cwd, "--", path],
-    { cwd, env: environment(), timeoutMs: 600_000 });
+  for (const [file, path] of await listed(directory, "repositories", "tar.gz", paths))
+    await run("tar", ["-czf", join(directory, file), "-C", cwd, "--", path], { cwd, env: environment(), timeoutMs: 600_000 });
 }
 export async function dropOldDiscarded(repository: string, now: Date): Promise<void> {
   const old = now.getTime() - KEPT_DAYS * 86_400_000;

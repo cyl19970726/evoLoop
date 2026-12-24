@@ -94,8 +94,10 @@ export interface OwnSessionEnding {
    * `tree` covers these names and these files' size and times too, so one that appears or changes after the look refuses the ending. */
   ignored: { names: string[]; more: number; partial: string[] };
   /** Repositories inside the worktree that are not its submodules, ignored ones aside: git saves at most a pointer to one, so
-   * each is packed whole, uncommitted files and history, before the worktree goes. One that cannot be is in `ignored.names`. */
+   * each is packed whole, uncommitted files and history, before the worktree goes. One that cannot be is in `ignored.names`.
+   * `moreRepositories` counts those not listed; they are packed all the same. */
   repositories: string[];
+  moreRepositories: number;
   checks: SceneCheck | null;
   services: Array<Pick<SceneService, "pid" | "name" | "port">>;
   terminals: Array<{ id: string; title: string }>;
