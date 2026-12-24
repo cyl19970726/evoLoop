@@ -20,7 +20,8 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 | 7 | 其余：任务是待办 | `not_started` |
 
 - `waiting_you` 当且仅当在等人且 `forYou`。决定请求按收件身份判，和“今天”页同一条。
-- “在等的就是我”：没答的请求或提问指给我；待验收按工作台和 CLI 共用的 `judgeMyDelivery`；其余看列表接口的负责方是不是我。
+- “在等的就是我”：没答的请求或提问指给我；待验收按工作台和 CLI 共用的 `judgeMyDelivery`，再加 `work acceptance mine` 的两条读者要求（有任务权限；指明要人验收的，读者得是人）；其余看列表接口的负责方是不是我。
+- 交付还轮不到用时不算等我，`waiting_other`，`waitingOn` 写任务负责职责（没有就 null）：声明的验收前置还没标记（不分谁验收），或 `judgeMyDelivery` 对声明的验收人答“等别的事 / 已另行跟进 / 没过技术检查 / 旧版本”。标记一满足就回到 `waiting_you`。
 - 点名提问要收件人回复或记为采纳、解决才算答了；一直没人记的提问会让任务一直停在等待。
 - `handed_over` 里约了我真用且到了日子，`forYou` 为真，`place` 不变。
 - 停在等待上的会话提问（一轮执行中途问人）第一版不算进来。
