@@ -78,6 +78,13 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "own.branches": input => flat(input.spaceId, space => space.engine.branches(input.repository, input.q)),
     "own.ending": input => flat(input.spaceId, space => space.engine.ending(input.id)),
     "own.end": ({ spaceId, id, end }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/end`, end)),
+    "terminal.list": input => flat(input.spaceId, space => space.engine.listTerminals(input.sessionId)),
+    "terminal.open": input => flat(input.spaceId, space => space.engine.openTerminal(input.sessionId, input.open)),
+    "terminal.close": input => flat(input.spaceId, space => space.engine.closeTerminal(input.sessionId, input.id)),
+    "terminal.running": input => flat(input.spaceId, space => space.engine.runningInTerminal(input.sessionId, input.id)),
+    "terminal.input": ({ spaceId, sessionId, id, data }) => flat(spaceId, async space => await space.engine.typeInTerminal(sessionId, id, data)
+      ? { ok: true, value: null } : { ok: false, error: { code: "NOT_SENT", message: "刚才打的没送到。" } }),
+    "terminal.resize": ({ spaceId, sessionId, id, cols, rows }) => inSpace(spaceId, space => { space.engine.resizeTerminal(sessionId, id, cols, rows); return null; }),
     "preview.show": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.show(spaceId, sessionId, input); return null; }),
     "preview.hide": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.hide(spaceId, sessionId); return null; }),
     "preview.go": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.go(spaceId, sessionId, input); return null; }),

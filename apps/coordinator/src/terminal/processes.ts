@@ -75,20 +75,20 @@ export const sameStart = (a: string, b: string) => Math.abs(Date.parse(a) - Date
 
 /**
  * A terminal's processes: its shell, every descendant of it (a background job sits in a process group of its own, so a process group alone
- * misses it), and anything else on its device started after the terminal opened (a device the system gave to someone else later is never
- * theirs). A descendant started no earlier than the shell, both by the same ps: not than the opening time, since Linux's ps may show a start
- * up to 2 s early, which hid the owner's shell from the look for good. An older one is a program a debugger in the terminal holds (macOS
- * shows the debugger as its parent), not the terminal's to end.
+ * misses it), and anything else on its device (a job whose own shell has exited has no other tie left). All started no earlier than the
+ * shell, both by the same ps: not than the opening time, since Linux's ps may show a start up to 2 s early, which hid the owner's shell from
+ * the look for good and let such a job live on. An older one on the device is a previous terminal's; an older descendant is a program a
+ * debugger in the terminal holds (macOS shows the debugger as its parent), not the terminal's to end.
  */
 export function terminalProcesses(all: ProcessFact[], shell: { pid: number; startedAt: string }, tty: string | null, openedAt: string): ProcessFact[] {
-  const since = Date.parse(openedAt) - 1500;
   const root = all.find(p => p.pid === shell.pid && sameStart(p.startedAt, shell.startedAt));
+  const since = root ? Date.parse(root.startedAt) : Date.parse(openedAt) - 1500;
   const found = new Map<number, ProcessFact>();
   if (root) {
     found.set(root.pid, root);
     for (let grew = true; grew;) {
       grew = false;
-      for (const p of all) if (!found.has(p.pid) && found.has(p.ppid) && Date.parse(p.startedAt) >= Date.parse(root.startedAt)) { found.set(p.pid, p); grew = true; }
+      for (const p of all) if (!found.has(p.pid) && found.has(p.ppid) && Date.parse(p.startedAt) >= since) { found.set(p.pid, p); grew = true; }
     }
   }
   if (tty) for (const p of all) if (p.tty === tty && Date.parse(p.startedAt) >= since) found.set(p.pid, p);
@@ -101,7 +101,7 @@ export function terminalProcesses(all: ProcessFact[], shell: { pid: number; star
  * a device the system gave to a new terminal window is neither, and is never taken.
  */
 export function leftByExitedShell(all: ProcessFact[], shell: { pid: number; startedAt: string }, seen: Array<{ pid: number; startedAt: string }>, openedAt: string, exitedAt: number): ProcessFact[] {
-  const since = Date.parse(openedAt) - 1500, until = exitedAt + 1500;
+  const since = Math.min(Date.parse(openedAt), Date.parse(shell.startedAt)) - 1500, until = exitedAt + 1500;
   const ours = new Map<number, string>([[shell.pid, shell.startedAt], ...seen.map(p => [p.pid, p.startedAt] as [number, string])]);
   const byPid = new Map(all.map(p => [p.pid, p]));
   const linked = (p: ProcessFact) => {

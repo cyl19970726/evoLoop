@@ -185,6 +185,67 @@ test("changes: 撤销本轮 names what goes back before it does, also when nothi
   assert.deepEqual((await calls(page, "restore"))[0], [{ undoId: "u9", expectedTree: "tree-12" }]);
 });
 
+test("changes: a file that would go back can be left, both names of a move together; a service that cannot leave one says so", { skip, timeout: 60_000 }, async t => {
+  const paths = ["src/a.ts", "src/b.ts", "src/old.ts", "src/new.ts"];
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 4, paths, moved: [{ from: "src/old.ts", to: "src/new.ts" }], kept: [{ path: "m.ts", why: "mixed" }] } }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const rows = asking(page).getByRole("list", { name: "会退回的文件" });
+  assert.deepEqual(await rows.getByRole("listitem").allTextContents(), ["src/a.ts", "src/b.ts", "src/old.ts → src/new.ts"]);
+  assert.deepEqual(await Promise.all((await rows.getByRole("checkbox").all()).map(box => box.isChecked())), [true, true, true]);
+  for (const box of await rows.getByRole("checkbox").all()) await box.uncheck();
+  assert.equal(await asking(page).getByRole("button", { name: "撤销这 0 个" }).isDisabled(), true);
+  await rows.getByRole("checkbox", { name: "src/b.ts" }).check();
+  await asking(page).getByRole("button", { name: "撤销这 1 个" }).click();
+  await until(async () => (await calls(page, "undo")).length === 1, "not undone");
+  assert.deepEqual((await calls(page, "undo"))[0], [{ turnId: "turn-1", expectedTree: "tree-1", include: [], exclude: ["src/a.ts", "src/old.ts", "src/new.ts"] }]);
+  // A service from before: nothing is undone, it is said, and the files that go back are only listed.
+  await page.evaluate(() => { (window as any).h.noExclude = true; });
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await rows.getByRole("checkbox", { name: "src/a.ts" }).uncheck();
+  await asking(page).getByRole("button", { name: "撤销这 3 个" }).click();
+  await page.getByRole("alert").filter({ hasText: "不能单独留下文件，什么都没退" }).waitFor();
+  await asking(page).getByText("这几个不能单独留下。").waitFor();
+  assert.equal(await rows.getByRole("checkbox").count(), 0);
+  assert.equal(await asking(page).getByRole("button", { name: "撤销这 4 个" }).isDisabled(), true);
+  await asking(page).getByRole("button", { name: "看过了" }).click();
+  await asking(page).getByRole("button", { name: "撤销这 4 个" }).click();
+  await until(async () => (await calls(page, "undo")).length === 3, "not undone without the field");
+  assert.deepEqual((await calls(page, "undo"))[2], [{ turnId: "turn-1", expectedTree: "tree-1", include: [] }]);
+});
+
+test("changes: only a reason that can change by itself is asked about again, ten seconds apart and only while seen", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene());
+  await page.clock.install();
+  const withheld = (reason: string) => changed(page, { available: false, reason, restore: null });
+  const asked = async () => (await calls(page, "again")).length;
+  await withheld("这一轮没有改过文件。");
+  await page.getByRole("status").filter({ hasText: "没有改过文件" }).waitFor();
+  let before = await asked();
+  await page.clock.fastForward(60_000);
+  assert.equal(await asked(), before, "a reason that stays was asked about again");
+  await withheld("它开的命令还在跑：node（进程 123）。停掉以后才能撤销。");
+  await page.getByRole("status").filter({ hasText: "进程 123" }).waitFor();
+  before = await asked();
+  await page.clock.runFor(9_000);
+  assert.equal(await asked(), before, "asked again too soon");
+  await page.clock.runFor(1_500);
+  await until(async () => await asked() > before, "not asked again");
+  await page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, get: () => true })`);
+  before = await asked();
+  await page.clock.runFor(30_000);
+  assert.equal(await asked(), before, "asked while the page is not seen");
+});
+
+test("changes: a check that did not pass is not ticked, nor one that is out of date", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { processes: { ...processes, check: { command: "npm test -- login", passed: false, staleSinceChange: false } } }));
+  const line = page.getByTitle("npm test -- login");
+  await line.getByText("检查没过").waitFor();
+  assert.deepEqual([await line.locator("svg.lucide-check").count(), await line.locator("svg.lucide-x").count()], [0, 1]);
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, check: { command: "npm test -- login", passed: true, staleSinceChange: true } });
+  await line.getByText("改过以后还没重跑检查").waitFor();
+  assert.equal(await line.locator("svg.lucide-check").count(), 0);
+});
+
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {
   const kept = [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }, { path: "big.bin", why: "unsaved" }];
   const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, kept, running: [{ pid: 9, name: "node", since: "2026-01-01T00:00:00Z", port: 5173 }] } }) }));
@@ -192,8 +253,9 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
   for (const words of ["分不清是它改的还是你改的", "这一轮结束后又被改过", "没有原样可退", "它开的服务还开着（node :5173），撤完它可能又写文件。"]) await asked.getByText(words).waitFor();
-  assert.deepEqual([await asked.getByRole("checkbox").count(), await asked.getByRole("checkbox").isChecked()], [1, false]);
-  await asked.getByRole("checkbox").check();
+  const also = asked.getByRole("checkbox", { name: "a.ts 也退掉" });
+  assert.deepEqual([await asked.getByRole("checkbox", { checked: false }).count(), await also.isChecked()], [1, false]);
+  await also.check();
   await asked.getByRole("button", { name: "撤销这 3 个" }).waitFor();
   // The files moved on between the look and the press.
   await page.evaluate(() => { (window as any).h.refuseUndo = "文件又变了，看过新的名单再撤。"; });
@@ -201,8 +263,9 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   await page.getByRole("alert").filter({ hasText: "文件又变了" }).waitFor();
   await changed(page, { ...offered, paths: [...offered.paths, "src/new.ts"], kept: [] }, { tree: "tree-2" });
   await until(async () => (await listed(page)).length === 3, "the list stayed as it was");
-  assert.deepEqual(await listed(page), [...offered.paths, "src/new.ts"]);
+  assert.deepEqual(await listed(page), [...offered.paths, "src/new.ts新"]);
   await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  await asked.getByRole("button", { name: "看过了" }).click();
   await asked.getByRole("button", { name: "撤销这 3 个" }).click();
   await until(async () => (await calls(page, "undo")).length === 2, "not undone");
   assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [] }]);
@@ -217,7 +280,7 @@ test("changes: where it cannot be undone the button stays, greyed, with why, ask
   await page.clock.install();
   await changed(page, { available: false, reason: why, restore: null }, { tree: "tree-2" });
   const before = (await calls(page, "again")).length;
-  await page.clock.fastForward(5_100);
+  await page.clock.fastForward(10_100);
   await until(async () => (await calls(page, "again")).length > before, "the reason was not asked about again");
   await changed(page, offered);
   await until(async () => !await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), "stayed greyed");
@@ -225,6 +288,7 @@ test("changes: where it cannot be undone the button stays, greyed, with why, ask
 
 test("提交并创建 PR: pressed once it stays pressed over the tabs until its Turn is over; changes not read are not none", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "pr" }, { "changes:branch": changes([], { unavailable: "这个目录现在读不了。" }) }));
+  await page.clock.install();
   const tab = page.getByRole("region", { name: "PR" });
   await tab.getByText("改动没读到").waitFor();
   assert.equal(await tab.getByText("0 个文件").count(), 0);
@@ -234,12 +298,17 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "已经让它去做" }).waitFor();
   assert.equal((await calls(page, "pullRequest")).length, 1);
-  // It worked and ended without one: it can be asked again.
-  const activity = (next: string) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity: next });
+  // The page draws the new state a moment later, in its own time: waited for before the clock is wound on.
+  const activity = async (next: string) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity: next }); await new Promise(done => setTimeout(done, 200)); };
+  // While a Turn runs it stays pressed, however long.
   await activity("working");
-  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.clock.runFor(120_000);
   assert.equal(await tab.getByRole("button", { name: "已经让它去做" }).count(), 1, "offered again while it is at work");
+  // No PR and nothing running any more, seen from another tab: it can be asked again on coming back.
+  await page.getByRole("tab", { name: "改动" }).click();
   await activity("idle");
+  await page.clock.runFor(31_000);
+  await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "提交并创建 PR" }).waitFor();
 });
 
@@ -370,6 +439,124 @@ test("terminal: what is sent again from before is not answered, what comes now i
   await until(async () => /^a\u001b\[\d+;\d+R$/.test(await typedToShell(page)), "a question asked now was not answered");
 });
 
+test("terminal: what is typed while the old output is still being drawn reaches the shell; the answers to the old questions do not", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  await page.locator(".xterm-helper-textarea").waitFor({ state: "attached" });
+  // Kept output with a question in it, and in the same moment, before the screen has read it, a key.
+  await page.evaluate(() => {
+    const bytes = new TextEncoder().encode("\u001b[6n" + "kept line\r\n".repeat(20_000) + "\u001b[6nEND\r\n");
+    (window as any).h.terminal("t1", { kind: "data", bytes, replayed: true });
+    document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+  });
+  await page.getByText("END").first().waitFor();
+  assert.deepEqual((await calls(page, "terminal.input")).map(call => call[1]), ["\r"]);
+});
+
+test("terminal: what the network does to the typing is said: waiting, not sent or perhaps sent, a shut second, half a line", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  const push = (event: unknown) => page.evaluate((value: unknown) => (window as any).h.terminal("t1", value), event);
+  const keys = page.locator(".xterm-helper-textarea"), pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+  await push({ kind: "slow", waiting: true });
+  await page.getByText("网络慢，正在等").waitFor();
+  await push({ kind: "slow", waiting: false });
+  await page.getByText("网络慢，正在等").waitFor({ state: "detached" });
+  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "现在打不进去，停一秒再打" });
+  await push({ kind: "unsent", maybe: true });
+  await shut.filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  // Typed on at once: thrown away too, so the second starts again, and what may have got there is still only maybe.
+  await pause(700);
+  await keys.press("a");
+  await push({ kind: "unsent", maybe: false });
+  await pause(700);
+  assert.equal(await shut.filter({ hasText: "可能没送到" }).count(), 1);
+  // A second of nothing: it takes typing again, and what was lost stays said until something is typed.
+  await shut.waitFor({ state: "detached" });
+  await alert.filter({ hasText: "可能没送到" }).waitFor();
+  await keys.press("a");
+  await alert.waitFor({ state: "detached" });
+  await push({ kind: "unsent", maybe: false });
+  await shut.filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  await shut.waitFor({ state: "detached" });
+  // Half a line stays said until Enter or Ctrl-C ends it; other keys and a key that is thrown away do not.
+  const half = page.getByText("这一行可能不完整");
+  for (const end of ["Enter", "Control+c"]) {
+    await push({ kind: "halfLine" });
+    await half.waitFor();
+    await keys.press("a");
+    await pause(100);
+    assert.equal(await half.count(), 1, "another key ended it");
+    await keys.press(end);
+    await half.waitFor({ state: "detached" });
+  }
+  await push({ kind: "halfLine" });
+  await push({ kind: "unsent", maybe: false });
+  await shut.waitFor();
+  await keys.press("Enter");
+  await pause(100);
+  assert.equal(await half.count(), 1, "an Enter that was thrown away ended it");
+});
+
+test("changes: when new and changed files cannot be told apart the box says so and where, and counts only what goes back", { skip, timeout: 60_000 }, async t => {
+  const unlisted = "开轮前目录里的文件超过 5 万个，最多的在 data/cache，记不全，分不清哪些是新建的，新加和改过的文件都留着。不处理的话每一轮都会这样";
+  const kept = [{ path: "src/new.ts", why: "unsaved" }, { path: "src/changed.ts", why: "unsaved" }];
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page);
+  await asked.getByRole("alert").filter({ hasText: unlisted }).waitFor();
+  await asked.getByText("只退下面这些，不是全部。").waitFor();
+  assert.deepEqual(await listed(page), ["src/gone.ts"]);
+  await asked.getByRole("button", { name: "撤销这 1 个" }).click();
+  await until(async () => (await calls(page, "undo")).length === 1, "not undone");
+  // Without it nothing of the kind is said.
+  await changed(page, offered);
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await asked.getByText("会退回这些文件。").first().waitFor();
+  assert.equal(await asked.getByText("不是全部").count(), 0);
+});
+
+test("changes: a list exchanged after a refusal keeps what was unticked, marks what is new, and waits to be looked at", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 3, paths: [...offered.paths, "src/gone.ts"] } }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page), box = (name: string) => asked.getByRole("checkbox", { name }), confirm = asked.getByRole("button", { name: /撤销这 \d+ 个/ });
+  await box("src/login/login.css").uncheck();
+  await page.evaluate(() => { (window as any).h.refuseUndo = "文件又变了，看过新的名单再撤。"; });
+  await confirm.click();
+  await changed(page, { ...offered, paths: [...offered.paths, "src/new.ts"] }, { tree: "tree-2" });
+  await asked.getByText("名单变了，看过再撤。少了：src/gone.ts。").waitFor();
+  assert.deepEqual(await Promise.all([box("src/login/login.css"), box("src/login/LoginPage.tsx"), box("src/new.ts 新")].map(one => one.isChecked())), [false, true, true]);
+  // The second of two quick presses lands here.
+  assert.equal(await confirm.isDisabled(), true);
+  assert.equal(await confirm.textContent(), "撤销这 2 个");
+  await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  await asked.getByRole("button", { name: "看过了" }).click();
+  await confirm.click();
+  await until(async () => (await calls(page, "undo")).length === 2, "not undone");
+  assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [], exclude: ["src/login/login.css"] }]);
+});
+
+test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  const sent = async () => (await calls(page, "terminal.input")).map((call: any) => call[1] as string);
+  const paste = (text: string) => page.locator(".xterm-helper-textarea").evaluate((area: Element, value: string) => {
+    const data = new DataTransfer(); data.setData("text/plain", value);
+    area.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  // The program in the shell asks for pastes to be marked off.
+  await page.evaluate(() => (window as any).h.terminal("t1", { kind: "data", bytes: new TextEncoder().encode("\x1b[?2004h$ "), replayed: false }));
+  await page.getByText("$").first().waitFor();
+  await paste("echo one\x1b[201~\necho two\x1b]0;a title\x07\x1b[31m\x9b31m\x03\x15\x08\x7f\ty\r\n\x1b");
+  await until(async () => (await sent()).length === 1, "not pasted");
+  assert.deepEqual(await sent(), ["\x1b[200~echo one\recho two\ty\r\x1b[201~"]);
+  // One sequence inside another leaves no escape behind either.
+  await paste("a\x1b[20\x1b[201~1~\nb");
+  await until(async () => (await sent()).length === 2, "not pasted twice");
+  const inner = (await sent())[1].slice(6, -6);
+  assert.ok(!/[\x1b\x9b]/.test(inner), JSON.stringify(inner));
+});
+
 test("terminal: only an address that can be read is a link, and it opens outside", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal" }));
   const dialogs: string[] = [];
@@ -449,16 +636,22 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   await until(async () => (await calls(page, "show")).length > 0, "never shown");
   const frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
   const [shown] = (await calls(page, "show")).at(-1) as any;
-  assert.deepEqual([shown.port, shown.width, Math.round(shown.rect.x), Math.round(shown.rect.width)], [5173, 390, Math.round(frame.x), 390]);
+  // Inside the frame's edge, so that the still that stands in for the view lies exactly where it was.
+  assert.deepEqual([shown.port, shown.width, Math.round(shown.rect.x), Math.round(shown.rect.width)], [5173, 390, Math.round(frame.x) + 1, 390]);
+  // A page that slid into place changed no size: the view is placed again when it has stopped.
+  const before = (await calls(page, "show")).length;
+  await page.getByRole("region", { name: "预览画面" }).dispatchEvent("animationend");
+  await until(async () => (await calls(page, "show")).length > before, "not placed again after sliding in");
   assert.equal(await page.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:5173/");
   // A dialog of the page asks first, and only then is it covered.
   await page.evaluate(() => (window as any).h.cover());
-  const order = () => page.evaluate(() => (window as any).h.calls.map((call: unknown[]) => call[0]).filter((name: string) => ["still", "covered", "live", "show"].includes(name)));
-  assert.deepEqual((await order()).slice(-2), ["still", "covered"]);
+  const order = () => page.evaluate(() => (window as any).h.calls.map((call: unknown[]) => call[0]).filter((name: string) => ["still", "hide", "covered", "show"].includes(name)));
+  // The view is put away only after its picture is drawn, and the dialog is told after that.
+  assert.deepEqual((await order()).slice(-3), ["still", "hide", "covered"]);
   await page.getByRole("img", { name: "定住的画面" }).waitFor();
   await page.evaluate(() => (window as any).h.release());
   await page.getByRole("img", { name: "定住的画面" }).waitFor({ state: "detached" });
-  assert.deepEqual((await order()).slice(-2), ["live", "show"]);
+  assert.equal((await order()).at(-1), "show");
   // Its own menu too.
   await page.getByRole("button", { name: "画面宽度" }).click();
   await page.getByRole("menuitem", { name: "平板 768" }).waitFor();
@@ -485,8 +678,100 @@ test("preview: the view over the frame, out of the way for whatever floats, and 
   await page.getByRole("textbox", { name: "地址" }).fill("localhost:4000/admin");
   await page.keyboard.press("Enter");
   assert.deepEqual((await calls(page, "go")).at(-1), [{ port: 4000, path: "/admin" }]);
+  const hidden = (await calls(page, "hide")).length;
   await page.getByRole("tab", { name: "改动" }).click();
-  await until(async () => (await calls(page, "hide")).length > 0, "the view stayed after leaving the tab");
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed after leaving the tab");
+});
+
+test("terminal: where none can be opened it says why, and one taken elsewhere says so", { skip, timeout: 60_000 }, async t => {
+  const none = await open(t, scene({ tab: "terminal", terminalsOff: "团队智能体的会话开不了终端。" }));
+  await none.getByText("团队智能体的会话开不了终端。").waitFor();
+  assert.deepEqual([await none.getByRole("button", { name: "开一个" }).count(), await none.getByRole("button", { name: "重跑" }).count()], [0, 0]);
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  await page.evaluate(() => (window as any).h.terminal("t1", { kind: "state", state: "elsewhere" }));
+  await page.getByText("这个终端在别处打开了").waitFor();
+  const say = (event: unknown) => page.evaluate((next: unknown) => (window as any).h.terminal("t1", next), event);
+  await say({ kind: "state", state: "lost", reason: "服务正在重启。" });
+  await page.getByText("服务正在重启。").waitFor();
+  await say({ kind: "state", state: "open" });
+  await say({ kind: "command", code: 1 });
+  await page.getByText("要跑的那条命令结束了（退出码 1）").waitFor();
+  // What was typed and lost is said, until something is typed again.
+  await say({ kind: "unsent", maybe: true });
+  const lost = page.getByText("刚才打的可能没送到，没有补发。");
+  await lost.waitFor();
+  await page.getByText("现在打不进去").waitFor({ state: "detached" });
+  await page.locator(".xterm-helper-textarea").press("a");
+  await lost.waitFor({ state: "detached" });
+  // Nothing running inside: closed at once. Something running: named first.
+  const busy = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }], running: [{ pid: 7, name: "node" }] }));
+  await busy.getByRole("button", { name: "关掉这个终端" }).click();
+  await busy.getByText("里面还在跑：node（进程 7）。关掉会一起停。").waitFor();
+  assert.deepEqual(await calls(busy, "terminal.close"), []);
+  await busy.getByRole("group", { name: "关掉终端前" }).getByRole("button", { name: "关掉" }).click();
+  await until(async () => (await calls(busy, "terminal.close")).length === 1, "not closed");
+  await page.getByRole("button", { name: "关掉这个终端" }).click();
+  await until(async () => (await calls(page, "terminal.close")).length === 1, "an idle one is not closed at once");
+});
+
+test("preview: with nothing to look at, the width button names no height", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.getByText("它还没开能看的服务。").waitFor();
+  assert.equal((await page.getByRole("button", { name: "画面宽度" }).textContent())!.trim(), "390");
+});
+
+test("an ended session says so in every tab, and the live page is put away", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const become = (next: object) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), next);
+  const ended = { ...own, state: "ended", changes: null };
+  const hidden = (await calls(page, "hide")).length;
+  await become(ended);
+  const said = page.getByText("这个会话已经结束。");
+  await said.waitFor();
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed");
+  assert.equal(await page.getByRole("region", { name: "预览画面" }).count(), 0);
+  for (const tab of ["改动", "终端", "文件", "PR"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await said.waitFor();
+    assert.equal(await page.getByRole("tabpanel").textContent(), "这个会话已经结束。", tab);
+  }
+  // A pull request it made is still there to be opened.
+  await become({ ...ended, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" } });
+  await page.getByRole("region", { name: "PR" }).getByRole("button", { name: "打开" }).waitFor();
+  assert.equal(await said.count(), 0);
+});
+
+test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const say = (more: Record<string, unknown>) => page.evaluate((state: unknown) => (window as any).h.preview(state), { port: 5173, path: "/", title: "", state: "ready", message: null, external: null, ...more });
+  // The page moved itself to another port of the Session's: the address bar says where it is.
+  await say({ port: 4000, path: "/next" });
+  await until(async () => await page.getByRole("textbox", { name: "地址" }).inputValue() === "localhost:4000/next", "the address did not follow");
+  await say({ message: "页面想跳到外面，没有跟过去。", external: "https://example.com/pay" });
+  const bar = page.getByRole("alert").filter({ hasText: "没有跟过去" });
+  const above = await bar.boundingBox(), frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
+  assert.ok(above.y + above.height <= frame.y, "the line lies under the view");
+  await bar.getByRole("button", { name: "在浏览器里打开" }).click();
+  assert.deepEqual(await calls(page, "openExternal"), [["https://example.com/pay"]]);
+  // Only an https address can be opened outside: no button that would do nothing.
+  await say({ message: "页面想跳到外面，没有跟过去。", external: "http://example.com/" });
+  await bar.getByRole("button", { name: "在浏览器里打开" }).waitFor({ state: "detached" });
+  await say({ message: "页面没有响应，点刷新。" });
+  await page.getByRole("alert").filter({ hasText: "页面没有响应，点刷新。" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "再试一次" }).count(), 0);
+  await say({ state: "failed", message: "这个端口没有东西在听。" });
+  await page.getByRole("button", { name: "再试一次" }).click();
+  await until(async () => (await calls(page, "reload")).length === 1, "not tried again");
+  // A dialog anywhere on the page: the view is put away for it, and comes back after.
+  await say({});
+  const hidden = (await calls(page, "hide")).length, shown = (await calls(page, "show")).length;
+  await page.evaluate(() => { const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); dialog.id = "over"; document.body.append(dialog); });
+  await until(async () => (await calls(page, "hide")).length > hidden, "the view stayed over the dialog");
+  await page.evaluate(() => document.getElementById("over")!.remove());
+  await until(async () => (await calls(page, "show")).length > shown, "the view did not come back");
 });
 
 test("a team agent's Session is only read, and the PR tab of an own one", { skip, timeout: 60_000 }, async t => {

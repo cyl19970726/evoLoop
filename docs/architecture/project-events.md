@@ -8,7 +8,7 @@
 
 | | 存下来的 | 只在内存的 |
 | --- | --- | --- |
-| 有哪些 | `object.changed`、`decision.changed`、`session.state` | `chat.delta`、`chat.item`、`chat.turn`、`chat.reset` |
+| 有哪些 | `object.changed`、`decision.changed`、`session.state` | `chat.delta`、`chat.item`、`chat.turn`、`chat.reset`、`scene.changed` |
 | 序号 | 有 `seq`，也是 SSE 的 `id` | 没有 |
 | 说什么 | 哪个对象变了、现在是第几版。没有标题和正文 | 带文字和完整条目 |
 | 断了怎么办 | 从上次序号续，保留 7 天 | 不能续，重读这个会话的时间线 |
@@ -61,6 +61,7 @@ Accept: text/event-stream
 | `chat.item` | 按 `entry.id` 整条替换，没有就加上 |
 | `chat.turn` | 按 `turn.id` 整个替换 |
 | `chat.reset` | 这个会话标“正在核对”，重读它的时间线 |
+| `scene.changed` | 正开着这个会话的现场，就重读 `what` 里说的：`changes` 改动、`files` 目录、`processes` 进程。每次收到 `ready` 也重读一次。见[会话现场](session-scene.md#6-推送) |
 | `reset` | 存 `head`；本机这个项目的内容全部标过期，按读接口重取。不弹错误，不断开 |
 | `beat` | 存 `head`，记下“还连着” |
 | `closed` | 见第 6 节 |
@@ -109,7 +110,7 @@ Accept: text/event-stream
 | `object.changed`、`session.state` | 项目成员；其中 `direct_input` 只给对这个会话有 `session` 权限的身份 |
 | `decision.changed`，决定请求 | 提的人、被问的人、有任务决定权的人；其他人连“有这么一条”都不知道，和单条读取一致 |
 | `decision.changed`，会话里的提问 | 对这个会话有 `session` 权限的身份 |
-| 全部 `chat.*` | `session` 类别，并受 `sessionIds` 限制。内容用时间线同一个投影函数处理 |
+| 全部 `chat.*`、`scene.changed` | `session` 类别，并受 `sessionIds` 限制。内容用时间线同一个投影函数处理 |
 
 **可能收到自己读不了的编号。** 有的对象单条读取还要看作者或决定权，推送口不做这一层。客户端重读时收到 403 或 404，就当这个对象不存在，不报错、不重试。
 

@@ -9,10 +9,13 @@ import { publicEntry } from "../session-timeline/index.js";
 import { accessKey, currentAccess, maySee, maySeeChat } from "./access.js";
 import type { ProjectEventHub, ProjectEventReads } from "./hub.js";
 import type { LiveChat, LiveChatFeed } from "./live.js";
+import type { SceneChanged } from "../scene/service.js";
 
 export interface ProjectEventRouteDeps {
   service: { getProject(principal: Principal, projectId: string): Promise<unknown> };
   reads: ProjectEventReads; hub: ProjectEventHub; live: LiveChatFeed;
+  /** What changed in the working directory of a Session somebody looks at. */
+  scene?: { subscribe(listener: (event: SceneChanged) => void): () => void };
   /** The credential file as it is now; a failed read keeps what each connection has until the next check. */
   readCredentials: () => Promise<AuthConfig>;
   beatMs?: number; recheckMs?: number; maxBufferedBytes?: number;
@@ -154,7 +157,13 @@ export function registerProjectEventRoutes(app: FastifyInstance, deps: ProjectEv
       if (chat && !closed) {
         const send = (event: LiveChat) => { if (closed) return; const frame = liveFrame(event, access, projectId, deps.hub.seatOf(projectId, event.sessionId)); if (frame) write(frame); };
         for (const item of deps.live.running(projectId)) send(item);
-        if (!closed) stopLive = deps.live.subscribe(send);
+        if (!closed) {
+          const stopChat = deps.live.subscribe(send), stopScene = deps.scene?.subscribe(event => {
+            if (!closed && event.projectId === projectId && maySeeChat(access, projectId, event.sessionId)) write({ kind: "scene.changed", at: new Date().toISOString(), sessionId: event.sessionId,
+              sessionKey: `owned:${event.sessionId}`, seatId: deps.hub.seatOf(projectId, event.sessionId), what: event.what });
+          });
+          stopLive = () => { stopChat(); stopScene?.(); };
+        }
       }
       if (!closed) {
         beat = setInterval(() => write({ kind: "beat", head: position!, at: new Date().toISOString() }, position), deps.beatMs ?? projectEventBeatSeconds * 1000);

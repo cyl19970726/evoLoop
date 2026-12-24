@@ -4,6 +4,8 @@ import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
+import { registerSceneRoutes } from "./scene/routes.js";
+import type { SceneService } from "./scene/service.js";
 import { clientRenderErrorSchema } from "./client-errors/index.js";
 import { registerReferenceRoutes, type ReferenceRouteOptions } from "./references/routes.js";
 import { statfs } from "node:fs/promises";
@@ -162,6 +164,7 @@ export async function buildServer(options: {
   seats?: SeatService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
+  scene?: SceneService;
   /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
   pagesOrigin?: string | null;
   connectorRoutes?: ConnectorRouteReader;
@@ -934,6 +937,7 @@ export async function buildServer(options: {
     ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
     : undefined);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
+  if (options.scene) registerSceneRoutes(app, options.scene);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,
     options.canActivateConnectorRoute, options.connectorBlockage);
