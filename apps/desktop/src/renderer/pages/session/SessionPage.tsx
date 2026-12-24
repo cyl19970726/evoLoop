@@ -1,5 +1,5 @@
 /** One session of one's own (canvas boards DevTerm, DevEnd): the conversation on the left, what it works on to the right. */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
@@ -14,7 +14,7 @@ import { Scene } from "../scene/Scene";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
-import { justMade } from "./made";
+import { justMade, notSent } from "./made";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onNew: () => void }
 
@@ -44,6 +44,9 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
   // The preview is put away before the dialog is opened over the page.
   const [ending, setEnding] = useFloating();
+  // Come here from a new one that turned out to be made already: the words changed since have not been sent.
+  const [left, setLeft] = useState(() => notSent.get(session.id));
+  useEffect(() => { notSent.delete(session.id); }, [session.id]);
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
     : over === "kept" ? "先留着了，接着做以后才能说" : over ? "会话已经结束" : null;
   // Once the words are in the Session the list no longer has them, and the conversation is read a moment later: they stay until it shows them.
@@ -71,7 +74,11 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
       {mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
     </div>}
-    {ending && <EndDialog session={session} onClose={() => setEnding(false)} />}
+    {left && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+      <p role="status" className="min-w-0 flex-1 text-label text-warning">上一次已经建成了，这就是它。新改的字还没发，{left === "box" ? "在下面的框里" : "还在新会话页的框里"}。</p>
+      <Button variant="ghost" size="compact" onClick={() => setLeft(undefined)}>知道了</Button>
+    </div>}
+    {ending && <EndDialog session={session} working={working || session.activity === "working"} onClose={() => setEnding(false)} />}
   </>;
   // One's own session begins with words: it never asks for the first ones.
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;

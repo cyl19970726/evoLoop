@@ -7,6 +7,7 @@ import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/sce
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
 import { refused, useIO } from "./io";
+import { useAskedForPr } from "./asked";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
@@ -106,6 +107,8 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
   }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const file = focus ? `f:${focus}` : null;
+  // As the scene service says it; not in the shared contract here yet.
+  const unread = (data as (SceneChanges & { unread?: string[] }) | null)?.unread;
   return (
     <section aria-label="改动" className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-11 flex-none items-center gap-3 border-b border-border px-3.5">
@@ -132,13 +135,14 @@ export function Changes({ props, focus }: { props: SceneProps; focus: string | n
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
         : !data.files.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small text-text-secondary">这一段没有改动。</p>
         : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={file} /></div>}
+      {!!unread?.length && <p role="status" className="max-h-20 flex-none overflow-y-auto border-t border-border px-4 py-1.5 text-small text-warning">没读到：{unread.join("、")}</p>}
       {data?.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">改动太多，这里只列了一部分。</p>}
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
     </section>
   );
 }
 
-const why = { mixed: "分不清是不是它改的", later: "这一轮结束后又被改过", unsaved: "没留下原样，退不了" } as const;
+const why = { mixed: "分不清是它改的还是你改的", later: "这一轮结束后又被改过", unsaved: "没有原样可退" } as const;
 /** As the scene service says it; the shared contract here does not have the last three fields yet. */
 type Offered = Extract<SceneUndo, { available: true }> & { paths?: string[]; running?: { pid: number; name: string; port: number | null }[] };
 type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId: string; files: number } | null };
@@ -153,7 +157,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
   const [trouble, setTrouble] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  // Refused because the files moved on: the list is exchanged for the one read now.
+  const [stale, setStale] = useState(false);
+  const [sent, askedForPr] = useAskedForPr(props.sessionId, props.own?.activity === "working");
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const canCommit = !!own && !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && !!own.changes?.files;
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
@@ -167,11 +173,20 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   }, [reason, again]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
-  // Whatever the answer, the files are read again: after a refusal they are looked at once more before it is pressed again.
-  const doUndo = async (turnId: string, tree: string, also: string[]) => { await run(() => io.undo({ turnId, expectedTree: tree, include: also })); setAsked(null); again(); };
-  // What goes back is said before it goes.
-  const press = () => { if (undo && data?.tree) { setTrouble(null); setInclude(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  const doUndo = async () => {
+    if (!asked) return;
+    const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include] }));
+    if (refused(result)) setStale(true); else setAsked(null);
+    again();
+  };
+  useEffect(() => {
+    if (asked && !undo && !busy) return setAsked(null);
+    if (!stale || !asked || !undo || !data?.tree || data.tree === asked.tree) return;
+    setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree });
+  }, [asked, undo, busy, stale, data?.tree]);
   const restore = async () => { if (restorable) { await run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })); again(); } };
+  const back = asked ? (asked.paths?.length ?? asked.files) + include.size : 0;
 
   if (!check && !undo && !canCommit && !restorable && !reason && !trouble) return null;
   return (
@@ -180,11 +195,11 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {reason && <p role="status" className="px-4 pt-2 text-small">{reason}</p>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
-          <p className="pb-1.5 text-small">会退回这 {asked.paths?.length ?? asked.files} 个文件：这一轮期间变过的，包括你自己在这段时间改的。</p>
+          <p className="pb-1.5 text-small">会退回这些文件。这一轮期间变过的，包括你自己在这段时间改的。</p>
           <div className="max-h-48 overflow-y-auto">
             <ul aria-label="会退回的文件">{asked.paths?.map(path => <li key={path} className="truncate py-0.5 pl-5 font-mono text-small" title={path}>{path}</li>)}</ul>
             {!!asked.kept.length && <>
-              <p className="pb-1 pt-2 text-small">这几个不会跟着退：</p>
+              <p className="pb-1 pt-2 text-small">这几个不退：</p>
               <ul aria-label="不会跟着退的文件">
                 {asked.kept.map(item => (
                   <li key={item.path} className="flex items-center gap-2 py-0.5 text-small">
@@ -199,7 +214,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small text-warning">它开的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完它可能又写文件。</p>}
           <div className="flex gap-2 pt-2">
-            <Button variant="primary" size="compact" disabled={busy} onClick={() => void doUndo(asked.turnId, asked.tree, [...include])}>撤销</Button>
+            <Button variant="primary" size="compact" disabled={busy || !back} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
             <Button variant="ghost" size="compact" onClick={() => setAsked(null)}>不撤</Button>
           </div>
         </div>
@@ -213,8 +228,8 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             </span>}
         <span className="flex-1" />
         {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-          : undo && <Button variant="secondary" size="compact" disabled={busy} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
-        {canCommit && <Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) setSent(true); })}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button>}
+          : (undo || withheld) && <Button variant="secondary" size="compact" disabled={busy || !undo} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button>}
+        {canCommit && <Button variant="primary" size="compact" disabled={busy || sent} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(); })}>{sent ? "已经让它去做" : "提交并创建 PR"}</Button>}
       </div>
     </div>
   );

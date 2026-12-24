@@ -135,9 +135,11 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
       screen.registerLinkProvider(linksOn(screen, url => latest.current.open(url)));
       fit.fit();
       // What was kept is sent again with the questions programs once asked in it. The screen answers them as it reads; those answers are not
-      // the person's, and nothing goes to the shell until it has read all of it.
-      let replaying = 0;
-      screen.onData(data => { if (!replaying) terminals.input(id, data); });
+      // the person's and are held back until it has read all of it. What the person types, pastes or composes meanwhile goes through: the
+      // screen marks it so, just before it hands it over. Without the mark (another version of it) everything is held back, as the answers must be.
+      let replaying = 0, byHand = false;
+      (screen as unknown as { _core?: { coreService?: { onUserInput?(listener: () => void): void } } })._core?.coreService?.onUserInput?.(() => { byHand = true; });
+      screen.onData(data => { const typed = byHand; byHand = false; if (!replaying || typed) terminals.input(id, data); });
       const off = terminals.watch(id, event => {
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);

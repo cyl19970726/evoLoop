@@ -28,7 +28,7 @@ const io: SceneIO = {
     return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
-  undo: async input => { note("undo", input); return { undoId: "u1", tree: "after", files: 2 }; },
+  undo: async input => { note("undo", input); const refusal = (window as any).h.refuseUndo; return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 }; },
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); return null; },
   openExternal: url => note("openExternal", url),
