@@ -101,7 +101,7 @@ export function Review({ check, places, others, online, waitingFor, busy, out, t
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
-        ? <p role="status" className="font-semibold text-destructive">退回了，等它改</p>
+        ? <p role="status" className="font-semibold text-destructive">退回了，等返工</p>
         : <p role="status" className="font-semibold">通过了</p>)}
       {others.length > 0 && (
         <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">

@@ -21,6 +21,8 @@ export function Records({ detail, revisions, name, day }: { detail: Facts; revis
     ...(detail.closures ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: "办完了", why: item.reason })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
+    <>
+    {revisions === null && <p role="status" className="pb-2 text-label text-warning">以前改过的版本还没读到，下面的改动只有现在这一版。</p>}
     <ol aria-label="记录" className="flex flex-col">
       {lines.map(line => (
         <li key={line.id} className="flex flex-col gap-1 border-t border-border py-3 first:border-t-0">
@@ -29,5 +31,6 @@ export function Records({ detail, revisions, name, day }: { detail: Facts; revis
         </li>
       ))}
     </ol>
+    </>
   );
 }
