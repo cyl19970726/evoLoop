@@ -155,6 +155,8 @@ export type ChatPatch =
  * says why): the client says so below every page until the person has seen it (`operation.dismiss`).
  */
 export interface PendingOperation { operationId: string; type: string; createdAt: string; state: "sending" | "unconfirmed" | "refused"; error: Failure | null }
+/** `pending`: on its way or not yet known. `unknown`: the service never heard of it. */
+export type OperationStanding = { state: "pending" | "applied" | "unknown" } | { state: "refused"; error: Failure };
 
 const spaceId = z.string().regex(/^[0-9a-f]{32}$/);
 export const topicSchema = z.discriminatedUnion("kind", [
@@ -225,6 +227,11 @@ export const requestSchemas = {
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
     fromBox: z.boolean().default(false),
+    /**
+     * Given by a page that writes down what it is about to say before it says it: asked again with the same one, nothing is said twice, and
+     * `operation.look` says what became of it.
+     */
+    operationId: z.uuid().optional(),
     /** For words sent from a place that does not show the chat: the answer says whether they were taken. */
     wait: z.boolean().default(false) }),
   "chat.retry": z.strictObject({ spaceId, operationId: z.uuid() }),
@@ -233,10 +240,16 @@ export const requestSchemas = {
   "chat.edit": z.strictObject({ spaceId, operationId: z.uuid(), into: chatTarget.optional() }),
   /** The person has seen that an operation was refused: it leaves the `operations` topic. */
   "operation.dismiss": z.strictObject({ spaceId, operationId: z.uuid() }),
-  "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes) }) }),
+  /** A page may give the command's `operationId` itself, to write it down before it sends it. */
+  "command.run": z.strictObject({ spaceId, command: z.looseObject({ type: z.enum(pageCommandTypes), operationId: z.uuid().optional() }) }),
+  /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
+  "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
   /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
+  /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals"]) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals"]), text: z.string().max(4000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
 } as const;
@@ -261,8 +274,12 @@ export interface RequestValues {
   "chat.edit": { text: string };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
+  "operation.look": OperationStanding;
   "draft.read": { text: string };
   "draft.write": null;
+  /** Null: nothing was kept. */
+  "place.read": { text: string | null };
+  "place.write": null;
   "external.open": null;
 }
 

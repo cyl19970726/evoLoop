@@ -36,6 +36,8 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.typed(input.key, input.text); return null; }),
+    "place.read": input => inSpace(input.spaceId, space => ({ text: space.store.place(input.page) })),
+    "place.write": input => inSpace(input.spaceId, space => { space.store.setPlace(input.page, input.text); return null; }),
     "external.open": async input => {
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };
@@ -46,12 +48,13 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.away": input => inSpace(input.spaceId, space => { space.engine.away(input.target, input.away); return null; }),
     "chat.entry": async input => { const space = client.opened(input.spaceId); return space ? space.engine.entry(input.sessionKey, input.turnId, input.nativeItemId) : { ok: false, error: gone }; },
     "chat.media": async input => { const space = client.opened(input.spaceId); return space ? space.engine.media(input.sessionKey, input.mediaId, input.variant) : { ok: false, error: gone }; },
-    "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait)),
+    "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait, input.operationId)),
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
     "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),
     "operation.dismiss": input => inSpace(input.spaceId, space => { space.engine.dismiss(input.operationId); return null; }),
     "command.run": input => flat(input.spaceId, space => space.engine.run(input.command)),
+    "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {
     if (typeof name !== "string" || !Object.hasOwn(requestSchemas, name)) return { ok: false, error: invalid };

@@ -3,6 +3,7 @@
  * (main/resources.ts), so a page can never ask for an arbitrary address with the person's token.
  * To add one: a line in `resourceTypes` below, a line in main/resources.ts (path, version, which events make it stale), and its test.
  */
+import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { z } from "zod";
 import type { DocumentDetail, Document, Goal, Page, Stage, Task, TaskDetail, TaskState, DiscussionRecord } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
@@ -46,6 +47,8 @@ export interface ResourceTypes {
    * here: a page that shows them asks again (`resource.refresh`), at most every 15 seconds, the service does not read more often itself.
    */
   taskPullRequests: PullRequestsView;
+  /** One Task's row of the work index: what it must wait for before it is tried, and why it does not count as waiting for its reader. */
+  taskWork: Pick<LeaderWorkTask, "acceptanceConvention" | "reader">;
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
@@ -87,7 +90,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskPullRequests", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskPullRequests", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 
