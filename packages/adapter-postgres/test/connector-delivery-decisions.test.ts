@@ -268,6 +268,77 @@ test('only a no-claim receipt can cross pause and resume under the same ordinary
   assert.equal((await store.claim(projectId,bindingId,25))?.retryAllowed,true);
 });
 
+/** A project of its own with one active standard route on each connection, all to the same group. */
+async function claimRoutes(conversationId:string,connections:string[]){
+  const project=randomUUID();
+  await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Claims',now())",[project]);
+  const routes=[];
+  for(const connectionId of connections){
+    const session=randomUUID(),binding=randomUUID(),threadId=`thread-${connectionId}`;
+    await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,
+      sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,'worker','/tmp','project','danger-full-access','never','ready',1,$4,$4,$3,'receiver',now(),now())`,
+      [project,session,randomUUID(),threadId]);
+    await new PgConnectorRoutes(pool).create({projectId:project,bindingId:binding,source:{provider:'wechat',connectionId,conversationId},
+      conversationLabel:'Claims',conversationKind:'group',targetSessionId:session,targetThreadId:threadId,targetActorId:'receiver',
+      senderActorId:'gateway',owner:'owner',epoch:1,sessionRef:'session',mode:'standard',readScope:'project',sendTargets:[conversationId],
+      senderIds:['participant-a'],internalTargets:[],state:'disabled',capabilities:{history:true,search:false,subscribe:true,
+        sendText:true,sendMedia:false,receipt:'none'},policyHash:'a'.repeat(64)},randomUUID(),'lead');
+    const {rows:[row]}=await pool.query(`UPDATE connector_route SET state='active',version=version+1
+      WHERE project_id=$1 AND binding_id=$2 RETURNING version`,[project,binding]);
+    const pin={applicationId:'synthetic',connectionId,conversationId,threadId,policyHash:'a'.repeat(64),
+      routePolicy:{targetSessionId:session,senderActorId:'gateway',targetActorId:'receiver',sendTargets:[conversationId],
+        senderIds:['participant-a'],internalTargets:[],sendText:true,subscribe:true}};
+    routes.push({binding,version:Number(row.version),pin});
+  }
+  return {project,routes};
+}
+
+test('racing pinned claims on one binding leave one winner and tell the others it was not acquired',async()=>{
+  const store=new PgConnectorDeliveryDecisions(pool);
+  const {project,routes:[route]}=await claimRoutes('e'.repeat(32),['race']);
+  const {binding,version,pin}=route!;
+  const contend=async(delivery:number)=>{
+    const results=await Promise.all(Array.from({length:5},()=>store.markClaimAttempted(project,binding,delivery,version,pin)));
+    assert.equal(results.filter(Boolean).length,1,`delivery ${delivery}`);
+  };
+  // The window is narrow (a few in a thousand), so both the first claim and the retry of a no-claim receipt are raced many times.
+  for(let delivery=1;delivery<=200;delivery++){
+    await contend(delivery);
+    assert.equal(await store.markClaimNotAcquired(project,binding,delivery,version),true);
+    await contend(delivery);
+  }
+});
+
+test('a source another binding already claimed under the same application is not acquired',async()=>{
+  const store=new PgConnectorDeliveryDecisions(pool);
+  const {project,routes:[first,second]}=await claimRoutes('f'.repeat(32),['left','right']);
+  const claim=(route:typeof first,delivery:number)=>
+    store.markClaimAttempted(project,route!.binding,delivery,route!.version,route!.pin);
+  assert.equal(await claim(first,1),true);
+  assert.equal(await claim(second,1),false,'held by application, conversation and delivery');
+  assert.equal(await claim(second,1),false,'and it stays not acquired');
+  assert.equal(await store.claim(project,second!.binding,1),null);
+  assert.deepEqual((await Promise.all([claim(first,2),claim(second,2)])).sort(),[false,true]);
+  // An ordinary claim has no identity beyond its binding, so two connections each take their own.
+  for(const route of [first!,second!])
+    assert.equal(await store.markClaimAttempted(project,route.binding,3,route.version),true);
+});
+
+test('only those two identities turn a unique violation into not acquired',async()=>{
+  const pin={applicationId:'synthetic',connectionId:'test',conversationId:'a'.repeat(32),threadId:'thread',policyHash:'a'.repeat(64),
+    routePolicy:{targetSessionId:sessionId,senderActorId:'gateway',targetActorId:'receiver',sendTargets:[],
+      senderIds:[],internalTargets:[],sendText:true,subscribe:true}};
+  const claimFailing=(code:string,constraint?:string)=>new PgConnectorDeliveryDecisions({query:async()=>{
+    throw Object.assign(new Error('claim failed'),{code,constraint});
+  }} as unknown as pg.Pool).markClaimAttempted(projectId,bindingId,1,1,pin);
+  for(const constraint of ['connector_claim_observed_source','connector_claim_observed_publisher'])
+    assert.equal(await claimFailing('23505',constraint),false);
+  await assert.rejects(claimFailing('23505','connector_claim_attempt_pkey'),/claim failed/);
+  await assert.rejects(claimFailing('23514','connector_claim_observed_source'),/claim failed/);
+  await assert.rejects(claimFailing('57014'),/claim failed/);
+});
+
 test('140 upgrades to 141 without reopening old unknown or observed claims',async t=>{
   const legacy=`el_claim_140_${randomUUID().replaceAll('-','').slice(0,12)}`;
   const historical=new pg.Pool({connectionString:url,options:`-c search_path=${legacy}`});

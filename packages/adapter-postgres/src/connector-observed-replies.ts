@@ -17,7 +17,21 @@ const routePolicy=`jsonb_build_object('targetSessionId',r.target_session_id,'sen
   'targetActorId',r.target_actor_id,'sendTargets',r.send_targets,'senderIds',r.sender_ids,
   'internalTargets',r.internal_targets,'sendText',r.capabilities->'sendText','subscribe',r.capabilities->'subscribe')`;
 
+// A pinned claim is also unique by connection and by application (migration 137), and ON CONFLICT arbitrates the primary key
+// only: when another claim holds either identity this insert raises instead of writing nothing. It was not acquired.
+const heldByAnother=new Set(['connector_claim_observed_source','connector_claim_observed_publisher']);
+
 export async function claimObservedRoute(db:Pool,project:string,binding:string,delivery:number,version:number,pin:ReplyPin){
+  try{
+    return await insertObservedClaim(db,project,binding,delivery,version,pin);
+  }catch(error){
+    const {code,constraint}=error as {code?:string;constraint?:string};
+    if(code==='23505'&&heldByAnother.has(constraint??''))return false;
+    throw error;
+  }
+}
+
+async function insertObservedClaim(db:Pool,project:string,binding:string,delivery:number,version:number,pin:ReplyPin){
   const result=await db.query(`INSERT INTO connector_claim_attempt
     (project_id,binding_id,delivery_id,route_version,observed_pin,claim_route_policy)
     SELECT r.project_id,r.binding_id,$3,r.version,$5::jsonb,${claimRoutePolicy} FROM connector_route r
