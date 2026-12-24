@@ -5,7 +5,7 @@ import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { refusalWords } from "../agent/words";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
-import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
+import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
 import { comparing, type Current } from "../trust";
 
@@ -17,7 +17,7 @@ export function Opinion({ taskId, deliveryId, question, mine, online, current, w
   onSay: (words: string, operationId: string) => Promise<Reply<CommandOutcome>> }) {
   const out = `task-out:${taskId}:${deliveryId}:opinion`;
   const [kept, keep] = useKept(out);
-  const [taken, take] = useTaken(takenFor(out), said => { const known = readList<string>(said[1]); return mine.some(id => !known.includes(id)); });
+  const [taken, take] = useTaken(takenFor(out), said => newSince(mine, said[1]));
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "opinion"));
   const { id: spaceId } = useSpace(), at = wordsKey(taskId, deliveryId, "opinion");
   const [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${at}`);
