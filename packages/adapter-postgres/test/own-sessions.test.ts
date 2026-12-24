@@ -86,9 +86,9 @@ const posted = async (content: string) => (await pool.query("SELECT session_id F
 const code = (expected: string) => (error: unknown) => error instanceof DomainError && error.code === expected;
 
 before(async () => {
-  // A database from before migration 208, with a team seat in it.
+  // A database from before migration 209, with a team seat in it.
   const files = readdirSync(migrations).filter(name => /^\d{3}_.*\.mjs$/.test(name));
-  await up(files.filter(name => Number(name.slice(0, 3)) < 208).length);
+  await up(files.filter(name => Number(name.slice(0, 3)) < 209).length);
   await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Own Sessions',$2)", [projectId, now()]);
   const revision = randomUUID(), later = new Date(Date.now() + 14 * 86400000).toISOString();
   const client = await pool.connect();
