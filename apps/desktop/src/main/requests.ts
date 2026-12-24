@@ -35,6 +35,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "network.back": () => { client.networkBack(); return done; },
     "resource.refresh": input => inSpace(input.spaceId, space => { space.engine.refresh(input.ref); return null; }),
     "draft.read": input => inSpace(input.spaceId, space => ({ text: space.store.draft(input.key) })),
+    "draft.under": input => inSpace(input.spaceId, space => ({ drafts: space.store.draftsUnder(input.prefix) })),
     "draft.write": input => inSpace(input.spaceId, space => { space.store.typed(input.key, input.text); return null; }),
     "external.open": async input => {
       const url = externalAddress(input.url);

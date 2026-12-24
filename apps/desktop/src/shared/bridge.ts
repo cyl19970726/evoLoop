@@ -250,6 +250,8 @@ export const requestSchemas = {
   /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
   "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
+  /** Every draft whose key begins so: for clearing those no page will come back for. */
+  "draft.under": z.strictObject({ spaceId, prefix: draftKey }),
   /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
@@ -268,8 +270,8 @@ export interface TaskPicture {
   bytes: Uint8Array | null;
   problem: string | null;
 }
-/** `unread`: some are neither on this computer nor readable now. */
-export interface TaskPictures { pictures: TaskPicture[]; unread: boolean; problem: string | null }
+/** `unread`: some are neither on this computer nor readable now. `unlisted`: of some document not even the names are known. */
+export interface TaskPictures { pictures: TaskPicture[]; unread: boolean; unlisted: boolean; problem: string | null }
 export interface RequestValues {
   "account.login": { spaceId: string };
   "account.logout": SignOut;
@@ -292,6 +294,7 @@ export interface RequestValues {
   "command.run": CommandOutcome;
   "operation.look": OperationStanding;
   "draft.read": { text: string };
+  "draft.under": { drafts: Array<{ key: string; text: string }> };
   "draft.write": null;
   "external.open": null;
 }

@@ -5,7 +5,7 @@ import type { TaskPicture } from "../../../shared/bridge";
 export const external = (src: string): boolean => /^([a-z][a-z0-9+.-]+:|\/\/)/i.test(src);
 
 const plain = (src: string): string => {
-  const path = src.replace(/[?#].*$/, "").replace(/^(\.?\/)+/, "");
+  const path = src.replace(/[?#].*$/s, "").replace(/^(\.?\/)+/, "");
   try { return decodeURIComponent(path); } catch { return path; }
 };
 const nameOf = (path: string): string => path.split("/").at(-1)!;

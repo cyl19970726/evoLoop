@@ -465,6 +465,9 @@ export class Store {
     for (const [key, text] of this.unwritten.drafts) if (text) found.set(key, text); else found.delete(key);
     return found;
   }
+  draftsUnder(prefix: string): Array<{ key: string; text: string }> {
+    return [...this.drafts()].flatMap(([key, text]) => key.startsWith(prefix) ? [{ key, text }] : []);
+  }
   draft(key: string): string { return this.unwritten.drafts.get(key) ?? String(this.get("SELECT text FROM draft WHERE key = ?", key)?.text ?? ""); }
   setDraft(key: string, text: string): void { this.own(() => this.unwritten.drafts.set(key, text)); }
   /** While the person types: here at once, on disk a moment later, or when the copy is closed. */

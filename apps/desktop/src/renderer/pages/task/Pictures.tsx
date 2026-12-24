@@ -2,9 +2,9 @@
  * The pictures of a Task, in their place in the words. Each place keeps the same height whatever comes into it, so what is being read does not
  * move. Nothing is loaded from an address written in the words; only the attachments the Task's revision fixes are shown.
  */
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ImageOff, X } from "lucide-react";
+import { ImageOff, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { TaskPicture, TaskPictures } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { Link, picturesNamed, PlaceImage } from "../agent/Markdown";
@@ -13,7 +13,7 @@ import type { Facts } from "./model";
 import { external, pictureFor } from "./place";
 
 type Shown = TaskPicture & { url: string | null };
-interface Read { pictures: Shown[]; unread: boolean; problem: string | null }
+interface Read { pictures: Shown[]; unread: boolean; unlisted: boolean; problem: string | null }
 /** `read` null: still being read. `fixed`: the Task has documents that can carry pictures. `words`: its body. */
 const Pictures = createContext<{ read: Read | null; fixed: boolean; words: string; open: (picture: Shown, called: string) => void }>(
   { read: null, fixed: false, words: "", open: () => {} });
@@ -46,7 +46,7 @@ function Placed({ src, alt }: { src: string; alt: string }) {
   if (!local) return <Link href={src}><span>图：{alt || "图片"}（网址，不在这里打开）</span></Link>;
   // Known before anything is read: there is nothing this could be.
   if (!fixed) return <span className="text-text-secondary">图：{alt || "图片"}（没有附上）</span>;
-  return <Frame label="" alt={alt} picture={!read ? undefined : found} missing={read?.unread ? "图还没读过" : "附件里没有这张图"} />;
+  return <Frame label="" alt={alt} picture={!read ? undefined : found} missing={read?.unlisted ? "图还没读过" : "附件里没有这张图"} />;
 }
 const place = (src: string, alt: string) => <Placed src={src} alt={alt} />;
 
@@ -76,7 +76,7 @@ export function OtherPictures() {
 /** As large as the window, or as large as it is: a long or a wide one is read by scrolling. */
 function Viewer({ picture, called, onClose }: { picture: Shown; called: string; onClose: () => void }) {
   const [whole, setWhole] = useState(false);
-  const close = useRef<HTMLButtonElement>(null), body = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null), head = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     close.current?.focus();
@@ -86,9 +86,9 @@ function Viewer({ picture, called, onClose }: { picture: Shown; called: string; 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
       else if (event.key === "Tab") {
-        // Focus stays in the window that is on top.
-        const buttons = [close.current!, body.current!.querySelector("button")!];
-        buttons[document.activeElement === buttons[0] ? 1 : 0]!.focus();
+        // Focus stays in the window that is on top, between its two buttons.
+        const buttons = [...head.current!.querySelectorAll("button")];
+        buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + 1) % buttons.length]!.focus();
       }
       else return;
       event.preventDefault();
@@ -96,18 +96,20 @@ function Viewer({ picture, called, onClose }: { picture: Shown; called: string; 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+  const round = "flex size-9 items-center justify-center rounded-full bg-raised hover:bg-selected", turn = () => setWhole(value => !value);
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={called || "图片"} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
-      <div className="flex items-center gap-3 px-5 py-3">
+      <div ref={head} className="flex items-center gap-3 px-5 py-3">
         <p className="min-w-0 flex-1 truncate text-label text-text-secondary">{called}</p>
-        <span className="text-label text-muted-foreground">{whole ? "原大，滚动着看" : "点图看原大"}</span>
-        <button ref={close} type="button" aria-label="关闭" onClick={onClose} className="flex size-9 items-center justify-center rounded-full bg-raised hover:bg-selected"><X size={18} aria-hidden="true" /></button>
+        <button type="button" aria-label={whole ? "缩回适应窗口" : "看原大"} onClick={turn} className={round}>
+          {whole ? <ZoomOut size={18} aria-hidden="true" /> : <ZoomIn size={18} aria-hidden="true" />}</button>
+        <button ref={close} type="button" aria-label="关闭" onClick={onClose} className={round}><X size={18} aria-hidden="true" /></button>
       </div>
-      <div ref={body} className="min-h-0 flex-1 overflow-auto px-5 pb-5">
-        <button type="button" aria-label={whole ? "缩回适应窗口" : "看原大"} onClick={() => setWhole(value => !value)}
-          className={whole ? "mx-auto block w-max cursor-zoom-out" : "flex size-full cursor-zoom-in items-center justify-center"}>
+      <div className="min-h-0 flex-1 overflow-auto px-5 pb-5">
+        {/* The picture takes a click too; from the keyboard it is the button above. */}
+        <div onClick={turn} className={whole ? "mx-auto w-max cursor-zoom-out" : "flex size-full cursor-zoom-in items-center justify-center"}>
           <img src={picture.url!} alt={called || "图片"} className={whole ? "block max-w-none" : "max-h-full max-w-full object-contain"} />
-        </button>
+        </div>
       </div>
     </div>, document.body);
 }
@@ -136,17 +138,18 @@ export function TaskImages({ taskId, detail, children }: { taskId: string; detai
         if (url) urls.current.push(url);
         return { ...item, url };
       });
-      setGot({ of, read: { pictures, unread: answer.unread, problem: answer.problem } });
+      setGot({ of, read: { pictures, unread: answer.unread, unlisted: answer.unlisted, problem: answer.problem } });
       // Kept until the new ones are on screen.
       setTimeout(() => old.forEach(url => URL.revokeObjectURL(url)), 0);
     };
-    ask("task.pictures", { spaceId, taskId }).then(reply => { if (here) done(reply.ok ? reply.value : { pictures: [], unread: true, problem: reply.error.message }); },
-      () => { if (here) done({ pictures: [], unread: true, problem: null }); });
+    ask("task.pictures", { spaceId, taskId }).then(reply => { if (here) done(reply.ok ? reply.value : { pictures: [], unread: true, unlisted: true, problem: reply.error.message }); },
+      () => { if (here) done({ pictures: [], unread: true, unlisted: true, problem: null }); });
     return () => { here = false; };
   }, [spaceId, taskId, of, fixed, again]);
   useEffect(() => () => urls.current.forEach(url => URL.revokeObjectURL(url)), []);
   const [shown, setShown] = useState<{ picture: Shown; called: string } | null>(null);
-  const value = { read: got?.of === of ? got.read : null, fixed, words: stripAcceptanceBlock(revision.content), open: (picture: Shown, called: string) => setShown({ picture, called }) };
+  const words = useMemo(() => stripAcceptanceBlock(revision.content), [revision.content]);
+  const value = { read: got?.of === of ? got.read : null, fixed, words, open: (picture: Shown, called: string) => setShown({ picture, called }) };
   return (
     <Pictures.Provider value={value}>
       <PlaceImage.Provider value={place}>{children}</PlaceImage.Provider>

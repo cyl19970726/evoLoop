@@ -34,8 +34,18 @@ test("the service's place decides which time it is, and what the step it stands 
   assert.equal(phaseOf(detail(), "我", standingOf(map("cancelled"), detail())), "cancelled");
 });
 
+test("sent back by the record or by the service: the work is not shown as done", () => {
+  const facts = { ...detail(), observations: [{ deliveryId: "d1", observer: "我", result: "failed", createdAt: at(1) }] } as unknown as Facts;
+  for (const place of ["waiting_other", "doing", "rework"] as const) assert.match(seen(facts, map(place))[2]!, /^做:now:/, place);
+});
+
 test("a goal map read before something happened here, or without this Task, says nothing of it", () => {
   assert.equal(standingOf(map("rework", null, at(0)), detail()), null);
   assert.equal(standingOf({ ...map("rework"), tasks: [] }, detail()), null);
   assert.equal(standingOf(null, detail()), null);
+  // Started, reworded or closed since: each writes something the map has not seen.
+  const reworded = detail();
+  reworded.revision = { ...reworded.revision, createdAt: at(3) };
+  assert.equal(standingOf(map("rework"), reworded), null);
+  assert.equal(standingOf(map("handed_over"), { ...detail(), closures: [{ createdAt: at(3) }] } as unknown as Facts), null);
 });

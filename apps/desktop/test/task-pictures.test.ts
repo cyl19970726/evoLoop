@@ -77,10 +77,50 @@ test("offline, what was read is shown and the rest is unread; signed out, it is 
   await again.start();
   await seeLink(again, spaceId).until(link => link.state !== "online");
   const offline = await pictures(again, spaceId);
-  assert.deepEqual(told(offline).map(item => item[0]), ["current/before.png", "target/after.svg"]);
-  assert.equal(offline.unread, true);
+  // Each stands for itself: the one that came wrong has nothing here, and takes neither the good ones nor the other with it.
+  assert.deepEqual(told(offline).map(item => [item[0], item[3]]), [["current/before.png", 12], ["target/after.svg", svg.length],
+    ["changed.png", "这张图还没读到。"], ["page.png", "这个附件不是能显示的图片。"]]);
+  // Every list is on this computer: a name that is not in one is known not to be attached.
+  assert.deepEqual([offline.unread, offline.unlisted], [true, false]);
   assert.equal((await again.logout(spaceId, false)).ok, true);
   assert.deepEqual(readdirSync(join(dir, "spaces")).filter(name => name.startsWith(spaceId)), []);
+});
+
+test("a good picture beside a wrong one is kept for offline, and past the limit a picture is named and said to be left out", async t => {
+  const { from, dir, app, spaceId, asked } = await open(t), before = documents[bad]!;
+  t.after(() => { documents[bad] = before; });
+  const many = Array.from({ length: 30 }, (_, n) => ({ path: `shots/${n}.png`, mediaType: "image/png", listed: png(10 + n), sent: png(10 + n) }));
+  documents[bad] = [{ path: "changed.png", mediaType: "image/png", listed: png(2), sent: png(3) }, ...many];
+  const page = see(app, spaceId, { name: "task", id: taskId });
+  await page.until(item => item.data !== null);
+  const found = await pictures(app, spaceId);
+  // Two of the other document, and twenty-eight more: thirty are handed over.
+  assert.equal(found.pictures.filter(item => item.bytes).length, 30);
+  assert.deepEqual(told(found).slice(-3).map(item => [item[0], item[3]]), [["shots/27.png", 12], ["shots/28.png", "图太多，这张没取。"], ["shots/29.png", "图太多，这张没取。"]]);
+  app.stop();
+  from.stranger = { status: 502, body: "gateway" };
+  const again = client(t, dir);
+  await again.start();
+  await seeLink(again, spaceId).until(link => link.state !== "online");
+  const offline = await pictures(again, spaceId);
+  assert.equal(offline.pictures.filter(item => item.bytes).length, 30);
+  assert.equal(offline.pictures.find(item => item.path === "changed.png")!.problem, "这张图还没读到。");
+  assert.deepEqual(asked, [good, bad]);
+});
+
+test("a file made to keep a pattern busy is answered at once, and a drawing may open with long comments", () => {
+  const bytes = (words: string) => new TextEncoder().encode(words);
+  const hostile = ["<!---->".repeat(146), `${"<!---->".repeat(146_000)}<sv`, "<!--".repeat(100_000), "<!DOCTYPE [".repeat(100_000), "<?".repeat(100_000), " \n".repeat(500_000)];
+  for (const words of hostile) {
+    const file = bytes(words), started = performance.now();
+    assert.equal(pictureType(file), null);
+    assert.ok(performance.now() - started < 100, `${words.slice(0, 12)}… took ${Math.round(performance.now() - started)} ms`);
+  }
+  assert.deepEqual([
+    `<!-- ${"a licence ".repeat(400)} -->\n<svg/>`,
+    `\ufeff<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [<!ENTITY a ">">]>\n<SVG >`,
+    "<svgfoo/>", "<!-- <svg> -->", "text <svg/>",
+  ].map(words => pictureType(bytes(words))), ["image/svg+xml", "image/svg+xml", null, null, null]);
 });
 
 test("pictures kept on this computer go with what came from the service, and the least lately used go first", t => {

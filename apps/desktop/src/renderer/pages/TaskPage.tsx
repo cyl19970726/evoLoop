@@ -21,7 +21,7 @@ import { Before, type Tell } from "./task/Before";
 import { handInOf, observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
 import { keptThenSent, readKept, type Kept } from "./task/kept";
-import { notReceived, useStanding } from "./task/send";
+import { notReceived, useSettleKept, useStanding } from "./task/send";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
 import { Review } from "./task/Review";
@@ -75,6 +75,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
+  useSettleKept({ taskId, now: [delivery?.id ?? "", detail.revision.id] });
   // While the person is reading or pressing here, what is under their hand stays: the change is offered instead.
   const [held, watch] = useHeld();
   const [shown, setShown] = useState(phase);
