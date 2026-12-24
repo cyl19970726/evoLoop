@@ -13,6 +13,7 @@ import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
+import { stopTurn } from "./stop";
 import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
@@ -510,6 +511,13 @@ export class Space {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有关。" } };
     try { await this.deps.api.remove(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/terminals/${id}`)); return { ok: true, value: null }; }
     catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** One press of "停下" (main/stop.ts). */
+  async stop(sessionId: string, runId?: string): Promise<Reply<{ turnId: string | null }>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有停。" } };
+    try {
+      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId) };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这些没有存在这台电脑上。" } };

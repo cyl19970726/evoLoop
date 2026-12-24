@@ -3,6 +3,7 @@ import test from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { stopLine, stopState } from "../src/renderer/pages/agent/stop";
 import type { ResourceTypes } from "../src/shared/resources";
+import { stateOfStop } from "../src/shared/waiting";
 import { turn, minute, uuid } from "./fixture/service";
 import { client, see, seeChat, service, signedIn, tempDir } from "./fixture/setup";
 
@@ -79,4 +80,34 @@ test("a service that does not say whether it can be released is told apart from 
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
   await read.until(item => !!item.data?.hold, "read");
   assert.equal(read.last!.data!.hold!.canRelease, null);
+});
+
+test("a stop of one's own waits for words and not for a release", () => {
+  const known = { gate: { phase: "blocked", causeState: "failed" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true }, onWords: true } as
+    unknown as ResourceTypes["recovery"];
+  assert.equal(stateOfStop(known, true), "words");
+  assert.equal(stateOfStop({ ...known, gate: { phase: "message_pending" } as never }, true), "ready");
+  assert.equal(stopLine("它", "words", null, false, ""), "你让它停下了，说一句就接着做。");
+  assert.equal(stopLine("开发", "words", null, false, "先前排着的 2 句会先送过去。"), "你让开发停下了，说一句就接着做。先前排着的 2 句会先送过去。");
+});
+
+test("an agent's own name is not said twice", () => {
+  assert.equal(stopLine("它", "ready", "它停住了，要你点“让它接着做”。", false, ""), "它停住了，要你点“让它接着做”。");
+  assert.equal(stopLine("开发", "unreleasable", "它正在恢复。", false, ""), "开发正在恢复。现在发的话先排着。");
+  assert.equal(stopLine("它", "provider", "模型额度用完了。", false, ""), "模型额度用完了。现在发的话先排着。");
+});
+
+test("whether words set it going is the service's to say", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let yours = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery`
+    ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 }, resumesOnYourWords: yours } }
+    : path === `/sessions/${sessionId}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: "RECOVERY_BLOCKED", canRelease: true, observedAt: new Date().toISOString() } }
+    : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate);
+  assert.equal(read.last!.data!.onWords, undefined);
+  yours = true;
+  from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
+  await read.until(item => item.data?.onWords === true, "words");
 });

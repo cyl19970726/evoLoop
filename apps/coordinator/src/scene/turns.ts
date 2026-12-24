@@ -79,8 +79,9 @@ export class TurnMarks {
     const work = this.serial(async () => {
       this.displaced = this.current && !endOf(this.current) ? this.current : null;
       const [taken, listed, away] = await Promise.all([this.copy(), this.shadow.list(), this.shadow.lookedAwayFrom()]);
-      // The files git looks away from count as not copied, those of them that are there.
-      const { list } = listed, there = away.length && list ? await this.shadow.listed(list) : null, snapshot = there ? { ...taken, altered: [...new Set([...taken.altered, ...away.filter(path => there.has(path))])] } : taken;
+      // The files git looks away from count as not copied, those of them that are there; all of them when that is not known.
+      const { list } = listed, there = away.length && list ? await this.shadow.listed(list) : null, uncopied = there ? away.filter(path => there.has(path)) : away;
+      const snapshot = uncopied.length ? { ...taken, altered: [...new Set([...taken.altered, ...uncopied])] } : taken;
       if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot, listed);
       return !late;
     }).catch(error => { this.deps.note(`the start of a Turn was not copied: ${words(error)}`); return false; });
