@@ -375,7 +375,7 @@ export class Store {
    */
   unsent(): { unsent: number; unreadable: boolean } {
     const here = this.drafts().size + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
-    return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() };
+    return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() || this.carrying };
   }
   /** Files with words that are not among those read here. */
   private outOfSight(): string[] {

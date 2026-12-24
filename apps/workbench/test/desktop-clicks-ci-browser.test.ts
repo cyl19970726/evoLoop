@@ -196,6 +196,10 @@ test("the desktop pages answer clicks and keys as they should", { skip, timeout:
     assert.equal((await sent("storage.acknowledge")).length, 1);
     await push(page, "app", { ...app, storage: null });
     await page.getByText("有一条读不出来。").waitFor({ state: "detached", timeout: 5_000 });
+    // Not written yet: it stands there with nothing to wave it away.
+    await push(page, "app", { ...app, storage: null, unreadable: { code: "STORAGE_UNWRITTEN", message: "一条没能写回。" } });
+    await page.getByRole("alert").filter({ hasText: "一条没能写回。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "知道了" }).count(), 0);
   });
 
   await t.test("what was left before its answer is cleared once it is known to have gone through, and only then", async t => {
@@ -1630,6 +1634,19 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     await zoomed(page, percent => percent >= 80, "back from a goal");
     await toWhole.click();
     await zoomed(page, percent => percent < 80, "asked for again");
+
+    // Moved by hand since it was asked for: that place is the one to come back to.
+    await page.getByRole("toolbar", { name: "缩放" }).getByRole("button", { name: "放大" }).click();
+    await page.waitForTimeout(600);
+    const mine = await zoomOf(page);
+    assert.ok(mine < 80, `${mine}`);
+    await page.getByRole("button", { name: /^看这个目标：/ }).first().press("Enter");
+    await page.getByText("停在哪", { exact: true }).waitFor({ state: "detached", timeout: 3_000 });
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+    await zoomed(page, percent => percent === mine, "back where the reader had put it");
+    await toWhole.click();
+    await zoomed(page, percent => percent < mine, "asked for once more");
     await page.setViewportSize({ width: 1600, height: 900 });
     await zoomed(page, percent => percent > small, "a wider window shows all of it larger");
   });

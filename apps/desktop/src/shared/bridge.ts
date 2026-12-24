@@ -44,7 +44,7 @@ export interface AppView {
   notice: (Failure & { origin: string }) | null;
   /** This computer cannot keep what comes in, or a damaged copy was made anew: said wherever the person is. The chats go on. Null: all is kept. */
   storage: Failure | null;
-  /** Words or an operation on this computer that cannot be read. Said until `storage.acknowledge`. */
+  /** Words or an operation on this computer that cannot be read. `STORAGE_UNREAD`: said until `storage.acknowledge`; `STORAGE_UNWRITTEN`: until it is written. */
   unreadable?: Failure;
   /** Spaces whose copy on this computer could not be opened: said instead of their pages, which would wait for ever. */
   unopened?: string[];

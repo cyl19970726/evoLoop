@@ -103,7 +103,7 @@ export class Client {
   /** Rows of what the person sent that cannot be read and that they have not been told of, or have not said they know of. */
   private untold(): string[] { return [...this.live.values()].flatMap(space => [...space.store.spoilt]).filter(id => !this.saved.acknowledged?.includes(id)); }
   private unreadable(): Failure | null {
-    if ([...this.live.values()].some(space => space.store.carrying)) return { code: "STORAGE_UNREAD", message: "有一条读不出来的记录没能写回本机，现在退出应用它就没有了。" };
+    if ([...this.live.values()].some(space => space.store.carrying)) return { code: "STORAGE_UNWRITTEN", message: "有一条读不出来的记录没能写回本机，现在退出应用它就没有了。" };
     return this.untold().length ? { code: "STORAGE_UNREAD", message: "有一条你发过的话或做过的操作读不出来，先跳过了，原样还留在这台电脑上。" } : null;
   }
   /** "I know": not said again for the same rows. */

@@ -182,3 +182,24 @@ test("a copy that has to be made anew takes the rows nothing can read along as t
   store.close();
   assert.deepEqual(rowsIn(path), [id(1), id(2)]);
 });
+
+test("what could not be written into the new copy is still said at sign-out, and is written when it can be", t => {
+  const path = join(tempDir(t), "copy.sqlite"), row = { operationId: id(1), kind: "chat" as const, target: JSON.stringify({ sessionKey: `owned:${id(1)}` }), messageId: null, request: {}, state: "sending" as const, error: null, createdAt: at };
+  const first = new Store(path);
+  first.putOutgoing(row); first.close();
+  spoil(path, `UPDATE outgoing SET request = 'x{'`, "CREATE TRIGGER full BEFORE DELETE ON resource BEGIN SELECT RAISE(ABORT, 'made to fail'); END");
+  const store = new Store(path);
+  t.mock.method(console, "error", () => undefined);
+  store.putResource("team", "", { body: {}, version: null, stale: false });
+  const prepare = DatabaseSync.prototype.prepare;
+  const full = t.mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, sql: string) {
+    if (sql.startsWith("INSERT OR IGNORE INTO outgoing")) throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR", errcode: 13 });
+    return prepare.call(this, sql);
+  });
+  store.deleteContent();
+  assert.equal(store.carrying, true);
+  assert.equal(store.unsent().unreadable, true);
+  full.mock.restore();
+  store.close();
+  assert.deepEqual(rowsIn(path), [id(1)]);
+});
