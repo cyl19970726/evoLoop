@@ -8,7 +8,7 @@ import type { CommandOutcome, PageCommandType, Reply } from "../../../shared/bri
 import { writeDraft } from "../../data/draft";
 import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
-import type { Current } from "../trust";
+import { comparing, type Current } from "../trust";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
 
@@ -28,7 +28,8 @@ function Box({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Why nothing is to be pressed; null: it may. */
-const held = (online: boolean, current: Current): string | null => !online ? "现在离线，接上以后再点" : current === "old" ? "没读到最新的任务，先不能点" : null;
+const held = (online: boolean, current: Current): string | null => !online ? "现在离线，接上以后再点" : current === "old" ? "没读到最新的任务，先不能点"
+  : current === "checking" ? comparing : null;
 
 function State({ press, why }: { press: ReturnType<typeof usePress>; why: string | null }) {
   return <>

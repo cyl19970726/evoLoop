@@ -7,7 +7,7 @@ import { refusalWords } from "../agent/words";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
 import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
-import type { Current } from "../trust";
+import { comparing, type Current } from "../trust";
 
 export function Opinion({ taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
   /** What the person has on record of this delivery. */
@@ -60,6 +60,7 @@ export function Opinion({ taskId, deliveryId, question, mine, online, current, w
           className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {!online && <p role="status" className="text-warning">现在离线，接上以后再发</p>}
         {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能发</p>}
+        {online && current === "checking" && <p role="status" className="text-label text-text-secondary">{comparing}</p>}
         <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
       </>}
       {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}

@@ -10,7 +10,7 @@ import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
 import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
-import type { Current } from "../trust";
+import { comparing, type Current } from "../trust";
 
 export function Use({ taskId, deliveryId, records, mine, asked, where, online, current, name, day, onUse }: {
   taskId: string;
@@ -91,6 +91,7 @@ export function Use({ taskId, deliveryId, records, mine, asked, where, online, c
           </span>
           {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
           {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能点</p>}
+          {online && current === "checking" && <p role="status" className="text-label text-text-secondary">{comparing}</p>}
           {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
         </form>

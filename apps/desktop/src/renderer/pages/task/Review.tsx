@@ -9,7 +9,7 @@ import { useSettles } from "../agent/settle";
 import { handInOf, type Said } from "./judge";
 import type { Place } from "./model";
 import { checking, readingBack } from "./send";
-import type { Current } from "../trust";
+import { comparing, type Current } from "../trust";
 
 export function Review({ check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
   check: TaskCheck;
@@ -106,6 +106,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
       {online && current === "old" && !closed && <p role="status" className="text-label text-warning">没读到最新的任务，先不能交</p>}
+      {online && current === "checking" && !closed && <p role="status" className="text-label text-text-secondary">{comparing}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
         ? <p role="status" className="font-semibold text-destructive">退回了，等返工</p>

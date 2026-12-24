@@ -2198,6 +2198,7 @@ test("the Task page: what only the person can do is said there, only on what is 
       const before = key === resource ? detail() : { assignment: null };
       await push(page, key, { ...read(before), freshness: "checking" });
       await page.waitForFunction(() => [...document.querySelectorAll("button")].some(button => button.textContent === "让统筹开工" && button.disabled), undefined, { timeout: 5_000 });
+      await main.getByText("正在核对是不是最新的").waitFor({ timeout: 5_000 });
       await push(page, key, { ...read(before), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
       await main.getByText("没读到最新的任务，先不能开工").waitFor({ timeout: 5_000 });
       assert.equal(await start.count(), 0);
@@ -2275,6 +2276,13 @@ test("the Task page: what only the person can do is said there, only on what is 
     assert.equal(retried.operationId, first.operationId);
     assert.equal((await sent("chat.send")).length, 1);
     await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
+    await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
+    // Nobody may have acted on it: said once more, as a new operation.
+    await stood(page);
+    await main.getByRole("button", { name: "再说一次" }).click();
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "chat.send").length === 2, undefined, { timeout: 5_000 });
+    const [before, after] = await sent("chat.send");
+    assert.notEqual(after.operationId, before.operationId);
     await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
     const reopened = await open(t, dist, scene(detail(), { drafts: await kept(sent) }));
     await toTask(reopened.page);

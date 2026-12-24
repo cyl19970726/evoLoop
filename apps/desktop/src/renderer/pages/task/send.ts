@@ -6,7 +6,7 @@ import { DraftBox, writeDraft } from "../../data/draft";
 import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayAnew, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 
 export const checking = "还没确认收到，正在核对。";
@@ -94,6 +94,8 @@ export function usePress(key: string, shown: (said: string[]) => boolean, back: 
 export function useSay(key: string, target: ChatTarget | null) {
   const { id: spaceId } = useSpace();
   const [kept, keep] = useKept(key), [taken, take] = useKept(takenFor(key));
+  // Said before and asked to be said again: the record of it goes first, and these words go out once it has.
+  const [anew, setAnew] = useState<{ key: string; words: string } | null>(null);
   const [wrong, setWrong] = useState<{ key: string; words: string } | null>(null);
   // The answer was lost, and the client can send the very same operation once more.
   const [again, setAgain] = useState<string | null>(null);
@@ -109,6 +111,13 @@ export function useSay(key: string, target: ChatTarget | null) {
     const why = await sayOnce(key, words, kept, keep, operationId => ask("chat.send", { spaceId, target, content: words, operationId }));
     if (why) setWrong({ key, words: refusalWords(why) });
   }, [target, kept, key, keep, spaceId]);
+  useEffect(() => {
+    if (!anew || anew.key !== key || taken !== null || kept !== null) return;
+    setAnew(null);
+    void send(anew.words);
+  }, [anew, key, taken, kept, send]);
+  /** Nobody may have acted on it: the person says it once more. */
+  const repeat = (words: string) => { sayAnew(key); take(null); setAnew({ key, words }); };
   // Said before this window was opened: the record of it says so.
   const state = taken ? "told" as const : taken === undefined ? "reading" as const : sayState(key, kept);
   const resend = !kept || again !== kept.operationId ? null : async () => {
@@ -118,7 +127,7 @@ export function useSay(key: string, target: ChatTarget | null) {
     if (answer.ok) keep({ operationId: kept.operationId, said: [kept.said[0]!, "handed"] });
     else setWrong({ key, words: refusalWords(answer.error) });
   };
-  return { state, trouble: wrong?.key === key ? wrong.words : null, send, resend };
+  return { state, trouble: wrong?.key === key ? wrong.words : null, send, resend, repeat: repeat };
 }
 
 /** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */

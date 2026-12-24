@@ -51,6 +51,8 @@ export const askSaidNote = (spaceId: string, askId: string) => `sent:${spaceId}:
 
 /** Said in this window already, by what was said of what: the button does not come back to say the same words twice. */
 const told = new Set<string>();
+/** Asked to be said again: what was said is over. */
+export const sayAnew = (key: string) => told.delete(key);
 /** Words the client has not answered for yet. */
 export const going = new Set<string>();
 

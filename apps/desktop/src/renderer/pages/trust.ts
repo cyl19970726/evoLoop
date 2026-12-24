@@ -17,6 +17,8 @@ export function useTrust(read: Snapshot<unknown>): "fresh" | "old" | "unknown" {
  * before; `checking`: one is being read. A reading this service or this identity does not have (`404`, forbidden) holds nothing back.
  */
 export type Current = "current" | "checking" | "old";
+/** Why a button stands grey while the readings are compared with the service. */
+export const comparing = "正在核对是不是最新的";
 export function useCurrent(first: Snapshot<unknown>, second: Snapshot<unknown>, third: Snapshot<unknown>): Current {
   const reads = [first, second, third], trust = [useTrust(first), useTrust(second), useTrust(third)];
   const held = reads.flatMap((read, index) => read.error?.code === "HTTP_404" || read.error?.code === "FORBIDDEN" ? [] : [{ read, trust: trust[index]! }]);

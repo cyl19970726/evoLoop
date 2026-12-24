@@ -7,7 +7,7 @@ import type { AsksState } from "./Asks";
 import { sayKey } from "./kept";
 import { unwritten, type Facts } from "./model";
 import { useSay } from "./send";
-import type { Current } from "../trust";
+import { comparing, type Current } from "../trust";
 
 /** An agent that can be told something from here. */
 export interface Tell { to: string; target: ChatTarget }
@@ -21,7 +21,8 @@ function Told({ tell, id, words, hold, children }: { tell: Tell; id: string; wor
   return (
     <span ref={settles} className="flex flex-none items-center gap-2">
       {say.trouble && <span role="alert" className="text-label text-warning">{say.trouble}</span>}
-      {say.state === "told" ? <span role="status" className="text-label text-text-secondary">已跟{tell.to}说</span>
+      {say.state === "told" ? <><span role="status" className="text-label text-text-secondary">已跟{tell.to}说</span>
+        {hold !== "gone" && <button type="button" disabled={hold === "wait"} onClick={() => say.repeat(words)} className="h-7 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground disabled:opacity-50">再说一次</button>}</>
         : say.state === "waiting" ? <><span role="status" className="text-label text-text-secondary">还没确认{tell.to}收到</span>
           {say.resend && hold !== "gone" && <button type="button" disabled={hold === "wait"} onClick={() => void say.resend!()} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</>
           : hold !== "gone" && <button type="button" disabled={say.state === "reading" || hold === "wait"} onClick={() => void say.send(words)} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
@@ -81,7 +82,8 @@ export function Before({ detail, asks, current, given, owner, trier, writer, lea
       <Group title="谁来" rows={who} />
       <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
         {started ? <p role="status" className="flex-1 text-text-secondary">已经开工了</p> : given ? <p role="status" className="flex-1 text-text-secondary">{given}</p>
-          : current === "old" ? <p role="status" className="flex-1 text-warning">没读到最新的任务，先不能开工</p> : lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
+          : current === "old" ? <p role="status" className="flex-1 text-warning">没读到最新的任务，先不能开工</p>
+          : current === "checking" ? <p role="status" className="flex-1 text-text-secondary">{comparing}</p> : lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
           : asks === "asked" ? <p className="flex-1 text-warning">先答上面问你的，再开工</p>
             : asks === "clear" ? <p className="flex-1 text-text-secondary">可以开工了</p>
               : <p role="status" className="flex-1 text-text-secondary">{notClear[asks]}</p>}
