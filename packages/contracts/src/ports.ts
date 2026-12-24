@@ -40,6 +40,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   queue?: QueueReader;
   sessionMessages?: SessionMessageReader;
   seats?: import("./seats.js").SeatReader;
+  ownSessions?: import("./own-session-store.js").OwnSessionReader;
   nativeInputs?: NativeInputReader;
   nativeObservation?: NativeObservationReader;
   usage?: UsageReader;
@@ -189,6 +190,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   queue?: QueueTransaction;
   sessionMessages?: SessionMessageTransaction;
   seats?: import("./seats.js").SeatTransaction;
+  ownSessions?: import("./own-session-store.js").OwnSessionStore;
   nativeInputs?: NativeInputTransaction;
   nativeObservation?: NativeObservationTransaction;
   usage?: UsageTransaction;

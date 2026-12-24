@@ -1,0 +1,97 @@
+import type { Pool, PoolClient, QueryResultRow } from "pg";
+import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
+import { DomainError } from "@evoloop/contracts/ports";
+import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+
+const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
+const record = (r: QueryResultRow): OwnSessionRecord => ({
+  projectId: r.project_id, id: r.own_session_id, seatId: r.seat_id, sessionId: r.session_id, roleId: r.role_id,
+  title: r.title, mode: r.mode,
+  repository: r.repository_id ? { id: r.repository_id, name: r.repository_name, path: r.repository_path } : null,
+  branch: r.branch, baseRef: r.base_ref, baseCommit: r.base_commit, cwd: r.cwd, model: r.model, modelName: r.model_name,
+  runtime: r.runtime_provider, state: r.state, problem: r.problem, endHow: r.end_how, prepared: r.prepared,
+  firstMessageId: r.first_message_id, owner: r.owner_actor_id, pullRequestMessageId: r.pull_request_message_id,
+  pullRequest: r.pull_request_number ? { number: r.pull_request_number, url: r.pull_request_url, state: r.pull_request_state } : null,
+  attempts: r.attempts, version: r.version, createdAt: iso(r.created_at), lastAt: iso(r.last_at),
+});
+
+export class PgOwnSessions implements OwnSessionStore {
+  constructor(private readonly client: PoolClient, private readonly projectId: string) {}
+  private scope(projectId: string) { if (projectId !== this.projectId) throw new DomainError("PROJECT_SCOPE", "this Session belongs to another project"); }
+
+  async get(id: string) {
+    const r = await this.client.query("SELECT * FROM own_session WHERE project_id=$1 AND own_session_id=$2", [this.projectId, id]);
+    return r.rows[0] ? record(r.rows[0]) : null;
+  }
+  async list() {
+    const r = await this.client.query("SELECT * FROM own_session WHERE project_id=$1 ORDER BY last_at DESC,own_session_id", [this.projectId]);
+    return r.rows.map(record);
+  }
+  async operation(operationId: string): Promise<OwnSessionOperation | null> {
+    const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
+    return r ? { operationId: r.operation_id, ownSessionId: r.own_session_id, action: r.action, requestHash: r.request_hash, createdAt: iso(r.created_at) } : null;
+  }
+  async roleFor(runtime: RuntimeProvider) {
+    const r = await this.client.query("SELECT role_id FROM own_session_role WHERE project_id=$1 AND runtime_provider=$2", [this.projectId, runtime]);
+    return (r.rows[0]?.role_id as string | undefined) ?? null;
+  }
+  async roleIds() {
+    const r = await this.client.query("SELECT role_id FROM own_session_role WHERE project_id=$1", [this.projectId]);
+    return r.rows.map(row => row.role_id as string);
+  }
+  async activity(sessionId: string): Promise<ProjectSessionState> {
+    const r = await this.client.query("SELECT project_session_state($1,$2) AS state", [this.projectId, sessionId]);
+    return (r.rows[0]?.state as ProjectSessionState | null) ?? "starting";
+  }
+  async lastSaid(seatId: string) {
+    const r = await this.client.query("SELECT max(created_at) AS at FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2", [this.projectId, seatId]);
+    return r.rows[0]?.at ? iso(r.rows[0].at) : null;
+  }
+  async waiting(sessionId: string) {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_native_input_request
+      WHERE project_id=$1 AND session_id=$2 AND state='pending' AND supported) AS waiting`, [this.projectId, sessionId]);
+    return r.rows[0].waiting as boolean;
+  }
+
+  private values(v: OwnSessionRecord) {
+    return [v.projectId, v.id, v.seatId, v.sessionId, v.roleId, v.title, v.mode, v.repository?.id ?? null, v.repository?.name ?? null,
+      v.repository?.path ?? null, v.branch, v.baseRef, v.baseCommit, v.cwd, v.model, v.modelName, v.runtime, v.state, v.problem, v.endHow,
+      v.prepared, v.firstMessageId, v.owner, v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null,
+      v.pullRequest?.state ?? null, v.attempts, v.version, v.createdAt, v.lastAt];
+  }
+  async insert(v: OwnSessionRecord) {
+    this.scope(v.projectId);
+    await this.client.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at,kind)
+      VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7,$8,'own')`, [v.projectId, v.seatId, v.roleId, `own ${v.id}`, v.seatId, "使用者自己开的会话", v.owner, v.createdAt]);
+    await this.client.query(`INSERT INTO own_session(project_id,own_session_id,seat_id,session_id,role_id,title,mode,repository_id,repository_name,
+      repository_path,branch,base_ref,base_commit,cwd,model,model_name,runtime_provider,state,problem,end_how,prepared,first_message_id,
+      owner_actor_id,pull_request_message_id,pull_request_number,pull_request_url,pull_request_state,attempts,version,created_at,last_at)
+      VALUES(${Array.from({ length: 31 }, (_, n) => `$${n + 1}`).join(",")})`, this.values(v));
+  }
+  async update(v: OwnSessionRecord) {
+    this.scope(v.projectId);
+    const r = await this.client.query(`UPDATE own_session SET session_id=$3,title=$4,branch=$5,base_ref=$6,base_commit=$7,state=$8,problem=$9,
+      end_how=$10,prepared=$11,pull_request_message_id=$12,pull_request_number=$13,pull_request_url=$14,pull_request_state=$15,attempts=$16,
+      version=$17,last_at=$18 WHERE project_id=$1 AND own_session_id=$2 AND version=$17-1`,
+      [v.projectId, v.id, v.sessionId, v.title, v.branch, v.baseRef, v.baseCommit, v.state, v.problem, v.endHow, v.prepared,
+        v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null, v.pullRequest?.state ?? null, v.attempts,
+        v.version, v.lastAt]);
+    return r.rowCount === 1;
+  }
+  async addOperation(v: OwnSessionOperation) {
+    await this.client.query(`INSERT INTO own_session_operation(project_id,operation_id,own_session_id,action,request_hash,created_at)
+      VALUES($1,$2,$3,$4,$5,$6)`, [this.projectId, v.operationId, v.ownSessionId, v.action, v.requestHash, v.createdAt]);
+  }
+  async addRole(runtime: RuntimeProvider, roleId: string, createdAt: string) {
+    await this.client.query("INSERT INTO own_session_role(project_id,runtime_provider,role_id,created_at) VALUES($1,$2,$3,$4)",
+      [this.projectId, runtime, roleId, createdAt]);
+  }
+}
+
+/** Every own Session that may still run something: not ended, or ended with its runtime Session not yet closed. */
+export async function liveOwnSessions(pool: Pick<Pool, "query">): Promise<OwnSessionRecord[]> {
+  const r = await pool.query(`SELECT o.* FROM own_session o LEFT JOIN runtime_session s ON s.project_id=o.project_id AND s.session_id=o.session_id
+    WHERE o.state<>'ended' OR (s.session_id IS NOT NULL AND s.state<>'closed') ORDER BY o.project_id,o.own_session_id`);
+  return r.rows.map(record);
+}

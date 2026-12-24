@@ -60,6 +60,7 @@
     "./session-media": "./dist/session-media.js",
     "./seats": "./dist/seats.js",
     "./own-sessions": "./dist/own-sessions.js",
+    "./own-session-store": "./dist/own-session-store.js",
     "./scene": "./dist/scene.js",
     "./terminal": "./dist/terminal.js",
     "./turn-diffs": "./dist/turn-diffs.js",

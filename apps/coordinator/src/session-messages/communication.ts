@@ -45,7 +45,7 @@ export function createCommunicationAuthority(configuration: () => Promise<Settin
       ? findDispatchGrant(messages, { projectId, senderActorId: sender, senderOrigin: request.origin }, session) : undefined;
     const signer = async (target: RuntimeSessionRecord) => lineRecipientBinding(target, {
       materialCli: config.runtime?.enabled ? config.runtime.materialCli : [],
-      roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [],
+      roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [], own: config.ownSessionActors,
     }, await reader.countLiveSessionsForRole?.(target.roleId) ?? 0).actorId ?? null;
     let receiver = request.receiver;
     if (session) {

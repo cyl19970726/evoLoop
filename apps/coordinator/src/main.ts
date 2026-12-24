@@ -71,7 +71,7 @@ import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
-import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, runtimeThreadConfigForSession, schedulingGrantsFor, selectMaterialCli, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -160,6 +160,8 @@ import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
+import { OwnSessionService } from "./own-sessions/service.js";
+import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
@@ -232,8 +234,14 @@ const refreshTeams = async () => {
 await refreshTeams();
 useTeamCompositions(() => teamSnapshot);
 useRoleCompositions(() => roleSnapshot);
+const ownSessionSnapshot = new OwnSessionSnapshot(pool);
+await ownSessionSnapshot.refresh();
+useOwnSessions(ownSessionSnapshot.records);
 setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+/** As the file allows, and the worktrees of the owner's own Sessions, which come and go while the service runs. */
+const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolean> => await integrations.allowedRuntimeCwd(projectId, cwd) ||
+  ownSessionSnapshot.hasDirectory(projectId, cwd) && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
 const configuredUsageTimeZone = integrations.runtime?.dailyBudget?.timeZone ?? "UTC";
 const currentIdentity = async () => parseAuthConfig(JSON.parse(await readFile(authFile,"utf8")));
 const currentProjectWriter = async (projectId:string,actorId:string) =>
@@ -253,8 +261,8 @@ const resolveSessionLineRecipient=async(projectId:string,sessionId:string)=>{
     if(!row)return null;
     const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return resolveLineRecipient({projectId,id:sessionId,roleId:row.role_id,actorId:row.actor_id},
-      {materialCli:configured.runtime?.enabled?configured.runtime.materialCli:[],roleActors:configured.residentQueue?.enabled?configured.residentQueue.roleActors:[]},
-      row.live,currentProjectWriter);
+      {materialCli:configured.runtime?.enabled?configured.runtime.materialCli:[],roleActors:configured.residentQueue?.enabled?configured.residentQueue.roleActors:[],
+        own:configured.ownSessionActors},row.live,currentProjectWriter);
   };
 const sessionLineBusinessActor=async(projectId:string,sessionId:string)=>{
   const found=await resolveSessionLineRecipient(projectId,sessionId);
@@ -523,7 +531,8 @@ const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWri
   session: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
   executionAuthorized: async (session, actorId) => await currentProjectWriter(session.projectId, actorId) &&
     await currentSessionExecutionAuthority(session),
-  mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId),
+  mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId) ||
+    ownSessionSnapshot.hasRole(session.projectId, session.roleId),
   answerWithinMs: (runtimeConfig?.nativeUserInputAnswerHours ?? 6) * 3600_000,
 });
 const verifyRuntimeBinding = async (binding: RuntimeBinding) => {
@@ -536,6 +545,8 @@ const roleSkillSelection = async (projectId: string, roleId: string): Promise<Ro
     : defaultRoleSkillSelection();
 /** Business SKILL.md paths the Role always carries: its configured ones, else the evoLoop workflow skill. */
 const roleBusinessSkillPaths = async (projectId: string, roleId: string): Promise<string[]> => {
+  // The owner's own Sessions are not doing evoLoop work.
+  if (ownSessionSnapshot.hasRole(projectId, roleId)) return [];
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   return current.runtime?.roleSkills.find(value => value.projectId === projectId && value.roleId === roleId)?.paths ??
     [".agents/skills/evoloop-workflow/SKILL.md"];
@@ -686,7 +697,7 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
   blobsForPrincipal,
   // Beside the Blob root (outside the checkout): the pictures a Task Run's first message carries, one folder per Run.
   taskImageRoot: join(dirname(blobRoot), "task-images"),
-  principals: credentials, canWrite: lease.canWrite, allowedCwd: integrations.allowedRuntimeCwd,
+  principals: credentials, canWrite: lease.canWrite, allowedCwd: sessionCwdAllowed,
   mayCreateSession: async session => {
     if(!await mayStartManaged(session.projectId,"session",session.id))return false;
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -806,7 +817,8 @@ const messageService = new SessionMessageService({ uow, clock, ids,
 // Whether a Session can start work now, judged from the same facts as the Session line's recipient (private configuration + project writers).
 const sessionUsability = createSessionUsability({ query: (sql, params) => pool.query(sql, params as never[]) as never,
   config: async () => { const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }; },
+    return { materialCli: configured.runtime?.enabled ? configured.runtime.materialCli : [], roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [],
+      own: configured.ownSessionActors }; },
   projectWriter: (projectId, actorId) => currentProjectWriter(projectId, actorId) });
 const acceptanceIdentity = new AcceptanceIdentityProbe();
 const sessionCommunicationGrant = async (projectId: string, session: RuntimeSessionRecord, sender: string,
@@ -1455,6 +1467,20 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
         grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
   } });
 const seatPump = new SeatDeliveryPump({ service: seatService, projects: () => heldSeatProjects(pool), canWrite: lease.canWrite });
+// The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
+const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  configuration: async () => {
+    const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
+      messages: !!current.sessionMessages?.enabled, inputs: !!current.directInputs?.enabled };
+  },
+  identities: currentIdentity,
+  execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+  say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
+  refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
+  providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],
+  roots: new MachineCredentialSource().current()?.allowedRoots ?? null,
+  nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;
@@ -1480,7 +1506,7 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 // Machine credentials come only from the directory EVOLOOP_MACHINE_DIR names. Without it this coordinator is not a Hub machine, even where `evoloop machine join`
 // left credentials at the default location: a second coordinator (a test, an isolated instance) reading them would fight the real one for the machine's connection.
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
-const app = await buildServer({ service, seats: seatService, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
+const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
   acceptanceRelayCredentials: currentIdentity, milestones: { repoRoot: resolve(fileURLToPath(new URL("../../..", import.meta.url))), startedAt: new Date().toISOString(), repositories: () => integrations.repositories },
@@ -1555,7 +1581,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
       const configured = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       const materialCli = configured.runtime?.enabled ? configured.runtime.materialCli : [];
       const binding = lineRecipientBinding({ projectId, id: sessionId, roleId: row.role_id, actorId: row.actor_id },
-        { materialCli, roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [] }, row.live);
+        { materialCli, roleActors: configured.residentQueue?.enabled ? configured.residentQueue.roleActors : [], own: configured.ownSessionActors }, row.live);
       if (binding.unresolved !== undefined) return { how: "none", command: null };
       const own = binding.how.startsWith("its own");
       // The CLI command of the entry it signs with: a new Session of the same Role signs through the same command.
@@ -1654,7 +1680,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   ...(runner ? { runtime: runner, readEvaluationPacket: (principal, projectId, runId) =>
     runner.readEvaluationPacket(principal, projectId, runId),
     listRuntimeModels: async provider => await runner.listModelsFor(provider ?? runtimeConfig!.provider) ??
-      { status: "unavailable" as const, models: [], options: [], error: "This runtime does not list models", observedAtUtc: new Date().toISOString() } } : {}), allowedRuntimeCwd: integrations.allowedRuntimeCwd,
+      { status: "unavailable" as const, models: [], options: [], error: "This runtime does not list models", observedAtUtc: new Date().toISOString() } } : {}), allowedRuntimeCwd: sessionCwdAllowed,
   allowedRuntimeCwds: integrations.allowedRuntimeCwds,
   hasRuntimeGrant: async scope => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).hasRuntimeGrant(scope),
   isDynamicSession: sessionOrigin.isDynamicSession,
@@ -1738,7 +1764,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await ownSessions.stop(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
@@ -1757,7 +1783,7 @@ const stopOnSignal = () => void shutdown().catch(error => {
 });
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

@@ -1,5 +1,7 @@
 import { hasDecisionAuthority, hasPermission, type Principal } from "@evoloop/contracts";
 import { roleCommandSchema } from "@evoloop/contracts/roles";
+import { defaultRoleSkillSelection } from "@evoloop/contracts/role-skills";
+import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { RoleCommand, RoleDecision, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
 
 export class RoleRuleError extends Error {
@@ -195,6 +197,45 @@ export async function applyRoleBootstrap(tx: RoleTransaction, principal: Princip
   };
   await tx.addDecision(decision);
   return { entityId: record.id, version: record.version, revisionId };
+}
+
+/**
+ * The fixed Role the owner's own Sessions run under, one per runtime, created the first time one is opened: an accepted
+ * trial Role bound to that runtime. It is not part of the team; the caller records it in own_session_role.
+ */
+export async function applyOwnSessionRole(tx: RoleTransaction, principal: Principal, input: { projectId: string; roleId: string;
+  provider: RuntimeProvider; operationId: string }, context: RoleApplyContext): Promise<void> {
+  if (!hasDecisionAuthority(principal, input.projectId, "management"))
+    return fail("FORBIDDEN", "an own-session Role requires project management decision authority");
+  const trialDays = 90;
+  const reviewAtUtc = new Date(date(context.nowUtc) + trialDays * 86_400_000).toISOString();
+  const revisionId = context.nextId();
+  const source = { sourceRef: `project:${input.projectId}`, observedAtUtc: context.nowUtc };
+  const record: RoleRecord = {
+    projectId: input.projectId, id: input.roleId, version: 1, currentRevisionId: revisionId, state: "trial",
+    proposedBy: principal.actorId, createdAtUtc: context.nowUtc, trialStartedAtUtc: context.nowUtc, reviewAtUtc, mergeTargetRoleId: null,
+    proposal: {
+      title: `你的会话（${input.provider === "claude" ? "Claude" : "Codex"}）`, roleClass: "business",
+      goal: "使用者自己开会话，直接和智能体一起改。", independentResponsibility: "只做使用者在这个会话里说的事。",
+      ownerScope: "使用者自己开的会话", inputs: ["使用者说的话"], writableAssets: ["这个会话自己的工作目录"],
+      deliverables: ["使用者要的改动或回答"], triggers: ["使用者开会话或发话"], workflow: "听使用者的，不接任务，不进团队队伍。",
+      handoffBoundary: "不向团队交接。",
+      evidence: [{ kind: "omission", observation: "使用者要自己和智能体对着改。", ...source },
+        { kind: "effect", observation: "改动看得见、能撤。", ...source }, { kind: "cost", observation: "每个会话占一份订阅用量。", ...source }],
+      alternatives: (["method", "knowledge", "another-instance", "temporary-assignment"] as const)
+        .map(kind => ({ kind, assessment: "这不是团队职责，不适用。", estimatedCost: "无" })),
+      baseline: "只能派给团队。", expectedEffect: "使用者能自己开。", costLimit: "按打开中的会话数限制。",
+      trialDays, reviewAtUtc, exitCriteria: "项目不再让使用者自己开会话。",
+    },
+  };
+  const reason = "使用者第一次自己开会话时由服务建立";
+  await tx.createRole(record, makeRevision(record, principal.actorId, reason, context.nowUtc));
+  await tx.addDecision({ projectId: record.projectId, id: context.nextId(), roleId: record.id, revisionId,
+    decision: "accept-trial", actorId: principal.actorId, reason, createdAtUtc: context.nowUtc });
+  // Personal skills too: these are the owner's own Sessions, and no evoLoop business skill is added.
+  await tx.addRoleRuntimeRevision({ projectId: record.projectId, roleId: record.id, revision: 1, provider: input.provider,
+    skills: { ...defaultRoleSkillSelection(), personal: true }, actorId: principal.actorId, reason, operationId: input.operationId,
+    createdAtUtc: context.nowUtc });
 }
 
 /** The rules a proposal must meet to enter or re-enter the decision: class/template, a bounded trial, an open first Task. */

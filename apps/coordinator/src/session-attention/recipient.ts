@@ -15,7 +15,7 @@ export async function requirementsAttentionRecipient(reader: Reader, config: Con
   const liveSessions = await reader.countLiveSessionsForRole?.(session.roleId);
   const { actorId } = lineRecipientBinding(session, {
     materialCli: config.runtime?.enabled ? config.runtime.materialCli : [],
-    roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [],
+    roleActors: config.residentQueue?.enabled ? config.residentQueue.roleActors : [], own: config.ownSessionActors,
   }, liveSessions ?? 0);
   if (!actorId || !identities.some(identity => identity.actorId === actorId && mayAccessSession(identity, projectId, sessionId))) return null;
   const notice = config.leaderResultNotices?.enabled ? config.leaderResultNotices.targets.find(target => target.projectId === projectId) : undefined;

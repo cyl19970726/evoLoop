@@ -40,6 +40,8 @@ import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
 import { registerSeatRoutes } from "./seats/routes.js";
+import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
+import type { OwnSessionService } from "./own-sessions/service.js";
 import type { SeatService } from "./seats/service.js";
 import { registerChatMediaRoutes, type ChatMediaRoutes } from "./chat-media/routes.js";
 import type { DirectInputService } from "./direct-input/service.js";
@@ -159,6 +161,7 @@ export async function buildServer(options: {
   senderClassResolver?: () => Promise<(from: import("./session-messages/sender.js").SenderFrom) => import("./session-messages/sender.js").SenderClass>;
   directInput?: DirectInputService;
   seats?: SeatService;
+  ownSessions?: OwnSessionService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
   /** Origin (scheme://host:port) of the published-pages listener; the workbench may frame it and nothing else besides itself. */
@@ -930,6 +933,7 @@ export async function buildServer(options: {
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
     ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
     : undefined);
+  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
     options.canWrite ?? (() => true), options.connectorDeliveries, options.connectorSources,

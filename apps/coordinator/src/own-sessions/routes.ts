@@ -1,0 +1,56 @@
+import type { Principal } from "@evoloop/contracts";
+import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
+import { DomainError } from "@evoloop/contracts/ports";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { OwnSessionService } from "./service.js";
+
+const project = z.object({ projectId: z.uuid() });
+const one = project.extend({ id: z.uuid() });
+const state = z.enum(["preparing", "open", "kept", "ending", "ended", "failed"]);
+const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new DomainError("INVALID_REQUEST", parsed.error.issues[0]?.message ?? "请求不完整。");
+  return parsed.data;
+};
+
+const who = (request: FastifyRequest): Principal => {
+  if (!request.principal) throw new DomainError("FORBIDDEN", "Authentication required");
+  return request.principal;
+};
+
+export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService) {
+  const base = "/api/projects/:projectId/own-sessions";
+  const scope = (request: FastifyRequest) => ({ principal: who(request), ...parse(project, request.params) });
+  const target = (request: FastifyRequest) => ({ principal: who(request), ...parse(one, request.params) });
+
+  app.get(`${base}/options`, async request => { const s = scope(request); return service.options(s.principal, s.projectId); });
+  app.get(`${base}/branches`, async request => {
+    const s = scope(request);
+    const query = parse(z.strictObject({ repository: z.string().min(1).max(100), q: z.string().max(250).default("") }), request.query);
+    return { items: await service.branches(s.principal, s.projectId, query.repository, query.q) };
+  });
+  app.get(base, async request => {
+    const s = scope(request);
+    return { items: await service.list(s.principal, s.projectId, parse(z.strictObject({ state: state.optional() }), request.query).state) };
+  });
+  app.post(base, async request => {
+    const s = scope(request);
+    return service.create(s.principal, s.projectId, parse(ownSessionCreateRequest, request.body));
+  });
+  app.get(`${base}/:id`, async request => { const t = target(request); return service.get(t.principal, t.projectId, t.id); });
+  app.get(`${base}/:id/ending`, async request => { const t = target(request); return service.ending(t.principal, t.projectId, t.id); });
+  for (const [path, method] of [["retry", "retry"], ["resume", "resume"], ["pull-request", "pullRequest"]] as const)
+    app.post(`${base}/:id/${path}`, async request => {
+      const t = target(request);
+      return service[method](t.principal, t.projectId, t.id, parse(ownSessionActionRequest, request.body).operationId);
+    });
+  app.post(`${base}/:id/rename`, async request => {
+    const t = target(request);
+    return service.rename(t.principal, t.projectId, t.id, parse(ownSessionRenameRequest, request.body));
+  });
+  app.post(`${base}/:id/end`, async request => {
+    const t = target(request);
+    return service.end(t.principal, t.projectId, t.id, parse(ownSessionEndRequest, request.body));
+  });
+}

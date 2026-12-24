@@ -1,0 +1,526 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
+import type { OwnSessionAction, OwnSessionRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
+import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionCreateRequest, type OwnSessionEndRequest,
+  type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
+import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import { applyOwnSessionRole } from "@evoloop/core/roles";
+import { isProjectWriter } from "../auth.js";
+import { realPathInsideRoots } from "../hub/roots.js";
+import { ownSessionScope } from "./composition.js";
+import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
+import * as repo from "./git.js";
+
+/**
+ * The owner's own Sessions (docs/architecture/own-sessions.md). Every request is written down first; making the worktree,
+ * the Session, the pull request and the ending then go on from what is written, so a restart carries on where it was.
+ */
+export interface OwnSessionConfigured {
+  ownSessions: OwnSessionsConfiguration | undefined; ownSessionsError: string | null;
+  projectOwners: ReadonlyArray<{ projectId: string; actorId: string }>;
+  messages: boolean; inputs: boolean;
+}
+/** What other parts of the service add; each is left out where this instance has not got it. */
+export interface OwnSessionHooks {
+  closeTerminals?(projectId: string, sessionId: string, why: "session_ended" | "kept"): Promise<void>;
+  openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
+  latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
+  services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
+  /** Told of a new worktree; never awaited. */
+  warm?(worktree: string): Promise<void>;
+}
+export interface OwnSessionServiceDeps {
+  uow: UnitOfWork;
+  configuration(): Promise<OwnSessionConfigured>;
+  identities(): Promise<AuthConfig>;
+  execute(principal: Principal, command: Record<string, unknown>): Promise<CommandResult>;
+  say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
+  /** Reads the records again, so that the authorizations made from them are current. */
+  refresh(): Promise<void>;
+  /** Projects' records that still need work. */
+  records(): Promise<OwnSessionRecord[]>;
+  providers: readonly RuntimeProvider[];
+  roots: readonly string[] | null;
+  canWrite(): boolean;
+  now(): string;
+  newId(): string;
+  /** Looks at once at what is waiting: held words, reserved Sessions. */
+  nudge(): void;
+  hooks?: OwnSessionHooks;
+}
+
+/** A stable UUID for a step of the work, so that doing it again after a restart is the same operation. */
+const stepId = (...parts: string[]) => {
+  const hex = createHash("sha256").update(parts.join("\u0000")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
+const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 600);
+const fail = (code: string, message: string): never => { throw new DomainError(code, message); };
+const store = (reader: { ownSessions?: unknown }): OwnSessionStore =>
+  (reader.ownSessions as OwnSessionStore | undefined) ?? fail("CAPABILITY_UNAVAILABLE", "这个实例开不了自己的会话。");
+const LOOK_ONLY = "\n\n（这次只看代码：不要改任何文件，也不要提交。）";
+const titleOf = (text: string) => {
+  const first = text.trim().split("\n")[0]!.trim();
+  return first.length > 40 ? `${first.slice(0, 39)}…` : first;
+};
+const ACTIVE_TURN = ["dispatching", "running", "unknown"];
+
+export class OwnSessionService {
+  private readonly running = new Map<string, Promise<void>>();
+  private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
+  private cleanedAt = 0;
+  constructor(private readonly deps: OwnSessionServiceDeps) {}
+
+  start(intervalMs = 2000): void {
+    this.timer = setInterval(() => { void this.tick(); }, intervalMs);
+    this.timer.unref?.();
+    void this.tick();
+  }
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    await Promise.allSettled([...this.running.values()]);
+  }
+
+  // ---- who may ----
+
+  private async entry(principal: Principal, projectId: string): Promise<{ project: OwnSessionsProject; reason: null } | { project: null; reason: string }> {
+    const no = (reason: string) => ({ project: null, reason });
+    const configured = await this.deps.configuration();
+    if (configured.ownSessionsError) return no("开会话的配置写错了，功能先关着。");
+    const project = configured.ownSessions?.projects.find(value => value.projectId === projectId);
+    if (!project) return no("这个实例没有给本项目开这个功能。");
+    if (configured.projectOwners.find(value => value.projectId === projectId)?.actorId !== principal.actorId) return no("只有项目所有者能开自己的会话。");
+    if (principal.origin === "hub") return no("经 Hub 进来的暂时开不了，请在本机打开。");
+    if (!hasDecisionAuthority(principal, projectId, "session") || !hasDecisionAuthority(principal, projectId, "management") || principal.sessionIds?.length)
+      return no("你的身份缺少本项目的会话或管理决定权限。");
+    if (!configured.messages || !configured.inputs) return no("这个实例还没开会话消息。");
+    if (project.actorId === principal.actorId || !isProjectWriter(await this.deps.identities(), projectId, project.actorId))
+      return no("配置里的收话身份不对：要是本项目能读写、又不是你自己的身份。");
+    return { project, reason: null };
+  }
+  private async allowed(principal: Principal, projectId: string): Promise<OwnSessionsProject> {
+    const found = await this.entry(principal, projectId);
+    return found.project ?? fail("FORBIDDEN", found.reason!);
+  }
+  private requireWrite() { if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。"); }
+  private models(project: OwnSessionsProject) {
+    const usable = project.models.filter(value => this.deps.providers.includes(value.runtime));
+    const preferred = usable.find(value => value.default) ?? usable[0];
+    return usable.map(value => ({ model: value.model, name: value.name, runtime: value.runtime, default: value === preferred }));
+  }
+
+  async options(principal: Principal, projectId: string): Promise<OwnSessionOptions> {
+    const found = await this.entry(principal, projectId);
+    const models = found.project ? this.models(found.project) : [];
+    if (!found.project || !models.length) return { allowed: false, reason: found.reason ?? "没有可用的模型：配置里的运行时都没启用。",
+      repositories: [], models: [], terminal: false };
+    return { allowed: true, reason: null, models, terminal: found.project.terminal,
+      repositories: found.project.repositories.map(({ id, name, defaultBranch }) => ({ id, name, defaultBranch })) };
+  }
+
+  async branches(principal: Principal, projectId: string, repositoryId: string, query: string): Promise<OwnSessionBranch[]> {
+    const project = await this.allowed(principal, projectId);
+    const repository = project.repositories.find(value => value.id === repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
+    return repo.branches(repository.path, query);
+  }
+
+  // ---- reading ----
+
+  private read<T>(projectId: string, action: (records: OwnSessionStore, reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0]) => Promise<T>) {
+    return this.deps.uow.read(projectId, reader => action(store(reader), reader));
+  }
+  private async record(projectId: string, id: string): Promise<OwnSessionRecord> {
+    return await this.read(projectId, records => records.get(id)) ?? fail("NOT_FOUND", "找不到这个会话。");
+  }
+  private async view(record: OwnSessionRecord): Promise<OwnSession> {
+    const facts = await this.read(record.projectId, async (records, reader) => ({
+      activity: await records.activity(record.sessionId), waiting: await records.waiting(record.sessionId),
+      first: await reader.seats?.message(record.firstMessageId), lastSaid: await records.lastSaid(record.seatId) }));
+    let changes: OwnSession["changes"] = null;
+    if (record.repository && record.prepared && record.state !== "ended" && await repo.directoryExists(record.cwd))
+      changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+    const starting = record.state === "preparing" && facts.activity !== "working";
+    return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
+      sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
+      repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
+      model: { model: record.model, name: record.modelName, runtime: record.runtime }, state: record.state, problem: record.problem,
+      firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, changes, pullRequest: record.pullRequest,
+      createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
+      version: record.version };
+  }
+  async list(principal: Principal, projectId: string, state?: OwnSessionState): Promise<OwnSession[]> {
+    await this.allowed(principal, projectId);
+    const records = await this.read(projectId, records => records.list());
+    const views = await Promise.all(records.filter(value => value.owner === principal.actorId && (!state || value.state === state))
+      .map(value => this.view(value)));
+    return views.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+  private async own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord> {
+    await this.allowed(principal, projectId);
+    const record = await this.record(projectId, id);
+    return record.owner === principal.actorId ? record : fail("NOT_FOUND", "找不到这个会话。");
+  }
+  async get(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
+    return this.view(await this.own(principal, projectId, id));
+  }
+
+  // ---- writing ----
+
+  /**
+   * One write request: a repeat of it is answered by what it did, not done again. `change` returns the record to save, or null
+   * when it saved it itself.
+   */
+  private async apply(projectId: string, id: string, operationId: string, action: OwnSessionAction, request: unknown,
+    change: (record: OwnSessionRecord, tx: Transaction) => Promise<OwnSessionRecord | null>): Promise<void> {
+    const requestHash = hashOf([action, id, request]);
+    await this.deps.uow.transaction(projectId, async tx => {
+      const records = store(tx);
+      const prior = await records.operation(operationId);
+      if (prior) {
+        if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
+        return;
+      }
+      const record = await records.get(id) ?? fail("NOT_FOUND", "找不到这个会话。");
+      const next = await change(record, tx);
+      if (next && !await records.update({ ...next, version: record.version + 1, lastAt: this.deps.now() }))
+        fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+      await records.addOperation({ operationId, ownSessionId: id, action, requestHash, createdAt: this.deps.now() });
+    });
+  }
+  /** A change made by the background work; false when the record moved on meanwhile. */
+  private async move(record: OwnSessionRecord, change: Partial<OwnSessionRecord>): Promise<OwnSessionRecord> {
+    const next = { ...record, ...change, version: record.version + 1 };
+    const written = await this.deps.uow.transaction(record.projectId, tx => store(tx).update(next));
+    if (!written) throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
+    return next;
+  }
+
+  async create(principal: Principal, projectId: string, request: OwnSessionCreateRequest): Promise<OwnSession> {
+    this.requireWrite();
+    const project = await this.allowed(principal, projectId);
+    const requestHash = hashOf(["create", request.id, request]);
+    const prior = await this.read(projectId, records => records.operation(request.operationId));
+    if (prior) {
+      if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
+      return this.get(principal, projectId, request.id);
+    }
+    const model = this.models(project).find(value => value.model === request.model) ?? fail("MODEL_NOT_AUTHORIZED", "这个模型没有开放。");
+    const repository = request.mode === "talk" ? null
+      : project.repositories.find(value => value.id === request.repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
+    let branch: string | null = null, baseRef: string | null = null, baseCommit: string | null = null;
+    if (repository && request.branch !== undefined) {
+      // Only a branch the list itself offers: the string is then one git gave us, not one a client made up.
+      await repo.checkBranchName(repository.path, request.branch);
+      const found = (await repo.branches(repository.path, "", Number.MAX_SAFE_INTEGER)).find(value => value.name === request.branch)
+        ?? fail("NOT_FOUND", "仓库里没有这条分支。");
+      if (request.mode === "branch_existing") {
+        if (found.checkedOutAt) fail("BRANCH_CHECKED_OUT", `这条分支已经检出在 ${found.checkedOutAt}，先在那边放开。`);
+        branch = found.name;
+      }
+      baseRef = await repo.branchTip(repository.path, found.name) ? `refs/heads/${found.name}` : `refs/remotes/origin/${found.name}`;
+      baseCommit = (await repo.git(repository.path, ["rev-parse", "--verify", `${baseRef}^{commit}`])).trim();
+    } else if (repository) {
+      ({ ref: baseRef, commit: baseCommit } = await repo.startingPoint(repository.path, repository.defaultBranch));
+    }
+    const at = this.deps.now();
+    if (request.mode === "branch_new") {
+      branch = `own/${at.slice(5, 7)}${at.slice(8, 10)}-${request.id.replaceAll("-", "").slice(0, 8)}`;
+      if (await repo.branchTip(repository!.path, branch)) fail("BRANCH_TAKEN", `分支 ${branch} 已经有了。`);
+    }
+    const root = await repo.realRoot(project.root);
+    if (this.deps.roots && !await realPathInsideRoots(this.deps.roots, root)) fail("FORBIDDEN", "配置的工作目录不在本机允许的范围里。");
+
+    await this.deps.uow.transaction(projectId, async tx => {
+      const records = store(tx);
+      const again = await records.operation(request.operationId);
+      if (again) { if (again.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。"); return; }
+      const existing = await records.list();
+      if (existing.some(value => value.id === request.id)) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
+      if (existing.filter(value => value.state !== "ended").length >= project.maxOpen)
+        fail("TOO_MANY_SESSIONS", `最多同时开 ${project.maxOpen} 个，先结束一个。`);
+      if (await tx.seats?.message(request.messageId) || await tx.sessionMessages?.getSessionMessage(request.messageId))
+        fail("ALREADY_EXISTS", "这个消息编号已经用过了。");
+      let roleId = await records.roleFor(model.runtime);
+      if (!roleId) {
+        roleId = this.deps.newId();
+        await applyOwnSessionRole(tx, principal, { projectId, roleId, provider: model.runtime, operationId: request.operationId },
+          { nowUtc: at, nextId: () => this.deps.newId() });
+        await records.addRole(model.runtime, roleId, at);
+      }
+      const record: OwnSessionRecord = { projectId, id: request.id, seatId: stepId("own-seat", projectId, request.id),
+        sessionId: stepId("own-session", projectId, request.id), roleId, title: titleOf(request.text), mode: request.mode,
+        repository: repository ? { id: repository.id, name: repository.name, path: repository.path } : null, branch, baseRef, baseCommit,
+        cwd: join(root, request.id), model: model.model, modelName: model.name, runtime: model.runtime, state: "preparing", problem: null,
+        endHow: null, prepared: false, firstMessageId: request.messageId, owner: principal.actorId, pullRequestMessageId: null,
+        pullRequest: null, attempts: 0, version: 1, createdAt: at, lastAt: at };
+      await records.insert(record);
+      await records.addOperation({ operationId: request.operationId, ownSessionId: request.id, action: "create", requestHash, createdAt: at });
+      // The first words wait at the seat like any others said before it has a Session, so they go out exactly once.
+      const content = request.mode === "look" ? `${request.text}${LOOK_ONLY}` : request.text;
+      await tx.seats!.insertMessage({ projectId, seatId: record.seatId, messageId: request.messageId, operationId: request.operationId,
+        senderActorId: principal.actorId, senderOrigin: null, content, context: null, whenBusy: "queue", state: "held", delivery: null,
+        sessionId: null, sessionMessageId: null, held: null, waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at });
+    });
+    this.kick(projectId, request.id);
+    return this.get(principal, projectId, request.id);
+  }
+
+  async retry(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, operationId, "retry", null, async (record, tx) => {
+      if (record.state !== "failed") fail("INVALID_STATE", "只有没建起来的会话能重试。");
+      // A Session whose creation was never confirmed is left as it is, and another is made.
+      const used = await tx.getRuntimeSession(record.sessionId);
+      const attempts = record.attempts + 1;
+      return { ...record, state: "preparing", problem: null, attempts,
+        sessionId: used ? stepId("own-session", projectId, record.id, String(attempts)) : record.sessionId };
+    });
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  async rename(principal: Principal, projectId: string, id: string, request: { operationId: string; expectedVersion: number; title: string }) {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, request.operationId, "rename", request, async record => {
+      if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+      return { ...record, title: request.title };
+    });
+    return this.get(principal, projectId, id);
+  }
+
+  async resume(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    await this.own(principal, projectId, id);
+    await this.apply(projectId, id, operationId, "resume", null, async record => {
+      if (record.state !== "kept") fail("INVALID_STATE", "只有先留着的会话能接着做。");
+      return { ...record, state: "open", problem: null };
+    });
+    return this.get(principal, projectId, id);
+  }
+
+  async ending(principal: Principal, projectId: string, id: string): Promise<OwnSessionEnding> {
+    const record = await this.own(principal, projectId, id);
+    const made = record.repository && record.prepared && await repo.directoryExists(record.cwd);
+    const state = made ? await repo.workingState(record.cwd) : null;
+    const hooks = this.deps.hooks ?? {};
+    return { changes: state?.changes ?? null, tree: state?.tree ?? null,
+      unpushed: made ? await repo.unpushed(record.cwd, record.branch, record.baseCommit) : 0,
+      checks: await hooks.latestCheck?.(projectId, record.sessionId) ?? null,
+      services: await hooks.services?.(projectId, record.sessionId) ?? [],
+      terminals: await hooks.openTerminals?.(projectId, record.sessionId) ?? [] };
+  }
+
+  async end(principal: Principal, projectId: string, id: string, request: OwnSessionEndRequest): Promise<OwnSession> {
+    this.requireWrite();
+    const before = await this.own(principal, projectId, id);
+    const repeat = await this.read(projectId, records => records.operation(request.operationId));
+    let state: repo.WorkingState | null = null;
+    if (!repeat && request.how !== "keep") {
+      if (before.repository && before.prepared && await repo.directoryExists(before.cwd)) state = await repo.workingState(before.cwd);
+      if (request.expectedTree !== (state?.tree ?? null)) fail("CHANGES_MOVED", "改动在你看的时候又变了，再看一眼。");
+      if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
+      if (request.how === "pull_request" && !before.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+    }
+    const messageId = stepId("own-pull-request", projectId, id, request.operationId);
+    await this.apply(projectId, id, request.operationId, "end", request, async record => {
+      if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+      if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
+      if (request.how === "keep") {
+        if (record.state !== "open" && record.state !== "kept") fail("INVALID_STATE", "这个会话现在只能结束，留不下来。");
+        return { ...record, state: "kept", endHow: null, problem: null, pullRequestMessageId: null };
+      }
+      if (request.how === "pull_request" && record.state === "failed") fail("INVALID_STATE", "这个会话没建起来，建不了 PR。");
+      return { ...record, state: "ending", endHow: request.how, problem: null,
+        pullRequestMessageId: request.how === "pull_request" ? messageId : null };
+    });
+    if (request.how === "keep") await this.deps.hooks?.closeTerminals?.(projectId, before.sessionId, "kept");
+    else if (request.how === "pull_request") await this.ask(principal, before, messageId);
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  /** Commit and open a pull request without ending. */
+  async pullRequest(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
+    this.requireWrite();
+    const record = await this.own(principal, projectId, id);
+    const messageId = stepId("own-pull-request", projectId, id, operationId);
+    await this.apply(projectId, id, operationId, "pull_request", null, async current => {
+      if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+      if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
+      return { ...current, state: "open", problem: null, pullRequestMessageId: messageId };
+    });
+    await this.ask(principal, record, messageId);
+    this.kick(projectId, id);
+    return this.get(principal, projectId, id);
+  }
+
+  /** The fixed words, said with an ID made from the request, so a repeat says nothing twice. */
+  private async ask(principal: Principal, record: OwnSessionRecord, messageId: string) {
+    await this.deps.say(principal, record.projectId, record.seatId,
+      { messageId, operationId: messageId, content: ownSessionPullRequestText, whenBusy: "queue" });
+  }
+
+  // ---- the work that goes on ----
+
+  async tick(): Promise<void> {
+    if (this.stopped || !this.deps.canWrite()) return;
+    try {
+      const records = await this.deps.records();
+      for (const record of records) if (record.state === "preparing" || record.state === "ending" || record.pullRequestMessageId)
+        this.kick(record.projectId, record.id);
+      if (Date.now() - this.cleanedAt > 3_600_000) {
+        this.cleanedAt = Date.now();
+        for (const path of new Set(records.flatMap(value => value.repository ? [value.repository.path] : [])))
+          await repo.dropOldDiscarded(path, new Date()).catch(() => undefined);
+      }
+    } catch (error) { console.error(`Own sessions could not be looked at: ${said(error)}`); }
+  }
+  /** One piece of work per Session at a time. */
+  kick(projectId: string, id: string): Promise<void> {
+    const key = `${projectId}\u0000${id}`;
+    const busy = this.running.get(key);
+    if (busy) return busy;
+    if (this.stopped) return Promise.resolve();
+    const work = this.advance(projectId, id).catch(error => {
+      if (!(error instanceof DomainError && error.code === "VERSION_CONFLICT")) console.warn(`Own session work failed: ${said(error)}`);
+    }).finally(() => this.running.delete(key));
+    this.running.set(key, work);
+    return work;
+  }
+
+  private async principal(record: OwnSessionRecord): Promise<Principal | null> {
+    return (await this.deps.identities()).filter(entry => entry.actorId === record.owner && entry.projectIds.includes(record.projectId))
+      .map(principalFromAuthEntry).find(entry => hasPermission(entry, record.projectId, "session")) ?? null;
+  }
+
+  private async advance(projectId: string, id: string): Promise<void> {
+    const record = await this.record(projectId, id);
+    if (record.state === "preparing") await this.prepare(record);
+    else if (record.state === "ending") await this.finish(record);
+    else if (record.pullRequestMessageId) await this.checkPullRequest(record);
+  }
+
+  private async prepare(input: OwnSessionRecord): Promise<void> {
+    const config = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === input.projectId);
+    const principal = await this.principal(input);
+    if (!config || !principal) return;
+    let record = input;
+    if (!record.prepared) {
+      try {
+        await repo.makeWorkingCopy({ mode: record.mode, repository: record.repository?.path ?? null, cwd: record.cwd,
+          branch: record.branch, baseCommit: record.baseCommit });
+        const prepare = config.repositories.find(value => value.id === record.repository?.id)?.prepare;
+        if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare);
+      } catch (error) { await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` }); return; }
+      record = await this.move(record, { prepared: true });
+      if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
+    }
+    await this.deps.refresh();
+    const facts = () => this.read(record.projectId, async (_, reader) => ({
+      session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
+    let { session, seat } = await facts();
+    if (!session) {
+      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
+      const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
+        sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
+        model: record.model, sandbox: "danger-full-access", approvalPolicy: "never" });
+      if (result.status !== "applied") { await this.move(record, { state: "failed", problem: `会话没开成：${result.message.slice(0, 500)}` }); return; }
+      ({ session, seat } = await facts());
+    }
+    if (!session) return;
+    // The seat takes the Session as soon as there is one: the words waiting there go out when it is ready.
+    if (seat && seat.currentSessionId !== record.sessionId) {
+      await this.deps.uow.transaction(record.projectId, tx => tx.seats!.changeSession({ seatId: record.seatId, sessionId: record.sessionId,
+        at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
+        operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] }));
+    }
+    if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
+    else if (session.state === "ready") {
+      // Speaking into a running Turn needs the Role and the Session to know each other; that is written with the state.
+      await this.deps.uow.transaction(record.projectId, async tx => {
+        const role = await tx.getRole(record.roleId);
+        await tx.addSessionBinding({ projectId: record.projectId, id: this.deps.newId(), roleId: record.roleId, sessionId: record.sessionId,
+          roleRevisionId: role!.currentRevisionId, actorId: record.owner, note: "使用者自己开的会话", createdAtUtc: this.deps.now() });
+        if (!await store(tx).update({ ...record, state: "open", problem: null, version: record.version + 1 }))
+          throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
+      });
+      this.deps.nudge();
+    } else this.deps.nudge();
+  }
+
+  /** Whether the Turn that was asked for is over, and what the seat says of the words. */
+  private async asked(record: OwnSessionRecord, messageId: string): Promise<"waiting" | "over" | "lost"> {
+    return this.read(record.projectId, async (records, reader) => {
+      const message = await reader.seats?.message(messageId);
+      if (!message) return "lost";
+      if (message.state === "held") return "waiting";
+      if (message.state !== "sent") return "over";
+      if (message.delivery === "interjected") return await records.activity(record.sessionId) === "idle" ? "over" : "waiting";
+      const processing = await reader.sessionMessages?.getSessionMessageProcessing(message.sessionMessageId!);
+      return processing && !ACTIVE_TURN.includes(processing.state) ? "over" : "waiting";
+    });
+  }
+
+  private async checkPullRequest(record: OwnSessionRecord): Promise<void> {
+    const messageId = record.pullRequestMessageId!;
+    let turn = await this.asked(record, messageId);
+    if (turn === "lost") {
+      // Written down but not said: the service stopped in between.
+      const principal = await this.principal(record);
+      if (principal) await this.ask(principal, record, messageId);
+      return;
+    }
+    if (turn === "waiting") return;
+    const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
+    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null });
+    else await this.move(record, { pullRequestMessageId: null, problem: `没建成 PR：${facts.missing}`,
+      ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
+  }
+
+  /** Ends a Session: stop its Turn, close its terminals and itself, then take the worktree away. Nothing is lost on the way. */
+  private async finish(record: OwnSessionRecord): Promise<void> {
+    if (record.pullRequestMessageId) { await this.checkPullRequest(record); return; }
+    const principal = await this.principal(record);
+    if (!principal) return;
+    await this.deps.hooks?.closeTerminals?.(record.projectId, record.sessionId, "session_ended");
+    const facts = await this.read(record.projectId, async (records, reader) => ({
+      session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
+      turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
+    if (facts.session && facts.activity === "working") {
+      for (const message of facts.turns) {
+        const processing = await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessageProcessing(message.id));
+        if (processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
+        await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
+          operationId: stepId("own-stop", record.projectId, processing.id), messageId: message.id, sessionId: record.sessionId,
+          processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
+          expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
+      }
+      return;
+    }
+    if (facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown") {
+      if (facts.session.state === "ready") await this.deps.execute(principal, { type: "runtime.session.close", projectId: record.projectId,
+        operationId: stepId("own-close", record.projectId, record.sessionId, String(facts.session.version)), sessionId: record.sessionId,
+        expectedVersion: facts.session.version, reason: "使用者结束了这个会话" });
+      this.deps.nudge();
+      return;
+    }
+    if (record.repository && await repo.directoryExists(record.cwd)) {
+      // A worktree that was never finished holds nothing of the user's.
+      const state = record.prepared ? await repo.workingState(record.cwd) : null;
+      if (state?.dirty) await repo.keepDiscarded(record.cwd, record.id, state.tree);
+      await repo.removeWorkingCopy(record.repository.path, record.cwd, state ? state.dirty : true);
+    } else if (!record.repository) await repo.removeWorkingCopy(null, record.cwd, false);
+    await this.move(record, { state: "ended", problem: null, lastAt: this.deps.now() });
+    await this.deps.refresh();
+  }
+}
