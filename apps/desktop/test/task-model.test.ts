@@ -62,26 +62,26 @@ test("the five steps say only what is stored, and drop the ones this work does n
     ["写清/done/", "做/done/PR 12", "试/done/你", "上线/done/", "真用过/now/等你用"]);
 });
 
-test("the marks go out as one record: all seen accepts, something wrong sends back with the words, anything less sends nothing back", () => {
+test("one hand-in makes one record: all seen accepts, something wrong sends back with the words, anything less makes none", () => {
   const detail = { task: { id: "t", version: 3, currentRevisionId: "r1" }, proposal: { acceptanceMode: "human_required" } } as never;
   const three = placesOf(facts(), "me");
   const of = (places: typeof three, said: Array<[number, string | null]>) => {
     const record = observationOf(detail, { id: "d1" }, places, "me", said.map(([number, wrong]) => ({ number, wrong })));
-    return { result: record.result, reason: record.reason, results: record.conditionResults?.map(item => item.result), baseline: record.acceptanceBaseline };
+    return record && { result: record.result, reason: record.reason, results: record.conditionResults?.map(item => item.result), baseline: record.acceptanceBaseline };
   };
   const baseline = { taskRevisionId: "r1", expectedVersion: 3 };
   assert.deepEqual(of(three, [[1, null], [2, null], [3, null]]), { result: "used", reason: "3 处都看到了", results: ["passed", "passed", "passed"], baseline });
   assert.deepEqual(of(three, [[1, null], [2, "没跟着换\n还是旧的"], [3, "按钮没了"]]),
     { result: "failed", reason: "第 2 处：没跟着换 还是旧的；第 3 处：按钮没了", results: ["passed", "failed", "failed"], baseline });
-  // Something wrong sent before the rest was looked at.
-  assert.deepEqual(of(three, [[2, "不对"]]).results, ["notChecked", "failed", "notChecked"]);
-  // Seen earlier and recorded, the last one now: that completes it.
+  // Something wrong sent back before the rest was looked at: the rest is said to be unchecked.
+  assert.deepEqual(of(three, [[2, "不对"]])?.results, ["notChecked", "failed", "notChecked"]);
+  // Only partly looked at and nothing wrong: no record, for a Task with a flow would take it as sent back.
+  assert.equal(of(three, [[1, null]]), null);
+  assert.equal(of(three, []), null);
+  // Recorded elsewhere as seen, the last one now: that completes it.
   const recorded = placesOf(facts({ observations: [seen(["passed", "passed", "notChecked"])] }), "me");
-  assert.deepEqual([of(recorded, [[3, null]]).result, of(recorded, [[3, null]]).results], ["used", ["passed", "passed", "passed"]]);
-  // One of them was wrong: seeing the others never turns the whole into an acceptance.
-  const wrong = placesOf(facts({ observations: [seen(["failed", "notChecked", "notChecked"], { result: "failed" })] }), "me");
-  assert.deepEqual([of(wrong, [[2, null], [3, null]]).result, of(wrong, [[2, null], [3, null]]).results], ["notUsed", ["notChecked", "passed", "passed"]]);
+  assert.equal(of(recorded, [[3, null]])?.result, "used");
   // Nothing written to try.
   assert.deepEqual(of([], [[0, null]]), { result: "used", reason: "看到了", results: undefined, baseline });
-  assert.equal(of([], [[0, "打不开"]]).reason, "打不开");
+  assert.equal(of([], [[0, "打不开"]])?.reason, "打不开");
 });

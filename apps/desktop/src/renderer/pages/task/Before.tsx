@@ -6,17 +6,24 @@ import { unwritten, type Facts } from "./model";
 /** Words said to an agent from here: `to` its name, `send` resolves to why it did not get there, or null. */
 export interface Tell { to: string; send: (words: string) => Promise<string | null> }
 
+/** What was already said from here, while the window lives: the same words are not sent a second time. */
+const said = new Set<string>();
+
 function Told({ tell, words, children }: { tell: Tell; words: string; children: ReactNode }) {
-  const [state, setState] = useState<"idle" | "sending" | "told">("idle"), [trouble, setTrouble] = useState<string | null>(null);
+  const key = `${tell.to}:${words}`;
+  const [state, setState] = useState<"idle" | "sending" | "told">(said.has(key) ? "told" : "idle"), [trouble, setTrouble] = useState<string | null>(null);
   const press = async () => {
+    if (said.has(key)) return;
+    said.add(key);
     setState("sending"); setTrouble(null);
     const why = await tell.send(words);
+    if (why) said.delete(key);
     setState(why ? "idle" : "told"); setTrouble(why);
   };
   return (
     <span className="flex flex-none items-center gap-2">
       {trouble && <span role="alert" className="text-label text-warning">{trouble}</span>}
-      {state === "told" ? <span role="status" className="text-label text-text-secondary">说给{tell.to}了</span>
+      {state === "told" ? <span role="status" className="text-label text-text-secondary">已跟{tell.to}说</span>
         : <button type="button" disabled={state === "sending"} onClick={() => void press()} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
     </span>
   );
@@ -49,7 +56,7 @@ export function Before({ detail, owner, trier, writer, leader }: {
   const written = [
     ...conditions || detail.revision.acceptance.trim() ? [] : [{ ok: false, words: "还没写怎样算完成" }],
     ...missing.map(item => ({ ok: false, words: `第 ${item.number} 条没写${item.missing === "how" ? "怎么试" : "应该看到什么"}` })),
-  ].map(row => ({ ...row, end: writer ? <Told tell={writer} words={`任务“${title}”${row.words}，请补上。`}>让{writer.to}补上</Told> : undefined }));
+  ].map(row => ({ ...row, end: writer ? <Told key={row.words} tell={writer} words={`任务“${title}”${row.words}，请补上。`}>让{writer.to}补上</Told> : undefined }));
   const who = [
     owner ? { ok: true, words: `${owner}做` } : { ok: false, words: "还没定谁做" },
     trier ? { ok: true, words: `${trier}来试` } : { ok: false, words: "还没定谁来试" },

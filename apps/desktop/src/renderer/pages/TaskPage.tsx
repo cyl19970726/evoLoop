@@ -8,7 +8,7 @@ import { acceptanceConditions, taskOpinionPrompt, type TaskDetail } from "@evolo
 import { ExternalLink } from "lucide-react";
 import type { TeamMember } from "../../shared/team";
 import { dayOf } from "../../shared/day";
-import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
+import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import { AgentPage } from "./AgentPage";
 import { Age, NothingYet } from "./ReadState";
@@ -18,11 +18,12 @@ import { Before, type Tell } from "./task/Before";
 import { observationOf, type Said } from "./task/judge";
 import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, stepsOf, unwritten, type Phase } from "./task/model";
 import { Records } from "./task/Records";
-import { Review, type Judged } from "./task/Review";
+import { Review, type Handed, type Judged } from "./task/Review";
 import { SentBack } from "./task/SentBack";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
 import { Use } from "./task/Use";
+import { checking, notReceived, useKeptOperation, useWaiting } from "./task/useWaiting";
 
 type Back = { name: string; go: () => void };
 
@@ -46,7 +47,7 @@ function useNow(): number {
 const reply = async (spaceId: string, command: { type: "observation.record" | "task.liveUse.record" } & Record<string, unknown>): Promise<Judged> => {
   const answer = await ask("command.run", { spaceId, command });
   if (!answer.ok) return { status: "refused", why: refusalWords(answer.error) };
-  return answer.value.status === "applied" ? { status: "applied" } : answer.value.status === "unconfirmed" ? { status: "unconfirmed" }
+  return answer.value.status === "applied" ? { status: "applied" } : answer.value.status === "unconfirmed" ? { status: "unconfirmed", operationId: answer.value.operationId }
     : { status: "refused", why: refusalWords(answer.value.error) };
 };
 
@@ -97,36 +98,39 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const conditions = acceptanceConditions(detail.revision.acceptance);
   const opinion = proposal?.acceptancePurpose === "opinion" ? taskOpinionPrompt(task.content) : null;
   const asked = places.length ? places : [{ number: 0, how: "看一下交付的东西", expect: null, mine: null, said: null }];
+  // What was marked for an earlier delivery or wording of the Task and never handed in counts for nothing: said once, and let go.
+  const marks = useTaskCheck({ taskId, deliveryId: delivery?.id ?? "none", taskRevisionId: detail.revision.id });
+  const [voided, setVoided] = useState(false);
+  useEffect(() => { if (marks.stale) { setVoided(true); marks.dropStale(); } }, [marks]);
+
   const [sent, setSent] = useState<{ delivery: string; words: string } | null>(null);
   // What was said to be wrong, while it is being made sure that the author got it.
-  const [check, setCheck] = useState<{ delivery: string; words: string } | null>(null), answered = useRef<object | null>(null);
+  const [chasing, setChasing] = useState<{ delivery: string; words: string } | null>(null), answered = useRef<object | null>(null);
   const author = task.owner ? name(task.owner) : "作者";
   /** Says it to the author in their Session, where the service does not send it back by itself. */
   const passOn = async (delivery: string, words: string) => {
     const told = !!sessionId && mayMessage && (await ask("chat.send", { spaceId, target: { sessionKey: `owned:${sessionId}` }, content: `任务“${task.title}”不对：${words}` })).ok;
-    setSent({ delivery, words: told ? `发给${author}了` : `记下了，还没发给${author}` });
+    // Named by who holds the Session the words went to: a Role may have several.
+    const to = members.find(member => member.sessionIds.includes(sessionId ?? ""))?.name ?? author;
+    setSent({ delivery, words: told ? `发给${to}了` : `还没发给${to}` });
   };
   const latest = useRef(passOn);
   latest.current = passOn;
   const onSentBack = useCallback((sentBack: boolean) => {
-    if (!check || answered.current === check) return;
-    answered.current = check;
-    setCheck(null);
-    if (sentBack) setSent({ delivery: check.delivery, words: `已经退回给${author}` });
-    else void latest.current(check.delivery, check.words);
-  }, [check, author]);
-  const send = async (said: Said[]): Promise<Judged> => {
-    if (!delivery) return { status: "refused", why: "没有可看的交付。" };
-    const before = (detail.observations ?? []).some(item => item.deliveryId === delivery.id && item.result === "failed");
+    if (!chasing || answered.current === chasing) return;
+    answered.current = chasing;
+    setChasing(null);
+    if (sentBack) setSent({ delivery: chasing.delivery, words: `已经退回给${author}` });
+    else void latest.current(chasing.delivery, chasing.words);
+  }, [chasing, author]);
+  const submit = async (said: Said[]): Promise<{ how: Judged; handed: Handed }> => {
+    const record = delivery && observationOf(detail, delivery, conditions.length ? places : [], me, said);
+    if (!record) return { how: { status: "refused", why: "还没看完，交不了。" }, handed: { result: "", reason: "" } };
     setJudged(delivery.id);
-    const record = observationOf(detail, delivery, conditions.length ? places : [], me, said);
-    const how = await reply(spaceId, record);
-    if (how.status !== "applied" || record.result !== "failed") return how;
-    // The service sends a delivery back once: what is wrong after that is told to the author directly.
-    if (before) await passOn(delivery.id, record.reason);
-    else setCheck({ delivery: delivery.id, words: record.reason });
-    return how;
+    return { how: await reply(spaceId, record), handed: { result: record.result, reason: record.reason } };
   };
+  const accepted = (handed: Handed) => { if (delivery && handed.result === "failed") setChasing({ delivery: delivery.id, words: handed.reason }); };
+  const arrived = (handed: Handed) => (detail.observations ?? []).some(item => item.deliveryId === delivery?.id && item.observer === me && item.result === handed.result && item.reason === handed.reason);
   const others = othersSaw(detail, me).map(item => ({ id: item.id, who: name(item.observer), words: item.reason, good: item.result === "used" }));
 
   // ---- The two sides ---------------------------------------------------------------------------------------------------------------------------
@@ -166,19 +170,20 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
           <button type="button" onClick={() => setShown(phase)} className="rounded-sm font-semibold underline-offset-4 hover:underline">看现在的</button>
         </p>
       )}
-      {check && <SentBack deliveryId={check.delivery} onAnswer={onSentBack} />}
+      {voided && <p role="status" className="flex-none border-b border-border bg-selected px-5 py-1.5 text-label">这件任务要看的换过了，之前点的没交出去，作废了</p>}
+      {chasing && <SentBack deliveryId={chasing.delivery} onAnswer={onSentBack} />}
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col`}>
-              {opinion ? <Opinion question={opinion} online={online} onSay={words => reply(spaceId, { type: "observation.record", taskId, deliveryId: delivery!.id, observer: me, observerKind: "human",
+              {opinion ? <Opinion taskId={taskId} question={opinion} online={online} arrived={words => arrived({ result: "used", reason: words })} onSay={words => reply(spaceId, { type: "observation.record", taskId, deliveryId: delivery!.id, observer: me, observerKind: "human",
                   result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } })} />
-                : <Review key={delivery!.id} taskId={taskId} deliveryId={delivery!.id} taskRevisionId={delivery!.taskRevisionId} places={asked} others={others} online={online}
-                    sent={sent && sent.delivery === delivery!.id ? sent.words : null} onSend={send} onStory={() => setChosen("spec")} />}
+                : <Review key={delivery!.id} taskId={taskId} check={marks} places={asked} others={others} online={online}
+                    sent={sent && sent.delivery === delivery!.id ? sent.words : null} arrived={arrived} onSubmit={submit} onAccepted={accepted} onStory={() => setChosen("spec")} />}
             </div>
           ) : lead === "use" ? (
             <div className={column}>
-              <Use records={records} asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} name={name} day={day} onUse={liveUse} />
+              <Use taskId={taskId} me={me} records={records} asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
@@ -213,26 +218,36 @@ function Bar({ tabs }: { tabs: ReadonlyArray<readonly [string, string]> }) {
 }
 
 /** A Task that asks for an opinion has one question and no checklist. */
-function Opinion({ question, online, onSay }: { question: { context: string; question: string }; online: boolean; onSay: (words: string) => Promise<Judged> }) {
-  const [words, setWords] = useState(""), [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+function Opinion({ taskId, question, online, arrived, onSay }: { taskId: string; question: { context: string; question: string }; online: boolean;
+  arrived: (words: string) => boolean; onSay: (words: string) => Promise<Judged> }) {
+  const [out, keep] = useKeptOperation(`opinion:${taskId}`);
+  const [words, setWords] = useState(out?.said[0] ?? ""), [busy, setBusy] = useState(false), [said, setSaid] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+  const locked = busy || !!out;
+  useWaiting(out?.operationId ?? null, !!out && arrived(out.said[0]!), {
+    done: () => { keep(null); setSaid(true); },
+    refused: why => { keep(null); setTrouble(why); },
+    lost: () => { keep(null); setTrouble(notReceived); },
+  }, taskId);
   const say = async () => {
-    if (busy || !words.trim()) return;
+    if (locked || !words.trim()) return;
     setBusy(true); setTrouble(null);
     const how = await onSay(words.trim());
     setBusy(false);
     if (how.status === "applied") setSaid(true);
-    else setTrouble(how.status === "unconfirmed" ? "还没确认收到，正在核对。" : how.why);
+    else if (how.status === "unconfirmed") keep({ operationId: how.operationId, said: [words.trim()] });
+    else setTrouble(how.why);
   };
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-heading">请你给意见</h2>
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>
-      {said ? <p role="status" className="font-semibold">记下了</p> : <>
-        <textarea aria-label="你的意见" value={words} rows={4} maxLength={4000} readOnly={busy} onChange={event => setWords(event.target.value)}
+      {said ? <p role="status" className="font-semibold">好了</p> : <>
+        <textarea aria-label="你的意见" value={words} rows={4} maxLength={4000} readOnly={locked} onChange={event => setWords(event.target.value)}
           className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        <button type="button" disabled={!words.trim() || busy || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
+        <button type="button" disabled={!words.trim() || locked || !online} onClick={() => void say()} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
       </>}
+      {out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
     </div>
   );
