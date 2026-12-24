@@ -59,11 +59,10 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         const done = await write(["terminal", sessionId, command ?? null], operationId => ask("terminal.open", { ...at, open: { operationId, cols: 80, rows: 24, ...command ? { command } : {} } }));
         return done.ok ? { id: done.value.id } : done.refused;
       },
+      running: async id => { const reply = await ask("terminal.running", { ...at, id }); return reply.ok ? reply.value.items : { message: reply.error.message }; },
       close: async id => { const reply = await ask("terminal.close", { ...at, id }); return reply.ok ? null : { message: reply.error.message }; },
-      watch: (id, listener) => window.evoloop.subscribe({ kind: "terminal", ...at, id }, push => {
-        // Kept output sent again is marked by the main process; the screen's answers to it must not reach the shell.
-        listener(push.kind === "data" ? { kind: "data", bytes: push.bytes, replayed: (push as { replay?: boolean }).replay === true } : push);
-      }),
+      watch: (id, listener) => window.evoloop.subscribe({ kind: "terminal", ...at, id }, listener),
+      // What did not reach the shell is said by the `unsent` push, not by this answer.
       input: (id, data) => void ask("terminal.input", { ...at, id, data }),
       resize: (id, cols, rows) => void ask("terminal.resize", { ...at, id, cols, rows }),
     };

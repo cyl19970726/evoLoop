@@ -237,9 +237,15 @@ export async function fakeService(port = 0): Promise<FakeService> {
     settle(result) { const [last] = [...operations.keys()].slice(-1); operations.set(last!, { operationId: last, ...result }); },
     drop() { for (const res of streams.keys()) res.destroy(); streams.clear(); },
     connections: () => streams.size,
-    close: () => new Promise(done => { server.closeAllConnections(); server.close(() => done()); }),
+    close: () => new Promise(done => { for (const socket of upgraded) socket.destroy(); server.closeAllConnections(); server.close(() => done()); }),
   };
-  server.on("upgrade", (request, socket) => service.upgrade ? service.upgrade(request, socket) : socket.destroy());
+  // Node does not count them among its connections once upgraded: closing would wait for them for ever.
+  const upgraded = new Set<Duplex>();
+  server.on("upgrade", (request, socket) => {
+    upgraded.add(socket);
+    socket.on("close", () => upgraded.delete(socket));
+    if (service.upgrade) service.upgrade(request, socket); else socket.destroy();
+  });
   await new Promise<void>(done => server.listen(port, "127.0.0.1", done));
   service.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return service;

@@ -36,6 +36,7 @@ const io: SceneIO = {
   terminals: given.noTerminals ? null : {
     list: async () => given.terminalsOff ? { off: given.terminalsOff } : [...terminals],
     open: async command => { const id = `t${terminals.length + 1}`; terminals.push({ id, title: `终端 ${terminals.length + 1}`, state: "open" }); note("terminal.open", command ?? null); return { id }; },
+    running: async () => given.running ?? [],
     close: async id => { terminals.splice(terminals.findIndex(item => item.id === id), 1); note("terminal.close", id); return null; },
     watch: (id, listener) => { note("terminal.watch", id); watching.set(id, listener); listener({ kind: "state", state: "open" }); listener({ kind: "data", bytes: new TextEncoder().encode(given.replay ?? "$ echo \u001b[32mok\u001b[0m\r\nok\r\n中文一行\r\n$ "), replayed: !!given.replay }); return () => { note("terminal.leave", id); watching.delete(id); }; },
     input: (id, data) => note("terminal.input", id, data),

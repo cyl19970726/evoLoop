@@ -1,5 +1,5 @@
 import type { Terminal, TerminalList, TerminalOpenRequest } from "@evoloop/contracts/terminal";
-import type { TerminalPush } from "../shared/terminal";
+import type { TerminalPush, TerminalRunning } from "../shared/terminal";
 import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
@@ -11,7 +11,7 @@ import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
-import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, terminalFits, terminalsFit } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
@@ -254,9 +254,13 @@ export class Space {
     return touched;
   }
 
+  private wasOffline = false;
   private linkChanged(view: LinkView): void {
     if (this.closed) return;
     if (view.state !== "online") this.running.clear();
+    // Once, as it goes: what is typed must not wait in a connection for a network that is not there.
+    if (view.state === "offline" && !this.wasOffline) this.terminals.drop();
+    this.wasOffline = view.state === "offline";
     this.deps.onLink(view);
     this.chats.linkChanged();
     for (const item of this.open.values()) {
@@ -493,13 +497,15 @@ export class Space {
   // ---- Terminals of one's own sessions -------------------------------------------------------------------------------------------
 
   watchTerminal(sessionId: string, id: string, listener: (push: TerminalPush) => void): () => void { return this.terminals.watch(sessionId, id, listener); }
-  typeInTerminal(sessionId: string, id: string, data: string): void { this.terminals.input(sessionId, id, data); }
+  typeInTerminal(sessionId: string, id: string, data: string): Promise<boolean> { return this.terminals.input(sessionId, id, data); }
+  dropTerminals(): void { this.terminals.drop(); }
   resizeTerminal(sessionId: string, id: string, cols: number, rows: number): void { this.terminals.resize(sessionId, id, { cols, rows }); }
   listTerminals(sessionId: string): Promise<Reply<TerminalList>> { return this.ask("terminals", `/sessions/${sessionId}/terminals`, terminalsFit); }
   async openTerminal(sessionId: string, request: TerminalOpenRequest): Promise<Reply<Terminal>> {
     const reply = await this.act<Terminal>(`/sessions/${sessionId}/terminals`, request);
     return !reply.ok || terminalFits(reply.value) ? reply : { ok: false, error: this.unfit("terminal").failure };
   }
+  runningInTerminal(sessionId: string, id: string): Promise<Reply<TerminalRunning>> { return this.ask("terminalRunning", `/sessions/${sessionId}/terminals/${id}/running`, runningFits); }
   async closeTerminal(sessionId: string, id: string): Promise<Reply<null>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有关。" } };
     try { await this.deps.api.remove(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/terminals/${id}`)); return { ok: true, value: null }; }

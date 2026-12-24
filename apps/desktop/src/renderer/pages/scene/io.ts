@@ -6,6 +6,7 @@ import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
+import type { TerminalPush } from "../../../shared/terminal";
 import type { PickedElement } from "./pointed";
 
 export type { PreviewState };
@@ -29,17 +30,14 @@ export interface Refused { message: string }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
 export interface TerminalInfo { id: string; title: string; state: "open" | "exited" }
-export type TerminalEvent =
-  /** What is on screen is from before: what follows starts over. */
-  | { kind: "reset" }
-  /** `replayed`: sent again from what the service kept (the first bytes after `ready`, contracts/terminal.ts), not new. */
-  | { kind: "data"; bytes: Uint8Array; replayed: boolean }
-  /** `elsewhere`: another connection took it over, and this one does not take it back. */
-  | { kind: "state"; state: "connecting" | "open" | "lost" | "exited" | "elsewhere"; code?: number };
+/** As the main process sends it (shared/terminal.ts). */
+export type TerminalEvent = TerminalPush;
 export interface Terminals {
   /** `off`: the service opens none for this Session, and why, in its words. */
   list(): Promise<TerminalInfo[] | Refused | { off: string }>;
   open(command?: string): Promise<{ id: string } | Refused>;
+  /** What closing would end besides the shell. */
+  running(id: string): Promise<Array<{ pid: number; name: string }> | Refused>;
   close(id: string): Promise<Refused | null>;
   /** Watching attaches; leaving detaches and closes nothing. */
   watch(id: string, listener: (event: TerminalEvent) => void): () => void;

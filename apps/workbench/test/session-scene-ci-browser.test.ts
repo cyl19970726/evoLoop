@@ -468,6 +468,27 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   await page.evaluate(() => (window as any).h.terminal("t1", { kind: "state", state: "elsewhere" }));
   await page.getByText("这个终端在别处打开了").waitFor();
+  const say = (event: unknown) => page.evaluate((next: unknown) => (window as any).h.terminal("t1", next), event);
+  await say({ kind: "state", state: "lost", reason: "服务正在重启。" });
+  await page.getByText("服务正在重启。").waitFor();
+  await say({ kind: "state", state: "open" });
+  await say({ kind: "command", code: 1 });
+  await page.getByText("要跑的那条命令结束了（退出码 1）").waitFor();
+  // What was typed and lost is said, until something is typed again.
+  await say({ kind: "unsent" });
+  const lost = page.getByText("刚才打的可能没送到，没有补发。");
+  await lost.waitFor();
+  await page.locator(".xterm-helper-textarea").press("a");
+  await lost.waitFor({ state: "detached" });
+  // Nothing running inside: closed at once. Something running: named first.
+  const busy = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }], running: [{ pid: 7, name: "node" }] }));
+  await busy.getByRole("button", { name: "关掉这个终端" }).click();
+  await busy.getByText("里面还在跑：node（进程 7）。关掉会一起停。").waitFor();
+  assert.deepEqual(await calls(busy, "terminal.close"), []);
+  await busy.getByRole("group", { name: "关掉终端前" }).getByRole("button", { name: "关掉" }).click();
+  await until(async () => (await calls(busy, "terminal.close")).length === 1, "not closed");
+  await page.getByRole("button", { name: "关掉这个终端" }).click();
+  await until(async () => (await calls(page, "terminal.close")).length === 1, "an idle one is not closed at once");
 });
 
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {

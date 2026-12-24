@@ -109,7 +109,10 @@ function coloured(screen: object): void {
 
 function Screen({ terminals, terminal, picked, typed, open }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void }) {
   const host = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<{ state: string; code?: number }>({ state: "connecting" });
+  const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
+  // How the command it was opened for ended, and whether something typed was lost on the way.
+  const [ran, setRan] = useState<number | null>(null);
+  const [unsent, setUnsent] = useState(false);
   const [failed, setFailed] = useState(false);
   const latest = useRef({ picked, typed, open });
   latest.current = { picked, typed, open };
@@ -139,15 +142,17 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
         if (event.kind === "data" && event.replayed) { replaying += 1; screen.write(event.bytes, () => { replaying -= 1; }); }
         else if (event.kind === "data") screen.write(event.bytes);
         else if (event.kind === "reset") screen.reset();
-        else setState({ state: event.state, ...event.code === undefined ? {} : { code: event.code } });
+        else if (event.kind === "command") setRan(event.code);
+        else if (event.kind === "unsent") setUnsent(true);
+        else setState(event);
       });
       terminals.resize(id, screen.cols, screen.rows);
       screen.onResize(size => terminals.resize(id, size.cols, size.rows));
       const released = () => { if (screen.hasSelection() && screen.getSelection().trim()) latest.current.picked(screen.getSelection()); };
       element.addEventListener("pointerup", released);
       // A key or a paste here is for the shell: the person has gone on. By the key itself, since the screen also sends things nobody typed.
-      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) latest.current.typed(); };
-      const pasted = () => latest.current.typed();
+      const pressed = (event: KeyboardEvent) => { if (!event.metaKey && !["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) { setUnsent(false); latest.current.typed(); } };
+      const pasted = () => { setUnsent(false); latest.current.typed(); };
       element.addEventListener("keydown", pressed, true);
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
@@ -164,7 +169,10 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
     <>
       {state.state === "lost" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">连接断了，正在接回</p>}
       {state.state === "elsewhere" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">这个终端在别处打开了，这里不再跟着走。切走再切回来，就接回这里。</p>}
-      {state.state === "exited" && <p role="status" className="flex-none px-4 py-1 text-label text-text-secondary">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}</p>}
+      {state.state === "exited" ? <p role="status" className="flex-none px-4 py-1 text-small">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}{state.reason ? `：${state.reason}` : ""}</p>
+        : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
+        : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
+      {unsent && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">刚才打的可能没送到，没有补发。</p>}
       {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
@@ -221,7 +229,17 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
     setShown(now => ({ ...now, terminal: result.id }));
     await relist();
   };
+  // What closing would end with it is said before; with nothing inside it closes at once.
+  const [closing, setClosing] = useState<{ id: string; said: string } | null>(null);
+  const askToClose = async (id: string) => {
+    const found = await terminals?.running(id);
+    if (!found) return;
+    if (refused(found)) return setClosing({ id, said: `读不到里面还有什么在跑（${found.message}）。关掉会一起停。` });
+    if (!found.length) return close(id);
+    setClosing({ id, said: `里面还在跑：${found.map(item => `${item.name}（进程 ${item.pid}）`).join("、")}。关掉会一起停。` });
+  };
   const close = async (id: string) => {
+    setClosing(null);
     const result = await terminals?.close(id);
     if (result) setTrouble(result.message);
     setShown(now => ({ ...now, terminal: null }));
@@ -255,8 +273,13 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
             <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
               <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
               <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
-              <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void close(terminal.id)} />
+              <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void askToClose(terminal.id)} />
             </div>
+            {closing?.id === terminal.id && <div role="group" aria-label="关掉终端前" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+              <p className="min-w-0 flex-1 basis-60 text-small">{closing.said}</p>
+              <Button variant="primary" size="compact" onClick={() => void close(terminal.id)}>关掉</Button>
+              <Button variant="ghost" size="compact" onClick={() => setClosing(null)}>不关</Button>
+            </div>}
             <Screen key={terminal.id} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />

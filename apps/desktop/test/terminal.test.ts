@@ -1,6 +1,10 @@
 /** Terminals: what is typed and printed goes over one connection of the service's, which is made again when it is lost. */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { connect, createServer as listen, type AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
+import { Api } from "../src/main/api";
+import { Terminals } from "../src/main/terminals";
 import { requestHandler } from "../src/main/requests";
 import type { TerminalPush } from "../src/shared/terminal";
 import { client, Seen, service, signedIn, tempDir } from "./fixture/setup";
@@ -48,12 +52,18 @@ test("what is printed reaches the page in order, what is typed reaches the shell
   assert.deepEqual(await ask("terminal.resize", { ...of, cols: 120, rows: 30 }), { ok: true, value: null });
   const one = await connection(1);
   // Typed before there is a shell to hear it: not kept for later.
-  await ask("terminal.input", { ...of, data: "too soon\n" });
+  const early = watch();
+  early.leave();
+  assert.deepEqual(await ask("terminal.input", { ...of, data: "too soon\n" }), { ok: false, error: { code: "NOT_SENT", message: "刚才打的没送到。" } });
   one.side.say({ type: "ready", replayed: 6 });
-  one.side.send(Buffer.from("旧的"));
+  // What was kept and what is new can come in one piece: they are told apart by the count.
+  one.side.send(Buffer.from("旧的新的"));
   for (let line = 0; line < 50; line++) one.side.send(Buffer.from(`行 ${line}\r\n`));
   await seen.until(() => printed(seen).includes("行 49"));
-  assert.ok(printed(seen).startsWith("旧的行 0\r\n"));
+  assert.ok(printed(seen).startsWith("旧的新的行 0\r\n"));
+  const data = seen.all.flatMap(push => push.kind === "data" ? [push] : []);
+  assert.equal(Buffer.concat(data.filter(push => push.replayed).map(push => Buffer.from(push.bytes))).toString(), "旧的");
+  assert.equal(data[0]!.replayed, true);
   assert.ok(seen.all.filter(push => push.kind === "data").length < 10);
   assert.deepEqual(states(seen), ["connecting", "reset", "open"]);
   await ask("terminal.input", { ...of, data: "字".repeat(100_000) });
@@ -134,4 +144,98 @@ test("listing, opening and closing go to the service as they are asked", async t
   assert.deepEqual(await ask("terminal.close", of), { ok: true, value: null });
   for (const bad of [{ ...open, command: "a\nb" }, { ...open, cols: 0 }]) assert.equal((await ask("terminal.open", { ...at, open: bad }) as { ok: boolean }).ok, false);
   assert.ok(from.requests.some(path => path.endsWith(`/sessions/${session}/terminals/${terminal}`)));
+});
+
+/**
+ * What stands between this computer and the service. `silence` is a network that drops without a word: nothing gets through either way, and nobody
+ * is told. What had been written by then is held, as the system holds it on the sending computer: it arrives when the network is back if the
+ * connection was closed the ordinary way or not at all, and is thrown away only if it was reset.
+ */
+async function between(t: TestContext, to: number) {
+  let silent = false;
+  const passing: Array<() => void> = [], open = new Set<{ destroy(): void }>();
+  const server = listen(near => {
+    if (silent) return void near.destroy();
+    const far = connect(to, "127.0.0.1"), held: Buffer[] = [], back: Buffer[] = [];
+    let reset = false, ended = false;
+    open.add(near); open.add(far);
+    near.on("data", chunk => silent ? held.push(chunk) : far.write(chunk));
+    far.on("data", chunk => silent ? back.push(chunk) : near.write(chunk));
+    near.on("error", () => { reset = true; if (!silent) far.destroy(); });
+    near.on("end", () => { ended = true; if (!silent) far.end(); });
+    far.on("error", () => near.destroy());
+    far.on("end", () => near.end());
+    passing.push(() => {
+      if (reset) return void far.destroy();
+      if (held.length) far.write(Buffer.concat(held.splice(0)));
+      if (back.length && !near.destroyed) near.write(Buffer.concat(back.splice(0)));
+      if (ended) far.end();
+    });
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { for (const socket of open) socket.destroy(); server.close(); });
+  return { port: (server.address() as AddressInfo).port, silence: () => { silent = true; }, restore: () => { silent = false; for (const pass of passing.splice(0)) pass(); } };
+}
+
+test("what was typed while the network dropped without a word never runs: the connection is asked after, reset with what had not left, and the person is told", async t => {
+  const typed: Buffer[] = [], sides: ServerSide[] = [];
+  const server = createServer();
+  server.on("upgrade", (incoming, socket) => {
+    const side = accept(incoming, socket);
+    sides.push(side);
+    side.onData(bytes => typed.push(bytes));
+    side.say({ type: "ready", replayed: 0 });
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const network = await between(t, (server.address() as AddressInfo).port);
+  const api = new Api({ fetch, origin: `http://127.0.0.1:${network.port}`, token: "secret" });
+  const pushes: TerminalPush[] = [];
+  const terminals = new Terminals({ socket: () => api.socket("/io"), list: async () => null, beatMs: 100, answerMs: 150 });
+  t.after(() => terminals.stop());
+  terminals.watch(session, terminal, push => pushes.push(push));
+  while (!pushes.some(state("open"))) await settle(20);
+  const first = await terminals.input(session, terminal, "ls\r");
+  await settle(50);
+
+  network.silence();
+  // Before anybody can know: letters are written to the connection; a line with Enter waits to hear from it, and what is typed behind it waits too.
+  const letters = terminals.input(session, terminal, "deploy --now");
+  const enter = terminals.input(session, terminal, "\r");
+  const behind = terminals.input(session, terminal, "rm -r build\r");
+  const answers = await Promise.all([letters, enter, behind]);
+  // The network stays away long past the point where the connection is given up.
+  await settle(1500);
+  const after = await terminals.input(session, terminal, "deploy\r");
+  network.restore();
+  await settle(1000);
+  assert.equal(Buffer.concat(typed).toString(), "ls\r", "nothing typed into the silence arrives when the network is back");
+  assert.deepEqual([first, ...answers, after], [true, true, false, false, false]);
+  assert.ok(pushes.some(state("lost")));
+  assert.ok(pushes.some(push => push.kind === "unsent"));
+});
+
+test("the computer waking drops the connection at once; why the service closed one, how its command ended and what still runs in it are passed on", async t => {
+  const { app, ask, of, connection, watch, from } = await scene(t);
+  const before = from.routes!;
+  from.routes = (method, path, body) => method === "GET" && path === `/sessions/${session}/terminals/${terminal}/running`
+    ? { status: 200, body: { items: [{ pid: 4, name: "vite" }] } } : before(method, path, body);
+  assert.deepEqual(await ask("terminal.running", of), { ok: true, value: { items: [{ pid: 4, name: "vite" }] } });
+  const seen = watch(), one = await connection(1);
+  let gone = 0;
+  one.side.onClose(() => gone++);
+  one.side.say({ type: "ready", replayed: 0 });
+  await seen.until(state("open"));
+  app.woke();
+  await seen.until(state("lost"));
+  const two = await connection(2);
+  await settle(50);
+  assert.equal(gone, 1);
+  two.side.say({ type: "ready", replayed: 0 });
+  two.side.say({ type: "commandExit", code: 2 });
+  two.side.say({ type: "closed", reason: "会话结束了。" });
+  await seen.until(state("exited"));
+  assert.ok(seen.all.some(push => push.kind === "command" && push.code === 2));
+  assert.deepEqual(seen.last, { kind: "state", state: "exited", reason: "会话结束了。" });
+  seen.leave();
 });
