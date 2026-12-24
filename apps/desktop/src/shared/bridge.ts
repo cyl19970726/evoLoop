@@ -184,7 +184,9 @@ export type TopicMessage<T extends Topic> =
 /** The commands a page may send. The main process adds `projectId` and `operationId` and checks the whole against the service's own schema. */
 export const pageCommandTypes = ["decision.request.answer", "session.input.reply", "session.message.cancel", "runtime.session.recovery.resume",
   // Accepting a Delivery or sending it back, and what came of really using it. Never sent again by itself: `unconfirmed` is looked up like the others.
-  "observation.record", "task.liveUse.record"] as const;
+  "observation.record", "task.liveUse.record",
+  // Answering a personal hand-off, and closing what was accepted.
+  "task.handoff.respond", "task.close"] as const;
 export type PageCommandType = (typeof pageCommandTypes)[number];
 
 export type CommandOutcome =

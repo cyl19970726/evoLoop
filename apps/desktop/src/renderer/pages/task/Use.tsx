@@ -8,19 +8,25 @@ import type { LiveUseRecord } from "@evoloop/contracts";
 import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
-import { keptThenSent, wordsKey } from "./kept";
-import { checking, notReceived, useKept, useStanding } from "./send";
+import { keptThenSent, readList, takenFor, wordsKey } from "./kept";
+import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
+import type { Current } from "../trust";
 
-export function Use({ taskId, deliveryId, records, asked, where, online, name, day, onUse }: {
+export function Use({ taskId, deliveryId, records, mine, asked, where, online, current, name, day, onUse }: {
   taskId: string;
   deliveryId: string;
   records: readonly LiveUseRecord[];
+  /** Those of them that the person wrote of this delivery. */
+  mine: readonly string[]; current: Current;
   /** The person here is to use it and has not said it went well. */
   asked: boolean; where: string; online: boolean;
   name: (id: string) => string; day: (at: string) => string;
   onUse: (result: "good" | "bad", seen: string, operationId: string) => Promise<Reply<CommandOutcome>>;
 }) {
-  const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:use`);
+  const out = `task-out:${taskId}:${deliveryId}:use`;
+  const [kept, keep] = useKept(out);
+  // Taken by the service and not among the records yet: there is no second one meanwhile.
+  const [taken, take] = useTaken(takenFor(out), said => { const known = readList<string>(said[2]); return mine.some(id => !known.includes(id)); });
   // Kept by the delivery until it is sent: left and come back, it is still there.
   const [typed, setTyped] = useDraft(wordsKey(taskId, deliveryId, "use"));
   // Said of this delivery wherever the page was when the service answered: the words go back into whichever box is up, with the reason.
@@ -29,24 +35,26 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
   const settles = useSettles();
   // Pressed with nothing written: the box is shown to be what is wanted.
   const box = useRef<HTMLTextAreaElement>(null), [wanted, setWanted] = useState(false);
-  const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;
+  const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null || taken !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
     if (standing.state === "pending") return;
     if (standing.state !== "applied") writeDraft(spaceId, at, seen);
+    else if (kept) take(kept);
     keep(null);
     if (standing.state === "applied") setSaid(true);
     else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
   });
   const tell = async (result: "good" | "bad") => {
-    if (locked || !online) return;
+    if (locked || !online || current !== "current") return;
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     setBusy(true); setTrouble(null);
     const words = typed.trim();
     // Once written down with its operation, the box's own copy goes: it comes back only if this does not get through.
-    await keptThenSent([result, words], record => { keep(record); setTyped(""); }, async operationId => {
+    await keptThenSent([result, words, JSON.stringify(mine)], record => { keep(record); setTyped(""); }, async operationId => {
       const answer = await onUse(result, words, operationId);
       if (answer.ok && answer.value.status === "unconfirmed") return;
       if (!(answer.ok && answer.value.status === "applied")) writeDraft(spaceId, at, words);
+      else take({ operationId, said: [result, words, JSON.stringify(mine)] });
       keep(null);
       if (answer.ok && answer.value.status === "applied") setSaid(true);
       else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
@@ -71,16 +79,18 @@ export function Use({ taskId, deliveryId, records, asked, where, online, name, d
           ))}
         </ul>
       )}
-      {asked && !said && (
+      {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
+      {asked && !said && taken === null && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className="flex flex-col gap-2.5 rounded-lg border border-warning p-3.5">
           <h2 className="text-heading">到{where}用一次</h2>
           <textarea ref={box} aria-label="用的时候看到了什么" aria-invalid={wanted && !seen.trim()} value={seen} rows={3} maxLength={4000} readOnly={locked} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }} placeholder="看到了什么"
             className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           <span className="flex gap-2">
-            <button type="button" disabled={locked || !online} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
-            <button type="button" disabled={locked || !online} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
+            <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void tell("good")} className={`${action} bg-brand text-on-brand`}>好用</button>
+            <button type="button" disabled={locked || !online || current !== "current"} onClick={() => void tell("bad")} className={`${action} border border-line-strong hover:bg-selected`}>不好用</button>
           </span>
           {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
+          {online && current === "old" && <p role="status" className="text-warning">没读到最新的任务，先不能点</p>}
           {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
           {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
         </form>

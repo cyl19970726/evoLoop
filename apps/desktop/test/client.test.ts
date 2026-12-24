@@ -362,6 +362,8 @@ test("sign-out names nobody when one of the unsent words is to no chat", async t
   const named = await app.logout(spaceId, false);
   assert.deepEqual(named.ok && named.value.with, [member.name]);
   store.setDraft(`task-out:${uuid(1)}:${uuid(2)}:opinion`, "没交成的意见");
+  // Taken by the service and only waited for to be read back: nothing of this is unsent.
+  store.setDraft(`task-done:${uuid(1)}:${uuid(3)}:opinion`, "交成了的");
   const mixed = await app.logout(spaceId, false);
   assert.ok(mixed.ok && mixed.value.unsent === 2 && !mixed.value.with, JSON.stringify(mixed));
 });
