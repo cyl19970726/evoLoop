@@ -137,6 +137,8 @@ export function finished(key: string, kept: Kept, standing: OperationStanding, p
 export interface Lost { line: string; words: string;
   /** Words of typed boxes, by place (0: the box has none), so that what is told later of the same box is put together with them. */ places?: Array<[place: number, words: string]> }
 export const lostKey = (operationId: string) => `task-lost:${operationId}`;
+/** What a note says of words that may have got there: whoever sums notes up must not call them unsent, or they are sent a second time. */
+export const unsureWords = "不知道发出去没有";
 export function readLost(text: string): Lost | null {
   try {
     const { line, words, places } = JSON.parse(text) as Partial<Lost>;
@@ -171,7 +173,7 @@ export function lostOf(sent: Sent, title: string, kept: Kept, standing: Operatio
   if (fate === "said" || fate === "pending") return null;
   const [first = "", second = ""] = kept.said;
   const words = sent === "check" || sent === "handoff" ? second : sent === "use" ? `${first === "good" ? "好用" : "不好用"}：${second}` : first;
-  if (fate === "unsure") return { line: `任务“${title}”上说的话，不知道发出去没有，到对话里看一眼`, words };
+  if (fate === "unsure") return { line: `任务“${title}”上说的话，${unsureWords}，到对话里看一眼`, words };
   const why = standing.state === "refused" ? refusalWords(standing.error, "服务没有接受。") : "服务没有收到。";
   return { line: `任务“${title}”${sent === "say" ? "上说的话" : sentNames[sent]}没有交上去：${why}`, words };
 }
