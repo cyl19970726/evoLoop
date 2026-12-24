@@ -101,7 +101,8 @@ export const sources: Record<ResourceName, Source> = {
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
   ownOptions: { read: from(() => "/own-sessions/options") },
-  ownSessions: { read: from(() => "/own-sessions") },
+  // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
+  ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },

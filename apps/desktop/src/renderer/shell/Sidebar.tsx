@@ -5,7 +5,6 @@ import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useSpace, useZone } from "../data/hooks";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
@@ -13,7 +12,7 @@ import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { todayCount } from "../pages/today/order";
 import { useWaitingTasks } from "../pages/today/useWaitingTasks";
-import { stateNow, waitingForYou } from "./state";
+import { ownState, stateNow, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -36,15 +35,6 @@ function MemberRow({ member, waiting, offline, here, onOpen }: { member: TeamMem
   const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
-}
-
-/** What a line of one's own says at its end, and the colour of its dot. */
-function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
-  if (asks) return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
-  if (session.state === "preparing") return { dot: "bg-idle", side: "正在准备" };
-  if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
-  const now = stateNow(session.activity, offline);
-  return session.activity === "idle" || session.activity === "closed" ? { dot: now.dot, side: day } : { dot: now.dot, side: now.word };
 }
 
 /** The new session, from anywhere: the button and ⌘N. */

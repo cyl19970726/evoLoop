@@ -1,0 +1,81 @@
+/**
+ * Everything the right-hand side asks of the outside, bound to one Session. The side draws; reading, writing and the native parts are given to it
+ * (the main process's, or a test's).
+ */
+import { createContext, useContext } from "react";
+import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
+import type { FileReadResult } from "@evoloop/contracts/session-media";
+import type { PickedElement } from "./pointed";
+
+export interface Read<T> {
+  /** Null: not read yet, or not to be had. Kept while it is read again. */
+  data: T | null;
+  error: string | null;
+  reading: boolean;
+}
+export interface Reads {
+  "scene.changes": { input: { range: SceneRange }; data: SceneChanges };
+  "scene.tree": { input: { path: string }; data: SceneTree };
+  "scene.file": { input: { path: string }; data: FileReadResult };
+  "scene.processes": { input: Record<string, never>; data: SceneProcesses };
+}
+/** A sentence to show in place of what was asked for. */
+export interface Refused { message: string }
+export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
+
+export interface TerminalInfo { id: string; title: string; state: "open" | "exited" }
+export type TerminalEvent =
+  /** What is on screen is from before: what follows starts over. */
+  | { kind: "reset" }
+  /** `replayed`: sent again from what the service kept (the first bytes after `ready`, contracts/terminal.ts), not new. */
+  | { kind: "data"; bytes: Uint8Array; replayed: boolean }
+  | { kind: "state"; state: "connecting" | "open" | "lost" | "exited"; code?: number };
+export interface Terminals {
+  list(): Promise<TerminalInfo[] | Refused>;
+  open(command?: string): Promise<{ id: string } | Refused>;
+  close(id: string): Promise<Refused | null>;
+  /** Watching attaches; leaving detaches and closes nothing. */
+  watch(id: string, listener: (event: TerminalEvent) => void): () => void;
+  input(id: string, data: string): void;
+  resize(id: string, cols: number, rows: number): void;
+}
+
+export interface Rect { x: number; y: number; width: number; height: number }
+export interface PreviewState { port: number | null; path: string; title: string; state: "loading" | "ready" | "failed"; message: string | null }
+export interface Preview {
+  /** Puts the native view over `rect`; `width` null: as wide as the rectangle. */
+  show(input: { port: number; rect: Rect; width: number | null }): void;
+  hide(): void;
+  go(input: { port: number; path: string }): void;
+  back(): void;
+  reload(): void;
+  /** A picture of the view, which is then out of the way. Null: there is nothing to take one of. */
+  still(): Promise<{ image: string; width: number; height: number } | null>;
+  /** What is at this place of the page the picture was taken of. */
+  at(point: { x: number; y: number }): Promise<PickedElement | null>;
+  live(): void;
+  watch(listener: (state: PreviewState) => void): () => void;
+}
+
+export interface SceneIO {
+  useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
+  /** The whole of one command: its output as far as the service keeps it. */
+  command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
+  undo(input: { turnId: string; expectedTree: string; include: string[] }): Promise<{ undoId: string; tree: string; files: number } | Refused>;
+  restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
+  pullRequest(): Promise<Refused | null>;
+  openExternal(url: string): void;
+  /** Words half typed, kept by Session on this computer. */
+  useKept(key: string): [string, (text: string) => void];
+  /** Null: the service does not open terminals, or not for this Session. */
+  terminals: Terminals | null;
+  preview: Preview | null;
+}
+
+const Context = createContext<SceneIO | null>(null);
+export const SceneIOProvider = Context.Provider;
+export function useIO(): SceneIO {
+  const io = useContext(Context);
+  if (!io) throw new Error("the right-hand side needs its reads and writes");
+  return io;
+}
