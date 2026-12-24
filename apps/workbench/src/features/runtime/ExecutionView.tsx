@@ -25,6 +25,7 @@ import { executionHref, faultLines, fullGrants, serviceLine, permissionsText, se
 import { useRoleNames } from "./useRoleNames";
 import { failureOf, type Failure } from "../../shared/errorPresentation";
 import { ErrorDetails } from "../../shared/ui/ErrorDetails";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 const stamp = (value: number) => new Date(value).toLocaleString("zh-CN", { hour12: false });
 
@@ -90,7 +91,7 @@ export function ExecutionView({ context, sessionId }: { context: MutationContext
       ["读取时间", `${stamp(status.dataUpdatedAt)}${statusError ? "（本次核对失败，上次读回）" : ""}`],
     ]} />
     : <p className={mutedText}>{status.isPending ? "正在读取执行服务…" : `执行服务状态未读回${statusError ? `：${statusError}` : ""}，无法判断是否接通。`}</p>;
-  return <div data-ui="" ref={rootRef} className="team-execution mx-auto flex w-full max-w-[980px] flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7">
+  return <div data-ui="" ref={rootRef} className={cn(pageWidth, "team-execution flex flex-col gap-6 px-4 py-5 compact:px-8 compact:py-7")}>
     <ContextRailContent>
       <nav aria-label="受管智能体" className="flex flex-col gap-0.5 pt-1">
         <a href={href(projectId, "runtime")} aria-current={!sessionId ? "page" : undefined}

@@ -376,7 +376,7 @@ test("分工讨论 refuses to send on a changed baseline or a stale answer, reco
   await link.getByRole("button", { name: "链接对象" }).click();
   await link.getByText(/这次提交的结果未确认/).waitFor();
   assert.equal(await link.getByRole("button", { name: "链接对象" }).isDisabled(), true, "an unknown result refuses a second send");
-  await page.getByRole("link", { name: "按原操作 ID 核对" }).first().click();
+  await page.getByRole("link", { name: "去核对", exact: true }).first().click();
   await page.getByRole("button", { name: "按操作 ID 核对" }).click();
   await page.getByText(/已应用；正在回读当前数据/).waitFor();
   await page.goBack();

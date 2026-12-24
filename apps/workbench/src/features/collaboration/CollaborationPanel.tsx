@@ -10,8 +10,7 @@ import type { DeliveryRecord, IncomingRecord } from "@evoloop/contracts/delivery
 import { hasDecisionAuthority, type Page, type TaskDetail } from "@evoloop/contracts";
 import {
   Badge, Button, CollapsibleRow, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, EmptyState, ErrorState, Field, Input,
-  LoadingState, Notice, RefreshingIndicator, StatusTag,
-} from "@evoloop/ui";
+  LoadingState, Notice, RefreshingIndicator, StatusTag, cn } from "@evoloop/ui";
 import { api, errorText, isUnconfirmed } from "../../shared/api";
 import { diagnosticOf, errorDiagnostic } from "../../shared/errorPresentation";
 import { listEndText } from "../../shared/listCoverage";
@@ -28,6 +27,7 @@ import {
 } from "./collaborationPresentation";
 import { actorIdentifier, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
+import { pageWidth } from "../../shared/ui/pageBlocks";
 
 const muted = "text-caption text-muted-foreground";
 const code = "font-mono text-caption [overflow-wrap:anywhere]";
@@ -291,7 +291,7 @@ export function CollaborationPanel({ context }: { context: MutationContext; refr
     return taskId ? <TaskName projectId={projectId} taskId={taskId} /> : "一条记录（不在已读列表里）";
   };
 
-  return <div data-ui="" className="collaboration-page mx-auto flex w-full max-w-[980px] flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7">
+  return <div data-ui="" className={cn(pageWidth, "collaboration-page flex flex-col gap-5 px-4 py-5 compact:px-8 compact:py-7")}>
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>协作回执</h1>

@@ -23,6 +23,7 @@ import { useStageProjection } from "../stages";
 import { draftFieldLabels, draftTouched, emptyTaskDraft, inStage, maxLinkedDocuments, NO_STAGE, stageLabel, taskCreateCommand, taskDraftProblems, taskKinds, zonedInstant, type DraftProblems, type TaskDraft } from "./taskCreate";
 import { formatScheduled } from "./taskTimingPresentation";
 import { timezoneOptions } from "../../shared/zonedTime";
+import { readingWidth } from "../../shared/ui/pageBlocks";
 
 const muted = "text-caption text-muted-foreground";
 const section = "flex flex-col gap-4 rounded-xl bg-raised p-4 border border-border compact:p-5";
@@ -234,7 +235,7 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
     </details>
     {tried && count > 0 && <Notice tone="waiting">还有 {count} 处需要补充：{(Object.keys(problems) as (keyof TaskDraft)[]).map(key => draftFieldLabels[key]).join("、")}。说明写在各项下面。</Notice>}
   </CommandFrame>;
-  return <div data-ui="" className={cn("flex w-full flex-col gap-5", !embedded && "mx-auto max-w-[880px] px-4 py-5 compact:px-8 compact:py-7")}>
+  return <div data-ui="" className={cn("flex w-full flex-col gap-5", !embedded && cn(readingWidth, "px-4 py-5 compact:px-8 compact:py-7"))}>
     <header className="flex flex-col gap-2">
       <a href={back.href} className="inline-flex items-center gap-1 self-start text-label font-medium text-primary hover:underline"><ArrowLeft size={15} aria-hidden="true" />{back.label}</a>
       <div className="flex flex-wrap items-center justify-between gap-3">

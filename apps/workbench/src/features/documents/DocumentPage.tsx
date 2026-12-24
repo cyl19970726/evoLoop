@@ -30,6 +30,7 @@ import { documentReturnPlace, kindText, markdownSource, publishedEditionText, re
 import { ReturnLink } from "../../shared/ui/ReturnLink";
 import { readProblem } from "./useDocumentList";
 import { useOriginal } from "./useOriginal";
+import { readingWidth } from "../../shared/ui/pageBlocks";
 
 function useDocument(projectId: string, id: string, selectedRevision?: string) {
   const detail = useProjectQuery(projectId, ["document", id, "detail"], async () => {
@@ -68,7 +69,7 @@ export function DocumentPage({ context, projectId, id, selectedRevision }: {
   </div>;
   const rail = <DocumentRail projectId={projectId} scope={scope} selectedId={id} detail={detail.data} />;
   const failure = detail.error ?? fixed.error;
-  if (!detail.data || !revision) return <div data-ui="" className="mx-auto flex w-full max-w-[920px] flex-col gap-4 px-4 py-6 compact:px-8">
+  if (!detail.data || !revision) return <div data-ui="" className={cn(readingWidth, "flex flex-col gap-4 px-4 py-6 compact:px-8")}>
     {rail}{back}
     {failure ? <ErrorState title="文档没有读回" happened={`${readProblem(failure, "该文档")}。`} next="可以重试，或回到来源核对链接。"
       action={<Button size="compact" onClick={reread}>重新读取</Button>} />
@@ -99,7 +100,7 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
   const review = revision.organizationReview;
   const zone = review?.timeZone;
   return <div data-ui="" className={cn("flex w-full flex-col",
-    html ? "px-3 pb-4 pt-2.5 compact:px-6 compact:pt-3" : "mx-auto max-w-[920px] px-4 py-5 compact:px-10 compact:py-7")}>
+    html ? "px-3 pb-4 pt-2.5 compact:px-6 compact:pt-3" : cn(readingWidth, "px-4 py-5 compact:px-10 compact:py-7"))}>
     {rail}
     <DocumentFacts projectId={projectId} detail={detail} revision={revision} body={body} actorId={context.principal.actorId} revisions={revisions}
       originalTitle={assetCount ? `${originalTitle} · ${assetCount} 项` : originalTitle}

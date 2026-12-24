@@ -29,9 +29,10 @@ import { FullIdentifiers } from "../../shared/ui/FullIdentifiers";
 import { SectionBoundary } from "../../shared/ui/SectionBoundary";
 import { TrialBar } from "../../shared/ui/TrialBar";
 import { href } from "../../shared/ui/shared";
+import { hereOrigin } from "../../shared/returnLink";
 import { nameText, type NameRead } from "../../shared/workPresentation";
 import { AllocationBacklinks } from "../discussions";
-import { useCurrentSessionDirectory } from "../sessions";
+import { sessionHref, useCurrentSessionDirectory } from "../sessions";
 import { RoleHistory } from "./RoleRecords";
 import { RolePresence } from "./RolePresence";
 import { RoleRuntime } from "./RoleRuntime";
@@ -42,7 +43,7 @@ import {
   confirmation, decisionText, evidenceFigures, excerpt, fieldLabels, headSentence, headTiles, inForce, monthDay, noVisibleSessions, previousInForce, reasonWords, revisionKinds,
   sessionLines, stripDuties, textChanges, versionTrack, workText, workingFields, type FieldChange, type InForce, type PendingText, type SessionLine, type Tile,
 } from "./roleStanding";
-import { parseRoleYaml, roleYaml, type ParsedRevision } from "./roleYaml";
+import { parseRoleYaml, roleYaml, type AppliedSettings, type ParsedRevision } from "./roleYaml";
 
 /** What a button elsewhere on the page (the right column) asks this page to open. */
 export type DutyAction = "review" | "revise" | null;
@@ -81,6 +82,8 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const standing: RoleStanding | null = readable(data) && data.roleId === role.id
     ? { ...data, sessionScope: data.sessionScope ?? (restricted ? "restricted" : "project") } : null;
   const directory = useCurrentSessionDirectory("", projectId, !!standing?.sessions.length);
+  const settingsRead = useProjectQuery(projectId, ["role-settings", refresh], () => roleClient("", projectId).settings(), { retry: false, keepPrevious: true });
+  const settings: AppliedSettings = settingsRead.data?.items?.find(item => item.roleId === role.id) ?? null;
   const revisions = useMemo(() => Array.isArray(reads.revisions.data) ? [...reads.revisions.data].sort((a, b) => a.version - b.version) : [], [reads.revisions.data]);
   const reviews = useMemo(() => Array.isArray(reads.reviews.data) ? reads.reviews.data : [], [reads.reviews.data]);
   const kinds = useMemo(() => revisionKinds(revisions, reviews), [revisions, reviews]);
@@ -111,7 +114,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const look = duties.lookOf(role.id);
   const stateTone = role.state === "active" ? "running" : role.state === "trial" ? "running" : role.state === "candidate" || role.state === "deferred" ? "waiting" : "idle";
 
-  return <article id={`role-${role.id}`} tabIndex={-1} aria-label={`职责 ${role.proposal.title}`} data-duty-page="" className="flex min-w-0 scroll-mt-20 flex-col gap-5 outline-none">
+  return <article id={`role-${role.id}`} tabIndex={-1} aria-label={`职责 ${readerName(role.proposal.title)}`} data-duty-page="" className="flex min-w-0 scroll-mt-20 flex-col gap-5 outline-none">
     <div className="flex flex-wrap items-center justify-between gap-2 text-small">
       <a href={href(projectId, "team")} className="flex w-fit items-center gap-1 text-primary hover:underline"><ChevronLeft size={14} aria-hidden="true" />团队</a>
       <span className={mutedText} role="status">{checking || reads.standing.isFetching ? "正在核对…" : standing ? `读于 ${new Date(reads.standing.dataUpdatedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}</span>
@@ -120,7 +123,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
     <header className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3" data-role-facts="">
         <IconTile icon={<Icon name={look.glyph} size={20} />} tone={look.tone ?? "idle"} size={36} />
-        <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>{role.proposal.title}</h1>
+        <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>{readerName(role.proposal.title)}</h1>
         <Badge>{roleClassText(role.proposal)}</Badge>
         <span className="inline-flex items-center gap-1.5 text-small text-foreground" data-role-state={role.state}><StatusDot tone={stateTone} />{roleStateText[role.state]}</span>
         <span className={mutedText}>{[force.version !== null ? role.state === "retired" ? `最后生效的是第 ${force.version} 版` : `第 ${force.version} 版生效` : force.pending ? "" : `第 ${role.version} 版`,
@@ -138,9 +141,10 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
     {reads.revisions.isLoading ? <LoadingState lines={4} label="正在读取职责的各版" /> : <>
       <ConfirmBlock context={context} role={role} revisions={revisions} kinds={kinds} force={force} name={name} now={now}
         reviewRef={reviewRef} reviewOpen={action === "review"} onAction={onAction} />
-      <TookBlock revisions={revisions} kinds={kinds} force={force} standing={standing} lines={lines} look={look} now={now} />
+      <TookBlock revisions={revisions} kinds={kinds} force={force} standing={standing} lines={lines} look={look} now={now}
+        agentHref={sessionId => sessionHref(projectId, `owned:${sessionId}`, hereOrigin(me))} />
       {standing && (standing.effective || worked(standing)) && <EffectBlock projectId={projectId} standing={standing} onReview={() => onAction("review")} live={roleActions(role.state).review} />}
-      <TextBlock ref={textRef} context={context} role={role} revisions={revisions} kinds={kinds} force={force} tab={textTab} onTab={setTextTab}
+      <TextBlock ref={textRef} context={context} role={role} settings={settings} revisions={revisions} kinds={kinds} force={force} tab={textTab} onTab={setTextTab}
         reviseOpen={action === "revise"} onAction={onAction} />
     </>}
     <RecordsBlock context={context} role={role} refresh={refresh} revisions={revisions} force={force} standing={standing} roleTitle={roleTitle} />
@@ -164,7 +168,7 @@ function DutyStrip({ projectId, roles, selectedId, duties, now }: { projectId: s
         className={cn("flex h-10 max-w-[16rem] items-center gap-2 rounded-full border px-1.5 pr-3 text-small outline-none focus-visible:shadow-[var(--focus-ring)]",
           chosen ? "border-primary bg-selected font-semibold text-foreground" : "border-border bg-raised text-text-secondary hover:bg-selected")}>
         <IconTile icon={<Icon name={look.glyph} size={14} />} tone={look.tone ?? "idle"} size={28} />
-        <span className="truncate">{role.proposal.title}</span>
+        <span className="truncate">{readerName(role.proposal.title)}</span>
         {standing === "due" ? <Chip overdue data-role-trial="due">{trialStandingText.due}</Chip>
           : role.state === "candidate" || role.state === "deferred" ? <Chip tone="waiting" data-role-trial="other">{roleStateText[role.state]}</Chip>
             : <span data-role-trial={standing} className="inline-flex"><StatusDot tone={standing === "active" || standing === "trial" ? "running" : "idle"} label={standing === "other" ? roleStateText[role.state] : trialStandingText[standing]} /></span>}
@@ -313,9 +317,11 @@ function ConfirmBlock({ context, role, revisions, kinds, force, name, now, revie
 // ---------------------------------------------------------------------------------------------------------------
 // 生效
 
-function TookBlock({ revisions, kinds, force, standing, lines, look, now }: {
+function TookBlock({ revisions, kinds, force, standing, lines, look, now, agentHref }: {
   revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>; force: InForce; standing: RoleStanding | null; lines: SessionLine[];
   look: ReturnType<Duties["lookOf"]>; now: number;
+  /** An agent's own page; its row is the way there. */
+  agentHref(sessionId: string): string;
 }) {
   const track = versionTrack(revisions, kinds, force);
   const [expanded, setExpanded] = useState(false);
@@ -341,29 +347,31 @@ function TookBlock({ revisions, kinds, force, standing, lines, look, now }: {
       <div role="row" className="hidden grid-cols-[minmax(0,1.4fr)_7rem_8rem_minmax(0,1.6fr)] gap-3 pb-2 text-caption text-muted-foreground compact:grid">
         <span role="columnheader">智能体</span><span role="columnheader">收到的职责书</span><span role="columnheader">送到它手上</span><span role="columnheader">最近一次带着它干活</span>
       </div>
-      {visible.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} />)}
+      {visible.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} to={agentHref(line.sessionId)} />)}
       {fold && <Button variant="link" size="inline" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex w-full items-center justify-start gap-1.5 rounded-none border-t border-border py-3 text-left text-small no-underline">
         <ChevronRight size={14} aria-hidden="true" className={expanded ? "rotate-90" : undefined} />
         {expanded ? "收起" : `另外 ${current.length} 个都收到第 ${force.version ?? "—"} 版`}</Button>}
     </div>}
     {closed.length > 0 && <Disclosure summary="已关闭会话的送达记录" aside={`${closed.length} 个`}>
       <div role="table" aria-label="已关闭会话收到的版本">
-        {closed.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} closed />)}
+        {closed.map(line => <SessionDeliveryRow key={line.sessionId} line={line} look={look} now={now} to={agentHref(line.sessionId)} closed />)}
       </div>
     </Disclosure>}
     <p className={cn(mutedText, "m-0")}>之后每次执行和每轮对话，开头只带这一版的读取入口；第一次接手、版本变了或上下文丢了才重读全文。</p>
   </Block>;
 }
 
-function SessionDeliveryRow({ line, look, now, closed = false }: {
-  line: SessionLine; look: ReturnType<Duties["lookOf"]>; now: number; closed?: boolean;
+function SessionDeliveryRow({ line, look, now, to, closed = false }: {
+  line: SessionLine; look: ReturnType<Duties["lookOf"]>; now: number; to: string; closed?: boolean;
 }) {
   return <div role="row" data-session-line={closed ? "closed" : line.standing}
     className="grid grid-cols-1 gap-x-3 gap-y-1 border-t border-border py-3 compact:grid-cols-[minmax(0,1.4fr)_7rem_8rem_minmax(0,1.6fr)] compact:items-center">
-    <span role="cell" className="flex min-w-0 items-center gap-2.5">
-      <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={28} label={line.name ?? "智能体"} />
-      <span className="flex min-w-0 flex-col"><span className="truncate text-small font-semibold text-foreground">{line.name ?? "未命名的智能体"}</span>
-        <span className={cn("text-caption", closed ? "text-muted-foreground" : line.standing === "current" ? "text-primary" : line.standing === "behind" ? "text-destructive" : "text-warning")}>{closed ? "已关闭" : line.standingText}</span></span>
+    <span role="cell" className="flex min-w-0">
+      <a href={to} data-session-link="" className="group/agent flex min-w-0 items-center gap-2.5 rounded-md text-foreground no-underline outline-none focus-visible:shadow-[var(--focus-ring)]">
+        <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} size={28} label={line.name ?? "智能体"} />
+        <span className="flex min-w-0 flex-col"><span className="truncate text-small font-semibold group-hover/agent:underline">{line.name ?? "未命名的智能体"}</span>
+          <span className={cn("text-caption", closed ? "text-muted-foreground" : line.standing === "current" ? "text-primary" : line.standing === "behind" ? "text-destructive" : "text-warning")}>{closed ? "已关闭" : line.standingText}</span></span>
+      </a>
     </span>
     <span role="cell" className="inline-flex items-center gap-1.5 text-small"><StatusDot tone={closed ? "idle" : line.standing === "current" ? "running" : line.standing === "behind" ? "blocked" : "waiting"} />第 {line.deliveredVersion ?? line.currentVersion} 版{line.deliveredVersion === null ? "（未送到）" : ""}</span>
     <span role="cell" className="font-numeric text-small tabular-nums text-text-secondary">{line.deliveredAt ? new Date(line.deliveredAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }) : "—"}</span>
@@ -412,13 +420,13 @@ function EffectBlock({ projectId, standing, onReview, live }: { projectId: strin
 // ---------------------------------------------------------------------------------------------------------------
 // 原文
 
-function TextBlock({ ref, context, role, revisions, kinds, force, tab, onTab, reviseOpen, onAction }: {
-  ref: React.RefObject<HTMLElement | null>; context: MutationContext; role: RoleRecord; revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>;
+function TextBlock({ ref, context, role, settings, revisions, kinds, force, tab, onTab, reviseOpen, onAction }: {
+  ref: React.RefObject<HTMLElement | null>; context: MutationContext; role: RoleRecord; settings: AppliedSettings; revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>;
   force: InForce; tab: "read" | "yaml" | "diff"; onTab(tab: "read" | "yaml" | "diff"): void; reviseOpen: boolean; onAction(action: DutyAction): void;
 }) {
   const shown = revisions.find(revision => revision.id === force.revisionId) ?? revisions.at(-1) ?? null;
   const p = shown?.proposal ?? role.proposal;
-  const yaml = shown ? roleYaml(role, shown, `${p.title} · 第 ${shown.version} 版 · 读于 ${new Date().toLocaleString("zh-CN", { hour12: false })}`) : "";
+  const yaml = shown ? roleYaml(role, shown, `${p.title} · 第 ${shown.version} 版 · 读于 ${new Date().toLocaleString("zh-CN", { hour12: false })}`, settings) : "";
   const before = shown ? previousInForce(revisions, kinds, shown.id) : null;
   const changes = before && shown ? textChanges(before.proposal, shown.proposal) : [];
   const [copied, setCopied] = useState(false);
@@ -444,7 +452,7 @@ function TextBlock({ ref, context, role, revisions, kinds, force, tab, onTab, re
           <Button size="compact" variant={reviseOpen ? "primary" : "secondary"} onClick={() => onAction(reviseOpen ? null : "revise")} aria-expanded={reviseOpen}><Pencil size={14} aria-hidden="true" />用 YAML 提修订</Button>}
       </div>
       <p className={cn(mutedText, "m-0")}>只读：导出的是现在生效的这一版，和命令行读写的是同一种职责文件；不含令牌和私有配置。</p>
-      {reviseOpen ? <YamlRevise context={context} role={role} initial={yaml} base={shown} onDone={() => onAction(null)} />
+      {reviseOpen ? <YamlRevise context={context} role={role} settings={settings} initial={yaml} base={shown} onDone={() => onAction(null)} />
         : <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border border-border bg-sunken p-4 font-mono text-caption leading-(--leading-body) text-foreground"><code>{yaml}</code></pre>}
     </div>}
     {tab === "diff" && <div className="flex flex-col gap-3" data-duty-diff="">
@@ -485,7 +493,7 @@ function download(name: string, text: string) {
 }
 
 /** Paste or edit a Role file, preview what it changes and whether it can be sent, then send it as role.revise. Accepting it is a separate decision. */
-function YamlRevise({ context, role, initial, base, onDone }: { context: MutationContext; role: RoleRecord; initial: string; base: RoleRevision | null; onDone(): void }) {
+function YamlRevise({ context, role, settings, initial, base, onDone }: { context: MutationContext; role: RoleRecord; settings: AppliedSettings; initial: string; base: RoleRevision | null; onDone(): void }) {
   const [text, setText] = useState(initial);
   const [parsed, setParsed] = useState<ParsedRevision | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -496,7 +504,7 @@ function YamlRevise({ context, role, initial, base, onDone }: { context: Mutatio
   async function preview() {
     setChecking(true); setProblem(null); setParsed(null);
     try {
-      setParsed(await parseRoleYaml(text, role, { nowUtc: new Date().toISOString(), firstTaskOpen: async taskId => {
+      setParsed(await parseRoleYaml(text, role, { nowUtc: new Date().toISOString(), settings, firstTaskOpen: async taskId => {
         try { const detail = await api(context.token).task(context.projectId, taskId); return detail.task.state !== "done" && detail.task.state !== "cancelled"; }
         catch { return null; }
       } }));
