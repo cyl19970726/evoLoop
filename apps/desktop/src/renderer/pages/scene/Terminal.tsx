@@ -16,6 +16,7 @@ import { plain } from "./plain";
 import { pointedFromTerminal, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
+import { pasteable } from "./paste";
 
 /** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
@@ -173,7 +174,13 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
         if (goneOn() && (event.key === "Enter" && !event.isComposing || event.ctrlKey && event.key.toLowerCase() === "c")) setHalf(false);
         latest.current.typed();
       };
-      const pasted = () => { goneOn(); latest.current.typed(); };
+      // The screen would hand on the clipboard as it is: taken here, ahead of its own listeners, and cleaned first.
+      const pasted = (event: ClipboardEvent) => {
+        event.preventDefault(); event.stopPropagation();
+        goneOn(); latest.current.typed();
+        const text = pasteable(event.clipboardData?.getData("text/plain") ?? "");
+        if (text) screen.paste(text);
+      };
       element.addEventListener("keydown", pressed, true);
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });

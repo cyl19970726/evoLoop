@@ -206,6 +206,8 @@ test("changes: a file that would go back can be left, both names of a move toget
   await page.getByRole("alert").filter({ hasText: "不能单独留下文件，什么都没退" }).waitFor();
   await asking(page).getByText("这几个不能单独留下。").waitFor();
   assert.equal(await rows.getByRole("checkbox").count(), 0);
+  assert.equal(await asking(page).getByRole("button", { name: "撤销这 4 个" }).isDisabled(), true);
+  await asking(page).getByRole("button", { name: "看过了" }).click();
   await asking(page).getByRole("button", { name: "撤销这 4 个" }).click();
   await until(async () => (await calls(page, "undo")).length === 3, "not undone without the field");
   assert.deepEqual((await calls(page, "undo"))[2], [{ turnId: "turn-1", expectedTree: "tree-1", include: [] }]);
@@ -261,8 +263,9 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   await page.getByRole("alert").filter({ hasText: "文件又变了" }).waitFor();
   await changed(page, { ...offered, paths: [...offered.paths, "src/new.ts"], kept: [] }, { tree: "tree-2" });
   await until(async () => (await listed(page)).length === 3, "the list stayed as it was");
-  assert.deepEqual(await listed(page), [...offered.paths, "src/new.ts"]);
+  assert.deepEqual(await listed(page), [...offered.paths, "src/new.ts新"]);
   await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  await asked.getByRole("button", { name: "看过了" }).click();
   await asked.getByRole("button", { name: "撤销这 3 个" }).click();
   await until(async () => (await calls(page, "undo")).length === 2, "not undone");
   assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [] }]);
@@ -493,6 +496,47 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   await keys.press("Enter");
   await pause(100);
   assert.equal(await half.count(), 1, "an Enter that was thrown away ended it");
+});
+
+test("changes: a list exchanged after a refusal keeps what was unticked, marks what is new, and waits to be looked at", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:turn": changes([css], { undo: { ...offered, files: 3, paths: [...offered.paths, "src/gone.ts"] } }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page), box = (name: string) => asked.getByRole("checkbox", { name }), confirm = asked.getByRole("button", { name: /撤销这 \d+ 个/ });
+  await box("src/login/login.css").uncheck();
+  await page.evaluate(() => { (window as any).h.refuseUndo = "文件又变了，看过新的名单再撤。"; });
+  await confirm.click();
+  await changed(page, { ...offered, paths: [...offered.paths, "src/new.ts"] }, { tree: "tree-2" });
+  await asked.getByText("名单变了，看过再撤。少了：src/gone.ts。").waitFor();
+  assert.deepEqual(await Promise.all([box("src/login/login.css"), box("src/login/LoginPage.tsx"), box("src/new.ts 新")].map(one => one.isChecked())), [false, true, true]);
+  // The second of two quick presses lands here.
+  assert.equal(await confirm.isDisabled(), true);
+  assert.equal(await confirm.textContent(), "撤销这 2 个");
+  await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  await asked.getByRole("button", { name: "看过了" }).click();
+  await confirm.click();
+  await until(async () => (await calls(page, "undo")).length === 2, "not undone");
+  assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [], exclude: ["src/login/login.css"] }]);
+});
+
+test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
+  await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
+  const sent = async () => (await calls(page, "terminal.input")).map((call: any) => call[1] as string);
+  const paste = (text: string) => page.locator(".xterm-helper-textarea").evaluate((area: Element, value: string) => {
+    const data = new DataTransfer(); data.setData("text/plain", value);
+    area.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  // The program in the shell asks for pastes to be marked off.
+  await page.evaluate(() => (window as any).h.terminal("t1", { kind: "data", bytes: new TextEncoder().encode("\x1b[?2004h$ "), replayed: false }));
+  await page.getByText("$").first().waitFor();
+  await paste("echo one\x1b[201~\necho two\x1b]0;a title\x07\x1b[31m\x9b31m\x03\x15\x08\x7f\ty\r\n\x1b");
+  await until(async () => (await sent()).length === 1, "not pasted");
+  assert.deepEqual(await sent(), ["\x1b[200~echo one\recho two\ty\r\x1b[201~"]);
+  // One sequence inside another leaves no escape behind either.
+  await paste("a\x1b[20\x1b[201~1~\nb");
+  await until(async () => (await sent()).length === 2, "not pasted twice");
+  const inner = (await sent())[1].slice(6, -6);
+  assert.ok(!/[\x1b\x9b]/.test(inner), JSON.stringify(inner));
 });
 
 test("terminal: only an address that can be read is a link, and it opens outside", { skip, timeout: 60_000 }, async t => {
