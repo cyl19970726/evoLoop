@@ -17,6 +17,7 @@ import { pointedFromTerminal, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox } from "./SayBox";
 import { pasteable } from "./paste";
+import { useEvery, useMoved, useSteadyRead } from "./steady";
 
 /** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
@@ -35,6 +36,8 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
   const { turnId, nativeItemId, entryId, state, endedAt } = command;
   const latest = useRef(io.command);
   latest.current = io.command;
+  const [retry, setRetry] = useState(0);
+  useEvery(!!got?.trouble, () => setRetry(count => count + 1));
   useEffect(() => {
     if (!turnId || !nativeItemId) return;
     let here = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -48,7 +51,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
     };
     void read();
     return () => { here = false; clearTimeout(timer); };
-  }, [turnId, nativeItemId, entryId, state, endedAt]);
+  }, [turnId, nativeItemId, entryId, state, endedAt, retry]);
 
   const lines = saying ? pick.lines : got?.of === command.entryId ? got.lines : [];
   const { handlers } = useLines((range, byNumber) => {
@@ -223,7 +226,7 @@ function Entry({ on, dot, name, note, onClick }: { on: boolean; dot: string; nam
 
 export function TerminalTab({ props, port }: { props: SceneProps; port(port: number): void }) {
   const io = useIO(), { terminals } = io;
-  const read = io.useRead("scene.processes", {});
+  const read = useSteadyRead("scene.processes", {});
   const [mine, setMine] = useState<TerminalInfo[]>([]);
   const [shown, setShown] = useState<{ command: string | null; terminal: string | null }>({ command: null, terminal: null });
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -231,17 +234,21 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
 
   // Why none can be opened here. Not yet known until the list has been answered once, and nothing is offered before that.
   const [off, setOff] = useState<string | null | undefined>(undefined);
+  const [unlisted, setUnlisted] = useState<string | null>(null);
 
   const list = useRef(terminals);
   list.current = terminals;
   const relist = useCallback(async () => {
     const result = await list.current?.list();
     if (!result) return;
-    if (refused(result)) return setTrouble(result.message);
+    if (refused(result)) return setUnlisted(result.message);
+    setUnlisted(null);
     setOff("off" in result ? result.off : null);
     setMine("off" in result ? [] : result);
   }, []);
   useEffect(() => { void relist(); }, [relist, read.data]);
+  useEvery(unlisted !== null, () => void relist());
+  useMoved(() => void relist());
 
   // The same command run again is the same line, as it is now.
   const commands = useMemo(() => [...new Map((read.data?.commands ?? []).map(command => [command.command, command])).values()].reverse(), [read.data]);
@@ -297,7 +304,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
         </>}
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {trouble && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble}</p>}
+        {(trouble ?? unlisted) && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble ?? unlisted}</p>}
         {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
