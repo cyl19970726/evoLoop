@@ -30,6 +30,11 @@ function parse(text: string): Kept {
 const written = (kept: Kept): string => Object.keys(kept).length ? JSON.stringify(kept) : "";
 
 export const marksIn = (text: string, of: DeliveryRef): TaskMarks => parse(text)[partOf(of)] ?? {};
+/** The page's own place for "these went out and nothing says yet what became of them". */
+export const sentPlace = "sent";
+/** Whether something was marked for another Delivery or revision and never went out: it counts for nothing now. */
+export const marksElsewhere = (text: string, of: DeliveryRef): boolean => Object.entries(parse(text)).some(([part, marks]) => part !== partOf(of) && !marks[sentPlace]);
+export const onlyOf = (text: string, of: DeliveryRef): string => { const part = partOf(of), mine = parse(text)[part]; return written(mine ? { [part]: mine } : {}); };
 /** `mark` null: the place is as if not looked at. The marks of the oldest other Deliveries go when there is no room for all. */
 export function withMark(text: string, of: DeliveryRef, place: string, mark: PlaceMark | null): string {
   const { [partOf(of)]: before = {}, ...others } = parse(text), { [place]: _, ...marks } = before;

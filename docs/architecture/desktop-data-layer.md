@@ -20,8 +20,12 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`document`、`goal`、`seat` | 要（前三个用任务 ID，`seat` 用席位 ID） |
+| `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`taskWork`（工作索引里这一件任务：验收前置办了没有、服务为什么不当它是在等你）、`document`、`goal`、`seat` | 要（前四个用任务 ID，`seat` 用席位 ID） |
 | 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
+
+任务停在哪一步由服务说：任务页照 `goalMap` 里这件任务的 `place`（和「目标与任务」页同一个说法）；目标图里还没有它、或目标图比它最近的交付和验收记录旧时，页面才按任务自己的记录判。
+
+页面把任务退回（记一条“不对”）只记这一条：服务会为它立刻通知统筹，由统筹安排改，页面不另给作者发话。
 
 列表一次读多少（按编号排的，第一页不是最新的）：
 
@@ -130,7 +134,9 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 const reply = await ask("command.run", { spaceId, command: { type: "decision.request.answer", requestId, expectedVersion, answer } });
 ```
 
-项目号和操作号由主进程加，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。后来查到被拒的，回答卡片和放行条自己说原因并 `operation.dismiss`。放行后替人说的“接着做”从按下时记着，只发一次：放行回答没来时由页面外的守候看着停住原因和那条命令（`pages/agent/goOn.ts`），停住一解除就发；放行没做成、或后来解除的是别人放的、或离按下已过 10 分钟，就不发。替人发过以后那张卡片显示“已放行”；卡片上的“让它接着做”“换一种办法”按了就顶替这一句。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
+项目号由主进程加，操作号没给就由它给，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。后来查到被拒的，回答卡片和放行条自己说原因并 `operation.dismiss`。放行后替人说的“接着做”从按下时记着，只发一次：放行回答没来时由页面外的守候看着停住原因和那条命令（`pages/agent/goOn.ts`），停住一解除就发；放行没做成、或后来解除的是别人放的、或离按下已过 10 分钟，就不发。替人发过以后那张卡片显示“已放行”；卡片上的“让它接着做”“换一种办法”按了就顶替这一句。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
+
+页面要在发出前先记下的（任务页的交、真用、意见和替人传的话），自己给 `operationId`：`command.run`、`chat.send` 都收，同一个号再发不会发第二次。之后用 `operation.look { operationId, kind }` 问结果（`pending`、`applied`、`refused` 带原因、`unknown`），不拿内容去比。记在本机草稿里，离开页面、重开应用后接着问。
 
 `unconfirmed` 的查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。
 
