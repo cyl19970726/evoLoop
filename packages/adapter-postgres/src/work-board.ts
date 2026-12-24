@@ -52,7 +52,8 @@ export async function readSchedEvents(db: Db, projectId: string, query: SchedEve
   }
   if (resetRequired) return { items: [], cursor: head, head, resetRequired: true, more: false };
   const params: unknown[] = [projectId, query.limit + 1];
-  let where = "project_id=$1";
+  // Own Sessions are not the team's: their events are neither listed nor measured.
+  let where = `project_id=$1 AND ${teamSessionSql("sched_event.project_id", "sched_event.session_id")}`;
   if (timed) {
     if (query.from) { params.push(query.from); where += ` AND at>=$${params.length}`; }
     if (query.to) { params.push(query.to); where += ` AND at<$${params.length}`; }
