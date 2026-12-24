@@ -2,25 +2,15 @@
  * The agents that are stopped and what can be done about each. The team says who; why, and whether the person here can set it going, is read
  * for each one. Used by 今天 and by the number beside it.
  */
-import type { Snapshot } from "../../../shared/bridge";
-import type { ResourceTypes } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
 import { useResource, useResources } from "../../data/hooks";
 import { stopTitle } from "../agent/rows";
 import { serviceWords } from "../agent/words";
-import { stopState, type StopState } from "../agent/stop";
+import { sinceStop, stateOfStop, type StopState } from "../../../shared/waiting";
+export { sinceStop };
 
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
 export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** One stop: an agent stopped again is another one. */ id: string }
-
-type Recovery = Snapshot<ResourceTypes["recovery"]>;
-
-/**
- * What a reading says of a stop the team speaks of. An older one that does not say "stopped" is from before it, and says nothing: released,
- * stopped again and not read since looks like that.
- */
-export const sinceStop = (read: Recovery | undefined): ResourceTypes["recovery"] | null =>
-  read?.data && (read.freshness === "current" || read.data.gate?.phase === "blocked") ? read.data : null;
 
 /** `stops` fills as the reasons are read. */
 export function useStops() {
@@ -33,8 +23,7 @@ export function useStops() {
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
     return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory),
-      // Who may not speak to it is told nothing of what holds it, only who can set it going.
-      state: !known || known.unread ? null : !hold && mayRelease === false && known.gate?.causeState !== "unknown" ? "unpermitted" : stopState(hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, hold?.canRelease) }];
+      state: stateOfStop(known, mayRelease) }];
   });
   /** Read to be over: the team says the agent is going on, or its reason read just now no longer holds it. */
   const released = (sessionId: string): boolean => {

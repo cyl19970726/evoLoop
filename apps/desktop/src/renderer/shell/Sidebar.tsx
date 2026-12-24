@@ -69,11 +69,12 @@ export function Sidebar({ app, place, onPlace, onAdd }: { app: AppView; place: P
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-[228px]">
-          {app.spaces.map(item => (
+          {/* The open project's number is the one beside 今天 itself. */}
+          {app.spaces.map(item => ({ ...item, waits: item.id === space.id ? forYou : app.waiting[item.id] })).map(item => (
             <DropdownMenuItem key={item.id} onSelect={() => void ask("space.select", { spaceId: item.id })}>
               <span className="min-w-0 flex-1 truncate">{item.projectTitle}</span>
               <span className="max-w-[128px] truncate text-caption text-muted-foreground">{new URL(item.origin).host}</span>
-              {!!app.waiting[item.id] && <span aria-label={`${app.waiting[item.id]} 件等你`} className="flex-none text-caption text-warning">{app.waiting[item.id]}</span>}
+              {!!item.waits && <span aria-label={`${item.waits} 件等你`} className="flex-none text-caption text-warning">{item.waits}</span>}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />

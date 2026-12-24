@@ -2,8 +2,10 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type OperationStanding, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo, type TaskPictures } from "../shared/bridge";
-import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
-import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
+import type { GoalMap, GoalMapTask } from "../shared/goal-map";
+import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
+import { stillWaiting, type TeamView } from "../shared/team";
+import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "./address";
 import { failureOf, projectPath, ServiceError, type Api, type Picture } from "./api";
 import { Again } from "./again";
@@ -30,6 +32,10 @@ interface Open {
   timer: ReturnType<typeof setTimeout> | null;
   due: number;
   lastReadAt: number;
+  /** Something that is not held back changed while it was being read: it is read again right after. */
+  soon?: boolean;
+  /** What is held is not the copy on this computer's: nobody was looking when it was read. */
+  unsaved?: boolean;
   retry: Again;
 }
 export interface SpaceDeps {
@@ -41,7 +47,7 @@ export interface SpaceDeps {
   onRefused(what: Refused, error: Failure): void;
   /** The service says what this identity may see has changed. */
   onPermissionsChanged(): void;
-  /** How many things wait for this person here. */
+  /** How many things wait for this person here, as 今天 counts them (shared/waiting.ts). Null: not read whole, or not now. */
   onWaiting(count: number | null): void;
   /** Whether this project is the open one. The others keep only the count and the team up to date. */
   inFront: boolean;
@@ -59,13 +65,22 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
+  /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
+  tallyMs?: number;
   /** How long until a request is asked about again that was over by this computer's clock and still came from the service. */
   overAgainMs?: number;
   /** How much of one conversation stays in memory. */
   inMemory?: { most: number; keep: number; quietMs: number; awayMost?: number };
 }
+/** What the number is made of: a change of one of these is counted again. */
+const counts: ReadonlySet<ResourceRef["name"]> = new Set(["decisions", "team", "goalMap", "recovery", "me"]);
 /** Kept up to date in every project, open or not. */
 const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
+/**
+ * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
+ * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
+ */
+const mapRef: ResourceRef = { name: "goalMap" };
 /** Nobody looks at a project in the background: a few seconds later is soon enough. */
 const backgroundSpacingMs = 5000;
 
@@ -86,6 +101,14 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private counted: number | null | undefined;
+  /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
+  private listed: readonly string[] | undefined;
+  /** As the pages' `useTrust`: the last try failed, or there is no connection, and it stays so while it is tried again. So it starts: nothing was read yet. */
+  private readonly old = { decisions: true, map: true };
+  /** The reasons of the stops the number looks at, by Session, and who the person is. */
+  private readonly reasons = new Map<string, () => void>();
+  private meWatched = false;
+  private telling = false;
   /** Requests that were over by this computer's clock and have been asked about again. */
   private readonly askedOver = new Set<string>();
   /** Turns the event stream says are running now, by Session. The stored state follows a second later. */
@@ -117,6 +140,7 @@ export class Space {
     this.seats = new SeatChats({ api, projectId: info.projectId, me: info.actorId, chats: this.chats, watchSeat: (id, listener) => this.watch({ name: "seat", id }, listener as (snapshot: Snapshot<unknown>) => void),
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
+    this.item(mapRef);
   }
   /** The person opened this project, or went to another. The connection stays. */
   setInFront(inFront: boolean): void {
@@ -188,7 +212,9 @@ export class Space {
   /** Writes what one event changes and returns what it made stale. */
   private apply(event: StoredProjectEvent): ResourceRef[] {
     const { store } = this.deps, touched: ResourceRef[] = [];
-    for (const { ref, version } of affectedBy(event)) if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
+    for (const { ref, version } of affectedBy(event)) {
+      if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
+    }
     if (event.kind === "session.state") {
       const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
       if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
@@ -215,6 +241,23 @@ export class Space {
 
   /** Calls `listener` with the present value before it returns, then with every change. */
   watch(ref: ResourceRef, listener: (snapshot: Snapshot<unknown>) => void): () => void {
+    const key = keyOf(ref), found = this.item(ref);
+    // Looked at now: what is held goes to this computer as well.
+    if (found.unsaved && found.held) {
+      this.deps.store.putResource(ref.name, refKey(ref), { body: found.held.data, version: null, stale: found.held.stale, readAt: found.held.readAt });
+      found.unsaved = false;
+    }
+    found.listeners.add(listener);
+    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
+    listener(this.snapshot(found));
+    return () => {
+      found.listeners.delete(listener);
+      if (found.listeners.size || this.open.get(key) !== found || ref.name === mapRef.name) return;
+      if (found.timer) clearTimeout(found.timer);
+      this.open.delete(key);
+    };
+  }
+  private item(ref: ResourceRef): Open {
     const key = keyOf(ref);
     let item = this.open.get(key);
     if (!item) {
@@ -223,16 +266,7 @@ export class Space {
       this.load(item);
       this.deps.store.touchResource(ref.name, refKey(ref));
     }
-    const found = item;
-    found.listeners.add(listener);
-    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
-    listener(this.snapshot(found));
-    return () => {
-      found.listeners.delete(listener);
-      if (found.listeners.size || this.open.get(key) !== found) return;
-      if (found.timer) clearTimeout(found.timer);
-      this.open.delete(key);
-    };
+    return item;
   }
   refresh(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item && this.mayRead()) this.schedule(item, 0); }
 
@@ -253,14 +287,15 @@ export class Space {
     const freshness = freshnessOf(this.link.view, { has: held !== null, stale: held?.stale === true, reading: item.reading, waiting: item.timer !== null, error });
     return { data: item.ref.name === "team" ? this.team() : held?.data ?? null, readAt: held?.readAt ?? null, freshness, error: freshness === "failed" ? error : null };
   }
-  private emit(item: Open): void { const snapshot = this.snapshot(item); for (const listener of item.listeners) listener(snapshot); }
+  /** Each is told how it is then: one that changes it in answer must not leave those after it with what it was before. */
+  private emit(item: Open): void { for (const listener of item.listeners) listener(this.snapshot(item)); if (counts.has(item.ref.name)) this.tell(); }
 
   /** Its local copy is out of date. On screen: read it soon. Not on screen: it is read when it is opened. */
   private touched(ref: ResourceRef, wait = this.deps.gatherMs ?? 100): void {
     const item = this.open.get(keyOf(ref));
     if (!item) return;
     if (item.held) item.held.stale = true;
-    if (item.reading) item.again = true;
+    if (item.reading) { item.again = true; if (!wait) item.soon = true; }
     else if (this.mayRead()) this.schedule(item, wait);
     this.emit(item);
   }
@@ -268,7 +303,8 @@ export class Space {
   private schedule(item: Open, wait: number, retry = false): void {
     if (item.reading) return;
     // After one that failed it may take a minute until the next try. Something new makes that a few seconds, not less.
-    const spacing = this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
+    const unlooked = !item.listeners.size && !this.inFront;
+    const spacing = unlooked ? this.deps.tallyMs ?? 60_000 : this.deps.spacingMs ?? (this.inFront ? 1000 : backgroundSpacingMs), now = Date.now(), due = wait === 0 || retry ? now + wait : Math.max(now + wait, item.lastReadAt + (item.error ? Math.max(spacing, item.retry.soon) : spacing));
     if (item.timer) { if (item.due <= due) return; clearTimeout(item.timer); }
     item.due = due;
     // Without a connection it waits for the next one: `linkChanged` reads what is out of date.
@@ -278,7 +314,7 @@ export class Space {
   private async read(item: Open): Promise<void> {
     const { store, api, info } = this.deps, { ref } = item, id = refKey(ref), source = sources[ref.name as ResourceName];
     const live = () => !this.closed && this.open.get(keyOf(ref)) === item;
-    item.reading = true; item.again = false; item.lastReadAt = Date.now();
+    item.reading = true; item.again = false; item.soon = false; item.lastReadAt = Date.now();
     this.emit(item);
     let failure: Failure | null = null, final = false;
     try {
@@ -286,7 +322,8 @@ export class Space {
       if (this.closed) return;
       // Also kept when the page has moved on: the read is done. An event that came meanwhile leaves it stale.
       const version = source.version?.(body as never) ?? null, stale = item.again || !live();
-      const readAt = store.putResource(ref.name, id, { body, version, stale });
+      item.unsaved = ref.name === mapRef.name && !item.listeners.size;
+      const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };
     } catch (error) {
       if (this.closed) return;
@@ -303,7 +340,7 @@ export class Space {
     if (!live()) return;
     const partial = !failure && source.partial?.(item.held!.data as never) === true;
     if (partial) this.schedule(item, item.retry.next(), true);
-    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, this.deps.gatherMs ?? 100); }
+    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
     else if (!final) this.schedule(item, item.retry.next(), true);
     this.emit(item);
   }
@@ -330,19 +367,54 @@ export class Space {
     if (decisions) {
       const now = new Date(), left = stillWaiting(decisions, now);
       if (left.items.length < decisions.items.length) {
-        // The map still has the Task of it waiting for the person: out of date until it is read again, and said so before the request goes.
-        this.deps.store.markStale("goalMap", "", null);
-        // One that comes back after it was asked about: the service's clock is behind this one. Asked again in a while, not without end.
         const stay = new Set(left.items.map(item => item.id)), over = decisions.items.filter(item => !stay.has(item.id)).map(item => item.id);
+        // Until the service says so itself it may still have it as waiting, above all when its clock is behind this one: the map and the decisions are
+        // out of date until they are read again, no Task of it comes up as waiting, and no number is given. One that comes back after it was asked
+        // about is asked about again in a while, not without end.
         const wait = over.every(id => this.askedOver.has(id)) ? this.deps.overAgainMs ?? 15_000 : undefined;
         for (const id of over) this.askedOver.add(id);
-        this.touched({ name: "goalMap" }, wait);
-        this.patch({ name: "decisions" }, left); this.touched({ name: "decisions" }, wait); return;
+        this.deps.store.markStale("goalMap", "", null);
+        this.touched(mapRef, wait);
+        // Taken off and marked as being read again in one step: no page is told in between that this is the newest.
+        const shown = { ...left, unconfirmed: true }, item = this.open.get("decisions:");
+        this.deps.store.patchResource("decisions", "", shown);
+        // The copy too: closed now and opened again, it is asked for before anything is made of it.
+        this.deps.store.markStale("decisions", "", null);
+        if (item?.held) item.held = { ...item.held, data: shown };
+        this.touched({ name: "decisions" }, wait); return;
       }
       const next = Math.min(...left.items.flatMap(item => item.kind === "decision_request" && item.expiresAt ? [Date.parse(item.expiresAt)] : []));
       if (Number.isFinite(next)) this.expiry = setTimeout(() => this.count(), Math.min(Math.max(next - now.getTime(), 0) + 50, 2 ** 31 - 1));
     }
-    const count = decisions && waitingCount(decisions);
+    this.tell();
+  }
+  /** Counted once for all that changed together, after it has. */
+  private tell(): void {
+    if (this.telling) return;
+    this.telling = true;
+    queueMicrotask(() => { this.telling = false; if (!this.closed) this.number(); });
+  }
+  private reading<T>(ref: ResourceRef): Snapshot<T> | null { const item = this.open.get(keyOf(ref)); return item ? this.snapshot(item) as Snapshot<T> : null; }
+  /** What waits for the person here: the decisions and questions, the Tasks, and the stops to end — the same as the number beside 今天. */
+  private number(): void {
+    const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
+    if (!decisions) return;
+    const map = this.reading<GoalMap>(mapRef);
+    if (!map) return;
+    for (const [name, read] of [["decisions", decisions], ["map", map]] as const) if (read.freshness !== "checking") this.old[name] = read.freshness !== "current";
+    const asked = settledTasks<GoalMapTask>(this.listed, decisions, map);
+    if (asked) this.listed = asked.map(task => task.id);
+    // The reason of a stop, and who the person is, are read only while somebody is stopped whom the person could set going.
+    const stopped = (this.team()?.members ?? []).filter(member => member.state === "blocked" && member.sessionId && member.chat);
+    for (const [id, leave] of this.reasons) if (!stopped.some(member => member.sessionId === id)) { this.reasons.delete(id); leave(); }
+    for (const member of stopped) if (!this.reasons.has(member.sessionId!)) this.reasons.set(member.sessionId!, this.watch({ name: "recovery", id: member.sessionId! }, () => undefined));
+    if (stopped.length && !this.meWatched) { this.meWatched = true; this.watch({ name: "me" }, () => undefined); }
+    const mayRelease = this.reading<{ mayRelease: boolean }>({ name: "me" })?.data?.mayRelease;
+    const ready = stopped.filter(member => {
+      const known = sinceStop(this.reading<ResourceTypes["recovery"]>({ name: "recovery", id: member.sessionId! }) ?? undefined);
+      return (!known?.gate || known.gate.phase === "blocked") && stateOfStop(known, mayRelease) === "ready";
+    }).length;
+    const count = todayCount(decisions.data, asked, map, this.old, ready);
     if (count !== this.counted) { this.counted = count; this.deps.onWaiting(count); }
   }
 
@@ -415,7 +487,13 @@ export class Space {
       return { ok: false, error: failure.code === "VERSION_CONFLICT" ? { ...failure, message: "情况一直在变，再试一次。" } : failure };
     } finally { this.refresh({ name: "seat", id: seatId }); }
   }
-  run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> { return this.outbox.run(command); }
+  async run(command: { type: string; operationId?: string | undefined }): Promise<Reply<CommandOutcome>> {
+    const reply = await this.outbox.run(command);
+    // The person's own doing: what the number is made of is read at once, also when they have gone to another project meanwhile.
+    this.touched({ name: "decisions" }, 0);
+    this.touched(mapRef, 0);
+    return reply;
+  }
   look(operationId: string, kind: "chat" | "command"): Promise<Reply<OperationStanding>> { return this.outbox.fate(operationId, kind); }
   watchOperations(listener: (operations: PendingOperation[]) => void): () => void {
     this.operationListeners.add(listener);

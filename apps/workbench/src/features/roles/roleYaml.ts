@@ -35,7 +35,7 @@ function block(value: unknown, indent: string): string[] {
 
 /** How the Role runs as role.yml set it: not part of the decided text, written by `evoloop project apply`, not by a revision from this page. */
 export type AppliedSettings = Pick<RoleSettingsRevision, "version" | "spec"> | null;
-const settingKeys = ["skills", "can", "runtime"] as const;
+const settingKeys = ["skills", "can", "runtime", "needs"] as const;
 
 function settingsLines(settings: AppliedSettings): string[] {
   const spec = settings?.spec;
@@ -44,7 +44,7 @@ function settingsLines(settings: AppliedSettings): string[] {
   const list = (name: string, values: readonly string[] | undefined, indent: string) => !values ? []
     : values.length ? [`${indent}${name}:`, ...values.map(value => `${indent}  - ${scalar(value)}`)] : [`${indent}${name}: []`];
   return [...list("skills", spec.skills, ""), ...list("can", spec.can, ""),
-    ...(spec.runtime ? ["runtime:", ...(spec.runtime.provider ? [`  provider: ${spec.runtime.provider}`] : []), ...list("models", spec.runtime.models, "  ")] : []),
+    ...(spec.runtime ? ["runtime:", ...(spec.runtime.provider ? [`  provider: ${spec.runtime.provider}`] : []), ...list("models", spec.runtime.models, "  ")] : []), ...list("needs", spec.needs, ""),
     `settingsVersion: ${settings.version}`];
 }
 

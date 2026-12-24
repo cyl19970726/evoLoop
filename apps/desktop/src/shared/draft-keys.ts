@@ -3,4 +3,6 @@
  * one more thing left unsent.
  */
 export const askSentPrefix = "ask-sent:";
-export const isWordsKept = (key: string): boolean => !key.startsWith(askSentPrefix);
+/** Begins the record of what the service took and a reading does not show yet: sent, so not unsent. */
+export const taskTakenPrefix = "task-done:";
+export const isWordsKept = (key: string): boolean => !key.startsWith(askSentPrefix) && !key.startsWith(taskTakenPrefix);

@@ -10,7 +10,7 @@ import { GroupHarnessConfigurationError, HARNESS_MAX_POLL_MS, harnessErrorReport
 import { DEFAULT_GATE_SETTINGS } from "../src/group-harness/outbound.ts";
 
 const projectId = "10000000-0000-4000-8000-000000000401";
-const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
+const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "h", defect: { owner: "dev" }, ...more }])[0]!;
 /** Every dependency but the configuration fails the test when it is used. */
 function untouched(entries: () => Promise<GroupHarnessEntry[]>): { deps: GroupHarnessDeps; rounds: () => number } {
   let rounds = 0;

@@ -1,10 +1,11 @@
-import type { ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readdir } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { access, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { query, type Options, type Query, type SDKAssistantMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate, WorkspaceState } from "@evoloop/contracts/session-timeline";
-import type { ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
+import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
   RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeSkillPlan, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
@@ -13,7 +14,7 @@ import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
 import { TurnLedger, type LedgerTurn, type LedgerView, type TurnSettlement } from "./ledger.js";
-import { signalGroup, spawnClaudeProcess } from "./process.js";
+import { endGroup, signalGroup, spawnClaudeProcess } from "./process.js";
 
 export { classifyResult, thinkingTokensOf, turnCost, turnThinking, usageOf } from "./classify.js";
 export { CLAUDE_BUILTIN_PLUGIN_SKILLS, MAX_INSTRUCTION_BYTES, planSkillsOf, skillPlanHash, skillPluginManifest, skillSettingsOf,
@@ -172,6 +173,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   private readonly childEnv: Record<string, string>;
   private readonly bindings = new Map<string, RuntimeBinding>();
   private readonly live = new Map<string, LiveTurn>();
+  /** Trial Turns under way; `gone` says whether the process really ended. */
+  private readonly trials = new Set<{ stop(): void; gone: Promise<boolean> }>();
   private readonly attempted = new Set<string>();
   /** Fresh ordinary-conversation admissions, keyed like live Turns; consumed by the next start. */
   private readonly conversationQualifications = new Map<string, { fingerprint: string; observedAt: number }>();
@@ -965,14 +968,94 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     }
   }
 
+  private engine: { of: string; version: string } | null = null;
+  /** The Claude Code version the next Turn runs on; asked again when the configured executable was replaced. */
+  async engineVersion(): Promise<string> {
+    const executable = this.options.executable;
+    if (!executable) {
+      const manifest = join(dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")), "package.json");
+      const { claudeCodeVersion } = JSON.parse(await readFile(manifest, "utf8")) as { claudeCodeVersion?: unknown };
+      if (typeof claudeCodeVersion !== "string" || !claudeCodeVersion) throw new RuntimeProtocolError("the Claude Agent SDK names no Claude Code version");
+      return `claude ${claudeCodeVersion}`;
+    }
+    const file = await stat(executable), of = `${file.ino}:${file.size}:${file.mtimeMs}`;
+    if (this.engine?.of === of) return this.engine.version;
+    // Like the SDK: a script is run with Node, anything else by itself.
+    const [command, ...args] = /\.[cm]?js$/.test(executable) ? [process.execPath, executable, "--version"] : [executable, "--version"];
+    const said = await new Promise<string>((done, fail) => execFile(command!, args, { env: { ...this.childEnv }, timeout: 15_000 },
+      (error, stdout) => error ? fail(new RuntimeProtocolError("Claude Code did not report its version")) : done(stdout)));
+    const version = /\d+\.\d+\.\d+[A-Za-z0-9.+-]*/.exec(said)?.[0];
+    if (!version) throw new RuntimeProtocolError("Claude Code did not report its version");
+    this.engine = { of, version: `claude ${version}` };
+    return this.engine.version;
+  }
+
+  /**
+   * One whole Turn outside every Session, with the rights and tools a Session's Turn has: its own process, not persisted, project settings
+   * not read, the Role's skills as plugins. What it said and what it cost; the caller judges the answer. This runtime has no question of
+   * its own (AskUserQuestion is off), so `asked` is never true.
+   */
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+    if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
+    if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+    const controller = new AbortController();
+    const spawned: { child: ChildProcess | null } = { child: null };
+    let timedOut = false, assistantError: string | null = null;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    const stop = () => controller.abort();
+    spec.signal?.addEventListener("abort", stop, { once: true });
+    let gone!: (ended: boolean) => void;
+    const own = { stop, gone: new Promise<boolean>(done => { gone = done; }) };
+    this.trials.add(own);
+    const plan = spec.skills.claudePlan;
+    try {
+      const trial = query({ prompt: spec.prompt, options: {
+        abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
+        settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
+        ...(plan?.plugins.length ? { plugins: plan.plugins.map(plugin => ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
+        permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+        disallowedTools: [...(this.options.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS)],
+        ...(spec.model ? { model: spec.model } : {}),
+        ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
+        ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
+        ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
+        spawnClaudeCodeProcess: spawnOptions => (spawned.child = spawnClaudeProcess(spawnOptions, { beforeUserWrite: () => true })),
+      } });
+      for await (const message of trial) {
+        if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
+        if (message.type !== "result") continue;
+        const usage = usageOf(message.usage);
+        const classified = classifyResult(message as ObservedResult, { assistantError, interruptRequested: false });
+        return classified.status === "completed" ? { outcome: "answered", text: message.subtype === "success" ? message.result : "", asked: false, usage }
+          : classified.status === "failed" ? { outcome: "refused", failure: classified.error, usage } : { outcome: "error", detail: "the trial was interrupted", usage };
+      }
+      return { outcome: "error", detail: "the trial ended without a result", usage: null };
+    } catch {
+      return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : controller.signal.aborted ? "the trial was stopped" : "Claude process failed during the trial", usage: null };
+    } finally {
+      clearTimeout(timer);
+      spec.signal?.removeEventListener("abort", stop);
+      controller.abort();
+      // It has a Session's full rights: the trial is over only when its process is.
+      const ended = spawned.child ? await endGroup(spawned.child) : true;
+      this.trials.delete(own);
+      gone(ended);
+    }
+  }
+
   async close(): Promise<void> {
     const wasReady = this.isReady();
     this.ready = false;
     this.closed = true;
     const turns = [...this.live.values()];
     for (const live of turns) { live.closing = true; live.blocked = true; live.release(); live.controller.abort(); }
+    const trials = [...this.trials];
+    for (const trial of trials) trial.stop();
     if (!await settledWithin(Promise.allSettled(turns.map(live => live.done)), 3_000))
       for (const live of turns) if (live.child) signalGroup(live.child, "SIGKILL");
+    // The caller gives up the instance after this. A trial that is still running then must keep it from doing so.
+    const left = (await Promise.all(trials.map(trial => trial.gone))).includes(false);
     if (wasReady) for (const listener of this.disconnects) { try { listener("adapter closed"); } catch { /* teardown continues */ } }
+    if (left) throw new RuntimeUnknownError("close", null, "a trial's process did not exit");
   }
 }

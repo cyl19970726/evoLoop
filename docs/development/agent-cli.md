@@ -121,6 +121,21 @@ npm run --silent cli -- command schema task.create
 
 创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 只能写 `method-prototype-ui`：创建时、把任务改成界面任务时、改方法时都会检查，没写或写别的返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
 
+## 试一试会不会
+
+看一个职责或会话有没有这份活需要的能力，没有就看怎么补；判断不对可以手动再试。规则见[开工前试能力](../architecture/session-runtime.md#开工前试能力)。
+
+```bash
+evoloop capability show --project "$PROJECT" --session "$SESSION" --task "$TASK"
+evoloop capability try --project "$PROJECT" --session "$SESSION" --task "$TASK" --until-done
+evoloop capability try see-images,open-pages --project "$PROJECT" --role "$ROLE"
+evoloop capability history --project "$PROJECT" --role "$ROLE"
+```
+
+- `show`：`items` 里每项的 `state` 是 `has`（试出来有）、`lacks`（试出来没有）、`unsure`（暂时试不了，原因在 `result.reason`）、`untried`（没试过）、`trying`。缺东西时 `waysOut` 是最多四条路，`others` 是试出来都有的别的会话。
+- `try`：要 `management` 决定权，会真的开一个 Turn、花额度。不写试哪几项，就试职责和任务写的那些。加 `--until-done` 等到结束，不加就立刻返回，之后用 `capability trial 编号` 看。`waitingFor` 写着它在等什么。
+- 任务要什么写在 `task.create`、`task.update` 的 `needs`，职责要什么写在 `role.yml` 的 `needs`，可选 `edit-code`、`run-commands`、`see-images`、`open-pages`、`ask-in-turn`。**现在缺了也照样能派**，拦派发还没做。
+
 ## 用 YAML 定义职责并点名派单
 
 把分工放进版本控制时，先区分两份文件。Role 写清谁长期负责什么，Team 把已获批的职责落实到具体账号、会话和有方向的通信规则。两个群可以共享一个职责，各用自己的签署账号与 Session。
@@ -141,7 +156,7 @@ node apps/cli/dist/main.js team plan examples/agency/team.yml
 两条都返回 `intent` 和原文件字节的 `hash`。只接受一个不超过 256 KiB 的普通 YAML 文档，拒绝重名键、锚点、别名、标签、未知字段和重复的成员身份。预览只做本地校验，不查询当前角色、日期、版本或权限。文件内容会进入预览和写入回执，不能放口令或群聊原文。
 
 1. 用 `role plan "$ROLE_FILE"` 阅读实际意图。新职责填 `expectedVersion: 0`，对应 `role.propose`。改版填当前正整数版本和 `reason`，对应 `role.revise`，仍须重新决定。完整字段见 `command schema role.propose`。工作台职责页“原文 → YAML”导出的就是这种文件：内容是现在生效的一版，`expectedVersion` 是职责的当前版本，`reason` 留空待填。页里“用 YAML 提修订”按同样的规则读文件，再核对版本、修订理由、首项任务未关、回看日在试行期内，然后发 `role.revise`；接受仍是另一次 `role.decide`，页面不执行 `team apply`。
-   同一份 `role.yml` 可以在顶层再写 `skills`（业务 skill 名）、`can`（工程动作类别）、`runtime`（`provider`、`models`）和 `settingsVersion`（这些设定的当前版本，新写为 0）。写了它们，`role plan` 另返回 `settingsIntent`（`role.settings.configure`），`role apply` 在职责命令之后再提交它；职责文字没改、只改设定时用 `role apply --settings-only`，不追加职责修订。`evoloop role settings --project "$PROJECT"` 读回每个职责的现行设定。身份和令牌不写在这里。
+   同一份 `role.yml` 可以在顶层再写 `skills`（业务 skill 名）、`can`（工程动作类别）、`runtime`（`provider`、`models`）、`needs`（这个职责的活需要的能力）和 `settingsVersion`（这些设定的当前版本，新写为 0）。写了它们，`role plan` 另返回 `settingsIntent`（`role.settings.configure`），`role apply` 在职责命令之后再提交它；职责文字没改、只改设定时用 `role apply --settings-only`，不追加职责修订。`evoloop role settings --project "$PROJECT"` 读回每个职责的现行设定。身份和令牌不写在这里。
 2. 核对项目和摘要后用下列第一条提交。有决定权的人另用 `role.decide` 决定试行。已有可用职责只需复用。准备受管会话见[准备或复用受管 Session](#准备或复用受管-session)。
 3. 用 `team show` 读现行版本，无记录时从 0 开始。为点名交接填写成员名、职责和实际业务签署者。用 `team plan "$TEAM_FILE"` 预览后执行第二条，再读回。更新替换点名目录。旧成员路由和职责路由均已废弃。要用清单代替私有文件里的消息授权和通知收件人，再写 `channels`（谁能直接发给谁、能不能插话）和 `notices`（通知包发给谁、只送立即级还是全部），示例见 `examples/agency/team.yml`。见[团队通信和点名交接](../architecture/contracts.md#团队通信和点名交接)。
 
@@ -186,7 +201,7 @@ checks:
 
 ### 用一个目录组成团队
 
-一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。
+一个团队的全部 YAML 放进一个目录：`roles/*.role.yml`（职责文字和 `skills`、`can`、`runtime`、`needs`）、`team.yml`（成员、`channels`、`notices`）、`flows/*.flow.yml`。两份完整示例在 `examples/teams/`：`evoloop-dev`（开发团队的席位）和 `tokentoearn-ops`（运营团队，群助手只在自己的任务里说话，Leader 只收立即通知、其余进每日汇总）。
 
 ```sh
 evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP"]

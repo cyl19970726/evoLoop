@@ -146,7 +146,7 @@ const rowProposal = (r: Row): TaskProposal => ({ projectId:r.project_id,taskId:r
   ...(r.flow_review_conditions ? {flowReviewConditions:r.flow_review_conditions} : {}),
   ...(r.flow_released_from ? {flowReleasedFrom:{flowName:r.flow_released_from.flowName,flowVersion:Number(r.flow_released_from.flowVersion)}} : {}),
   ...(r.acceptance_items ? {acceptanceItems:r.acceptance_items} : {}), ...(r.not_pass ? {notPass:r.not_pass} : {}),
-  ...(r.task_size ? {taskSize:r.task_size} : {}) });
+  ...(r.task_size ? {taskSize:r.task_size} : {}), ...(r.needs ? {needs:r.needs} : {}) });
 const rowJudgement = (r: Row): TaskJudgement => ({ projectId:r.project_id,id:r.judgement_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,decision:r.decision,reason:r.reason,evidence:r.evidence,relookCondition:r.relook_condition,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowDelivery = (r: Row): Delivery => ({ projectId:r.project_id,id:r.delivery_id,taskId:r.task_id,taskRevisionId:r.task_revision_id,runId:r.run_id??null,sourceRunVersion:r.source_run_version??null,submittedByActorId:r.submitted_by_actor_id??null,artifactRef:r.artifact_ref,artifactRevision:r.artifact_revision,contentHash:r.content_hash,technicalResult:r.technical_result,technicalEvidence:r.technical_evidence,reason:r.reason,actorId:r.actor_id,createdAt:iso(r.created_at) });
 const rowObservation = (r: Row): ConsumerObservation => ({ projectId:r.project_id,id:r.observation_id,taskId:r.task_id,deliveryId:r.delivery_id,
@@ -908,7 +908,7 @@ class PgTransaction extends PgReader implements Transaction {
       values.push(p.acceptancePurpose);
     }
     for (const [column, value] of [["acceptance_items", p.acceptanceItems && JSON.stringify(p.acceptanceItems)], ["not_pass", p.notPass],
-      ["task_size", p.taskSize]] as const) {
+      ["task_size", p.taskSize], ["needs", p.needs && JSON.stringify(p.needs)]] as const) {
       if (!value) continue;
       columns.push(column);
       values.push(value);
