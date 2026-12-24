@@ -256,7 +256,10 @@ export class GroupHarnessPump {
     // Recording: every takeover still waiting is marked never to be told. One whose mark failed when its Turn was observed is marked here, a
     // later round, so it never turns into a notice once the project acts.
     if (!acts(entry)) {
-      for (const takeover of await store.takeoversAwaitingNotice()) await store.markNotice(takeover.takeoverId, { refusal: "RECORD_ONLY", at: this.deps.now() });
+      for (const takeover of await store.takeoversAwaitingNotice()) {
+        if (!this.deps.canWrite()) return;
+        await store.markNotice(takeover.takeoverId, { refusal: "RECORD_ONLY", at: this.deps.now() });
+      }
       return;
     }
     if (!this.deps.post) return;
