@@ -54,6 +54,8 @@ const team = useResource("team");             // 团队里的智能体
 
 团队说停住时，只有刚读到（`freshness` 为 `current`）的 `recovery` 才能说它已经解除；旧的一份按“原因没读到”画。`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；只有 `hold.canRelease` 为真页面才给放行按钮，原因没读到也不给，写闸上记的失败类别；没读到时带 `unread`，主进程自己按退避重读），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是项目定时任务共用的时区（不一致或没有时为空，用本机时区）。日期和时刻一律走 `shared/day`。
 
+自己开的会话读两份：`ownOptions`（`GET …/own-sessions/options`）和 `ownSessions`（`GET …/own-sessions`）。只有 `ownOptions.allowed` 为真，页面才画“新会话”和“我的会话”，才读后一份；服务还没有这条路径（`HTTP_404`）或这个身份不许开时，什么入口都不出现。带 `seatId` 的事件让 `ownSessions` 重读。
+
 读不全时页面写“还有更多”，数出来的数不当总数写。`closings` 带着它是哪一天的 `day`；过了零点页面不再用，重新读。
 
 `freshness` 四种：

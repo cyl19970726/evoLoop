@@ -1,7 +1,9 @@
 /** Where the reader is. A place is listed in the sidebar only when its page exists: add the page in Shell.tsx, then the line here. */
 export type Place = { kind: "today" } | { kind: "goals" } | { kind: "agent"; /** TeamMember.id */ id: string }
   /** `from`: where going back leads. */
-  | { kind: "task"; id: string; from: Place };
+  | { kind: "task"; id: string; from: Place }
+  /** One's own, only where the service has them: a new one being written, and one that was opened. */
+  | { kind: "new-session" } | { kind: "session"; id: string; from: Place };
 
 export const places = [
   { kind: "today", name: "今天", icon: "today" },
