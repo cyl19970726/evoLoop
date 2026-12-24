@@ -10,7 +10,9 @@
 .goal-square:hover, .goal-square:focus-visible { box-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--text); outline: none; }
 /* Something is lit up: the rest steps back. */
 [data-lit] .goal-square:not([data-on]), [data-lit] .goal-line { opacity: .16; }
+[data-lit] .goal-card:not([data-on]) { opacity: .3; }
 .goal-line { transition: opacity 150ms ease-out; }
+.goal-card { transition: opacity 150ms ease-out, border-color 150ms ease-out; }
 @keyframes goal-in { from { opacity: 0; } }
 .goal-in { animation: goal-in 160ms ease-out; }
-@media (prefers-reduced-motion: reduce) { .goal-in { animation: none; } .goal-square, .goal-line { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .goal-in { animation: none; } .goal-square, .goal-line, .goal-card { transition: none; } }

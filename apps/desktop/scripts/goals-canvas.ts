@@ -73,11 +73,22 @@ try {
   await click(`[data-task="${id}"]`); await page!.until("打开任务"); await wait(700);
   await page!.picture(join(out, "4-点开一件.png"));
   await mouse("mouseWheel", canvas.x + 300, canvas.y + 300, { deltaX: 0, deltaY: 40 }); await wait(500);
-  const stood = await view();
+  let stood = await view();
   await page!.press("打开任务"); await page!.until(title); await wait(200);
   check("on the page of the Task", await page!.read<boolean>(`document.querySelector("main header").innerText.includes("任务") && !document.querySelector(".goal-canvas")`));
   await page!.press("回到目标与任务"); await page!.until("打开任务"); await wait(700);
   check("back from it: the same place and size, the same Task open", await view() === stood && await page!.read<boolean>(`document.querySelector("[data-task='${id}']").getAttribute("aria-pressed") === "true"`), `${stood} / ${await view()}`);
+
+  // Less of it is drawn, and all again: the chosen Task keeps its place on the screen. So it does when it was dealt with on its page and stands elsewhere on the canvas.
+  const corner = () => page!.read<string>(`(b => Math.round(b.left) + "," + Math.round(b.top))(document.querySelector("[data-task='${id}']").getBoundingClientRect())`), stands = await corner();
+  await page!.press("只看没落地的"); await wait(700); const less = await corner(); await page!.press("全部"); await wait(700);
+  check("showing less of it, and all again: the chosen Task stays", less === stands && await corner() === stands, `${stands} / ${less} / ${await corner()}`);
+  await wait(600); await page!.press("打开任务"); await page!.until(title);
+  service.goalMap = { ...service.goalMap!, tasks: service.goalMap!.tasks.map(task => task.id === id ? { ...task, place: "used" as const, since: new Date().toISOString() } : task) };
+  service.emit({ kind: "object.changed", objectType: "task", objectId: id, revision: null, sessionId: null, seatId: null }); await wait(900);
+  await page!.press("回到目标与任务"); await page!.until("打开任务"); await wait(700);
+  check("dealt with on its page, and back: it stands where it stood", await corner() === stands && await page!.read<boolean>(`document.querySelector("[data-task='${id}']").innerText.includes("真用过")`), `${stands} / ${await corner()}`);
+  stood = await view();
 
   // New data while the pointer rests on a card: nothing moves; it comes in when the hand is off.
   const spot = await at(`[data-task="${id}"]`); await mouse("mouseMoved", spot.x, spot.y);
@@ -88,6 +99,12 @@ try {
   await wait(1200); check("new data: the card under the pointer stays", await place() === before);
   await mouse("mouseMoved", canvas.x + 10, 5); await wait(2600);
   check("with the hand off the new data is there, and the view did not move", await view() === stood && await place() === before && await page!.read<boolean>(`[...document.querySelectorAll(".goal-card")].filter(card => card.innerText.includes("真用过")).length > ${usedBefore}`), `${stood} / ${await view()}`);
+
+  // Moved, and at once to the goal beside it: how this one stood is not kept as how that one does.
+  await page!.press("关闭"); await page!.read(`document.querySelector("[aria-label^='目标：']").click()`); await wait(500);
+  await mouse("mouseWheel", canvas.x + 300, canvas.y + 300, { deltaX: 60, deltaY: 90 }); await page!.read(`document.querySelector("[aria-label^='看这个目标']").click()`); await wait(700);
+  const beside = await view(); await page!.press("列表"); await wait(400); await page!.press("画布"); await wait(600);
+  check("moved and at once to another goal: that one stands as it was opened", await view() === beside, `${beside} / ${await view()}`);
 
   await page!.press("列表"); await page!.until("真用过"); await wait(200);
   const counts = await page!.read<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll("[data-count]")].map(item => [item.dataset.count, item.innerText]))`);
@@ -108,11 +125,16 @@ try {
   const key = async (name: string, code = 0, text?: string) => { await page!.call("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code, ...text ? { text } : {} }); await page!.call("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code }); await wait(450); };
   await page!.read(`document.querySelector("[aria-label^='看这个目标']").focus()`); await key("Tab", 9); await key("Enter", 13, "\r");
   check("a square opens its Task with the keyboard", await page!.read<boolean>(`document.body.innerText.includes("打开任务")`));
-  await key("Escape", 27); const first = await page!.read<boolean>(`!document.body.innerText.includes("打开任务") && !!document.querySelector(".goal-card")`); await key("Escape", 27);
+  const task = await page!.read<string | null>(`document.activeElement.closest("[data-pop]") && document.querySelector(".goal-card[aria-pressed=true]").dataset.task`);
+  await key("Escape", 27); check("the keyboard goes into its card, and back to where it was opened", !!task && await page!.read<boolean>(`document.activeElement.dataset.task === "${task}"`), String(task));
+  const first = await page!.read<boolean>(`!document.body.innerText.includes("打开任务") && !!document.querySelector(".goal-card")`); await key("Escape", 27);
   check("Escape closes the Task, then the goal", first && await page!.read<boolean>(`!!document.querySelector(".goal-square")`));
   await page!.press("搜索任务"); await wait(200); await page!.type("input[aria-label=搜索任务]", "权限说明页，去掉"); await wait(300);
   await page!.picture(join(out, "9-搜索.png")); await key("Enter", 13, "\r"); await wait(500);
   check("what is found opens on the canvas", await page!.read<boolean>(`document.querySelector("section[aria-label^='任务：权限说明页，去掉']") !== null`));
+  await page!.press("搜索任务"); await wait(200); await page!.type("input[aria-label=搜索任务]", "权限说明页"); await wait(500);
+  const faint = await page!.read<{ found: string[]; others: string[] }>(`(cards => ({ found: [...new Set(cards.filter(card => card.innerText.includes("权限说明页")).map(card => getComputedStyle(card).opacity))], others: [...new Set(cards.filter(card => !card.innerText.includes("权限说明页")).map(card => getComputedStyle(card).opacity))] }))([...document.querySelectorAll(".goal-card")])`);
+  check("in a goal, the cards that are not looked for step back", faint.found.join() === "1" && faint.others.join() === "0.3", JSON.stringify(faint)); await page!.picture(join(out, "12-目标里搜索.png")); await key("Escape", 27); await wait(300);
   await page!.inMain("electron.BrowserWindow.getAllWindows()[0].setSize(800, 600)"); await wait(600); await page!.picture(join(out, "10-窄窗口一个目标.png"));
   await key("0"); await wait(300); await page!.picture(join(out, "11-窄窗口全图.png"));
   await page!.inMain(`electron.BrowserWindow.getAllWindows()[0].setSize(${width}, ${height})`); await wait(600);

@@ -1,8 +1,8 @@
 /** 列表: every Task under the place it stands at. The same Tasks and the same numbers as on the canvas, in plain rows. */
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 import { goalTitle, placeNames, placesInOrder, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
 import { isShown, longestFirst } from "./layout";
-import { mark, noGoal } from "./look";
+import { counted, mark, noGoal } from "./look";
 import { beside } from "./Whole";
 
 const Row = memo(function Row({ task, goal, time, onOpen }: { task: GoalMapTask; goal: string; time: string; onOpen: (taskId: string) => void }) {
@@ -24,6 +24,14 @@ export function TaskList({ map, now, onlyOpen, find, top, onTop, onOpen }: {
   useLayoutEffect(() => { scroller.current!.scrollTop = began.current; }, []);
   const goals = new Map(map.goals.map(goal => [goal.id, goalTitle(goal)])), looked = find.trim().toLowerCase();
   const shown = map.tasks.filter(task => isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked));
+  // Rows that are not where they were take no press for a moment: it was meant for the one that was there. What the reader scrolls does not count.
+  const order = placesInOrder.map(place => longestFirst(shown.filter(task => task.place === place)).map(task => task.id).join()).join(";"), quietUntil = useRef(0);
+  useLayoutEffect(() => { quietUntil.current = performance.now() + 500; }, [order]);
+  useEffect(() => {
+    const element = scroller.current!, click = (event: MouseEvent) => { if (event.detail && performance.now() < quietUntil.current) { event.preventDefault(); event.stopPropagation(); } };
+    element.addEventListener("click", click, true);
+    return () => element.removeEventListener("click", click, true);
+  }, []);
   return (
     <div ref={scroller} onScroll={event => onTop(event.currentTarget.scrollTop)} className="goal-in flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
@@ -32,7 +40,7 @@ export function TaskList({ map, now, onlyOpen, find, top, onTop, onOpen }: {
           const tasks = longestFirst(shown.filter(task => task.place === place));
           return tasks.length > 0 && (
             <section key={place} aria-label={placeNames[place]} className="flex flex-col gap-2.5">
-              <h2 className="flex items-center gap-2 font-semibold"><span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} />{placeNames[place]}<span data-count={place} className="text-label font-normal tabular-nums text-text-secondary">{tasks.length} 件</span></h2>
+              <h2 className="flex items-center gap-2 font-semibold"><span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} />{placeNames[place]}<span data-count={place} className="text-label font-normal tabular-nums text-text-secondary">{counted(tasks.length, map.truncated)}</span></h2>
               <ul className="overflow-hidden rounded-lg border border-border bg-card">{tasks.map(task => <Row key={task.id} task={task} goal={goals.get(task.goalId ?? "") ?? noGoal} time={beside(task, now)} onOpen={onOpen} />)}</ul>
             </section>
           );

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { anchored, anchorsOf, reveal } from "../src/renderer/pages/goals/anchor";
+import { anchored, anchorOf, anchorsOf, moved, remember, restored, reveal, spotsOf } from "../src/renderer/pages/goals/anchor";
 import { aimMs, handMs, isCalm, sameMap } from "../src/renderer/pages/goals/calm";
-import { overview, overviewFor, zoomed } from "../src/renderer/pages/goals/layout";
+import { isShown, overview, overviewFor, zoomed } from "../src/renderer/pages/goals/layout";
 import { toScreen, toWorld } from "../src/renderer/pages/goals/view";
 import { middleOf, nowhere, readWhere, viewOf } from "../src/renderer/pages/goals/where";
 import { goalMap } from "./fixture/goal-map";
@@ -11,7 +11,7 @@ const now = Date.parse("2026-12-23T08:00:00Z"), all = { onlyOpen: false }, map =
 
 describe("where the reader is", () => {
   it("reads back what was written", () => {
-    const where = { list: true, onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5 }, one: null, listTop: 120 };
+    const where = { list: true, onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5, w: 900, h: 700, on: [{ key: "task:a", x: 3, y: 4 }] }, one: null, listTop: 120 };
     assert.deepEqual(readWhere(JSON.stringify(where)), where);
     assert.equal("goal" in readWhere(JSON.stringify(nowhere)), false);
   });
@@ -41,12 +41,13 @@ describe("new data on the canvas", () => {
     const next = anchored(view, anchorsOf(before), anchorsOf(after), { x: gone.box.x + 5, y: gone.box.y + 5 }), was = new Map(anchorsOf(before).map(item => [item.key, item.box]));
     assert.ok(anchorsOf(after).some(({ key, box }) => { const old = was.get(key)!, a = toScreen(next, box), b = toScreen(view, old); return Math.hypot(a.x - b.x, a.y - b.y) < 1e-9; }));
   });
-  it("waits while the hand is on it, and not for ever", () => {
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs + 1, down: false, aiming: false }), false);
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: false }), true);
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: true }), false);
-    assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs, down: false, aiming: true }), true);
-    assert.equal(isCalm(100_000, { movedAt: -Infinity, down: true, aiming: false }), false);
+  it("waits while the hand is on it, and not for ever in a window nobody works in", () => {
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs + 1, down: false, aiming: false, here: true }), false);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: false, here: true }), true);
+    assert.equal(isCalm(100_000, { movedAt: 0, down: false, aiming: true, here: true }), false, "on something to press, for as long as somebody is there");
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - handMs, down: false, aiming: true, here: false }), false);
+    assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs, down: false, aiming: true, here: false }), true);
+    assert.equal(isCalm(100_000, { movedAt: -Infinity, down: true, aiming: false, here: true }), false);
   });
   it("knows the same data read again", () => { assert.equal(sameMap(map, goalMap(300, now)), true); assert.equal(sameMap(map, { ...map, tasks: map.tasks.slice(1) }), false); });
 });
@@ -68,5 +69,69 @@ describe("the whole in a window of its shape", () => {
     assert.ok(wide.bounds.w / wide.bounds.h >= 2 || wide.bounds.w - narrow.bounds.w >= 600);
     for (const row of wide.rows) for (const { x } of row.squares) assert.ok(x >= row.tasksBox.x && x + 17 <= row.tasksBox.x + row.tasksBox.w);
     assert.equal(wide.rows.reduce((sum, row) => sum + row.squares.length, 0), 300);
+  });
+});
+
+describe("coming back to a drawing that changed", () => {
+  const size = { w: 1192, h: 852 }, room = { top: 24, right: 350, bottom: 68, left: 24 }, scale = .85, shape = (size.w - 16) / (size.h - 76);
+  /** The view with this card at a place where it can be read beside the card of the Task. */
+  const on = (box: { x: number; y: number }) => ({ scale, x: 300 - box.x * scale, y: 330 - box.y * scale });
+  const boxOf = (drawn: NonNullable<ReturnType<typeof zoomed>>, id: string) => drawn.groups.flatMap(group => group.tasks).find(item => item.task.id === id)?.box;
+  const open = map.tasks.filter(task => task.goalId && task.place === "waiting_you");
+
+  it("the chosen Task stands where it stood after it was dealt with on its page", () => {
+    assert.ok(open.length > 10);
+    let away = 0;
+    for (const task of open) {
+      const before = zoomed(map, task.goalId, all, shape)!, view = on(boxOf(before, task.id)!), kept = remember(view, size, anchorsOf(before), anchorOf(task.id));
+      const after = zoomed({ ...map, tasks: map.tasks.map(item => item.id === task.id ? { ...item, place: "used" as const, since: new Date(now).toISOString() } : item) }, task.goalId, all, shape)!, box = boxOf(after, task.id)!;
+      const at = toScreen(restored(readWhere(JSON.stringify({ ...nowhere, one: kept })).one!, size, anchorsOf(after), anchorOf(task.id), room), box);
+      assert.ok(Math.hypot(at.x - 300, at.y - 330) < 1e-6);
+      const old = toScreen(viewOf(kept, size), box);
+      if (old.x < 0 || old.y < 0 || old.x > size.w || old.y > size.h) away += 1;
+    }
+    assert.ok(away > 0, "by the coordinates alone some would be out of the window");
+  });
+  it("and after the reader shows only what is open, or all again", () => {
+    for (const [from, to] of [[all, { onlyOpen: true }], [{ onlyOpen: true }, all]] as const) {
+      let elsewhere = 0;
+      for (const task of map.tasks.filter(task => task.goalId && isShown(task, { onlyOpen: true }))) {
+        const before = zoomed(map, task.goalId, from, shape)!, after = zoomed(map, task.goalId, to, shape)!, kept = remember(on(boxOf(before, task.id)!), size, anchorsOf(before), anchorOf(task.id)), box = boxOf(after, task.id)!;
+        const at = toScreen(restored(kept, size, anchorsOf(after), anchorOf(task.id), room), box);
+        assert.ok(Math.hypot(at.x - 300, at.y - 330) < 1e-6);
+        const old = toScreen(viewOf(kept, size), box);
+        if (Math.hypot(old.x - 300, old.y - 330) > 1) elsewhere += 1;
+      }
+      assert.ok(elsewhere > 0);
+    }
+  });
+  it("without a chosen one it is the card in the middle, and when that is gone the next one", () => {
+    const goal = map.goals[0]!.id, before = zoomed(map, goal, all, shape)!, card = before.groups[1]!.tasks[1]!, view = { scale, x: size.w / 2 - (card.box.x + 20) * scale, y: size.h / 2 - (card.box.y + 20) * scale }, kept = remember(view, size, anchorsOf(before), null);
+    assert.equal(kept.on[0]!.key, anchorOf(card.task.id));
+    const less = zoomed({ ...map, tasks: map.tasks.filter(task => task.id !== card.task.id) }, goal, all, shape)!, next = kept.on[1]!, box = anchorsOf(less).find(item => item.key === next.key)!.box, at = toScreen(restored(kept, size, anchorsOf(less), null, room), box);
+    assert.ok(Math.hypot(at.x - size.w / 2 - next.x, at.y - size.h / 2 - next.y) < 1e-6);
+  });
+  it("a chosen one the reader moved away from does not come back into the window", () => {
+    const task = open[0]!, drawn = zoomed(map, task.goalId, all, shape)!, box = boxOf(drawn, task.id)!, view = { scale, x: -4000 - box.x * scale, y: 100 }, kept = remember(view, size, anchorsOf(drawn), anchorOf(task.id));
+    assert.notEqual(kept.on[0]!.key, anchorOf(task.id));
+    const same = restored(kept, size, anchorsOf(drawn), anchorOf(task.id), room);
+    assert.ok(Math.abs(same.x - view.x) < 1e-6 && Math.abs(same.y - view.y) < 1e-6);
+  });
+  it("in a smaller window all of the chosen one is shown, beside its card", () => {
+    const task = open[0]!, drawn = zoomed(map, task.goalId, all, shape)!, box = boxOf(drawn, task.id)!, kept = remember({ scale, x: 780 - box.x * scale, y: 700 - box.y * scale }, size, anchorsOf(drawn), anchorOf(task.id)), small = { w: 900, h: 600 };
+    const at = toScreen(restored(kept, small, anchorsOf(drawn), anchorOf(task.id), room), box);
+    assert.ok(at.x >= 24 - 1e-6 && at.x + box.w * scale <= small.w - 350 + 1e-6 && at.y >= 24 && at.y + box.h * scale <= small.h - 68 + 1e-6);
+  });
+});
+
+describe("a press meant for what was there", () => {
+  const drawn = overview(map, all), same = overview(goalMap(300, now), all);
+  it("nothing moved", () => { assert.equal(moved(spotsOf(drawn), spotsOf(same)), false); });
+  it("two squares of one row, or two names under a place, change places though no row does", () => {
+    const goal = map.goals[0]!.id, task = map.tasks.find(item => item.goalId === goal && item.place === "doing")!, after = overview({ ...map, tasks: map.tasks.map(item => item === task ? { ...item, place: "waiting_other" as const } : item) }, all);
+    assert.equal(moved(anchorsOf(drawn).filter(item => item.key.startsWith("goal:")), anchorsOf(after).filter(item => item.key.startsWith("goal:"))), false);
+    assert.equal(moved(spotsOf(drawn), spotsOf(after)), true);
+    const you = drawn.places[0]!, first = you.rows[0]!, other = overview({ ...map, tasks: map.tasks.map(item => item === first ? { ...item, since: new Date(now).toISOString() } : item) }, all);
+    assert.equal(moved(anchorsOf(drawn), anchorsOf(other)), false); assert.equal(moved(spotsOf(drawn), spotsOf(other)), true);
   });
 });

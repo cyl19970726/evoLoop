@@ -1,7 +1,7 @@
 /** The window onto one drawing: what the hand does with it, and what lies over it at the bottom. */
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowUpRight, Minus, Plus } from "lucide-react";
-import { anchored, reveal, type Anchor } from "./anchor";
+import { anchored, moved as differs, reveal, type Anchor } from "./anchor";
 import type { Box } from "./layout";
 import { legend, mark } from "./look";
 import { Mover, type MoverDeps } from "./mover";
@@ -10,6 +10,8 @@ import type { TaskPlace } from "../../../shared/goal-map";
 
 /** Under the drawing there is a line of controls. */
 export const room: Room = { top: 8, right: 8, bottom: 68, left: 8 };
+/** For one thing that has to be seen, with `right` for what lies over the canvas there. */
+export const roomFor = (right: number): Room => ({ ...room, top: 24, left: 24, right });
 const miniSize = { w: 196, h: 110 };
 export interface MiniBox { box: Box; place: TaskPlace | null }
 
@@ -55,41 +57,46 @@ const Legend = memo(function Legend() {
 });
 
 export interface CanvasProps extends MoverDeps {
-  children: ReactNode; anchors: readonly Anchor[]; mini: readonly MiniBox[];
+  children: ReactNode; anchors: readonly Anchor[]; /** What can be pressed. */ spots: readonly Anchor[]; mini: readonly MiniBox[];
   /** 看全图. */
   onWhole(): void;
   /** Something of it that has to be seen, beside what lies over the canvas at the right. */
-  show: { key: string; box: Box; right: number } | null;
+  show: { anchor: string; box: Box; right: number } | null;
   /** For what is drawn over it and moves it. */
   handle?: (mover: Mover | null) => void;
   lit: boolean;
 }
 
-export function Canvas({ children, anchors, mini, onWhole, show, handle, lit, ...deps }: CanvasProps) {
+export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, lit, ...deps }: CanvasProps) {
   const [mover] = useState(() => new Mover(deps)), viewport = useRef<HTMLDivElement>(null), layer = useRef<HTMLDivElement>(null), ground = useRef<HTMLDivElement>(null);
-  const pointer = useRef<{ x: number; y: number } | null>(null), before = useRef(anchors);
+  const pointer = useRef<{ x: number; y: number } | null>(null), before = useRef(anchors), pressable = useRef(spots);
   const { size, bounds } = deps;
   useLayoutEffect(() => { mover.update(deps); });
   useLayoutEffect(() => { handle?.(mover); return () => handle?.(null); }, [mover, handle]);
   useLayoutEffect(() => mover.attach(layer.current!, ground.current!), [mover]);
-  // Before it is painted: what the pointer is on, or else what is in the middle, keeps its place on the screen.
+  // Aimed at before it moved: that press is not for what is there now.
+  useLayoutEffect(() => { if (differs(pressable.current, spots)) mover.quiet(); pressable.current = spots; }, [mover, spots]);
+  const shown = show?.anchor;
+  // Before it is painted: what the pointer is on, or else the chosen one or what is in the middle, keeps its place on the screen.
   useLayoutEffect(() => {
     const was = before.current; before.current = anchors;
     if (was === anchors && size.w === mover.size.w && size.h === mover.size.h) return;
-    const now = new Map(anchors.map(item => [item.key, item.box]));
-    if (was.length !== anchors.length || was.some(({ key, box }) => { const to = now.get(key); return !to || to.x !== box.x || to.y !== box.y; })) mover.quiet();
-    mover.redrawn(bounds, size, view => anchored(view, was, anchors, toWorld(view, pointer.current ?? mover.middle)));
-  }, [mover, anchors, bounds, size]);
-  const shown = show?.key, back = useRef(!!deps.start);
+    mover.redrawn(bounds, size, view => {
+      const chosen = pointer.current ? undefined : was.find(item => item.key === shown)?.box, seen = mover.seen;
+      const at = chosen && { x: chosen.x + chosen.w / 2, y: chosen.y + chosen.h / 2 }, inside = at && at.x >= seen.x && at.x <= seen.x + seen.w && at.y >= seen.y && at.y <= seen.y + seen.h;
+      return anchored(view, was, anchors, inside ? at : toWorld(view, pointer.current ?? mover.middle));
+    });
+  }, [mover, anchors, bounds, size, shown]);
+  const back = useRef(!!deps.start), wide = size.w;
   useLayoutEffect(() => {
     // Back from its page: it stands where it stood.
     const stay = back.current; back.current = false;
     if (!show || stay) return;
-    const next = reveal(mover.view, show.box, mover.size, { ...room, top: 24, left: 24, right: show.right });
-    if (next !== mover.view) mover.glide(next);
+    const next = reveal(mover.view, show.box, mover.size, roomFor(show.right));
+    if (next !== mover.view) mover.glide(next); else mover.rest();
     // Only when another thing is to be seen: afterwards the reader may move it away.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mover, shown]);
+  }, [mover, shown, wide]);
   useEffect(() => {
     const element = viewport.current!;
     const at = (event: MouseEvent) => { const box = element.getBoundingClientRect(); return { x: event.clientX - box.left, y: event.clientY - box.top }; };
@@ -130,7 +137,7 @@ export function Canvas({ children, anchors, mini, onWhole, show, handle, lit, ..
   useLayoutEffect(() => { onWholeNow.current = onWhole; });
   return (
     <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: size.w }}>
-      <div ref={viewport} role="application" aria-label="目标与任务画布：拖动平移，滚轮缩放，0 看全图" className="goal-canvas goal-in absolute inset-0 overflow-hidden" data-lit={lit ? "" : undefined}>
+      <div ref={viewport} role="application" aria-label="目标与任务画布：拖动或滚轮平移，双指张合或按住 Command 滚轮缩放，0 看全图" className="goal-canvas goal-in absolute inset-0 overflow-hidden" data-lit={lit ? "" : undefined}>
         <div ref={ground} aria-hidden="true" className="goal-ground absolute -inset-[22px]" />
         <div ref={layer} className="absolute left-0 top-0 size-0 origin-top-left">{children}</div>
       </div>

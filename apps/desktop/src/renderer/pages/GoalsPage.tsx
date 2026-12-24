@@ -2,16 +2,16 @@
  * 目标与任务 (canvas boards Goals, GoalZoom; the way of docs/frontend/pages/journey.md). One canvas: the whole, and one goal of it at a size that can be read. The same
  * Tasks as a list beside it.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { everyMinute } from "../../shared/day";
 import type { GoalMap, GoalMapTask } from "../../shared/goal-map";
 import { useResource, useSpace } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
-import { anchorsOf } from "./goals/anchor";
+import { anchorOf, anchorsOf, remember, restored, spotsOf } from "./goals/anchor";
 import { useCalm } from "./goals/calm";
-import { Canvas, room, type MiniBox } from "./goals/Canvas";
+import { Canvas, room, roomFor, type MiniBox } from "./goals/Canvas";
 import "./goals/goals.css";
 import { byGoal, isShown, overviewFor, zoomed, type Box, type Overview, type Zoomed } from "./goals/layout";
 import type { Mover } from "./goals/mover";
@@ -22,7 +22,7 @@ import { stuck, type Stuck } from "./goals/stuck";
 import { StuckList, stuckWide } from "./goals/StuckList";
 import { TaskList } from "./goals/TaskList";
 import { fit, focusOn, toWorld, type Point, type Size, type View } from "./goals/view";
-import { keep, recall, recalled, type Middle, type Where } from "./goals/where";
+import { keep, recall, recalled, type Where } from "./goals/where";
 import { Whole } from "./goals/Whole";
 import { Age, NothingYet } from "./ReadState";
 
@@ -42,10 +42,12 @@ const miniOf = (drawn: Overview | Zoomed): MiniBox[] => "rows" in drawn
   ? [...drawn.rows.flatMap(row => [{ box: row.card, place: null }, { box: row.tasksBox, place: null }]), ...drawn.places.map(item => ({ box: item.box, place: item.place }))]
   : [{ box: drawn.card, place: null }, ...drawn.groups.flatMap(group => [{ box: group.card, place: null }, ...group.tasks.map(item => ({ box: item.box, place: item.task.place }))])];
 
-function useWhere(first: Where): [Where, (change: Partial<Where>) => void] {
+/** `change` is for the reader going somewhere else; `write` for how the drawing stands. Before a change it is asked how it stands: afterwards that would be said of another drawing. */
+function useWhere(first: Where, mover: RefObject<Mover | null>): [where: Where, change: (part: Partial<Where>) => void, write: (part: Partial<Where>) => void] {
   const { id: spaceId } = useSpace(), [where, setWhere] = useState(first), now = useRef(where);
-  const change = useCallback((part: Partial<Where>) => { now.current = { ...now.current, ...part }; keep(spaceId, now.current); setWhere(now.current); }, [spaceId]);
-  return [where, change];
+  const write = useCallback((part: Partial<Where>) => { now.current = { ...now.current, ...part }; keep(spaceId, now.current); setWhere(now.current); }, [spaceId]);
+  const change = useCallback((part: Partial<Where>) => { mover.current?.settle(); write(part); }, [mover, write]);
+  return [where, change, write];
 }
 
 /** The first time, a few milliseconds go by until it is known where the reader was: nothing is drawn that would then jump. */
@@ -55,11 +57,13 @@ export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void
   return first ? <Page first={first} onOpenTask={onOpenTask} /> : null;
 }
 function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string) => void }) {
-  const read = useResource("goalMap"), [map, region] = useCalm(read.data), [where, change] = useWhere(first);
+  const read = useResource("goalMap"), [map, region] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
   const [find, setFind] = useState<string | null>(null), { list, onlyOpen } = where;
   const count = map && !map.truncated ? { all: map.tasks.length, open: map.tasks.filter(task => isShown(task, { onlyOpen: true })).length } : null;
   const found = useMemo(() => { const looked = find?.trim().toLowerCase(); return map && looked ? map.tasks.filter(task => isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked)) : null; }, [map, find, onlyOpen]);
-  const openHere = useCallback((task: GoalMapTask) => change({ list: false, goal: goalOf(map, task), task: task.id, one: null }), [map, change]);
+  // Opened with the keyboard: it goes into the card.
+  const byKeys = useRef(false);
+  const openHere = useCallback((task: GoalMapTask) => { byKeys.current = keyed(); change({ list: false, goal: goalOf(map, task), task: task.id, one: null }); }, [map, change]);
   const toggle = "selected-mark flex h-7 items-center rounded-[5px] px-3 text-label text-text-secondary transition-colors duration-150 hover:text-foreground";
   const chip = "selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label transition-colors duration-150 hover:bg-selected";
   return (
@@ -78,7 +82,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
           {list ? <Listed map={map} where={where} change={change} find={find ?? ""} onOpenTask={onOpenTask} />
-            : <Drawn map={map} live={read.data ?? map} where={where} change={change} found={found} onOpenTask={onOpenTask} onTask={openHere} />}
+            : <Drawn map={map} live={read.data ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} onOpenTask={onOpenTask} onTask={openHere} />}
         </div>
       )}
     </div>
@@ -86,6 +90,8 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
 }
 /** A goal that is not in the map is none, as on the canvas. */
 const goalOf = (map: GoalMap | null, task: GoalMapTask): string | null => map?.goals.some(goal => goal.id === task.goalId) ? task.goalId : null;
+
+const keyed = (): boolean => !!document.activeElement?.matches(":focus-visible");
 
 function useMinute(): number {
   const [now, setNow] = useState(Date.now);
@@ -102,19 +108,19 @@ function Listed({ map, where, change, find, onOpenTask }: { map: GoalMap; where:
   return <TaskList map={map} now={now} onlyOpen={where.onlyOpen} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
 }
 
-function Drawn({ map, live, where, change, found, onOpenTask, onTask }: {
+function Drawn({ map, live, where, change, write, mover, byKeys, found, onOpenTask, onTask }: {
   map: GoalMap; /** What was read last: the canvas may wait for the hand to rest, the card of one Task does not. */ live: GoalMap;
-  where: Where; change: (part: Partial<Where>) => void; found: readonly GoalMapTask[] | null; onOpenTask: (taskId: string) => void; onTask: (task: GoalMapTask) => void;
+  where: Where; change: (part: Partial<Where>) => void; write: (part: Partial<Where>) => void; mover: RefObject<Mover | null>; byKeys: RefObject<boolean>; found: readonly GoalMapTask[] | null; onOpenTask: (taskId: string) => void; onTask: (task: GoalMapTask) => void;
 }) {
   const now = useMinute(), members = useResource("team").data?.members ?? [], { onlyOpen } = where;
-  const [all, setAll] = useState<Size | null>(null), frame = useRef<HTMLDivElement>(null), mover = useRef<Mover | null>(null);
+  const [all, setAll] = useState<Size | null>(null), frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = frame.current!, look = () => setAll(before => before?.w === element.clientWidth && before.h === element.clientHeight ? before : { w: element.clientWidth, h: element.clientHeight });
     look();
     const watching = new ResizeObserver(() => flushSync(look)); watching.observe(element);
     return () => watching.disconnect();
   }, []);
-  const [lit, setLit] = useState<string | null>(null), [open, setOpen] = useState(false), byKeys = useRef(false);
+  const [lit, setLit] = useState<string | null>(null), [open, setOpen] = useState(false), goalByKeys = useRef(false);
   const items = useMemo(() => stuck(map, now), [map, now]);
 
   // Gone, or never there: the whole.
@@ -123,17 +129,21 @@ function Drawn({ map, live, where, change, found, onOpenTask, onTask }: {
   const shape = size ? (size.w - room.left - room.right) / (size.h - room.top - room.bottom) : 1;
   const whole = useMemo(() => overviewFor(map, { onlyOpen }, shape), [map, onlyOpen, shape]);
   const one = useMemo(() => goal === undefined ? null : zoomed(map, goal, { onlyOpen }, shape), [map, goal, onlyOpen, shape]), drawn = one ?? whole;
-  const anchors = useMemo(() => anchorsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
+  const anchors = useMemo(() => anchorsOf(drawn), [drawn]), spots = useMemo(() => spotsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
 
-  const toGoal = useCallback((id: string | null) => { byKeys.current = !!document.activeElement?.matches(".goal-canvas button:focus-visible"); setHover(null); change({ goal: id, one: null, task: null }); }, [change]);
+  const toGoal = useCallback((id: string | null) => { goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas"); setHover(null); change({ goal: id, one: null, task: null }); }, [change]);
   const toWhole = useCallback((fresh: boolean) => { setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} }); }, [change]);
-  const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else change({ task: task.id }); }, [goal, map, change, onTask]);
+  const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
   const light = (item: Stuck | null) => { setLit(item?.id ?? null); if (item && !mover.current?.whole) mover.current?.home(); };
   const litNow = items.find(item => item.id === lit && !item.taskId), on = useMemo(() => found ? new Set(found.map(task => task.id)) : litNow && goal === undefined ? new Set(litNow.taskIds) : null, [found, litNow, goal]);
 
   const task = one && where.task ? live.tasks.find(item => item.id === where.task) ?? null : null;
   const box = task && one!.groups.flatMap(group => group.tasks).find(item => item.task.id === task.id)?.box;
-  const close = useCallback(() => change({ task: null }), [change]);
+  // With the keyboard in it when it closes: back to where it was opened.
+  const close = useCallback(() => {
+    if (task && document.activeElement?.closest("[data-pop]")) frame.current!.querySelector<HTMLElement>(`.goal-canvas [data-task="${task.id}"]`)?.focus({ preventScroll: true });
+    change({ task: null });
+  }, [change, task]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || (event.target as HTMLElement).closest("input, [role=menu], [role=dialog], [role=alertdialog]")) return;
@@ -145,7 +155,7 @@ function Drawn({ map, live, where, change, found, onOpenTask, onTask }: {
   }, [task, goal, lit, close, toWhole]);
 
   // Only the drawing it opened takes the keyboard with it, not the next one.
-  useEffect(() => { byKeys.current = false; });
+  useEffect(() => { goalByKeys.current = false; byKeys.current = false; });
 
   const [hover, setHover] = useState<{ task: GoalMapTask; x: number; y: number } | null>(null);
   const onHover = useCallback((over: GoalMapTask | null, element: Element | null) => {
@@ -163,21 +173,25 @@ function Drawn({ map, live, where, change, found, onOpenTask, onTask }: {
     change({ whole: null }); toGoal(under.goal?.id ?? null);
     return true;
   };
-  const rest = (middle: Middle | null) => change(one ? { one: middle } : { whole: middle });
+  const chosen = box ? anchorOf(task!.id) : null, kept = one ? where.one : where.whole;
+  const rest = (view: View, seen: Size, home: boolean) => {
+    const place = remember(view, seen, anchors, chosen), at = home && place.on[0]?.key !== chosen ? null : place;
+    write(one ? { one: at } : { whole: at });
+  };
   // Handed on without a new function each time: the drawing is only made again when what is on it changed.
-  const handle = useCallback((made: Mover | null) => { mover.current = made; }, []), here = useCallback(() => mover.current?.home(), []);
+  const handle = useCallback((made: Mover | null) => { mover.current = made; }, [mover]), here = useCallback(() => mover.current?.home(), [mover]);
   return (
     <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
       {size && (
-        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeWhole} start={one ? where.one : where.whole} onRest={rest} onZoom={onZoom}
-          anchors={anchors} mini={mini} lit={!!on} handle={handle} onWhole={() => { if (one) toWhole(true); else mover.current?.home(); }}
-          show={task && box ? { key: `${task.id}:${size.w}`, box, right: popRoom } : null}>
-          {one ? <One drawn={one} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={byKeys.current} />
+        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeWhole} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
+          anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle} onWhole={() => { if (one) toWhole(true); else mover.current?.home(); }}
+          show={task && box ? { anchor: chosen!, box, right: popRoom } : null}>
+          {one ? <One drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
             : <Whole drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onHover={onHover} />}
         </Canvas>
       )}
       {hover && <span className="pointer-events-none absolute z-10 max-w-[300px] -translate-x-1/2 -translate-y-full truncate rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-label shadow-md" style={{ left: hover.x, top: hover.y - 6 }}>{hover.task.title}</span>}
-      {task && <Pop key={task.id} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
+      {task && <Pop key={task.id} focus={byKeys.current} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
       {goal === undefined && all && (wide || open) && <StuckList items={items} lit={lit} onLight={light} onTask={id => { const found = map.tasks.find(item => item.id === id); if (found) onTask(found); }} />}
       {goal === undefined && all && !wide && <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="absolute bottom-4 left-4 flex h-10 items-center gap-2 rounded-md border border-line-strong bg-card px-3 text-label hover:bg-selected">{open ? "收起" : <>卡住的<span className="tabular-nums text-warning">{items.length}</span></>}</button>}
     </div>

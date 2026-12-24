@@ -4,7 +4,7 @@
  */
 import type { Box } from "./layout";
 import { still } from "./motion";
-import { middleOf, viewOf, type Middle } from "./where";
+import { middleOf, viewOf } from "./where";
 import { inSight, keepInSight, onWheel, zoomAt, type Point, type Size, type View } from "./view";
 
 /** Fingers off the trackpad for this long: a new gesture. */
@@ -17,9 +17,9 @@ export interface MoverDeps {
   size: Size; bounds: Box;
   /** The view it starts from and goes back to while the reader has not moved it. */
   home(size: Size, bounds: Box): View;
-  start: Middle | null;
-  /** The reader has stopped moving it. Null: it stands where it did at the start. */
-  onRest(middle: Middle | null): void;
+  start: View | null;
+  /** The reader has stopped moving it. `home`: it stands where it does at first. */
+  onRest(view: View, size: Size, home: boolean): void;
   /** Made larger or smaller by the reader. True: that led to another drawing. */
   onZoom(view: View, point: Point, larger: boolean): boolean;
 }
@@ -30,6 +30,8 @@ export class Mover {
   private bounds: Box;
   /** The reader has not moved it: a window of another size shows the same whole. */
   private atHome: boolean;
+  /** Where it is on its way to. */
+  private aim: View | null = null;
   private layer: HTMLElement | null = null;
   private ground: HTMLElement | null = null;
   private readonly listeners = new Set<() => void>();
@@ -45,7 +47,7 @@ export class Mover {
 
   constructor(private deps: MoverDeps) {
     this.size = deps.size; this.bounds = deps.bounds; this.atHome = !deps.start; this.pinchedAt = performance.now();
-    this.view = deps.start ? viewOf(deps.start, deps.size) : deps.home(deps.size, deps.bounds);
+    this.view = deps.start ?? deps.home(deps.size, deps.bounds);
     this.view = keepInSight(this.view, this.bounds, this.size);
   }
   update(deps: MoverDeps): void { this.deps = deps; }
@@ -53,7 +55,7 @@ export class Mover {
   /** The elements that show it. */
   attach(layer: HTMLElement, ground: HTMLElement): () => void {
     this.layer = layer; this.ground = ground; this.quiet(); this.write();
-    return () => { this.layer = this.ground = null; this.stop(); clearTimeout(this.crisp); this.settle(); };
+    return () => { this.layer = this.ground = null; this.settle(); this.stop(); clearTimeout(this.crisp); };
   }
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   readonly now = (): View => this.view;
@@ -79,9 +81,11 @@ export class Mover {
   }
   /** Another drawing takes over: how this one stood last is no place to come back to. */
   private leave(): void { if (this.resting) clearTimeout(this.resting); this.resting = null; }
-  private stop(): void { cancelAnimationFrame(this.frame); this.frame = 0; }
-  private settle(): void { if (!this.resting) return; clearTimeout(this.resting); this.resting = null; this.deps.onRest(this.atHome ? null : middleOf(this.view, this.size)); }
-  private rest(): void { if (this.resting) clearTimeout(this.resting); this.resting = setTimeout(() => this.settle(), restMs); }
+  private stop(): void { cancelAnimationFrame(this.frame); this.frame = 0; this.aim = null; }
+  /** Says at once how it stands, if that is still to be said: before something else is drawn, whose place this is not. */
+  settle(): void { if (!this.resting) return; clearTimeout(this.resting); this.resting = null; this.deps.onRest(this.aim ?? this.view, this.size, this.atHome); }
+  /** How it stands is to be kept, once it stands. */
+  rest(): void { if (this.resting) clearTimeout(this.resting); this.resting = setTimeout(() => this.settle(), restMs); }
 
   /** By the reader, at once. */
   move(view: View): void { this.stop(); this.atHome = false; this.put(view); this.rest(); }
@@ -90,14 +94,14 @@ export class Mover {
     this.stop(); this.atHome = home; this.rest();
     const from = this.view, to = keepInSight(view, this.bounds, this.size);
     if (still() || document.hidden) { this.put(to); return; }
-    this.quiet();
+    this.quiet(); this.aim = to;
     const began = performance.now(), step = (at: number) => {
       const part = Math.min(1, Math.max(0, (at - began) / glideMs)), eased = 1 - (1 - part) ** 3, by = (a: number, b: number) => a + (b - a) * eased;
       const scale = from.scale * (to.scale / from.scale) ** eased;
       // The middle of the window goes straight from one place to the other while the size changes.
       const a = middleOf(from, this.size), b = middleOf(to, this.size), at1 = from.scale === to.scale ? eased : (1 / from.scale - 1 / scale) / (1 / from.scale - 1 / to.scale);
       this.put(part === 1 ? to : from.scale === to.scale ? { x: by(from.x, to.x), y: by(from.y, to.y), scale } : viewOf({ x: a.x + (b.x - a.x) * at1, y: a.y + (b.y - a.y) * at1, scale }, this.size));
-      if (part < 1) this.frame = requestAnimationFrame(step); else { this.frame = 0; this.rest(); }
+      if (part < 1) this.frame = requestAnimationFrame(step); else { this.frame = 0; this.aim = null; this.rest(); }
     };
     this.frame = requestAnimationFrame(step);
   }

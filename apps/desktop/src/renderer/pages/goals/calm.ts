@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GoalMap } from "../../../shared/goal-map";
 
-/** Without a movement for this long the hand is off; resting on a button, for this long at most. */
+/** Without a movement for this long the hand is off. Resting on something to press it is on it for as long as somebody is there; in a window nobody works in, for this long at most. */
 export const handMs = 1_500, aimMs = 10_000;
-export const isCalm = (now: number, { movedAt, down, aiming }: { movedAt: number; down: boolean; aiming: boolean }): boolean => !down && now - movedAt >= (aiming ? aimMs : handMs);
+export const isCalm = (now: number, { movedAt, down, aiming, here }: { movedAt: number; down: boolean; aiming: boolean; /** The window has the keyboard. */ here: boolean }): boolean =>
+  !down && !(aiming && here) && now - movedAt >= (aiming ? aimMs : handMs);
 export const sameMap = (a: GoalMap, b: GoalMap): boolean => a === b || JSON.stringify([a.goals, a.stages, a.tasks, a.truncated]) === JSON.stringify([b.goals, b.stages, b.tasks, b.truncated]);
 
 export function useCalm(next: GoalMap | null): [GoalMap | null, (region: HTMLElement | null) => (() => void) | undefined] {
@@ -29,7 +30,7 @@ export function useCalm(next: GoalMap | null): [GoalMap | null, (region: HTMLEle
   if (now !== shown) setShown(now);
   useEffect(() => {
     if (!next || !shown || sameMap(next, shown)) return;
-    const look = () => { if (isCalm(performance.now(), { ...hand.current, aiming: !!region.current?.querySelector("button:hover") })) { clearInterval(timer); setShown(next); } };
+    const look = () => { if (isCalm(performance.now(), { ...hand.current, aiming: !!region.current?.querySelector("button:hover"), here: document.hasFocus() })) { clearInterval(timer); setShown(next); } };
     const timer = setInterval(look, 200); look();
     return () => clearInterval(timer);
   }, [next, shown]);

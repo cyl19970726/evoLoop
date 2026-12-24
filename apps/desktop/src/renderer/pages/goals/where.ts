@@ -7,6 +7,10 @@ import type { Size, View } from "./view";
 
 /** By what stands in the middle of the window, so that a window of another size shows the same thing. */
 export interface Middle { x: number; y: number; scale: number }
+/** Something on the canvas, and how far its corner stood from the middle of the window, on the screen. */
+export interface Held { key: string; x: number; y: number }
+/** How a drawing stood in a window of this size. The coordinates of a drawing mean something only as long as nothing in it moves: `on` says what they were about, the first that is still there counts. */
+export interface Place extends Middle { w: number; h: number; on: Held[] }
 export interface Where {
   list: boolean; onlyOpen: boolean;
   /** Undefined: the whole. Null: the Tasks without a goal. */
@@ -14,7 +18,7 @@ export interface Where {
   /** The Task whose card is open. */
   task: string | null;
   /** Null: all of it, as large as the window lets it. */
-  whole: Middle | null; one: Middle | null;
+  whole: Place | null; one: Place | null;
   listTop: number;
 }
 export const nowhere: Where = { list: false, onlyOpen: false, task: null, whole: null, one: null, listTop: 0 };
@@ -23,9 +27,10 @@ export const middleOf = (view: View, size: Size): Middle => ({ x: (size.w / 2 - 
 export const viewOf = (at: Middle, size: Size): View => ({ x: size.w / 2 - at.x * at.scale, y: size.h / 2 - at.y * at.scale, scale: at.scale });
 
 const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-const middle = (value: unknown): Middle | null => {
-  const { x, y, scale } = (value ?? {}) as Partial<Middle>;
-  return number(x) && number(y) && number(scale) && scale > 0 ? { x, y, scale } : null;
+const held = (value: unknown): value is Held => { const { key, x, y } = (value ?? {}) as Partial<Held>; return typeof key === "string" && number(x) && number(y); };
+const place = (value: unknown): Place | null => {
+  const { x, y, scale, w, h, on } = (value ?? {}) as Partial<Place>;
+  return number(x) && number(y) && number(scale) && scale > 0 ? { x, y, scale, w: number(w) ? w : 0, h: number(h) ? h : 0, on: Array.isArray(on) ? on.filter(held).map(({ key, x, y }) => ({ key, x, y })) : [] } : null;
 };
 /** Anything that is not what was written here is as nothing. */
 export function readWhere(text: string | null): Where {
@@ -34,7 +39,7 @@ export function readWhere(text: string | null): Where {
   if (!value || typeof value !== "object") return nowhere;
   const { goal } = value;
   return { list: value.list === true, onlyOpen: value.onlyOpen === true, ...typeof goal === "string" || goal === null ? { goal } : {}, task: typeof value.task === "string" ? value.task : null,
-    whole: middle(value.whole), one: middle(value.one), listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0 };
+    whole: place(value.whole), one: place(value.one), listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0 };
 }
 const here = new Map<string, Where>();
 /** Undefined: not read yet, since the page was loaded. */

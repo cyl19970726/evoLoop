@@ -65,28 +65,39 @@ export interface Overview {
   heads: { goals: Box; tasks: Box; places: Box };
 }
 
+/** What of the whole does not depend on its width: who comes where, and how many there are. */
+function sorted(map: GoalMap, show: Shown) {
+  const shown = map.tasks.filter(task => isShown(task, show));
+  return {
+    shown: shown.length,
+    rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at, lines: longTitle(goal) ? 2 : 1 }; }),
+    places: placesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used")).map(place => {
+      const here = shown.filter(task => task.place === place);
+      return { place, count: here.length, named: place === "not_started" || place === "used" ? [] : longestFirst(place === "handed_over" ? here.filter(task => task.forYou) : here) };
+    }),
+  };
+}
 /** `extra`: this much wider than the board, for a window that is wider than it is; the rows of squares get longer. */
-export function overview(map: GoalMap, show: Shown, extra = 0): Overview {
+export const overview = (map: GoalMap, show: Shown, extra = 0): Overview => drawnFrom(sorted(map, show), extra);
+function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof sorted>, extra: number): Overview {
   const frameAt = { x: 330, w: 296 + extra }, tasksAt = { x: 340, w: 276 + extra }, placesAt = { x: 696 + extra, w: 270 };
   const inRow = Math.floor((tasksAt.w - 28 + squareGap) / (square + squareGap));
   let y = top;
-  const rows = byGoal(map).map(({ goal, tasks }): GoalRow => {
-    const seen = inOrder(tasks.filter(task => isShown(task, show))), deep = Math.ceil(seen.length / inRow) * (square + squareGap) - (seen.length ? squareGap : 0);
-    const h = Math.max(leastRow + (longTitle(goal) ? secondLine : 0), aboveSquares + deep + 26), first = y + (h - aboveSquares - deep) / 2 + aboveSquares;
-    const row = { goal, card: { ...cards, y, h }, tasksBox: { ...tasksAt, y, h }, shown: seen.length, numbers: numbersOf(tasks),
+  const rows = goals.map(({ goal, seen, numbers, lines }): GoalRow => {
+    const deep = Math.ceil(seen.length / inRow) * (square + squareGap) - (seen.length ? squareGap : 0);
+    const h = Math.max(leastRow + (lines - 1) * secondLine, aboveSquares + deep + 26), first = y + (h - aboveSquares - deep) / 2 + aboveSquares;
+    const row = { goal, card: { ...cards, y, h }, tasksBox: { ...tasksAt, y, h }, shown: seen.length, numbers,
       squares: seen.map((task, n) => ({ task, x: tasksAt.x + 14 + n % inRow * (square + squareGap), y: first + Math.floor(n / inRow) * (square + squareGap) })) };
     y += h + rowGap;
     return row;
   });
   const frame = { ...frameAt, y: top - 8, h: Math.max(y - rowGap, top + leastRow) - top + 16 };
 
-  const shown = map.tasks.filter(task => isShown(task, show));
-  const put = (most: number): PlaceCard[] => { let at = top - 8; return placesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used")).map((place): PlaceCard => {
-    const here = shown.filter(task => task.place === place), named = place === "not_started" || place === "used" ? [] : longestFirst(place === "handed_over" ? here.filter(task => task.forYou) : here);
+  const put = (most: number): PlaceCard[] => { let at = top - 8; return standing.map(({ place, count, named }): PlaceCard => {
     const listed = named.slice(0, most), left = named.length - listed.length;
     const h = place === "used" ? 62 : headOfPlace + listRow * (listed.length + (left ? 1 : 0)), box = { ...placesAt, y: at, h };
     at += h + 6;
-    return { place, box, count: here.length, rows: listed, left };
+    return { place, box, count, rows: listed, left };
   }); };
   const endOf = (cards: PlaceCard[]) => cards.length ? cards.at(-1)!.box.y + cards.at(-1)!.box.h : top;
   // As many names as the goals beside them leave room for.
@@ -96,7 +107,7 @@ export function overview(map: GoalMap, show: Shown, extra = 0): Overview {
   const stemOf = 9.6 / Math.max(12, ...rows.map(row => row.shown));
   const stems = rows.filter(row => row.shown).map((row): Line => { const middle = row.card.y + row.card.h / 2;
     return { key: `stem:${row.goal?.id ?? ""}`, x1: cards.x + cards.w, y1: middle, x2: frameAt.x, y2: middle, width: Math.max(2, row.shown * stemOf), place: null }; });
-  const counts = rows.map(row => numbersOf(row.squares.map(item => item.task)).at);
+  const counts = goals.map(row => row.counts);
   const most = Math.max(widest, ...counts.flatMap(count => places.map(({ place }) => count[place])));
   const reach = new Map(places.map(({ place }) => [place, counts.filter(count => count[place]).length])), arrived = new Map<TaskPlace, number>();
   const lines = rows.flatMap((row, n) => {
@@ -108,14 +119,14 @@ export function overview(map: GoalMap, show: Shown, extra = 0): Overview {
     });
   });
   const head = (x: number, w: number): Box => ({ x, y: 22, w, h: 22 });
-  return { rows, places, frame, stems, lines, shown: shown.length, heads: { goals: head(cards.x, cards.w), tasks: head(tasksAt.x, tasksAt.w), places: head(placesAt.x, placesAt.w) },
+  return { rows, places, frame, stems, lines, shown, heads: { goals: head(cards.x, cards.w), tasks: head(tasksAt.x, tasksAt.w), places: head(placesAt.x, placesAt.w) },
     bounds: { x: 0, y: 0, w: placesAt.x + placesAt.w + 20, h: Math.max(frame.y + frame.h, endOf(places)) + 20 } };
 }
 
 const step = square + squareGap, mostExtra = 48 * step;
 /** The whole for a window of this shape (width by height): as wide as lets it be drawn largest, and wider than that only while it stays as large, so that little space is left at its sides. */
 export function overviewFor(map: GoalMap, show: Shown, shape: number): Overview {
-  const drawn = Array.from({ length: mostExtra / (2 * step) + 1 }, (_, n) => overview(map, show, n * 2 * step));
+  const from = sorted(map, show), drawn = Array.from({ length: mostExtra / (2 * step) + 1 }, (_, n) => drawnFrom(from, n * 2 * step));
   const large = drawn.map(({ bounds }) => Math.min(shape / bounds.w, 1 / bounds.h)), most = Math.max(...large);
   return drawn.findLast((_, n) => large[n]! >= most * .985)!;
 }
