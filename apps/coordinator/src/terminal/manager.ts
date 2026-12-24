@@ -8,11 +8,20 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { sameStart, terminalProcesses, type ProcessFact } from "./processes.js";
+import { terminalProcesses, type ProcessFact } from "./processes.js";
+
+/** Processes from two lists, each once (by pid and start time). */
+function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
+  const out = new Map<string, { pid: number; startedAt: string }>();
+  for (const p of [...found, ...seen]) out.set(`${p.pid}:${p.startedAt}`, { pid: p.pid, startedAt: p.startedAt });
+  return [...out.values()];
+}
 
 export const REPLAY_BYTES = 256 * 1024;
 export const UNATTENDED_MS = 24 * 60 * 60 * 1000;
 export const SWEEP_MS = 30_000;
+/** How often an open terminal's processes are looked at (in memory): what its shell leaves behind when it exits is still known then. */
+export const WATCH_MS = 5_000;
 export const MAX_PER_SESSION = 8;
 /** An exited terminal keeps this much of its output (for its exit to be read), and is let go this long after it exited with nobody on it. */
 export const EXITED_KEEP_BYTES = 16 * 1024;
@@ -57,6 +66,8 @@ interface Live {
   /** The output kept for the next connection, oldest first, at most REPLAY_BYTES; `dropped`: older output was let go. */
   kept: Buffer[]; keptBytes: number; dropped: boolean; tail: string;
   attachment: Attachment | null; lastAttachedAt: number;
+  /** Its processes at the last look (every WATCH_MS): pid and start time. */
+  seen: Array<{ pid: number; startedAt: string }>;
 }
 
 export class TerminalManager {
@@ -65,6 +76,7 @@ export class TerminalManager {
   /** Opens under way per Session, counted at once, so several sent together never pass the limit between them. */
   private readonly pending = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
+  private watcher: NodeJS.Timeout | null = null;
   constructor(private readonly deps: ManagerDeps) {}
 
   /** Why a terminal cannot be opened on this machine at all (its component did not install), or null. */
@@ -121,7 +133,7 @@ export class TerminalManager {
     const sessionCount = [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId).length;
     const live: Live = { projectId, sessionId, id, actorId, title: command ?? `终端 ${sessionCount + 1}`, command, nonce, pty: null, shell: null, tty: null,
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
-      kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now() };
+      kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [] };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -161,18 +173,17 @@ export class TerminalManager {
     // The shell is gone; what it left running on this terminal goes with it, found now while the device is still this terminal's. After
     // this the device and the shell's pid are no longer its own: the next terminal often gets the same device, and the pid goes to someone
     // else; closing this one later must reach neither.
-    await this.endTerminalProcesses(live).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
-    live.tty = null; live.shell = null; live.pty = null;
+    // The shell is dead, so its children are no longer linked to it: what was seen of them at the last look (a job that ignores SIGHUP,
+    // started with nohup, included) is ended by pid and start time, with anything still on the device.
+    const all = await this.deps.listProcesses().catch(() => null);
+    const onDevice = all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [];
+    await this.deps.endProcesses(union(onDevice, live.seen)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    live.tty = null; live.shell = null; live.pty = null; live.seen = [];
     if (live.keptBytes > EXITED_KEEP_BYTES) { const all = Buffer.concat(live.kept); live.kept = [all.subarray(all.length - EXITED_KEEP_BYTES)]; live.keptBytes = EXITED_KEEP_BYTES; live.dropped = true; }
     live.closedAt = this.deps.now();
     await this.deps.store.close(live.projectId, live.id, "closed", live.closedAt, exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
 
-  private async endTerminalProcesses(live: Live): Promise<void> {
-    if (!live.shell) return;
-    const found = terminalProcesses(await this.deps.listProcesses(), live.shell, live.tty, live.openedAt);
-    if (found.length) await this.deps.endProcesses(found.map(p => ({ pid: p.pid, startedAt: p.startedAt })));
-  }
 
   /** End a terminal now: its connection is told why, its processes (all of them, background jobs too) are ended, the record says why. */
   async close(projectId: string, terminalId: string, reason: TerminalCloseReason): Promise<void> {
@@ -188,11 +199,13 @@ export class TerminalManager {
     live.attachment?.sendText({ type: "closed", reason: CLOSE_WORDS[reason] });
     live.attachment?.close(reason === "access_lost" ? 4403 : 1000, reason);
     live.attachment = null;
-    // The shell is signalled only while its pid is still its own (same start time): a pid the system gave to someone else is never touched.
-    const shell = live.shell;
-    if (live.pty && shell && (await this.deps.listProcesses().catch(() => [])).some(p => p.pid === shell.pid && sameStart(p.startedAt, shell.startedAt)))
-      try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
-    await this.endTerminalProcesses(live).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    // Listed first, while the shell and its children are still linked (once the shell is gone, a background job is nobody's child and may
+    // be off the device); then the shell; then all of them, those that ignore SIGHUP (nohup) killed after the grace.
+    const all = wasOpen ? await this.deps.listProcesses().catch(() => null) : null;
+    const targets = wasOpen ? union(all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [], live.seen) : [];
+    // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
+    if (wasOpen && live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
+    if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
     live.closedAt ??= this.deps.now();
     if (wasOpen) await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
@@ -261,16 +274,31 @@ export class TerminalManager {
         const refused = await this.deps.stillAllowed(live.projectId, live.sessionId, live.actorId);
         if (refused) { await this.end(live, "access_lost"); this.live.delete(live.id); continue; }
         if (!live.attachment && Date.now() - live.lastAttachedAt >= UNATTENDED_MS) { await this.end(live, "unattended"); this.live.delete(live.id); continue; }
-        if (all && live.shell) await this.deps.store.snapshot(live.projectId, live.id,
-          terminalProcesses(all, live.shell, live.tty, live.openedAt).map(p => ({ pid: p.pid, startedAt: p.startedAt })));
+        if (all && live.shell) {
+          live.seen = terminalProcesses(all, live.shell, live.tty, live.openedAt).map(p => ({ pid: p.pid, startedAt: p.startedAt }));
+          await this.deps.store.snapshot(live.projectId, live.id, live.seen);
+        }
       } catch (error) { this.deps.onError(error, `terminal ${live.id} sweep`); }
     }
   }
-  start(): void { if (!this.timer) { this.timer = setInterval(() => { void this.sweep(); }, SWEEP_MS); this.timer.unref(); } }
+  /** Each open terminal's processes, looked at (one ps for all), kept in memory. */
+  async watch(): Promise<void> {
+    const open = [...this.live.values()].filter(t => t.state === "open" && t.shell);
+    if (!open.length) return;
+    const all = await this.deps.listProcesses().catch(() => null);
+    if (!all) return;
+    for (const live of open) if (live.state === "open" && live.shell)
+      live.seen = terminalProcesses(all, live.shell, live.tty, live.openedAt).map(p => ({ pid: p.pid, startedAt: p.startedAt }));
+  }
+  start(): void {
+    if (!this.timer) { this.timer = setInterval(() => { void this.sweep(); }, SWEEP_MS); this.timer.unref(); }
+    if (!this.watcher) { this.watcher = setInterval(() => { void this.watch(); }, WATCH_MS); this.watcher.unref(); }
+  }
 
   /** The service stops: every terminal ended, its processes with it, before the service is gone. */
   async stopAll(): Promise<void> {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    if (this.watcher) { clearInterval(this.watcher); this.watcher = null; }
     for (const live of [...this.live.values()]) { await this.end(live, "service_stopped"); this.live.delete(live.id); }
   }
 

@@ -278,3 +278,64 @@ test("a working directory with Chinese in its path: lsof's answer matches it, so
   assert.equal(await processCwd(child.pid!), await realpath(work), "the path as it is, not \\xe5… escapes");
   assert.deepEqual(await checkPort(realPortDeps(() => new Set()), work, port), { pids: [child.pid] });
 });
+
+test("second review 1: a client that gives up while its port is being looked at gives its preview slot back", async t => {
+  const { MAX_TUNNELS } = await import("../src/terminal/routes.ts");
+  const { realpath } = await import("node:fs/promises");
+  const { createServer } = await import("node:net");
+  const echo = createServer(socket => socket.pipe(socket));
+  await new Promise<void>(r => echo.listen(0, "127.0.0.1", () => r()));
+  t.after(() => echo.close());
+  const echoPort = (echo.address() as { port: number }).port;
+  const { m } = manager();
+  const cwd = await mkdtemp(join(tmpdir(), "term-review-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const real = await realpath(cwd);
+  const gate: GateDeps = { identities: async () => [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never, owner: async () => "owner",
+    settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd }), canWrite: () => true };
+  // The port lookup is slow (lsof): the client gives up (a refresh, a closed page) before it is done.
+  const deps = { gate, manager: m, ports: { listeners: async () => { await delay(80); return [process.pid]; }, cwdOf: async () => real, denied: () => new Set<number>() }, log: () => {} };
+  const app = Fastify();
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const detach = attachTerminalUpgrades(app.server, deps);
+  t.after(async () => { detach(); await app.close(); });
+  const url = `ws://127.0.0.1:${(app.server.address() as { port: number }).port}/api/projects/${projectId}/sessions/${sessionId}/scene/ports/${echoPort}/tunnel`;
+  for (let i = 0; i < MAX_TUNNELS + 6; i++) {
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } });
+    ws.on("error", () => {});
+    await delay(10);
+    ws.terminate();
+  }
+  await delay(400);
+  const status = await new Promise<number>(resolve => {
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } });
+    ws.once("open", () => { ws.close(); resolve(101); });
+    ws.once("unexpected-response", (_q, res) => resolve(res.statusCode ?? 0));
+  });
+  assert.equal(status, 101, "the preview still connects: no slot was kept by a client that left");
+});
+
+test("second review 4: once connected, the IPv4 socket keeps no fallback that would open another connection over IPv6 on a reset", async t => {
+  const { openPort } = await import("../src/terminal/tunnel.ts");
+  const { createServer } = await import("node:net");
+  const { realpath } = await import("node:fs/promises");
+  const server = createServer(() => {});
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  const cwd = await realpath(process.cwd());
+  const socket = await openPort({ listeners: async () => [process.pid], cwdOf: async () => cwd, denied: () => new Set() }, cwd, port, [process.pid]);
+  assert.ok(!("status" in socket));
+  assert.equal((socket as import("node:net").Socket).listenerCount("error"), 1, "only its own error handler, no fallback left on it");
+  (socket as import("node:net").Socket).destroy();
+});
+
+test("second review 5: when ps fails, closing a terminal still signals its shell (through the terminal's own handle)", async () => {
+  const { m, pty } = manager({ listProcesses: async () => { throw new Error("ps: timed out"); } });
+  const cwd = await mkdtemp(join(tmpdir(), "term-review-"));
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000001", cols: 80, rows: 24 });
+    await m.close(projectId, t.id, "closed");
+    assert.equal(pty.made[0]!.killed, 1);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

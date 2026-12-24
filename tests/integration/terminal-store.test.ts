@@ -1,4 +1,4 @@
-// The owner's terminals on record (migration 209, PgTerminals): once per operation, closed once with the first reason, the processes noted
+// The owner's terminals on record (migration 208, PgTerminals): once per operation, closed once with the first reason, the processes noted
 // for after a kill, and the terminals this machine left open. Never their content.
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
 import "../../scripts/test-database-guard.mjs";

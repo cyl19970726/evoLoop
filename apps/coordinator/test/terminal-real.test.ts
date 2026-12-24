@@ -129,3 +129,42 @@ test("over the wire: a web page, a wrong Host, no token are refused before the u
     echo?.close(); await m.stopAll(); detach(); await app.close(); await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("a job that ignores SIGHUP (nohup, disowned) is ended both when the terminal is closed and when its shell exits; its port freed", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-nohup-"));
+  try {
+    for (const how of ["close", "exit"] as const) {
+      const m = realManager();
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-00000000010${how === "close" ? 1 : 2}`, cols: 100, rows: 30 });
+      const { a } = collect();
+      const link = m.attach(projectId, t.id, a);
+      const port = await freePort();
+      link.input(Buffer.from(`nohup ${JSON.stringify(process.execPath)} -e "process.on('SIGHUP',()=>{});require('net').createServer().listen(${port},'127.0.0.1')" >/dev/null 2>&1 & disown\r`));
+      let up = false;
+      for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await new Promise(r => setTimeout(r, 100)); }
+      assert.ok(up, "the server is up");
+      await (m as { watch?: () => Promise<void> }).watch?.();
+      if (how === "close") await m.close(projectId, t.id, "closed");
+      else { link.input(Buffer.from("exit\r")); await until(() => m.openTerminals(projectId, sessionId).length === 0); await new Promise(r => setTimeout(r, 200)); }
+      let free = false;
+      for (let i = 0; i < 80 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
+      assert.ok(free, `after ${how}: the job that ignores SIGHUP was ended too`);
+      await m.stopAll();
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("100 terminals opened and closed: the system's terminal devices are back where they were (node-pty 1.1.0 kept one each)", { skip: skip || (process.platform !== "darwin" && "macOS devices") }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const devices = () => Number(execFileSync("sh", ["-c", "ls /dev/ttys* 2>/dev/null | wc -l"]).toString().trim());
+  const m = realManager(), cwd = await mkdtemp(join(tmpdir(), "term-leak-"));
+  try {
+    const before = devices();
+    for (let i = 0; i < 100; i++) {
+      const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`, cols: 80, rows: 24 });
+      await m.close(projectId, t.id, "closed");
+    }
+    await new Promise(r => setTimeout(r, 500));
+    assert.ok(devices() <= before + 1, `devices before ${before}, after ${devices()}`);
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});

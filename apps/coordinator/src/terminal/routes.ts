@@ -110,14 +110,21 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
       const port = Number(tunnel![3]);
       const key = `${projectId}:${sessionId}:${allowed.principal.actorId}`;
       if ((tunnels.get(key) ?? 0) >= MAX_TUNNELS) { refuseUpgrade(socket, 409, `这个会话的预览连接已经有 ${MAX_TUNNELS} 条，先关掉一些`); return; }
+      // The slot is taken now and given back when the client's socket closes, whatever happens in between (it gives up while the port is
+      // being looked at, the upgrade never completes): a client that leaves never keeps it. The port's side closes with it.
+      tunnels.set(key, (tunnels.get(key) ?? 0) + 1);
+      let target: import("node:net").Socket | null = null;
+      socket.once("close", () => { tunnels.set(key, Math.max(0, (tunnels.get(key) ?? 1) - 1)); target?.destroy(); });
       const owned = await checkPort(deps.ports, allowed.cwd, port, Date.now() - 1000);
       if ("status" in owned) { refuseUpgrade(socket, owned.status, owned.reason); return; }
-      const target = await openPort(deps.ports, allowed.cwd, port, owned.pids);
-      if ("status" in target) { refuseUpgrade(socket, target.status, target.reason); return; }
+      const opened = await openPort(deps.ports, allowed.cwd, port, owned.pids);
+      if ("status" in opened) { refuseUpgrade(socket, opened.status, opened.reason); return; }
+      target = opened;
       if (socket.destroyed) { target.destroy(); return; }
       deps.log({ event: "tunnel.open", projectId, sessionId, port, actorId: allowed.principal.actorId });
-      tunnels.set(key, (tunnels.get(key) ?? 0) + 1);
+      const upstream = target;
       wss.handleUpgrade(request, socket, head, ws => {
+        const target = upstream;
         ws.on("error", () => { target.destroy(); });
         target.on("error", () => ws.close(1011, "端口那边断了"));
         const stream = createWebSocketStream(ws);
@@ -132,7 +139,7 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
           })().catch(() => {});
         }, SWEEP_MS);
         recheck.unref();
-        ws.once("close", () => { clearInterval(recheck); target.destroy(); tunnels.set(key, Math.max(0, (tunnels.get(key) ?? 1) - 1)); });
+        ws.once("close", () => { clearInterval(recheck); target.destroy(); });
       });
     })().catch(error => { deps.log({ event: "terminal.upgrade.error", message: (error as Error).message }); refuseUpgrade(socket, 503, "出错了，没连上"); });
   };

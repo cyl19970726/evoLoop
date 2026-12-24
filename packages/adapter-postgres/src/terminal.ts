@@ -1,4 +1,4 @@
-// The owner's terminals (migration 209): identity, opening and closing, and how to find a terminal's processes again. Never their content.
+// The owner's terminals (migration 208): identity, opening and closing, and how to find a terminal's processes again. Never their content.
 import type { Pool } from "pg";
 
 export type TerminalCloseReason = "closed" | "session_ended" | "kept" | "unattended" | "access_lost" | "service_stopped" | "service_restarted" | "spawn_failed";

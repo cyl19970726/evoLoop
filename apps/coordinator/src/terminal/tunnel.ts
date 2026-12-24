@@ -49,14 +49,17 @@ export async function checkPort(deps: PortDeps, cwd: string, port: number, since
 /** Connect to the port on this machine (IPv4 first, then IPv6), then check it once more: the same processes must be listening. */
 export async function openPort(deps: PortDeps, cwd: string, port: number, before: number[]): Promise<Socket | { status: number; reason: string }> {
   let connectedAt = 0;
+  // Once connected, the fallback listeners are taken off: a reset later must not open another connection over IPv6.
   const socket = await new Promise<Socket | null>(resolve => {
     const v4 = connect({ host: "127.0.0.1", port });
-    v4.once("connect", () => { connectedAt = Date.now(); resolve(v4); });
-    v4.once("error", () => {
+    const tryV6 = () => {
       const v6 = connect({ host: "::1", port });
-      v6.once("connect", () => { connectedAt = Date.now(); resolve(v6); });
-      v6.once("error", () => resolve(null));
-    });
+      const failed = () => resolve(null);
+      v6.once("error", failed);
+      v6.once("connect", () => { v6.off("error", failed); connectedAt = Date.now(); resolve(v6); });
+    };
+    v4.once("error", tryV6);
+    v4.once("connect", () => { v4.off("error", tryV6); connectedAt = Date.now(); resolve(v4); });
   });
   if (!socket) return { status: 502, reason: `连不上 ${port} 端口` };
   socket.on("error", () => socket.destroy());
