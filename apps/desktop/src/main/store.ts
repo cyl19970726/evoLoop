@@ -5,6 +5,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import { chatDraftKey, type ChatTarget, type Failure, type OutgoingMessage } from "../shared/bridge";
 import { steps } from "./schema";
 import type { TeamView } from "../shared/team";
+import { isWordsKept } from "../shared/draft-keys";
 
 /** What the identity could see when the copy was made. */
 export interface Permissions { permissions: string[]; decisions: boolean; sessionIds: string[] | null }
@@ -106,7 +107,7 @@ function unsentIn(files: string[]): Unsent {
   let unreadable = false, unnamed = false;
   for (const file of files) if (existsSync(file)) {
     const { drafts, outgoing, whole, notNow, members } = wordsIn(file);
-    for (const key of drafts.keys()) words.add(`draft:${key}`);
+    for (const key of drafts.keys()) if (isWordsKept(key)) words.add(`draft:${key}`);
     for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
     const to = addressed(members, drafts.keys(), [...outgoing.values()].filter(row => row !== null));
     for (const name of to.with) names.add(name);
@@ -374,7 +375,7 @@ export class Store {
    * files that could not be opened or read when this copy was: they go when the person signs out.
    */
   unsent(): { unsent: number; unreadable: boolean } {
-    const here = this.drafts().size + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
+    const here = [...this.drafts().keys()].filter(isWordsKept).length + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
     return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() || this.carrying };
   }
   /** Files with words that are not among those read here. */
