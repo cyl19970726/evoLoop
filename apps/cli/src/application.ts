@@ -37,7 +37,7 @@ class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
 const values = new Set(["hub", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
-const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", ...groupSwitches];
+const switches = ["yes", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
   if (!idSchema.safeParse(value).success) throw new UsageError(`${label} must be a UUID.`);
   return value!;
@@ -94,6 +94,9 @@ const help = {
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
     "list documents --project UUID [--kind brief|organization_review|delivery_report|other_report|task|spec|discussion|issue|report] [--status draft|published|archived|active] [--search TITLE_TEXT] [--limit 1..100 --cursor OPAQUE_CURSOR] (read only; newest current revision first)",
     "list discussions --project UUID [--kind allocation|direction|task_collaboration] [--limit 1..100 --cursor UUID] (read only)",
+    "capability show --project UUID (--role UUID | --session UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
+    "capability try [edit-code,run-commands,see-images,open-pages,ask-in-turn] --project UUID (--role UUID | --session UUID) [--task UUID] [--operation UUID] [--until-done] (project management; really tries on the engine, outside every Session, and spends its quota; without a list: what the Role and Task need; always possible again)",
+    "capability history --project UUID [--role UUID] [--limit 1..100] | capability trial TRIAL_UUID --project UUID (every trial with its results, newest first; nothing is overwritten)",
     "goal map --project UUID [--time-zone IANA_NAME] (read only: goals, stages and where every Task stands, as the server sends it)",
     "allocations --project UUID (--role UUID | --session owned:UUID|external:UUID | --discussion UUID) [--limit 1..50 --cursor OPAQUE] (read only; does not assign a Task or Session)",
     "work list --project UUID [--limit 1..50 --cursor CURSOR --search TEXT --membership current|historical|unclassified|all]",
@@ -142,8 +145,8 @@ const help = {
     "models --project UUID (read authorized, currently available App Server models before session prepare)",
     "role|team plan FILE.yml (offline validation, proposed command and SHA-256, no writes)",
     "role|team apply FILE.yml --project UUID --hash SHA256 [--operation UUID] (Role proposal/revision or directed Team rules)",
-    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can and runtime as role.settings.configure; --settings-only skips the Role text)",
-    "role settings --project UUID (current skills, can and runtime of every Role that has them)",
+    "role apply FILE.yml --project UUID --hash SHA256 [--settings-only] (also applies the file's skills, can, runtime and needs as role.settings.configure; --settings-only skips the Role text)",
+    "role settings --project UUID (current skills, can, runtime and needs of every Role that has them)",
     "project plan DIR --project UUID [--create-operation UUID] (role, team and flow files checked against each other and the project; one diff and one SHA-256; no writes)",
     "project apply DIR --project UUID --hash SHA256 [--create-operation UUID] (Roles and their settings, then the team, then flows; stops at the first refusal)",
     "team show --project UUID (current revision and exact names)",
@@ -299,7 +302,7 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (manifest.projectId !== project() || option(args, "hash") !== manifest.hash)
       throw new UsageError("Project or preview hash mismatch. Review the current file with plan first.");
     const settingsOnly = args.options.get("settings-only") === true;
-    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can or runtime to apply.");
+    if (settingsOnly && !manifest.settingsCommand) throw new UsageError("This role.yml has no skills, can, runtime or needs to apply.");
     // The Role's text first (a new Role must exist before its settings), then its settings under their own operation.
     const origin = option(args, "create-operation");
     const role = settingsOnly ? undefined : await issue(manifest.command(operation(),
@@ -849,6 +852,40 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");
     check(args, 2, ["project"]);
     return client.get(`${prefix}/staffing-check`);
+  }
+  if (action === "capability") {
+    const mode = args.words[1];
+    const of = (): Record<string, string> => {
+      const role = option(args, "role"), session = option(args, "session"), task = option(args, "task");
+      if (!role === !session) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
+      return { ...(role ? { roleId: uuid(role, "Role") } : { sessionId: uuid(session, "Session") }), ...(task ? { taskId: uuid(task, "Task") } : {}) };
+    };
+    if (mode === "show") { check(args, 2, ["project", "role", "session", "task"]); return client.get(`${prefix}/capability-check?${new URLSearchParams(of())}`); }
+    if (mode === "trial") { check(args, 3, ["project"]); return client.get(`${prefix}/capability-trials/${uuid(args.words[2], "Trial")}`); }
+    if (mode === "history") {
+      check(args, 2, ["project", "role", "limit"]);
+      const role = option(args, "role"), limit = option(args, "limit");
+      return client.get(`${prefix}/capability-trials?${new URLSearchParams({ ...(role ? { roleId: uuid(role, "Role") } : {}), ...(limit ? { limit } : {}) })}`);
+    }
+    if (mode === "try") {
+      check(args, args.words.length === 3 ? 3 : 2, ["project", "role", "session", "task", "operation", "until-done"]);
+      const operationId = option(args, "operation") ? uuid(option(args, "operation"), "Operation") : randomUUID();
+      const wanted = args.words[2]?.split(",").map(item => item.trim()).filter(Boolean);
+      io.stderr(JSON.stringify({ operationId }) + "\n");
+      let trial = record(await client.post(`${prefix}/capability-trials`, { operationId, ...of(), ...(wanted ? { capabilities: wanted } : {}) }));
+      if (!args.options.has("until-done")) return trial;
+      const path = `${prefix}/capability-trials/${trial?.id}`, end = Date.now() + 20 * 60_000;
+      let said: unknown = null;
+      while (trial?.state !== "finished" && Date.now() < end) {
+        const now = trial?.waitingFor ?? trial?.state;
+        if (now !== said) io.stderr(JSON.stringify({ state: trial?.state, waitingFor: trial?.waitingFor ?? null }) + "\n");
+        said = now;
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+        trial = record(await client.get(path));
+      }
+      return trial;
+    }
+    throw new UsageError("Use capability show | try | history | trial.");
   }
   if (action === "goal") {
     if (args.words[1] !== "map") throw new UsageError("Use: goal map --project UUID [--time-zone IANA_NAME]");

@@ -17,6 +17,7 @@ import { parseQueueHandoff, type QueueHandoff } from "@evoloop/contracts/runtime
 import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
 import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
+import { orderedCapabilities } from "@evoloop/contracts/capabilities";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
@@ -729,7 +730,7 @@ export class WorkflowService {
           acceptancePrecondition: command.acceptancePrecondition ?? null,
           completionBoundary: decisionOnly ? null : command.completionBoundary ?? null,
           ...(items && { acceptanceItems: items }), ...(command.notPass && { notPass: command.notPass }),
-          ...(command.taskSize && { taskSize: command.taskSize }),
+          ...(command.taskSize && { taskSize: command.taskSize }), ...(command.needs && { needs: orderedCapabilities(command.needs) }),
           evidence: command.evidence ?? "", stopCondition: command.stopCondition ?? "", createdAt: now });
         if (liveUse && command.liveUsePlan) await liveUse.appendLiveUsePlan({ projectId: command.projectId, taskId: task.id, version: 1,
           ...command.liveUsePlan, actorId, reason: "task.create", createdAt: now });
@@ -831,6 +832,7 @@ export class WorkflowService {
           : items ? contentWithAcceptance(command.content, items, notPass)
           : priorItems ? stripAcceptanceBlock(command.content) : command.content;
         const taskSize = command.taskSize ?? priorProposal?.taskSize;
+        const needs = command.needs === undefined ? priorProposal?.needs : command.needs ? orderedCapabilities(command.needs) : undefined;
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -950,13 +952,13 @@ export class WorkflowService {
           acceptanceMode === priorProposal.acceptanceMode;
         const review = keepsPin ? await flowReviewConditions(tx, { flowName: priorProposal!.flowName!, flowVersion: priorProposal!.flowVersion! }, acceptance) : null;
         if (priorProposal || stageChanged || asked.consumer || command.evidence || command.stopCondition || asked.acceptanceTarget !== undefined || command.acceptancePrecondition !== undefined ||
-            items || boundaryChanged || taskSize) {
+            items || boundaryChanged || taskSize || needs) {
           await tx.insertTaskProposal({ projectId: task.projectId, taskId: task.id, taskRevisionId: revisionId,
             stageId, consumer,
             useRequired: acceptanceMode ? true : priorProposal?.useRequired ?? false,
             acceptanceMode,
             acceptanceTarget, acceptancePurpose, acceptancePrecondition, completionBoundary: boundary,
-            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }),
+            ...(items && { acceptanceItems: items }), ...(notPass && { notPass }), ...(taskSize && { taskSize }), ...(needs && { needs }),
             // The pin stays while the Task keeps the acceptance the Flow gave it; naming another consumer or target drops it.
             ...(keepsPin && priorProposal?.flowName ? { flowName: priorProposal.flowName, flowVersion: priorProposal.flowVersion!,
                 ...(priorProposal.flowAdoptedFrom && { flowAdoptedFrom: priorProposal.flowAdoptedFrom }),

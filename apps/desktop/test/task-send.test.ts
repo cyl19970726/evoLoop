@@ -86,7 +86,7 @@ test("on the page that stays open, what is written anew is said anew: the same b
   });
   const confirmed = async (key: string) => {
     const operationId = kept!.operationId;
-    heard(key, kept, await settled(() => look(operationId, "chat")), keep);
+    heard(key, kept, await settled(() => look(operationId, "chat")), keep, () => undefined);
     return operationId;
   };
   const sent = () => commands(from.written).filter(item => JSON.stringify(item.body).includes("请安排开工")).length;

@@ -1,13 +1,13 @@
 /** The hooks over `./kept`: kept like drafts on this computer, and asked about until the service has said. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ChatTarget, OperationStanding } from "../../../shared/bridge";
+import type { ChatTarget, CommandOutcome, OperationStanding, Reply } from "../../../shared/bridge";
 import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
 import { DraftBox, writeDraft } from "../../data/draft";
-import { writeNote } from "../../data/note";
+import { useNote, writeNote } from "../../data/note";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
-import { askSentPrefix } from "../../../shared/draft-keys";
+import { askOfSent, askSaidNote, askSayKey, fateOfWords, finished, going, heard, keptThenSent, lostKey, lostOf, readKept, readLost, sayOnce, sayState, takenFor, type Kept, type Lost, type PageUp, type Sent } from "./kept";
+import { askSentPrefix, taskTakenPrefix } from "../../../shared/draft-keys";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -20,6 +20,19 @@ export function useKept(key: string): [kept: Kept | null | undefined, keep: (kep
   const keep = useCallback((kept: Kept | null) => (DraftBox.shown(spaceId, key) ?? box).type(kept ? JSON.stringify(kept) : ""), [box, spaceId, key]);
   return [useMemo(() => text === undefined ? undefined : readKept(text), [text]), keep];
 }
+
+/**
+ * The record of what the service took, until what is read has it: `shown` says whether it does. Null: nothing is waited for; undefined: not
+ * read yet, and nothing is to be pressed then.
+ */
+export function useTaken(key: string, shown: (said: string[]) => boolean): [taken: Kept | null | undefined, take: (kept: Kept) => void] {
+  const [kept, keep] = useKept(key);
+  const back = !!kept && shown(kept.said);
+  useEffect(() => { if (back) keep(null); }, [back, keep]);
+  return [back ? null : kept, keep];
+}
+
+export const readingBack = "已经记下，还在读回。";
 
 /** Asks what became of an operation until there is an answer. Null: nothing to ask about, or it is being sent right now. */
 export function useStanding(operationId: string | null, kind: "chat" | "command", on: (standing: OperationStanding) => void) {
@@ -45,13 +58,45 @@ export function useStanding(operationId: string | null, kind: "chat" | "command"
   }, [spaceId, operationId, kind, now, online]);
 }
 
+/**
+ * A button that changes something: what it says is kept before it goes, asked about while unknown, and once the service has taken it kept
+ * until what is read shows it. `locked`: not to be pressed, for one of those or because the records are not read yet. `back` puts words
+ * taken out of a box back there when they did not get through.
+ */
+export function usePress(key: string, shown: (said: string[]) => boolean, back: (said: string[]) => void = () => undefined) {
+  const { id: spaceId } = useSpace();
+  const [out, keep] = useKept(key), [taken, take] = useTaken(takenFor(key), shown);
+  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${key}`);
+  useStanding(out && !busy ? out.operationId : null, "command", standing => {
+    if (standing.state === "pending" || !out) return;
+    if (standing.state === "applied") take(out);
+    else { setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); back(out.said); }
+    keep(null);
+  });
+  const locked = busy || out !== null || taken !== null;
+  /** `written`: called once it is written down, to take the words out of their box. */
+  const press = async (said: string[], send: (operationId: string) => Promise<Reply<CommandOutcome>>, written: () => void = () => undefined) => {
+    if (locked) return;
+    setBusy(true); setTrouble(null);
+    await keptThenSent(said, record => { keep(record); written(); }, async operationId => {
+      const answer = await send(operationId);
+      if (answer.ok && answer.value.status === "unconfirmed") return;
+      if (answer.ok && answer.value.status === "applied") take({ operationId, said });
+      else { setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error)); back(said); }
+      keep(null);
+    });
+    setBusy(false);
+  };
+  return { out, taken, locked, busy, trouble, press };
+}
+
 /** Words said to an agent by a button. `key` (`sayKey`) names what is said; "told" only once the service has them. */
 export function useSay(key: string, target: ChatTarget | null) {
   const { id: spaceId } = useSpace();
-  const [kept, keep] = useKept(key);
+  const [kept, keep] = useKept(key), [taken, take] = useKept(takenFor(key));
   const [wrong, setWrong] = useState<{ key: string; words: string } | null>(null);
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
-    const fate = heard(key, kept, standing, keep);
+    const fate = heard(key, kept, standing, keep, take);
     if (fate === "refused" && standing.state === "refused") setWrong({ key, words: refusalWords(standing.error) });
     else if (fate === "unsure") setWrong({ key, words: "发出去没有不清楚，到对话里看一眼" });
   });
@@ -61,7 +106,9 @@ export function useSay(key: string, target: ChatTarget | null) {
     const why = await sayOnce(key, words, kept, keep, operationId => ask("chat.send", { spaceId, target, content: words, operationId }));
     if (why) setWrong({ key, words: refusalWords(why) });
   }, [target, kept, key, keep, spaceId]);
-  return { state: sayState(key, kept), trouble: wrong?.key === key ? wrong.words : null, send };
+  // Said before this window was opened: the record of it says so.
+  const state = taken ? "told" as const : taken === undefined ? "reading" as const : sayState(key, kept);
+  return { state, trouble: wrong?.key === key ? wrong.words : null, send };
 }
 
 /** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */
@@ -71,7 +118,7 @@ export async function takingBack(spaceId: string, operationId: string, take: () 
   leaving.add(operationId);
   try {
     if (!await take()) return;
-    for (const prefix of [askSayKey(""), "task-say:"]) {
+    for (const prefix of [askSayKey(""), "task-say:", taskTakenPrefix]) {
       const found = await ask("draft.under", { spaceId, prefix });
       for (const { key, text } of found.ok ? found.value.drafts : []) if (readKept(text)?.operationId === operationId) writeDraft(spaceId, key, "");
     }
@@ -197,10 +244,18 @@ export function useSettleKept(page: PageUp | undefined) {
       for (const { key, text } of found.ok ? found.value.drafts : []) {
         const kept = readKept(text);
         if (!live || !kept) continue;
+        // What was waited for to be read back is over with its delivery or revision.
+        if (key.startsWith(taskTakenPrefix)) {
+          const [, taskId, of] = key.split(":");
+          if (at && at.taskId === taskId && !at.now.includes(of!)) writeDraft(spaceId, key, "");
+          continue;
+        }
         const say = key.startsWith("task-say:");
         const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: say ? "chat" : "command" });
         if (!live || !answer.ok || leaving.has(kept.operationId) || !finished(key, kept, answer.value, at)) continue;
-        await settle(say ? "say" : key.endsWith(":use") ? "use" : "opinion", kept, answer.value, () => writeDraft(spaceId, key, ""));
+        const what = say ? "say" : key.endsWith(":use") ? "use" : key.endsWith(":handoff") ? "handoff" : key.endsWith(":close") ? "close" : "opinion";
+        const through = say ? fateOfWords(answer.value, kept.said[1] === "handed") === "said" : answer.value.state === "applied";
+        await settle(what, kept, answer.value, () => { if (through) writeDraft(spaceId, takenFor(key), text); writeDraft(spaceId, key, ""); });
       }
       // Words typed of an earlier delivery: its box is gone for good.
       const typed = at && await ask("draft.under", { spaceId, prefix: `words:${at.taskId}:` });

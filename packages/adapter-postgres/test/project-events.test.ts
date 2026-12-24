@@ -75,7 +75,8 @@ because("history or evidence of an object whose own row, written in the same tra
   delivery_acceptance_change delivery_acceptance_retired_reservation direct_input_attachment session_message_resume_receipt
   session_message_resume_attempt session_message_rate_limited_attempt session_message_manual_stop_evidence session_message_manual_stop_preflight
   session_message_review_nomination resident_queue_claim resident_queue_attempt resident_queue_entry_amendment task_timing_occurrence_revision
-  task_timing_series_revision document_blob_ref document_decision formal_source_decision role_session_notice`);
+  task_timing_series_revision document_blob_ref document_decision formal_source_decision role_session_notice
+  capability_result`);
 because("append-only log or index another reader owns", `operation_journal outbox_event outbox_delivery outbox_delivery_attempt sched_event sched_event_floor
   session_observation_change session_observation_head runtime_record_event session_start_event schedule_dispatch_log`);
 because("the event table itself", "project_event project_event_floor");

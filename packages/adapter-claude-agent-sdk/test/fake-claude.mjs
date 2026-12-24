@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+if (args[0] === "--version") { process.stdout.write("9.8.7-fake (Claude Code)\n"); process.exit(0); }
 const flag = name => {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];

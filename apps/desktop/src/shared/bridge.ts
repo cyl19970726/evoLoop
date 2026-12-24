@@ -38,7 +38,7 @@ export interface AppView {
   spaces: Space[];
   /** Null: nobody is signed in, show the sign-in page. */
   currentId: string | null;
-  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: never read on this computer. */
+  /** How many things wait for this person, by space ID, the projects that are not open included. No entry: not read whole, or not now (shared/waiting.ts). */
   waiting: Record<string, number>;
   /** Why the last sign-in ended by itself (the token was refused, the project was taken away). Null after a normal sign-out. */
   notice: (Failure & { origin: string }) | null;
@@ -184,7 +184,9 @@ export type TopicMessage<T extends Topic> =
 /** The commands a page may send. The main process adds `projectId` and `operationId` and checks the whole against the service's own schema. */
 export const pageCommandTypes = ["decision.request.answer", "session.input.reply", "session.message.cancel", "runtime.session.recovery.resume",
   // Accepting a Delivery or sending it back, and what came of really using it. Never sent again by itself: `unconfirmed` is looked up like the others.
-  "observation.record", "task.liveUse.record"] as const;
+  "observation.record", "task.liveUse.record",
+  // Answering a personal hand-off, and closing what was accepted.
+  "task.handoff.respond", "task.close"] as const;
 export type PageCommandType = (typeof pageCommandTypes)[number];
 
 export type CommandOutcome =

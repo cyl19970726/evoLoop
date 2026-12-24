@@ -453,6 +453,7 @@
 | `acceptanceItems` | `[{how, expect}]`，1 到 20 条：怎么试、应该看到什么。两样可以先缺一样 |
 | `notPass` | 什么不算过 |
 | `taskSize` | `small`（小事）、`normal`（平常，默认）、`hard`（难的） |
+| `needs` | 这份活需要的能力，从固定五项里选，和职责的 `needs` 合起来算；`task.update` 不写就不动，`null` 清空。现在只用来试和看，不拦派发，见[开工前试能力](session-runtime.md#开工前试能力) |
 
 - `task.create` 写 `acceptance` 或 `acceptanceItems`，二选一（`ACCEPTANCE_ITEMS_CONFLICT`）。
 - 服务把条目排成编号列表存进 `acceptance`：`1. 怎么试：…；应该看到：…`，缺的写“（没写）”，`什么不算过：…` 放在列表后。现有的逐条编号和 `conditionResults` 照旧。
@@ -674,10 +675,11 @@
 - **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
   `sessions` 是可见的当前承担会话，`closedSessions` 保留可见的已关闭会话送达记录。关闭会话不删除窗口内的工作证据。`sessionScope` 为 `project` 或 `restricted`。受限视角只返回获准会话，不披露其他会话的数量。
 - 只读领域路由仅对当前 trial/active Role 给出承载状态。
-- **职责的运行设定**用 `role.settings.configure`（`roleId`、`expectedVersion`、`spec`、`reason`），由 `role.yml` 顶层的 `skills`、`can`、`runtime` 写出，管理决定权，和 `team.configure`、`flow.configure` 一样经 `manifestCommandSchema` 核对、不进共享 `commandSchema`。它和职责文字分开：改设定不追加职责修订，也不用重新决定。每个 Role 一条追加历史（迁移 180，`role_settings_revision`，视图 `role_settings_current`），`spec: null` 清空，私有文件重新生效。读回 `GET /api/projects/:projectId/role-settings`。
+- **职责的运行设定**用 `role.settings.configure`（`roleId`、`expectedVersion`、`spec`、`reason`），由 `role.yml` 顶层的 `skills`、`can`、`runtime`、`needs` 写出，管理决定权，和 `team.configure`、`flow.configure` 一样经 `manifestCommandSchema` 核对、不进共享 `commandSchema`。它和职责文字分开：改设定不追加职责修订，也不用重新决定。每个 Role 一条追加历史（迁移 180，`role_settings_revision`，视图 `role_settings_current`），`spec: null` 清空，私有文件重新生效。读回 `GET /api/projects/:projectId/role-settings`。
   - `skills`：业务 skill 名，对应源码检出里的 `.agents/skills/<名>/SKILL.md`，代替私有 `runtime.roleSkills` 的这一条。
   - `can`：这个职责的成员可以被授予的工程动作类别（`worktree.write`、`git.commit`、`git.push`、`pr.create`、`pr.review`、`pr.merge`、`deployment`）。只收窄不放宽：私有 `residentQueue.actionGrants` 里给某成员的授权，类别不在他所有职责的 `can` 里就不用；具体授权（身份、仓库、工作树）仍只在私有文件。
   - `runtime.provider`：第一次给这个职责开 Session 时绑定的运行时；已绑定别的运行时，开 Session 被拒（`ROLE_RUNTIME_MISMATCH`）。`runtime.models`：这个职责的 Session 可用的模型，代替私有 `runtime.grants` 里本职责授权的模型列表。
+  - `needs`：这个职责的活需要的能力，见[开工前试能力](session-runtime.md#开工前试能力)。
   - 身份、令牌、工作目录、仓库不进 YAML：开身份仍是单独一步，仍要人点头。协调器和团队清单一起每 5 秒重读，日志写明哪些职责的设定来自 `role.yml`。
 
 **不变量与失败保证。**
