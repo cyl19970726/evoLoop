@@ -24,6 +24,8 @@ export interface Mark {
   list?: string | null;
   /** `end` only: what of this Turn cannot be put down to the agent, and what may be done with each file it changed. */
   unsure?: string[]; perms?: Record<string, number>;
+  /** `end` only: when the agent's steps were, to know later what one of them started. */
+  steps?: Array<[number, number]>;
 }
 export interface TurnRecord { ref: string; commit: string; operationId: string; turnId: string | null; marks: Mark[] }
 const prefix = "refs/turns/", lists = "refs/lists/";
@@ -135,10 +137,10 @@ export class TurnMarks {
       this.lastTurnId = turnId;
       // It counts as running until its end is written, so that nobody reads it in between as one whose end was not seen.
       try {
-        const start = startOf(turn), over = Date.now(), now = start ? await this.copy() : turn.marks.at(-1)!;
+        const start = startOf(turn), over = Date.now(); this.doings.close(over); const now = start ? await this.copy() : turn.marks.at(-1)!;
         const paths = start ? (await this.shadow.changes(start.tree, now.tree)).map(c => c.path) : [], perms: Record<string, number> = {};
         for (const path of paths) { const info = await lstat(join(this.shadow.worktree, path)).catch(() => null); if (info?.isFile()) perms[path] = info.mode & 0o7777; }
-        await this.write(turn, "end", now, start ? { perms, unsure: await this.doings.unsure(turnId, paths, Date.parse(start.at), over) } : {});
+        await this.write(turn, "end", now, start ? { perms, steps: this.doings.times(Date.parse(start.at)), unsure: await this.doings.unsure(turnId, paths, Date.parse(start.at), over) } : {});
       } finally { this.over = turn.operationId; }
       await this.tidy();
     }).catch(error => this.deps.note(`the end of a Turn was not copied: ${words(error)}`));
@@ -167,7 +169,7 @@ export class TurnMarks {
   }
 
   private async write(turn: { ref: string | null; commit?: string; operationId: string; turnId: string | null; marks: Mark[] }, kind: Kind,
-    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed" | "list" | "unsure" | "perms">> = {}): Promise<void> {
+    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed" | "list" | "unsure" | "perms" | "steps">> = {}): Promise<void> {
     const mark: Mark = { kind, tree: snapshot.tree, at: this.deps.now(), head: snapshot.head, branch: snapshot.branch, unsaved: snapshot.unsaved, altered: snapshot.altered,
       operationId: turn.operationId, turnId: turn.turnId, active: this.terminals.size > 0, ...extra };
     const ref = turn.ref ?? `${prefix}${String((await this.lastNumber()) + 1).padStart(10, "0")}`;

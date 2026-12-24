@@ -17,13 +17,17 @@ export type SceneRange = z.infer<typeof sceneRange>;
  * `unsaved`: there is no copy to go back to, or it cannot be proved that the file was not there before the Turn: too large, ignored then, from a repository
  * inside, or changed by Git on the way in (a filter, line ends). Cannot be named. */
 export interface SceneKept { path: string; why: "mixed" | "later" | "unsaved" }
+/** Something a command of the agent's started that still runs. `port`: it is a service and listens there. */
+export interface SceneRunning { pid: number; name: string; since: string; port: number | null }
 export type SceneUndo =
   | { available: true; turnId: string; files: number;
       /** What goes back when it is pressed: everything that changed during the Turn and is taken for the agent's. A file the owner changed as well meanwhile,
        * in an editor, goes back with it, so these names are shown first and it is said. */
       paths: string[];
       /** What an undo leaves as it is, said before it is pressed. */
-      kept: SceneKept[] }
+      kept: SceneKept[];
+      /** Services of the agent's that still run: they may write files again after an undo. Any other command that still runs makes the undo unavailable, with its name in `reason`. */
+      running: SceneRunning[] }
   | { available: false; reason: string;
       /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
        * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */

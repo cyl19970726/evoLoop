@@ -20,21 +20,31 @@ export class Doings {
   private known = new Set<string>();
   private readonly patched = new Map<string, number>();
   private lastBegin = 0;
+  /** Every step so far with when it really ended, also of the Turns before: what a step started may outlive its Turn. */
+  private steps: Span[] = [];
   constructor(private readonly worktree: string) {}
 
   private in(turnId: string): void {
     if (turnId === this.turnId) return;
+    this.close(Date.now());
     this.turnId = turnId; this.spans = []; this.known = new Set(); this.patched.clear(); this.lastBegin = 0;
   }
+  /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
+  close(at: number): void { for (const step of this.steps) step.to ??= at; this.steps = this.steps.slice(-500); }
+  /** When the steps of a Turn were, for its record. */
+  times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).map(step => [step.from, step.to ?? Date.now()]); }
+  /** Whether something that began in this stretch was begun by a step. */
+  within(from: number, to: number): boolean { return this.steps.some(step => to >= step.from && from <= (step.to ?? Date.now())); }
   step({ id, turnId, kind, running, durationMs, at }: Step): void {
     this.in(turnId);
     const first = !this.known.has(id); this.known.add(id);
     // The model goes on: what still runs was left in the background, and what it does from here on is not a step any more.
     if (first && (kind === "words" || running && at - this.lastBegin > TOGETHER_MS)) for (const span of this.spans) if (span.to === null) span.to = at;
     if (kind === "words") return;
-    if (first && running) { this.lastBegin = at; this.spans.push({ id, from: at, to: null }); }
+    if (first && running) { this.lastBegin = at; this.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: null }); }
     if (!running) {
       const span = this.spans.find(item => item.id === id), from = durationMs === null ? at : at - durationMs;
+      const step = this.steps.findLast(item => item.id === id); if (step) { step.from = Math.min(step.from, from); step.to ??= at; } else this.steps.push({ id, from, to: at });
       if (!span) this.spans.push({ id, from, to: at });
       // Told late that it began. One that went to the background keeps the end it was given.
       else if (span.to === null) { span.from = Math.min(span.from, from); span.to = at; }
