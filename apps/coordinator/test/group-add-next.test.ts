@@ -39,6 +39,14 @@ export const table: Array<[string, Partial<Situation>, string, string | null, Re
   ["the member without its channels", { team: "partial" }, "leader", null, /路线或通道没有都在/],
   ["an existing Session: no writer named", { existingSession: true, group: "none", team: "not-needed" }, "evoLoop", "group", /^evoloop group apply P$/],
   ["harness config not done", { harness: false, doorbell: false }, "person", null, /^先做“群助手配置”/],
+  ["no harness entry, then one recording, before registering: not void", { ...notStarted, modeChanged: { told: "none", now: "record" } }, "evoLoop", "session", /^lead 来 evoloop group apply P$/],
+  ["turned to act after registering: said at once", { team: "none", modeChanged: { told: "record", now: "act" }, acting: true }, "evoLoop", "team", /^注意：项目的群助手 harness 在登记以后变成了 act[\s\S]*evoloop group apply P$/],
+  ["voided while the owner is asked: said at once", { ...notStarted, approval: "waiting", teamChanged: { from: 3, to: 5 } }, "leader", null, /作废，问所有者的那条请求不用再答（重出清单时会撤回）/],
+  ["the existing Session left the team", { existingSession: true, team: "gone" }, "leader", null, /现在不是了/],
+  ["the member is in, signing not set up: not done", { identity: false }, "person", null, /^先做“群助手身份和签名”/],
+  ["a member already, signing as someone else: not done", { existingSession: true, team: "not-needed", signs: false }, "person", null, /^先做“群助手身份和签名”/],
+  ["the Session closed", { session: "closed", group: "none" }, "leader", null, /已经关了/],
+  ["the Session unknown", { session: "unknown", group: "none" }, "leader", null, /状态未知[\s\S]*先查清/],
   ["doorbell not rung", { doorbell: false }, "person", null, /^先做“门铃”/],
 ];
 
@@ -49,3 +57,33 @@ for (const [name, change, who, run, say] of table)
     assert.match(next.say, say);
     if (next.run === null) assert.doesNotMatch(next.say, /^(\S+ 来 )?evoloop group apply/, "never told to apply when apply would do nothing");
   });
+
+/** Every combination of the situation's parts (a loop, not a list): three rules hold for each, so a missing case cannot hide. */
+test("next step, every combination: no apply without the owner's yes; 'all done' only with all seven steps; apply named only when it has its step", () => {
+  const values = {
+    approval: ["waiting", "approved", "declined", "withdrawn"], teamChanged: [null, { from: 3, to: 5 }],
+    modeChanged: [null, { told: "record", now: "act" }, { told: "none", now: "record" }], acting: [false, true], existingSession: [false, true],
+    session: ["none", "reserved", "ready", "gone", "closed", "unknown"], directoryFilled: [false, true], grant: [false, true], identity: [false, true],
+    signs: [null, true, false], group: ["none", "registered", "retired"], groupDiff: [[], ["x"]], team: ["not-needed", "gone", "none", "partial", "done"],
+    harness: [false, true], doorbell: [false, true], refused: [{}, { session: "x" }],
+  } as const;
+  const keys = Object.keys(values) as Array<keyof typeof values>;
+  let seen = 0;
+  const walk = (i: number, at: Record<string, unknown>) => {
+    if (i < keys.length) { for (const v of values[keys[i]!]) walk(i + 1, { ...at, [keys[i]!]: v }); return; }
+    const s = { ...done, ...at } as Situation, next = nextStep(s);
+    seen++;
+    const where = JSON.stringify(at);
+    if (s.approval !== "approved") assert.equal(next.run, null, `no apply without the owner's yes: ${where}`);
+    if (next.who === "nobody")
+      assert.ok(s.approval === "approved" && !s.teamChanged && s.grant && s.identity && s.signs === true && s.session === "ready" && s.group === "registered"
+        && !s.groupDiff.length && (s.team === "done" || s.team === "not-needed") && s.harness && s.doorbell, `'all done' with a step not done: ${where}`);
+    if (next.run === "session") assert.ok(s.session === "none" && s.grant && !s.directoryFilled && !s.teamChanged, `apply would open a Session it should not: ${where}`);
+    if (next.run === "group") assert.ok((s.session === "reserved" || s.session === "ready") && s.group === "none" && !s.teamChanged, `apply would register when it should not: ${where}`);
+    if (next.run === "team") assert.ok(s.session === "ready" && s.team === "none" && s.identity && s.signs === true && s.group === "registered" && !s.groupDiff.length && !s.teamChanged,
+      `apply would add the member when it should not: ${where}`);
+    assert.equal(/evoloop group apply/.test(next.say), next.run !== null, `told to apply exactly when apply has its step: ${where}`);
+  };
+  walk(0, {});
+  assert.ok(seen > 1_000_000, `combinations looked at: ${seen}`);
+});

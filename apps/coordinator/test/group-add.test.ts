@@ -108,7 +108,7 @@ function fixture() {
     plans: async () => plans,
     steps: async () => Object.fromEntries([...steps].map(([k, v]) => [k, v])),
     recordStep: async (_p, step, result) => { steps.set(step, { step, attempts: (steps.get(step)?.attempts ?? 0) + (result.state === "refused" ? 1 : 0), ...result }); },
-    approval: async () => ({ ...state.approval, answeredBy: "boss", answeredAt: null, requestedFrom: "boss" }),
+    approval: async () => ({ ...state.approval, answeredBy: "boss", answeredAt: null, requestedFrom: "boss", version: 1 }),
     session: async () => state.session ? { actorId: "lead", ...state.session } : null,
     // A registered group: as the plan meant it unless the test says otherwise (state.group may name another source or Session).
     group: async groupId => {
@@ -231,7 +231,9 @@ test("a team changed after the plan voids it; the people's steps are looked at a
   f.state.session = null; f.state.identity = ["x"]; f.state.granted = false; f.state.directory = "missing";
   view = (await call("lead", "GET", `/${planId}`)).body;
   assert.deepEqual(people(), { grant: "todo", identity: "todo", harness: "todo", doorbell: "todo" });
-  const harnessLine = view.steps.find(s => s.key === "harness")!.lines![0]!;
+  const harnessStep = view.steps.find(s => s.key === "harness")!;
+  assert.equal(harnessStep.lines![0], "所有者点头以后才做：");
+  const harnessLine = harnessStep.lines![1]!;
   assert.match(harnessLine, /<王经理的发言人标识>/, "sender ids are never known here: a placeholder");
   f.state.granted = true; f.state.directory = "empty"; f.state.identity = [view.plan.sessionId];
   assert.match(view.steps.find(s => s.key === "identity")!.lines!.join("\n"), new RegExp(`runtime\\.materialCli 加一项：.*"sessionId":"${view.plan.sessionId}","sessionActorId":"lead","cliActorId":"assistant"`),
@@ -545,4 +547,16 @@ test("fourth review: the harness mode the owner was told is looked at again befo
   const summary = approvalSummary(work(input(), { ...facts, team: { version: 3, spec: steering } }), "lead", "p-1");
   assert.match(summary, /新成员：group-b（身份 assistant）能找：lead（发消息、打断正在跑的一轮/);
   assert.match(summary, /新成员：能找 group-b 的：/);
+});
+
+test("fifth review: voided while the owner is asked, the plan says so at once; carrying on withdraws that open question, and only once the new plan is sound", async () => {
+  const f = fixture(), { call, commands } = await server(f);
+  const first = (await call("lead", "POST", "", { operationId, input: input() })).body;
+  f.state.team = { version: 5, spec: team };   // still open: f.state.approval is "open"
+  assert.match((await call("lead", "GET", `/${first.planId}`)).body.next, /作废，问所有者的那条请求不用再答/);
+  commands.length = 0;
+  assert.equal((await call("lead", "POST", "", { operationId: "60000000-0000-4000-8000-0000000000d1", input: input({ resume: first.planId, conversationId: "c@chatroom" }) })).status, 409);
+  assert.equal(commands.length, 0, "a refused resume withdraws nothing");
+  await call("lead", "POST", "", { operationId: "60000000-0000-4000-8000-0000000000d2", input: input({ resume: first.planId }) });
+  assert.deepEqual(commands.map(c => [c.type, c.requestId === first.approval.requestId]), [["decision.request.withdraw", true], ["decision.request.create", false]]);
 });

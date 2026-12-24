@@ -72,10 +72,11 @@ export class PgGroupAddPlans {
   }
 
   /** The owner's answer to the plan's decision request. */
-  async approval(requestId: string): Promise<{ state: string; answer: string | null; answeredBy: string | null; answeredAt: string | null; requestedFrom: string } | null> {
-    const r = (await this.pool.query(`SELECT state, answer, answered_by, answered_at, requested_from FROM decision_request WHERE project_id=$1 AND request_id=$2`,
+  async approval(requestId: string): Promise<{ state: string; answer: string | null; answeredBy: string | null; answeredAt: string | null; requestedFrom: string; version: number } | null> {
+    const r = (await this.pool.query(`SELECT state, answer, answered_by, answered_at, requested_from, version FROM decision_request WHERE project_id=$1 AND request_id=$2`,
       [this.projectId, requestId])).rows[0];
-    return r ? { state: r.state, answer: r.answer ?? null, answeredBy: r.answered_by ?? null, answeredAt: iso(r.answered_at), requestedFrom: r.requested_from } : null;
+    return r ? { state: r.state, answer: r.answer ?? null, answeredBy: r.answered_by ?? null, answeredAt: iso(r.answered_at), requestedFrom: r.requested_from,
+      version: Number(r.version) } : null;
   }
   /** The new Session as it is now, if reserved. */
   async session(sessionId: string): Promise<{ state: string; ready: boolean; actorId: string } | null> {

@@ -124,6 +124,7 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       const group = await store.group(voided.groupId);
       resume = { planId: voided.planId, sessionId: await store.session(voided.sessionId) ? voided.sessionId : null,
         groupId: group && group.state !== "retired" ? voided.groupId : null };
+
     }
     const templateProfile = await profile(templateSessionId);
     if (templateProfile.state === "closed") throw new DomainError("CONFLICT", `模板会话 ${templateSessionId} 已经关了：换一个在用的群助手当模板`);
@@ -148,13 +149,24 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
     const templateSigning = await deps.signing(p.projectId, templateSessionId);
     if (!plan.existingSession && templateSigning.how !== "own") {
       throw new DomainError("CONFLICT", `模板会话 ${templateSessionId} 不是靠它自己的 runtime.materialCli 签名的：新会话一开，这个职责就有两个在用的会话，模板会签不了名，正在用的群助手会停下。`
-        + `先给模板会话加上它自己的一项再出清单。${changeLine(signingChange(p.projectId, templateSessionId, templateProfile.actorId, plan.assistantActorId, templateSigning.command))}`);
+        + `先问项目所有者，同意了再给模板会话加上它自己的一项，然后再出清单：${changeLine(signingChange(p.projectId, templateSessionId, templateProfile.actorId, plan.assistantActorId, templateSigning.command))}`);
     }
     if (!plan.existingSession && await deps.directory(plan.cwd) === "not-empty") throw new DomainError("CONFLICT", `新会话的目录 ${plan.cwd} 已经有东西了：换一个 --short 或 --cwd`);
     plan.changes = await changesFor(p.projectId, plan, principal.actorId, existingProfile?.actorId ?? null, templateSigning.command, !!harness);
     plan.harnessMode = harness?.enabled ? harness.mode : "none";
     const acting = plan.harnessMode === "act";
     plan.question = approvalQuestion(plan, principal.actorId, planId, acting);
+    // Carrying on: the voided plan's question, if still open, no longer counts. Withdrawn now that this plan is sound, so the owner is
+    // not left answering it.
+    if (resume) {
+      const voided = (await store.plan(resume.planId))!;
+      const asked = voided.approvalRequestId ? await store.approval(voided.approvalRequestId) : null;
+      if (asked?.state === "open") {
+        const withdrawn = await command(request, { type: "decision.request.withdraw", projectId: p.projectId, operationId: planUuid(p.projectId, voided.planId, "approval", "withdraw"),
+          requestId: voided.approvalRequestId, expectedVersion: asked.version, reason: `清单 ${voided.planId} 作废，接着做的清单另问` });
+        if (!withdrawn.ok) throw new DomainError("CONFLICT", `作废清单的那条决定请求没能撤回（${withdrawn.code}）：${withdrawn.message}`);
+      }
+    }
     const owner = await deps.owner(p.projectId);
     if (!owner) throw new DomainError("CONFLICT", "这个项目没有配置所有者（projectOwners）：没有人能同意加群");
     let approvalRequestId: string | null = null;
@@ -341,6 +353,8 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       lines: [...linesOf(c => c.file === "doorbell"),
         `门铃以 ${plan.group.reporterActorId} 报健康（清单里写的报告身份；登记的群只收它报的）`] });
 
+    // The private lines are part of what the owner agrees to: each person's step says so above its lines.
+    for (const step of steps) if (step.by === "person" && step.lines?.length) step.lines.unshift("所有者点头以后才做：");
     // What comes next, decided in one place (next.ts) from the same facts the steps show; apply takes the step it names.
     const modeOf = (entry: typeof harness) => !entry || !entry.enabled ? "none" as const : entry.mode;
     const situation: Situation = {
@@ -348,13 +362,14 @@ export function registerGroupAddRoutes(app: FastifyInstance, deps: GroupAddDeps)
       teamChanged: plan.team && !teamDone && !inTeam && teamNow && teamNow.version !== record.teamVersion ? { from: record.teamVersion, to: teamNow.version } : null,
       modeChanged: plan.harnessMode !== undefined && plan.harnessMode !== modeOf(harness) ? { told: plan.harnessMode, now: modeOf(harness) } : null,
       acting: modeOf(harness) === "act", existingSession: plan.existingSession,
-      session: !session ? (plan.existingSession ? "gone" : "none") : session.ready ? "ready" : "reserved",
+      session: !session ? (plan.existingSession ? "gone" : "none") : session.ready ? "ready" : session.state === "closed" || session.state === "closing" ? "closed"
+        : session.state === "unknown" ? "unknown" : "reserved",
       directoryFilled: !plan.existingSession && !session && dir === "not-empty",
       grant: plan.existingSession || !!session || (granted && dir === "empty"),
       identity: identity !== "missing" && listed && (signingEntry === plan.assistantActorId || (!!session && signer === plan.assistantActorId)),
       signs: session ? signer === plan.assistantActorId : null,
       group: !group ? "none" : group.state === "retired" ? "retired" : "registered", groupDiff,
-      team: !plan.team ? "not-needed" : teamDone ? "done" : inTeam ? "partial" : "none",
+      team: !plan.team ? (inTeam ? "not-needed" : "gone") : teamDone ? "done" : inTeam ? "partial" : "none",
       harness: !!harness?.enabled && !!harnessGroup?.owners.length, doorbell: rang,
       refused: Object.fromEntries((["session", "group", "team"] as const).flatMap(k => refused(k) ? [[k, refused(k)!]] : [])),
     };
