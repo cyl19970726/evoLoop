@@ -67,7 +67,10 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       {!right.open && <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>}
     </>} />
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
-    {session.problem && session.state !== "failed" && <p role="status" className="flex-none border-b border-border px-7 py-2 text-label text-warning">{session.problem}</p>}
+    {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+      <p role="status" className="min-w-0 flex-1 text-label text-warning">{session.problem}</p>
+      {mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>}
+    </div>}
     {ending && <EndDialog session={session} onClose={() => setEnding(false)} />}
   </>;
   // One's own session begins with words: it never asks for the first ones.
