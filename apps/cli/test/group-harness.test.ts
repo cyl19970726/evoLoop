@@ -487,7 +487,23 @@ test("group send relaying a notice: a send whose end was never seen while the ga
     await groupCommand(args(["send"], { group, operation: "after-relay" }), away, projectId, io());
     const late = away.calls.filter(([tail]) => tail.endsWith("/late")).map(([tail, body]) => [tail.split("/")[1], (body as { sent: boolean | null }).sent, (body as { noticeId?: string }).noticeId]);
     assert.deepEqual(late, [[op(1), null, notice], [op(2), true, notice]]);
-    // Recorded now, and still remembered here: the same notice is still not relayed a third time without --again.
-    await assert.rejects(relay(away, op(3)), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED");
+    // Recorded now, and still remembered here: the same notice is still not relayed a third time without --again; split sends are told what to do.
+    await assert.rejects(relay(away, op(3)), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED" && /分几段发的，第二段起每段都要加 --again/.test(e.message));
+    // An operation's own retry is never stopped by itself: the one sent with --again settles as sent.
+    assert.equal((await relay(away, op(2)) as { sendState: string }).sendState, "sent");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("group send relaying a notice: an old operation only asked about (the gate stopped it) is checked too when it is tried again after another relayed the notice", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "evoloop-group-relay-old-"));
+  try {
+    const group = "50000000-0000-4000-8000-000000000001", notice = "60000000-0000-4000-8000-0000000000b1";
+    const journal = new FileGroupSendJournal(directory);
+    const io = (): GroupSendIO => ({ body: async () => "周六停机", command: "wx-send \"$1\"", run: async () => ({ exitCode: 0, detail: "sent" }), journal, now: () => "2026-12-22T02:00:00.000Z" });
+    const relay = (c: ReturnType<typeof coordinator>, operation: string) => groupCommand(args(["send"], { group, operation, "for-notice": notice }), c, projectId, io());
+    const stopped = coordinator({ verdict: "blocked" });
+    await assert.rejects(relay(stopped, "old-op"), (e: GroupSendError) => e.code === "SEND_BLOCKED");   // asked only, nothing sent
+    assert.equal(((await relay(coordinator(), "new-op")) as { sendState: string }).sendState, "sent");
+    await assert.rejects(relay(stopped, "old-op"), (e: GroupSendError) => e.code === "NOTICE_ALREADY_RELAYED", "the old operation, tried again, meets the relay made since");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

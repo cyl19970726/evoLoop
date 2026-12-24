@@ -295,10 +295,11 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const noticeId = forNotice === undefined ? undefined : uuid(forNotice, "Notice");
     // Relayed before from this machine, possibly not recorded yet (sent while the gate was away, or its end never seen): the coordinator cannot
     // know, so this is where a second relay into the group is stopped. --again when the group really is to get it once more.
-    if (noticeId && !prior && !args.has("again")) {
+    // An operation only asked about before (never sent) is checked too: another operation may have relayed the notice since.
+    if (noticeId && !args.has("again")) {
       const before = (await readJournal(() => journal.relayedNotice(projectId, groupId, noticeId))).filter(r => r.outboundId !== outboundId);
       if (before.length)
-        throw new GroupSendError("NOTICE_ALREADY_RELAYED", `这条通知（${noticeId}）本机已经往这个群转过（${before.map(r => `${r.outboundId}：${r.state === "sent" ? "已发出" : "可能已经发出"}${r.resultRecorded ? "" : "，还没补记到协调者"}`).join("；")}）。先核对群里，确实要再发一次，加 --again。`,
+        throw new GroupSendError("NOTICE_ALREADY_RELAYED", `这条通知（${noticeId}）本机已经往这个群转过（${before.map(r => `${r.outboundId}：${r.state === "sent" ? "已发出" : "可能已经发出"}${r.resultRecorded ? "" : "，还没补记到协调者"}`).join("；")}）。先核对群里，确实要再发一次，加 --again；一条通知分几段发的，第二段起每段都要加 --again。`,
           { outboundId, earlier: before.map(r => r.outboundId) });
     }
     if (!prior) await readJournal(() => journal.ask({ outboundId, projectId, groupId, conversationId: null, kind, text, textHash, state: "asked", detail: null, gate: "judged",
