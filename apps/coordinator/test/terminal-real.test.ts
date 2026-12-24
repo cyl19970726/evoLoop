@@ -167,3 +167,22 @@ test("100 terminals opened and closed: the system's terminal devices are back wh
     assert.ok(devices() <= before + 1, `devices before ${before}, after ${devices()}`);
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("Ctrl-C (and Ctrl-\\) during a re-run stops the command only (a shell loop too): exit code 130 (131) reported, the terminal stays for typing", { skip }, async () => {
+  const m = realManager(), cwd = await mkdtemp(join(tmpdir(), "term-int-"));
+  try {
+    // A program, and a loop the shell runs itself (only builtins): both stop.
+    for (const [key, code, n, command] of [[3, 130, 1, "sleep 30"], [28, 131, 2, "sleep 30"], [3, 130, 3, "while :; do :; done"]] as const) {
+      const r = await m.open(projectId, sessionId, "owner", cwd, { operationId: `40000000-0000-4000-8000-00000000050${n}`, cols: 100, rows: 30, command });
+      const run = collect();
+      const link = m.attach(projectId, r.id, run.a);
+      await new Promise(res => setTimeout(res, 1500));
+      link.input(Buffer.from([key]));
+      assert.ok(await until(() => run.got.text.some(f => (f as { type: string }).type === "commandExit"), 8000), `no exit code; ${JSON.stringify(run.got.text)} ${run.got.out.slice(-200)}`);
+      assert.deepEqual(run.got.text.find(f => (f as { type: string }).type === "commandExit"), { type: "commandExit", code });
+      assert.ok(!run.got.text.some(f => (f as { type: string }).type === "exit"), "the terminal did not end");
+      link.input(Buffer.from("echo still-$((2+3))\r"));
+      assert.ok(await until(() => run.got.out.includes("still-5")), "still there for typing");
+    }
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});

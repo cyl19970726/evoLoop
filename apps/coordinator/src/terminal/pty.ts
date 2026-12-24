@@ -70,10 +70,15 @@ const quoted = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`;
  */
 export function shellLaunch(shell: string | undefined, command: string | null, nonce: string): { file: string; args: string[]; extraEnv: Record<string, string> } {
   const owner = shell && shell.startsWith("/") ? shell : "/bin/zsh";
-  const hold = (inner: string) => `${inner}; __evoloop_s=$?; printf '\\033]777;evoloop-shell;${nonce};%d\\007' "$__evoloop_s"; exec /bin/sleep 86400`;
+  // Ctrl-C or Ctrl-\ reach the whole foreground group: during a re-run that is the holder, the script and the command. The holder and the
+  // script only note it (a trap that runs `:`, so what they start still gets the default and stops); the command stops, its code (130,
+  // 131) is reported, the terminal stays. The command runs in a subshell, where the default is back, so a loop the shell runs itself stops
+  // too (a `cd` in it no longer carries into the shell that follows). An interactive shell takes a process group of its own, so this only
+  // matters for a re-run.
+  const hold = (inner: string) => `trap : INT QUIT; ${inner}; __evoloop_s=$?; printf '\\033]777;evoloop-shell;${nonce};%d\\007' "$__evoloop_s"; exec /bin/sleep 86400`;
   if (command === null) return { file: "/bin/sh", args: ["-c", hold(`${quoted(owner)} -l -i`)], extraEnv: {} };
   const driver = POSIX_SHELLS.has(basename(owner)) ? owner : "/bin/zsh";
-  const script = `eval "$EVOLOOP_RUN"; __evoloop_e=$?; unset EVOLOOP_RUN; printf '\\n退出码 %d\\n\\033]777;evoloop-exit;${nonce};%d\\007' "$__evoloop_e" "$__evoloop_e"; exec ${JSON.stringify(owner)} -l -i`;
+  const script = `trap : INT QUIT; (trap - INT QUIT; eval "$EVOLOOP_RUN"); __evoloop_e=$?; unset EVOLOOP_RUN; printf '\\n退出码 %d\\n\\033]777;evoloop-exit;${nonce};%d\\007' "$__evoloop_e" "$__evoloop_e"; exec ${JSON.stringify(owner)} -l -i`;
   return { file: "/bin/sh", args: ["-c", hold(`${quoted(driver)} -l -c ${quoted(script)}`)], extraEnv: { EVOLOOP_RUN: command } };
 }
 
