@@ -39,7 +39,8 @@ export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string
 
 export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
-  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> } }
+  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }> };
+  /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -84,6 +85,17 @@ const bridge = `function (given) {
       return window.hold ? new Promise(done => { window.answer = more => done(Object.assign(ids, more)); }) : ids;
     },
     "external.open": () => null,
+    // A session's scene: what a test gives in \`given.sceneReads\` by the reading's name, else a working directory with nothing in it.
+    "scene.read": input => (given.sceneReads || {})[input.read.name] || ({
+      changes: { range: input.read.range, base: "main", branch: null, files: [], truncated: false, asOf: "2026-01-01T00:00:00Z", tree: null, unavailable: null, undo: { available: false, reason: "" } },
+      tree: { items: [], truncated: false },
+      file: { kind: "text", path: input.read.path, byteSize: 0, text: "", truncated: false },
+      processes: { commands: [], services: [], check: null, unavailable: null, asOf: "2026-01-01T00:00:00Z" },
+    })[input.read.name],
+    // As the service does: what is read after an undo offers to take it back, and after that the undo again.
+    "scene.undo": () => { const was = (given.sceneReads || {}).changes; if (was) { given.before = was; given.sceneReads.changes = { ...was, tree: "after", undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u1", at: "2026-01-01T00:00:00Z", files: 1 } } }; } return { undoId: "u1", undone: [], kept: [], tree: "after" }; },
+    "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
+    "own.pullRequest": () => null,
     "account.logout": () => window.signOut,
     "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),
     "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
@@ -180,7 +192,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();

@@ -78,6 +78,14 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "own.branches": input => flat(input.spaceId, space => space.engine.branches(input.repository, input.q)),
     "own.ending": input => flat(input.spaceId, space => space.engine.ending(input.id)),
     "own.end": ({ spaceId, id, end }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/end`, end)),
+    "preview.show": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.show(spaceId, sessionId, input); return null; }),
+    "preview.hide": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.hide(spaceId, sessionId); return null; }),
+    "preview.go": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.go(spaceId, sessionId, input); return null; }),
+    "preview.back": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.back(spaceId, sessionId); return null; }),
+    "preview.reload": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.reload(spaceId, sessionId); return null; }),
+    "preview.live": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.live(spaceId, sessionId); return null; }),
+    "preview.still": async ({ spaceId, sessionId }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.still(spaceId, sessionId) ?? null } : { ok: false, error: gone },
+    "preview.at": async ({ spaceId, sessionId, ...point }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.at(spaceId, sessionId, point) ?? null } : { ok: false, error: gone },
     "operation.look": input => flat(input.spaceId, space => space.engine.look(input.operationId, input.kind)),
   };
   return async (name: unknown, input: unknown): Promise<Reply<unknown>> => {

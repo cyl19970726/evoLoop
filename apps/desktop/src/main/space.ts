@@ -1,3 +1,4 @@
+import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
@@ -21,6 +22,7 @@ import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
+import { duplexOver } from "./tunnel";
 import type { Store } from "./store";
 import { withSessionState } from "./team";
 
@@ -520,6 +522,11 @@ export class Space {
       if (!fits(value)) throw this.unfit(name);
       return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A connection to a port a session's own development server listens on, on the service's machine. */
+  openTunnel(sessionId: string, port: number): Promise<Duplex> {
+    if (!this.mayRead()) return Promise.reject(new Error("offline"));
+    return duplexOver(this.deps.api.socket(projectPath(this.deps.info.projectId, `/sessions/${sessionId}/scene/ports/${port}/tunnel`)));
   }
   async documentWords(documentId: string, revisionId: string): Promise<Reply<{ words: string; html: boolean; whole: boolean }>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份文档没有存在这台电脑上。" } };

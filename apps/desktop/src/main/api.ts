@@ -1,4 +1,5 @@
 import { IMAGE_TYPES, MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import { WebSocket } from "ws";
 import type { Failure } from "../shared/bridge";
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -55,6 +56,12 @@ export class Api {
     if (this.deps.token === null) return Promise.reject(new Error("no token yet"));
     return this.deps.fetch(this.deps.origin + path, { ...init, redirect: "error", credentials: "omit", cache: "no-store",
       headers: { Accept: "application/json", ...init.headers, Authorization: `Bearer ${this.deps.token}` } });
+  }
+  /** A WebSocket of the service, under the same token. It takes no `Origin`, and only the main process can make one. */
+  socket(path: string): WebSocket {
+    if (this.deps.token === null) throw new Error("no token yet");
+    // The service takes the token nowhere else. No redirect is followed: it could hand the token to another address.
+    return new WebSocket(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` }, perMessageDeflate: false, maxPayload: 8 << 20, handshakeTimeout: 15_000 });
   }
   read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }
   /** An `UnreachableError` here says nothing about whether it was done. */
