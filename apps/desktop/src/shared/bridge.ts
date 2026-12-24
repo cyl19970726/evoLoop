@@ -225,6 +225,11 @@ export const requestSchemas = {
    * Asked of the service each time and never stored on this computer: keep it while it is shown.
    */
   "chat.media": z.strictObject({ spaceId, sessionKey: z.string().min(1).max(300), mediaId: z.uuid(), variant: z.enum(["thumb", "original"]) }),
+  /**
+   * The pictures attached to the documents a Task's current revision fixes, each checked against the hash that revision lists. Kept in this
+   * identity's copy, so they are here offline once read.
+   */
+  "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
@@ -247,6 +252,8 @@ export const requestSchemas = {
   /** What became of what a page sent, by the operation ID it gave. `chat`: words sent; else a command. */
   "operation.look": z.strictObject({ spaceId, operationId: z.uuid(), kind: z.enum(["chat", "command"]) }),
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
+  /** Every draft whose key begins so: for clearing those no page will come back for. */
+  "draft.under": z.strictObject({ spaceId, prefix: draftKey }),
   /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
@@ -257,6 +264,19 @@ export const requestSchemas = {
 } as const;
 export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
+export interface TaskPicture {
+  /** Where the attachment sits in its document: `current/…`, `target/…` or another. */
+  path: string;
+  side: "current" | "target" | null;
+  /** The Task was registered with it as what it looks like now or should. */
+  evidence: boolean;
+  mediaType: string;
+  /** Null: not shown, and `problem` says why. */
+  bytes: Uint8Array | null;
+  problem: string | null;
+}
+/** `unread`: some are neither on this computer nor readable now. `unlisted`: of some document not even the names are known. */
+export interface TaskPictures { pictures: TaskPicture[]; unread: boolean; unlisted: boolean; problem: string | null }
 export interface RequestValues {
   "account.login": { spaceId: string };
   "account.logout": SignOut;
@@ -270,6 +290,7 @@ export interface RequestValues {
   "chat.withdraw": null;
   "chat.entry": WorkspaceEntry;
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
+  "task.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
@@ -278,6 +299,7 @@ export interface RequestValues {
   "command.run": CommandOutcome;
   "operation.look": OperationStanding;
   "draft.read": { text: string };
+  "draft.under": { drafts: Array<{ key: string; text: string }> };
   "draft.write": null;
   /** Null: nothing was kept. */
   "place.read": { text: string | null };

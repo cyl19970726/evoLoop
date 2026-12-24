@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { requestHandler } from "../src/main/requests";
 import { handInOf } from "../src/renderer/pages/task/judge";
-import { fateOfWords, heard, keptThenSent, readKept, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
+import { fateOfWords, finished, heard, keptThenSent, readKept, sayKey, sayOnce, sayState, type Kept } from "../src/renderer/pages/task/kept";
 import type { Place } from "../src/renderer/pages/task/model";
 import type { OperationStanding } from "../src/shared/bridge";
 import { uuid } from "./fixture/service";
@@ -104,6 +104,31 @@ test("on the page that stays open, what is written anew is said anew: the same b
   await press(second);
   assert.notEqual(await confirmed(second), firstId);
   assert.deepEqual([sayState(second, kept), sent()], ["told", 2]);
+});
+
+test("a record left behind is found again and cleared once it is known what became of it, and no sooner", async t => {
+  const { from, call, look } = await open(t), task = uuid(900), now = [uuid(911), uuid(912)];
+  const earlier = `task-out:${task}:${uuid(910)}:opinion`, current = `task-out:${task}:${now[0]}:use`, other = `task-out:${uuid(905)}:${uuid(906)}:use`;
+  await call("command.run", { command: opinion(uuid(970)) });
+  for (const [key, operationId] of [[earlier, uuid(970)], [current, uuid(971)], [other, uuid(972)]]) await call("draft.write", { key, text: JSON.stringify({ operationId, said: ["原话"] }) });
+  await call("draft.write", { key: "chat:one", text: "还在写" });
+  const under = async () => (await call<{ drafts: Array<{ key: string; text: string }> }>("draft.under", { prefix: "task-" })).drafts;
+  assert.deepEqual((await under()).map(item => item.key).sort(), [current, earlier, other].sort(), "nothing of the chats");
+
+  const applied = await settled(() => look(uuid(970))), never = await look(uuid(971)), waiting: OperationStanding = { state: "pending" };
+  const kept = readKept((await under()).find(item => item.key === earlier)!.text)!, page = { taskId: task, now };
+  // Of an earlier delivery: it goes once anything is known. Of the current one: the page asks for itself.
+  assert.deepEqual([finished(earlier, kept, applied, page), finished(earlier, kept, never, page), finished(earlier, kept, waiting, page)], [true, true, false]);
+  assert.equal(finished(current, kept, applied, page), false);
+  // Of a Task whose page is not up, or with none up: only what did get out; what never did is still the person's unsent words.
+  for (const elsewhere of [page, null]) assert.deepEqual([finished(other, kept, applied, elsewhere), finished(other, kept, never, elsewhere)], [true, false]);
+  // Words said by a button: found nothing is "said" only where the client had answered that it has them.
+  const say = `task-say:${uuid(905)}:${uuid(907)}:start`;
+  assert.deepEqual([finished(say, { operationId: uuid(973), said: ["开工", "handed"] }, { state: "applied" }, null), finished(say, { operationId: uuid(973), said: ["开工", "going"] }, { state: "applied" }, null)], [true, false]);
+  assert.equal(sayState(say, null), "told", "and the button knows");
+  await call("draft.write", { key: earlier, text: "" });
+  assert.equal((await under()).length, 2);
+  assert.ok(from.written.length > 0);
 });
 
 test("words written for a place and not yet said to be wrong stop the hand-in, instead of being left out of it", () => {
