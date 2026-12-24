@@ -237,6 +237,7 @@ test("stopped just as a command was begun: no undo before it had the time to sho
 test("a program of the system's that nobody may ask where it is at work does not keep the undo away for good", async t => {
   const w = await world(t, { "a.txt": "1\n" }), agent = await hands(t), { lsof } = tools; t.after(() => { tools.lsof = lsof; });
   // Linux tells nobody about a program that cannot be read, as it does about those with more rights. Elsewhere lsof is made to leave it out.
+  // Its copy keeps its name: where one program is all of coreutils (Ubuntu since 25.10), it goes by that.
   const mac = process.platform === "darwin", program = mac ? "/bin/sleep" : join(w.root, "..", "sleep"), number = join(w.root, "..", "number"); if (!mac) { copyFileSync("/bin/sleep", program); chmodSync(program, 0o111); }
   let pid = 0; t.after(() => { if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
   await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); await agent.start(w.wt, "/bin/sh", "-c", `"${program}" 600 > /dev/null 2>&1 & echo $! > "${number}"`); await pause(500); }); }, "startTurn", randomUUID(), true);
