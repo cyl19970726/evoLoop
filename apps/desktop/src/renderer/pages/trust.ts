@@ -14,11 +14,14 @@ export function useTrust(read: Snapshot<unknown>): "fresh" | "old" | "unknown" {
 
 /**
  * Whether what a press goes by is the service's latest, over all the readings it rests on. `old`: one of them could not be read again or is from
- * before; `checking`: one is being read. A reading this service or this identity does not have (`404`, forbidden) holds nothing back.
+ * before; `checking`: one is being read. A reading this service or this identity does not have (not found, forbidden) holds nothing back.
  */
 export type Current = "current" | "checking" | "old";
+/** The service has no such thing, or not for this identity. It says `NOT_FOUND`; a route it does not have at all answers a bare 404. */
+export const notThere = (read: Snapshot<unknown>): boolean => ["NOT_FOUND", "HTTP_404", "FORBIDDEN"].includes(read.error?.code ?? "");
+
 export function useCurrent(first: Snapshot<unknown>, second: Snapshot<unknown>, third: Snapshot<unknown>): Current {
   const reads = [first, second, third], trust = [useTrust(first), useTrust(second), useTrust(third)];
-  const held = reads.flatMap((read, index) => read.error?.code === "HTTP_404" || read.error?.code === "FORBIDDEN" ? [] : [{ read, trust: trust[index]! }]);
+  const held = reads.flatMap((read, index) => notThere(read) ? [] : [{ read, trust: trust[index]! }]);
   return held.some(item => item.trust === "old") ? "old" : held.every(item => item.read.freshness === "current") ? "current" : "checking";
 }

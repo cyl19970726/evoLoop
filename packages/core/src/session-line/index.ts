@@ -57,7 +57,7 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     if (task.version !== command.expectedTaskVersion) throw new DomainError("VERSION_CONFLICT", "Task changed", task.version);
     if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "a finished Task cannot wait in a line; reopen it first");
     if (task.owner !== session.roleId) fail("ROLE_MISMATCH", "Task owner must match the Session's Role");
-    await assertTaskDispatchAvailable(tx, task, command.operationId);
+    await assertTaskDispatchAvailable(tx, task, command.operationId, command.source === "task_timing" ? "always" : true);
     if ((await tx.listRuntimeRuns(task.id)).some(run => !TERMINAL_RUN.has(run.state))) fail("TASK_BUSY", "resolve the Task's current Run before queueing it");
     if (command.source === "schedule" && !command.scheduleId) fail("SCHEDULE_REQUIRED", "a scheduled entry names its schedule");
     if (await lines.getLiveSessionLineEntryForTask(task.id)) fail("TASK_ALREADY_QUEUED", "This Task is already waiting in a Session line");
@@ -131,7 +131,8 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
   if (command.type === "line.begin") {
     if (entry.state !== "queued") fail("ENTRY_NOT_QUEUED", "only a queued entry can begin");
     const waiting = await lines.listSessionLineEntries(entry.sessionId);
-    const head = waiting.find(item => item.state === "queued");
+    // What an entry needs could not be tried just now: it keeps its place, and those behind it go first (DEC-075).
+    const head = waiting.find(item => item.state === "queued" && !tx.waitsForTrial?.has(item.id));
     if (waiting.some(item => item.state === "starting")) fail("LINE_BUSY", "another entry of this line is starting");
     if (head?.id !== entry.id) fail("NOT_AT_HEAD", "only the first waiting entry begins");
     if (await lines.sessionHasLiveRun(entry.sessionId)) fail("SESSION_BUSY", "the Session is still busy");
@@ -182,7 +183,9 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     return { result: ok(command, entry.id, next.version), effects: [effect(next)] };
   }
   if (command.type === "line.suspend") {
-    if (entry.state !== "starting") fail("ENTRY_NOT_STARTING", "only a starting entry is suspended");
+    // An entry whose turn came and whose Session lacks what it needs stops here, before anything was asked of the Session.
+    if (entry.state !== "starting" && !(entry.state === "queued" && command.code === "CAPABILITY_LACKING"))
+      fail("ENTRY_NOT_STARTING", "only a starting entry is suspended");
     const next = await save(entry, { state: "suspended", step: null, suspendReason: `${command.code}: ${command.reason}` });
     await event(entry.sessionId, next, "entry.suspended", { code: command.code, reason: command.reason, level: "immediate" });
     return { result: ok(command, entry.id, next.version), effects: [effect(next)] };

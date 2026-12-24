@@ -67,17 +67,22 @@ export interface CapabilityTrial extends CapabilityTarget {
   results: CapabilityResult[];
   /** While it waits: what it waits for, in words. Set when read, not stored. */
   waitingFor?: string | null;
+  /** What a "has" does not say. Set when one trial is read, not stored. */
+  note?: string;
 }
 
-/** untried: no settled result for this key, and nothing under way. */
+/** untried: no settled result for this key that still counts, and nothing under way. */
 export type CapabilityStandingState = "has" | "lacks" | "untried" | "trying" | "unsure";
 export interface CapabilityStanding {
   capability: Capability;
   name: string;
   state: CapabilityStandingState;
   neededBy: Array<"role" | "task">;
-  /** The result the state rests on; null for untried and trying. */
-  result: (CapabilityResult & { trialId: string }) | null;
+  /**
+   * The last result, null when there is none. `countsUntil`: an engine that answered wrongly may have been another model that a gateway put in
+   * its place, which nobody here can see; so such a "lacks" counts only until then and is tried again. Null: it counts as long as the key does.
+   */
+  result: (CapabilityResult & { trialId: string; countsUntil: string | null }) | null;
 }
 /** What can be done about a missing capability; one of the four is chosen, nothing is chosen for you. */
 export interface CapabilityWayOut { way: "add" | "change-engine" | "change-person" | "stop"; words: string }
@@ -92,8 +97,22 @@ export interface CapabilityView {
   /** Needed and not settled yet. */
   open: Capability[];
   trial: CapabilityTrial | null;
+  /** Something could not be tried just now: how often in a row, and when it is tried again by itself. An engine that works again is tried at once. */
+  retry: { failures: number; at: string } | null;
   /** Empty while nothing is missing. */
   waysOut: CapabilityWayOut[];
   /** Other Sessions whose own results cover everything needed; read only when something is missing. */
   others: Array<{ sessionId: string; roleId: string }>;
+  /** What a "has" does not say. */
+  note: string;
 }
+
+
+/**
+ * What the check before dispatch says. ready: everything needed was seen. lacks: something needed was tried and is not there. open: something
+ * needed is not settled; `later` when it could not be tried just now, so work behind it may go first; `stuck` when a try failed (or none could
+ * begin for a while) and the next one is not due, so work that already began steps aside too.
+ */
+export type CapabilityVerdict = { state: "ready" } | { state: "lacks"; words: string } | { state: "open"; later: boolean; stuck: boolean; words: string };
+/** What is about to be given out: to a Session, to a named team member, by a batch queue, or a Task to whoever has it now. */
+export type CapabilityDispatch = { sessionId: string; taskId: string } | { member: string; taskId: string } | { queueEntryId: string } | { taskId: string };

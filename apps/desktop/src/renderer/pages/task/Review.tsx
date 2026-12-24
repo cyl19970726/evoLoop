@@ -10,13 +10,15 @@ import { handInOf, type Said } from "./judge";
 import type { Place } from "./model";
 import { checking, readingBack } from "./send";
 import type { Current } from "../trust";
+import { useWhenCurrent, type Situation } from "./held";
 
-export function Review({ check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
+export function Review({ situation, check, places, others, online, current, waitingFor, busy, out, back, taken, trouble, onTouch, onSubmit, onStory }: {
   check: TaskCheck;
   places: Place[];
   /** What somebody else saw of this delivery, as they wrote it. */
   others: Array<{ id: string; who: string; words: string; good: boolean }>;
   online: boolean;
+  situation: Situation;
   /** Whether what would be handed in goes by the service's latest. */
   current: Current;
   /** A hand-in the service took is still to be read back: there is no other until then. */
@@ -39,7 +41,9 @@ export function Review({ check, places, others, online, current, waitingFor, bus
   const { looked, closed, said, unsaid } = handInOf(places, marks, editing, taken);
   const next = closed || waitingFor ? null : looked.find(place => !place.state)?.number ?? null, done = looked.filter(place => place.state).length;
   const anyWrong = said.some(item => item.wrong !== null), all = done === looked.length;
-  const locked = !marks || busy || out || back || closed || !!waitingFor;
+  // Held over a reading: the marks pressed on are what goes, and they stay as they were meanwhile.
+  const hold = useWhenCurrent<Said[]>(current, situation, onSubmit);
+  const locked = !marks || busy || out || back || closed || !!waitingFor || hold.holding;
 
   const set = (number: number, value: Parameters<typeof mark>[1]) => { mark(String(number), value); onTouch(); };
   const open = (number: number) => {
@@ -49,6 +53,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
     setEditing(number);
   };
   const of = (number: number) => number || 1;
+
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
@@ -93,7 +98,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={locked || !online || current !== "current" || unsaid.length > 0} onClick={() => onSubmit(said)} className={`${action} bg-brand text-on-brand`}>
+            <button type="button" disabled={locked || !online || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
             </button>
             <span className="text-label">{unsaid.length ? `第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`
@@ -106,6 +111,7 @@ export function Review({ check, places, others, online, current, waitingFor, bus
       {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
       {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
       {online && current === "old" && !closed && <p role="status" className="text-label text-warning">没读到最新的任务，先不能交</p>}
+      {hold.note && !closed && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
       {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
         ? <p role="status" className="font-semibold text-destructive">退回了，等返工</p>

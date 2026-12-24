@@ -91,11 +91,24 @@ function isReworkInternalStep(entry: SessionLineEntry | null, operationId: strin
 }
 
 /**
+ * Work is not given to somebody who was seen to lack what it needs (DEC-075). `mayWait`: into a line, where it is tried when its turn comes;
+ * anywhere else the work would begin at once, so it has to be settled first. "always": a daily Task joins its line in any case and stops there
+ * when its turn comes, which tells the Leader once.
+ */
+export function assertCapable(tx: Transaction, mayWait: boolean | "always" = false): void {
+  if (mayWait === "always") return;
+  const verdict = tx.capability;
+  if (verdict?.state === "lacks") throw new DomainError("CAPABILITY_LACKING", verdict.words);
+  if (verdict?.state === "open" && !mayWait) throw new DomainError("CAPABILITY_UNTRIED", verdict.words);
+}
+
+/**
  * Shared server-side guard for the three ordinary dispatch entries. Only the exact operation owned by a live rework
  * entry created from a failed consumer observation may proceed.
  */
-export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, operationId: string): Promise<void> {
+export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, operationId: string, mayWait: boolean | "always" = false): Promise<void> {
   await assertAcceptanceComplete(tx, task.id);
+  assertCapable(tx, mayWait);
   const conflict = await taskDispatchConflict(tx, task);
   if (!conflict.delivery && !conflict.run) return;
   const reworkEntry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
@@ -113,6 +126,7 @@ export async function assertTaskDispatchAvailable(tx: Transaction, task: Task, o
 export async function assertRunReserveAvailable(tx: Transaction, task: Task, operationId: string,
   continuation: TaskAnswerContinuation): Promise<void> {
   await assertAcceptanceComplete(tx, task.id);
+  assertCapable(tx);
   const conflict = await taskDispatchConflict(tx, task);
   if (!conflict.delivery && !conflict.run) return;
   if (await isTaskAnswerContinuation(tx, task, conflict, continuation)) return;

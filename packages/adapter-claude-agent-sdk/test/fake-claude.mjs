@@ -48,7 +48,7 @@ const resumed = flag("resume"), fixed = flag("session-id");
 const sessionId = resumed ?? fixed ?? randomUUID();
 if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({
   pid: process.pid, argv: args, cwd: realpathSync(process.cwd()), envKeys: Object.keys(process.env).sort(), configDir,
-  disableMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null, clientApp: process.env.CLAUDE_AGENT_SDK_CLIENT_APP ?? null,
+  disableMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null, evoloopSessionId: process.env.EVOLOOP_SESSION_ID ?? null, clientApp: process.env.CLAUDE_AGENT_SDK_CLIENT_APP ?? null,
   claudeAiConnectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null,
 }) + "\n");
 

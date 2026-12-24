@@ -9,7 +9,8 @@ const written = (item: TaskRevision, before: TaskRevision | undefined): string |
   item.state === "done" && before?.state !== "done" ? null : item.state === "cancelled" ? "取消了"
     : !before ? "写下任务" : before.state === "todo" && item.state === "in_progress" ? "开工" : "改了任务";
 
-export function Records({ detail, revisions, name, day }: { detail: Facts; revisions: readonly TaskRevision[] | null; name: (id: string) => string; day: (at: string) => string }) {
+export function Records({ detail, revisions, unread, name, day }: { detail: Facts; revisions: readonly TaskRevision[] | null; /** The wordings could not be read; not so while they are being read. */ unread: boolean;
+  name: (id: string) => string; day: (at: string) => string }) {
   const lines = [
     // Every wording when they are read; until then the current one, which is in the detail.
     ...revisions?.length ? revisions.flatMap((item, index) => {
@@ -22,7 +23,7 @@ export function Records({ detail, revisions, name, day }: { detail: Facts; revis
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <>
-    {revisions === null && <p role="status" className="pb-2 text-label text-warning">以前改过的版本还没读到，下面的改动只有现在这一版。</p>}
+    {unread && <p role="status" className="pb-2 text-label text-warning">改动记录还没读到。</p>}
     <ol aria-label="记录" className="flex flex-col">
       {lines.map(line => (
         <li key={line.id} className="flex flex-col gap-1 border-t border-border py-3 first:border-t-0">

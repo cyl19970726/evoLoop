@@ -177,6 +177,10 @@ export interface ChildHandoffFact {
 export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "getRuntimeSession">, ResidentTransaction, SchedulingTransaction, DocumentPayloadTransaction, ReferenceTransaction, EvaluationTransaction {
   readonly attention?: { getFollowUp(taskId: string): Promise<import("./task-attention.js").TaskAttentionFollowUp | null> };
   taskTiming?: TaskTimingQueries;
+  /** What the check of needed abilities said about this command, read before the transaction; null: nothing is needed, or nobody could be asked. */
+  capability?: import("./capabilities.js").CapabilityVerdict | null;
+  /** Line entries that wait to be tried again, so the entry behind them may begin. */
+  waitsForTrial?: ReadonlySet<string>;
   /** Lock the current coordinator generation until commit for an externally reviewed stop. */
   assertCoordinatorLeaseEpoch?(nonce: string): Promise<void>;
   /** Row lock before Session gate admission; never requires an empty Run queue. */

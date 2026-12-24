@@ -2,7 +2,7 @@
 // within one group assistant Turn the assistant reads the group, then asks; the observer stores what that read returned only when the Turn has
 // settled. A message read before the question is never its answer, however late it was stored. PostgreSQL stores, the real pump and recognizer.
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
-import "../../../scripts/test-database-guard.mjs";
+import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -11,10 +11,10 @@ import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgGroupHarness, PgGroupOutbound } from "@evoloop/adapter-postgres/group-harness";
-import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
-import { GroupHarnessPump } from "../src/group-harness/pump.ts";
-import { submitOutbound } from "../src/group-harness/outbound.ts";
-import { DEFAULT_GATE_TUNING } from "../src/group-harness/gate.ts";
+import { groupHarnessConfigurationSchema } from "../../apps/coordinator/src/group-harness/configuration.ts";
+import { GroupHarnessPump } from "../../apps/coordinator/src/group-harness/pump.ts";
+import { submitOutbound } from "../../apps/coordinator/src/group-harness/outbound.ts";
+import { DEFAULT_GATE_TUNING } from "../../apps/coordinator/src/group-harness/gate.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -45,7 +45,8 @@ before(async () => {
 after(async () => {
   await pool.end();
   const c = new pg.Client({ connectionString: url }); await c.connect();
-  try { await c.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await c.end(); }
+  // IF EXISTS: when the migration failed the schema may not be there, and the cleanup must not hide that failure.
+  try { await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); } finally { await c.end(); }
 });
 
 /** A group assistant Turn that settled at `settledAt`. */

@@ -79,6 +79,8 @@ test("capability CLI names a Role or a Session, asks for a trial once and waits 
     for (const command of [["show"], ["show", "--role", role, "--session", session], ["try", "--role", "nobody"], ["fly"]])
       assert.equal((await run(["capability", ...command], env)).code, 2, command.join(" "));
     assert.equal(sent.length, 5, "a mistake reaches nobody");
+    assert.equal((await run(["capability", "show", "--task", task], env)).code, 0);
+    assert.equal(sent[5]!.path, `${root}/capability-check?taskId=${task}`, "a Task alone: whoever has it now");
   } finally { fetch.mock.restore(); }
 });
 test("connector status CLI reads the fixed route and bounded page without creating a subscription", async () => {

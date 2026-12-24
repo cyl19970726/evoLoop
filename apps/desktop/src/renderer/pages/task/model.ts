@@ -35,7 +35,7 @@ const onDelivery = (detail: Facts, delivery: Delivery | null): ConsumerObservati
   delivery ? (detail.observations ?? []).filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
 
 /** It asks the author to change something, as the service counts it (`sendsBack` in core). */
-const returns = (item: ConsumerObservation, flowName: string | null | undefined): boolean =>
+export const returns = (item: ConsumerObservation, flowName: string | null | undefined): boolean =>
   item.result === "failed" || item.result === "notUsed" && item.reviewVerdict !== "owner" && !sendsNothingBack(item, flowName);
 /** Sent back: of those that say something of this delivery, the last one asks for a change. A later pass ends it. */
 const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null | undefined): boolean => {
