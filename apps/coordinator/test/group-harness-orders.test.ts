@@ -10,7 +10,7 @@ import { TURN_CONTEXT_LIMIT, withHarnessContext } from "../src/group-harness/con
 const projectId = "10000000-0000-4000-8000-000000000401";
 const groupId = "50000000-0000-4000-8000-000000000001";
 const otherGroup = "50000000-0000-4000-8000-000000000002";
-const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, actorId: "ops-harness", defect: { owner: "dev" },
+const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "ops-harness", defect: { owner: "dev" },
   groups: [{ groupId: otherGroup, dailyTodo: false }], ...more }])[0]!;
 const order = (ref: string, more: Partial<GroupOrder> = {}): GroupOrder => ({ groupId, groupLabel: "JUN 群", orderRef: ref, sessionId: "s-1", accountRef: null, step: null,
   stepSince: "2026-12-20T02:00:00.000Z", lastProgressAt: "2026-12-20T02:00:00.000Z", consecutiveFailures: 0, lastFailureAt: null, lastErrorCode: null, waitingOn: null,
