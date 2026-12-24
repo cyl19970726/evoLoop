@@ -628,6 +628,7 @@ if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWit
  */
 const scene = createScene(pool, () => sessionTimeline, () => turnDiffs, { root: sceneRoot, own: () => null, canWrite: lease.canWrite,
   isOwner: async (projectId, actorId) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId),
+  terminalPids: sessionId => terminalManager.terminalPids(sessionId),
   lock: (projectId, sessionId) => sessionSteerLock.tryAcquire(projectId, sessionId), redact: redactSecrets, now: () => clock.now(), note: message => console.warn(message) });
 /** One runtime, or one per driven provider behind a router; each Session goes to the runtime it was reserved for. */
 const runtimeFactory = runtimeConfig?.enabled ? (): ManagedRuntime => {
@@ -1429,6 +1430,8 @@ const terminalGate: GateDeps = {
 };
 const terminalManager = new TerminalManager({ pty: loadPty, store: new PgTerminals(pool), host: hostname(), env: process.env, now: clock.now, ids: randomUUID,
   listProcesses: () => listProcesses(), endProcesses: targets => endProcesses(targets),
+  // The scene is told the owner is at work in a terminal (a line typed) and done (the prompt back): what they change then is theirs.
+  activity: (projectId, sessionId, terminalId, active) => scene.terminalActive(projectId, sessionId, terminalId, active),
   stillAllowed: async (projectId, sessionId, actorId) => { const access = await checkAccess(terminalGate, "terminal", projectId, sessionId, actorId); return "status" in access ? access.reason : null; },
   onError: (error, context) => console.error(`Terminal ${context} failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`) });
 const databasePort = (() => { try { return Number(new URL(databaseUrl).port || "5432"); } catch { return 5432; } })();
