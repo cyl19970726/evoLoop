@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Api } from "../src/main/api";
 import { readClosings, readZone } from "../src/main/today";
-import { dayOf, everyMinute, headDate, midnightOf, projectZone, readTime, turned } from "../src/shared/day";
+import { dayOf, everyMinute, headDate, midnightOf, projectZone, readTime, shortDay, turned } from "../src/shared/day";
 
 const zone = "Asia/Shanghai";
 const schedule = (timezone: string, state = "active") => ({ state, revision: { timezone } });
@@ -15,6 +15,11 @@ test("the project's zone is the one its schedules agree on; otherwise this compu
   assert.equal(projectZone([schedule("Nowhere/Else")]), null, "a name this computer does not know");
   const api = { read: async () => [schedule(zone)] } as unknown as Api;
   assert.equal(await readZone(api, randomUUID()), zone);
+});
+
+test("beside a line in a list: the time today, 昨天, the day before that", () => {
+  const now = "2026-12-23T16:30:00Z";
+  assert.deepEqual([now, "2026-12-23T15:59:00Z", "2026-12-22T16:00:00Z", "2026-12-22T15:59:00Z"].map(at => shortDay(at, zone, now)), ["00:30", "昨天", "昨天", "12-22"]);
 });
 
 test("days and clock times are the zone's, not this computer's", () => {

@@ -42,6 +42,13 @@ export function readTime(at: At, zone?: Zone, now: At = new Date()): string {
   return dayOf(then, zone) === dayOf(now, zone) ? time : `${monthDay(then, zone)} ${time}`;
 }
 
+/** Beside a line in a list: 14:02 today, 昨天, 12-21 before that. */
+export function shortDay(at: At, zone?: Zone, now: At = new Date()): string {
+  const then = dayOf(at, zone), today = dayOf(now, zone);
+  if (then === today) return new Date(at).toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return then === dayOf(midnightOf(now, zone).getTime() - 1, zone) ? "昨天" : then.slice(5);
+}
+
 /** Calls `look` with the time once a minute: enough for how long things have waited, and to notice that the day turned. */
 export function everyMinute(look: (now: number) => void): () => void {
   const timer = setInterval(() => look(Date.now()), 60_000);
