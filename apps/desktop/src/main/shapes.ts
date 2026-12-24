@@ -12,12 +12,16 @@ const lists = (...keys: string[]): Check => body => keys.every(key => Array.isAr
 const holds = (key: string): Check => body => object(at(body, key));
 const list: Check = body => Array.isArray(body);
 
+/** One of one's own sessions: what a page finds it and talks to it by. */
+export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(key => typeof at(body, key) === "string");
+export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
+
 const resources: Record<ResourceName, Check> = {
   decisions: lists("items"), team: lists("members"), tasks: lists("items"), documents: lists("items"), goals: lists("items"), taskHandoffs: lists("items"),
   task: holds("task"), document: holds("document"), stages: list, taskRevisions: list, inputs: list, milestones: lists("stages"), goalMap: lists("goals", "stages", "tasks"),
   seat: body => Array.isArray(at(at(body, "detail"), "segments")) && lists("held", "unconfirmed")(body),
   ownOptions: body => typeof at(body, "allowed") === "boolean" && lists("repositories", "models")(body),
-  ownSessions: body => Array.isArray(body) && body.every(item => ["id", "seatId", "sessionId"].every(key => typeof at(item, key) === "string")),
+  ownSessions: body => Array.isArray(body) && body.every(sessionFits),
   goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
   // Put together by this client from what it read.
   taskAssignment: object, taskLine: object, openWork: object, closings: object, me: object, zone: object, recovery: object,
