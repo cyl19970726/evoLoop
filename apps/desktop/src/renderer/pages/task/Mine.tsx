@@ -5,10 +5,12 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { CommandOutcome, PageCommandType, Reply } from "../../../shared/bridge";
-import { useDraft } from "../../data/hooks";
+import { writeDraft } from "../../data/draft";
+import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import type { Current } from "../trust";
 import { checking, readingBack, usePress } from "./send";
+import { Story } from "./Spec";
 
 export type Run = (command: { type: PageCommandType; operationId: string } & Record<string, unknown>) => Promise<Reply<CommandOutcome>>;
 
@@ -37,20 +39,40 @@ function State({ press, why }: { press: ReturnType<typeof usePress>; why: string
   </>;
 }
 
+/** What was handed over, in the words it was handed over with; where they are not to be had, what the Task itself says. */
+function Asked({ words, detail }: { words: string | null | undefined; detail: TaskDetail }) {
+  if (words === undefined) return null;
+  return words === null ? <div className="max-h-32 flex-none overflow-y-auto"><Story detail={detail} /></div> : <p className="select-text whitespace-pre-wrap">{words}</p>;
+}
+
 export function Handoff({ detail, me, name, online, current, may, run }: {
   detail: TaskDetail; me: string; name: (id: string) => string; online: boolean; current: Current;
   /** The service lets this identity answer a hand-off. */
   may: boolean; run: Run;
 }) {
-  const handoff = detail.personalHandoff!, { task } = detail, mine = handoff.recipientActorId === me;
-  const press = usePress(`task-out:${task.id}:${task.currentRevisionId}:handoff`, said => handoff.version > Number(said[2]));
-  const [typed, setTyped] = useDraft(`words:${task.id}:${task.currentRevisionId}:handoff`);
+  const { id: spaceId } = useSpace(), handoff = detail.personalHandoff!, { task } = detail, mine = handoff.recipientActorId === me;
+  // Why it cannot be taken, and what came of it: two things to say, each with its own box.
+  const reasonKey = `words:${task.id}:${task.currentRevisionId}:handoff-return`, resultKey = `words:${task.id}:${task.currentRevisionId}:handoff-result`;
+  const [reason, setReason] = useDraft(reasonKey), [result, setResult] = useDraft(resultKey);
+  const press = usePress(`task-out:${task.id}:${task.currentRevisionId}:handoff`, said => handoff.version > Number(said[2]), ([action, evidence, , aside]) => {
+    const words = action === "accept" ? aside : evidence;
+    if (words) writeDraft(spaceId, action === "submit" ? resultKey : reasonKey, words);
+  });
+  // Every answer writes its own words over the note: what was to be done is in the step that handed it over.
+  const history = useResource("taskHandoffs", task.id);
+  const asked = handoff.state === "assigned" ? handoff.note : history.data?.items.find(item => item.state === "assigned" && item.version <= handoff.version)?.note
+    ?? (!history.data && history.freshness === "checking" ? undefined : null);
   const [returning, setReturning] = useState(false), [wanted, setWanted] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), settles = useSettles();
   const stale = handoff.taskRevisionId !== task.currentRevisionId, why = held(online, current);
   const off = press.locked || !!why || current !== "current";
-  const answer = (action: "accept" | "return" | "submit", evidence: string) => void press.press([action, evidence, String(handoff.version)],
-    operationId => run({ type: "task.handoff.respond", operationId, taskId: task.id, expectedVersion: handoff.version, action, evidence }));
+  const taking = handoff.state === "assigned", refusing = taking || stale, boxed = !taking || returning || stale;
+  const sent = press.out ?? press.taken;
+  const typed = sent && sent.said[0] !== "accept" ? sent.said[1]! : refusing ? reason : result;
+  const answer = (action: "accept" | "return" | "submit", evidence: string) => void press.press([action, evidence, String(handoff.version), action === "accept" ? reason : ""],
+    operationId => run({ type: "task.handoff.respond", operationId, taskId: task.id, expectedVersion: handoff.version, action, evidence }),
+    // Once written down with its operation the box is emptied: it comes back only if this does not get through.
+    () => (action === "submit" ? setResult : setReason)(""));
   const written = (action: "return" | "submit") => {
     if (!typed.trim()) { setWanted(true); box.current?.focus(); return; }
     answer(action, typed.trim());
@@ -59,26 +81,27 @@ export function Handoff({ detail, me, name, online, current, may, run }: {
   if (!mine) return (
     <Box label="等你核对">
       <h2 className="text-heading">{name(handoff.recipientActorId)}{handoff.state === "returned" ? "退回来了，等你看" : "交回来了，等你核对"}</h2>
-      <p className="select-text whitespace-pre-wrap">{handoff.note}</p>
+      <Asked words={asked} detail={detail} />
+      <p className="select-text whitespace-pre-wrap font-semibold">{handoff.note}</p>
       <p className="text-text-secondary">{handoff.state === "returned" ? "改好再交给谁，" : "通过还是退回，"}到网页工作台这件任务的页上办。</p>
     </Box>
   );
   if (handoff.state === "submitted" || handoff.state === "returned") return (
     <Box label="交接">
       <p role="status" className="font-semibold">{handoff.state === "submitted" ? `结果交上去了，等${from}核对` : `已经退回给${from}`}</p>
+      <Asked words={asked} detail={detail} />
     </Box>
   );
-  const taking = handoff.state === "assigned", box2 = !taking || returning || stale;
   return (
     <Box label={taking ? "等你接手" : "你接手的"}>
       <h2 className="text-heading">{taking ? `${from}交给你接手` : "你接手了，做完在这里交结果"}</h2>
-      <p className="select-text whitespace-pre-wrap">{handoff.note}</p>
+      <Asked words={asked} detail={detail} />
       {stale ? <p className="text-warning">任务改过了，这份交接是旧版的，只能退回。</p>
         : taking && <p className="text-text-secondary">点“接过来”就算你接手，做完回到这里交结果。</p>}
       {!may ? <p className="text-warning">这个身份办不了，请用接手人的身份在网页工作台上办。</p> : (
         <div ref={settles} className="flex flex-col gap-2">
-          {box2 && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked} aria-label={taking || stale ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
-            placeholder={taking || stale ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); setTyped(event.target.value); }}
+          {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
+            placeholder={refusing ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); (refusing ? setReason : setResult)(event.target.value); }}
             className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-warning focus-visible:shadow-[var(--focus-ring)]" />}
           <span className="flex gap-2">
             {taking && !stale && !returning && <button type="button" className={main} disabled={off} onClick={() => answer("accept", "接手了")}>接过来</button>}

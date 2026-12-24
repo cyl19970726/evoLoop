@@ -59,28 +59,30 @@ export function useStanding(operationId: string | null, kind: "chat" | "command"
 }
 
 /**
- * A button that changes something, whose words are no box's: kept before it goes, asked about while unknown, and once the service has taken it
- * kept until what is read shows it. `locked`: not to be pressed, for one of those or because the records are not read yet.
+ * A button that changes something: what it says is kept before it goes, asked about while unknown, and once the service has taken it kept
+ * until what is read shows it. `locked`: not to be pressed, for one of those or because the records are not read yet. `back` puts words
+ * taken out of a box back there when they did not get through.
  */
-export function usePress(key: string, shown: (said: string[]) => boolean) {
+export function usePress(key: string, shown: (said: string[]) => boolean, back: (said: string[]) => void = () => undefined) {
   const { id: spaceId } = useSpace();
   const [out, keep] = useKept(key), [taken, take] = useTaken(takenFor(key), shown);
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useNote(`${spaceId}:${key}`);
   useStanding(out && !busy ? out.operationId : null, "command", standing => {
     if (standing.state === "pending" || !out) return;
     if (standing.state === "applied") take(out);
-    else setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived);
+    else { setTrouble(standing.state === "refused" ? refusalWords(standing.error) : notReceived); back(out.said); }
     keep(null);
   });
   const locked = busy || out !== null || taken !== null;
-  const press = async (said: string[], send: (operationId: string) => Promise<Reply<CommandOutcome>>) => {
+  /** `written`: called once it is written down, to take the words out of their box. */
+  const press = async (said: string[], send: (operationId: string) => Promise<Reply<CommandOutcome>>, written: () => void = () => undefined) => {
     if (locked) return;
     setBusy(true); setTrouble(null);
-    await keptThenSent(said, keep, async operationId => {
+    await keptThenSent(said, record => { keep(record); written(); }, async operationId => {
       const answer = await send(operationId);
       if (answer.ok && answer.value.status === "unconfirmed") return;
       if (answer.ok && answer.value.status === "applied") take({ operationId, said });
-      else setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error));
+      else { setTrouble(refusalWords(answer.ok ? (answer.value as { error: { code: string; message: string } }).error : answer.error)); back(said); }
       keep(null);
     });
     setBusy(false);

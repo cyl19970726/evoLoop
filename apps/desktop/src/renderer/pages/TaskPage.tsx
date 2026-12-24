@@ -260,7 +260,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           </div>
           <Bar tabs={rights} />
           <TabsContent value="before" className={column}>
-            <Before detail={detail} asks={asks.state} current={current} given={!given ? null : given.recipientActorId === me ? "等你接手，见上面" : `已经交给${name(given.recipientActorId)}接手了`} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
+            <Before detail={detail} asks={asks.state} current={current} given={!given ? null : givenWords(given, me, name)} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
@@ -271,6 +271,13 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
       </div>
     </TaskImages>
   );
+}
+
+/** Where a Task stands that somebody has by a personal hand-off. */
+function givenWords({ state, recipientActorId, assignedBy }: NonNullable<TaskDetail["personalHandoff"]>, me: string, name: (id: string) => string): string {
+  if (recipientActorId === me) return state === "assigned" ? "等你接手，见上面" : state === "accepted" ? "你接手了，做完在上面交结果" : `结果交上去了，等${name(assignedBy)}核对`;
+  const who = name(recipientActorId);
+  return state === "assigned" ? `交给${who}了，还没接` : state === "accepted" ? `${who}接手了` : `${who}交了结果，等核对`;
 }
 
 function Bar({ tabs }: { tabs: ReadonlyArray<readonly [string, string]> }) {

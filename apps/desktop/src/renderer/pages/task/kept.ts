@@ -129,7 +129,7 @@ export function lostOf(sent: Sent, title: string, kept: Kept, standing: Operatio
   const fate = sent === "say" ? fateOfWords(standing, kept.said[1] === "handed") : standing.state === "applied" ? "said" : standing.state === "pending" ? "pending" : "lost";
   if (fate === "said" || fate === "pending") return null;
   const [first = "", second = ""] = kept.said;
-  const words = sent === "check" ? second : sent === "use" ? `${first === "good" ? "好用" : "不好用"}：${second}` : first;
+  const words = sent === "check" || sent === "handoff" ? second : sent === "use" ? `${first === "good" ? "好用" : "不好用"}：${second}` : first;
   if (fate === "unsure") return { line: `任务“${title}”上说的话，不知道发出去没有，到对话里看一眼`, words };
   const why = standing.state === "refused" ? refusalWords(standing.error, "服务没有接受。") : "服务没有收到。";
   return { line: `任务“${title}”${sent === "say" ? "上说的话" : sentNames[sent]}没有交上去：${why}`, words };
