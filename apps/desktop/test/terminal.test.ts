@@ -67,6 +67,8 @@ test("what is printed reaches the page in order, what is typed reaches the shell
   assert.equal(data[0]!.replayed, true);
   assert.ok(seen.all.filter(push => push.kind === "data").length < 10);
   assert.deepEqual(states(seen), ["connecting", "reset", "open"]);
+  // Something was thrown away above: typing is taken again after a pause.
+  await settle(1100);
   await ask("terminal.input", { ...of, data: "字".repeat(100_000) });
   await ask("terminal.resize", { ...of, cols: 90, rows: 20 });
   await settle();
@@ -185,13 +187,23 @@ async function between(t: TestContext, to: number, lag = 0) {
 }
 
 /** A shell behind a network that can be made slow or silent; what reached it, over every connection, in order. */
-async function faraway(t: TestContext, { lag = 0, beat = 100 } = {}) {
-  const typed: Buffer[] = [];
+async function faraway(t: TestContext, { lag = 0, beat = 100, readyAfter = 0 } = {}) {
+  const typed: Buffer[] = [], sides: ServerSide[] = [];
+  /** Set to a close code: the next answer to a question leaves together with the service closing the connection. */
+  let closeWithAnswer: number | null = null;
   const server = createServer();
   server.on("upgrade", (incoming, socket) => {
+    const write = socket.write.bind(socket);
+    socket.write = ((bytes: Buffer, ...rest: []) => {
+      if (closeWithAnswer === null || bytes[0] !== 0x8a) return write(bytes, ...rest);
+      const code = closeWithAnswer;
+      closeWithAnswer = null;
+      return write(Buffer.concat([bytes, Buffer.from([0x88, 2, code >> 8, code & 0xff])]));
+    }) as typeof socket.write;
     const side = accept(incoming, socket);
+    sides.push(side);
     side.onData(bytes => typed.push(bytes));
-    side.say({ type: "ready", replayed: 0 });
+    if (readyAfter) setTimeout(() => side.say({ type: "ready", replayed: 0 }), readyAfter); else side.say({ type: "ready", replayed: 0 });
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -201,14 +213,15 @@ async function faraway(t: TestContext, { lag = 0, beat = 100 } = {}) {
   const terminals = new Terminals({ socket: () => api.socket("/io"), list: async () => null, beatMs: beat, slowMs: 50, quietMs: 300 });
   t.after(() => terminals.stop());
   const leave = terminals.watch(session, terminal, push => pushes.push(push));
-  while (!pushes.some(state("open"))) await settle(20);
-  return { network, terminals, pushes, leave, type: (data: string) => terminals.input(session, terminal, data), got: () => Buffer.concat(typed).toString() };
+  if (!readyAfter) while (!pushes.some(state("open"))) await settle(20);
+  return { network, terminals, pushes, leave, type: (data: string) => terminals.input(session, terminal, data), got: () => Buffer.concat(typed).toString(),
+    hangUp: (code: number) => sides.at(-1)!.close(code), closeWithAnswer: (code: number) => { closeWithAnswer = code; } };
 }
 const line = "rm -rf dist\rcd src && npm run dev\r";
 /** One key every `gap` ms, as somebody (or a held key) types them; resolves with whether each went. */
-async function keys(type: (data: string) => Promise<boolean>, text: string, gap: number, at?: (index: number) => void): Promise<boolean[]> {
+async function keys(type: (data: string) => Promise<boolean>, text: string, gap: number, at?: (index: number) => unknown): Promise<boolean[]> {
   const gone: Array<Promise<boolean>> = [];
-  for (const [index, key] of [...text].entries()) { at?.(index); gone.push(type(key)); await settle(gap); }
+  for (const [index, key] of [...text].entries()) { await at?.(index); gone.push(type(key)); await settle(gap); }
   return Promise.all(gone);
 }
 
@@ -252,6 +265,44 @@ test("wherever in the typing the network goes without a word, the shell has the 
     const opened = pushes.findLastIndex(state("open")), half = pushes.findIndex(push => push.kind === "halfLine");
     if (got() && !got().endsWith("\r")) assert.ok(half > 0 && half <= opened + 1, `cut at ${cutAt}: nothing said of the half line`);
   }
+});
+
+test("a connection that goes while somebody is typing, everything typed until then already there: what is typed on does not join it", async t => {
+  // At once, as for a page that fell behind, and after a while, as for anything else.
+  for (const code of [4408, 1011]) for (const cutAt of [5, 12, 20]) {
+    const { type, got, pushes, hangUp } = await faraway(t);
+    const text = line.repeat(2);
+    // The close is here before the next key is: nothing is on its way at that moment.
+    await keys(type, text, 25, async index => { if (index !== cutAt) return; hangUp(code); await settle(20); });
+    await settle(900);
+    assert.ok(text.startsWith(got()), `${code} at ${cutAt}: ${JSON.stringify(got())}`);
+    // Back at once, nothing may have been typed into the gap; whatever is missing is said.
+    assert.ok(got() === text || pushes.some(push => push.kind === "unsent"), `${code} at ${cutAt}: nothing said`);
+  }
+});
+
+test("what is typed before the first connection is there never arrives with its beginning missing; after a pause typing works", async t => {
+  const { type, got, pushes } = await faraway(t, { readyAfter: 150 });
+  await keys(type, line, 25);
+  await settle(200);
+  assert.ok(line.startsWith(got()), JSON.stringify(got()));
+  assert.ok(pushes.some(push => push.kind === "unsent"));
+  await settle(300);
+  assert.ok(await type("ls\r"));
+  await settle(200);
+  assert.equal(got(), "ls\r");
+});
+
+test("an answer that comes together with the connection being closed: the Enter that waited for it does not go, and what is typed next does not join the line", async t => {
+  const { type, got, pushes, closeWithAnswer } = await faraway(t, { beat: 2000 });
+  await type("rm -rf dist");
+  await settle(50);
+  closeWithAnswer(4408);
+  assert.equal(await type("\r"), false);
+  while (pushes.filter(state("open")).length < 2) await settle(10);
+  await type("cd src\r");
+  await settle(200);
+  assert.equal(got(), "rm -rf dist");
 });
 
 test("what was typed while the network dropped without a word never runs: the connection is asked after, reset with what had not left, and the person is told", async t => {

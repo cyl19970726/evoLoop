@@ -215,6 +215,8 @@ class Attached {
     this.lastTyped = now;
     if (this.gap && paused && this.here()) this.gap = false;
     if (this.gap || !this.here()) {
+      // Also with no connection and nothing of before on its way: what is typed on once there is one would begin in the middle.
+      this.gap = true;
       if (!this.over && !this.left) this.listener({ kind: "unsent", maybe: false });
       return Promise.resolve(false);
     }
@@ -245,6 +247,8 @@ class Attached {
   }
   private send(): void {
     const here = this.here();
+    // The answer came together with the close: what waited for it does not go, which is a gap like any other.
+    if (!here && this.queue.length) { this.gap = true; if (!this.over && !this.left) this.listener({ kind: "unsent", maybe: false }); }
     for (const item of this.queue.splice(0)) item.done(here && this.write(item.data));
   }
   private unslow(): void {
