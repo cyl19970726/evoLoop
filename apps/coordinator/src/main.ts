@@ -110,6 +110,8 @@ import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
+import { GroupNoticePump } from "./group-notices/pump.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
@@ -1243,6 +1245,12 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   now: clock.now,
   onError: harnessErrorReporter(line => console.error(line)) },
   harnessPollMs(integrations.groupHarness)) : null;
+// One notice to several groups (§5.8 of the harness design): each group's copy is posted to its assistant as the notice's author, whether or not
+// the group harness is configured.
+const groupNoticePump = new GroupNoticePump({ canWrite: () => lease.canWrite(), projects: () => PgGroupNotices.projectsWaiting(pool),
+  store: projectId => new PgGroupNotices(pool, projectId), principal: harnessPrincipal, now: clock.now,
+  post: (sender, projectId, sessionId, content, messageId, operationId) => postAttentionMessage(service, sender, projectId, sessionId, content, messageId, operationId),
+  onError: (error, context) => console.error(`Group notices ${context} failed (${error instanceof Error ? (error as { code?: string }).code ?? error.name : typeof error}); it is tried again next round.`) });
 // Repeated same-cause start failures or refusals (migration 111): the Leader gets the notice through the notice path; the requirements Sessions get a message here. A stalled Session without a managed requirements Session is told to the Leader here.
 const sessionAttentionPump = new SessionAttentionPump({ store: pgSessionAttentionStore(pool as never), canWrite: lease.canWrite,
   refreshStalls: () => refreshSessionStalls(pool, integrations.sessionStallMinutes, nativeObservation.currentConnectionId(), new Date()),
@@ -1466,6 +1474,7 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  groupNotices: projectId => new PgGroupNotices(pool, projectId),
   groupHarnessSendGate: groupHarnessWiring.sendGate,
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,
@@ -1662,7 +1671,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return; shuttingDown = true;
   try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop();
-    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
+    await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
     // Keep the coordinator lease while a native child may still be alive.
@@ -1673,7 +1682,7 @@ async function shutdown() {
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,

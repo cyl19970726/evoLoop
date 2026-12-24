@@ -5,6 +5,7 @@ import { z } from "zod";
 import { hasPermission, isProjectMember, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
+import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { DEFAULT_GATE_SETTINGS, OutboundRefusal, readSendGate, recordLateOutbound, SendGateUnavailable, submitOutbound, type GateSettings, type LateOutboundStore, type SendGateMode } from "./outbound.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
@@ -184,9 +185,14 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
   // The send gate (§5.5): judge one message before the CLI sends it, then record what the send command did.
   app.post("/api/projects/:projectId/group-harness/outbound", async (request, reply) => {
     const p = project(request.params);
-    const body = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message") }).parse(request.body);
+    // noticeId: this message relays a group notice (§5.8) the group's assistant was given; its send is then counted as that notice reaching the group.
+    const { noticeId, ...body } = z.strictObject({ outboundId: uuid, groupId: uuid, text: z.string().trim().min(1).max(2000), kind: z.enum(["message", "daily_todo"]).default("message"),
+      noticeId: uuid.optional() }).parse(request.body);
     const who = await groupHarnessReader(service, request.principal, p.projectId);
     const takeovers = new PgGroupTakeovers(pool, p.projectId);
+    const groupNotices = new PgGroupNotices(pool, p.projectId);
+    if (noticeId && !(await groupNotices.notice(noticeId))?.deliveries.some(d => d.groupId === body.groupId))
+      throw new DomainError("NOT_FOUND", "This notice was not written to this group");
     let gate: { mode: SendGateMode; settings: GateSettings };
     try {
       gate = await readSendGate(async () => ({ mode: await sendGateMode(p.projectId), settings: await gateSettings(p.projectId, body.groupId) }),
@@ -197,7 +203,8 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     }
     try {
       return await submitOutbound(new PgGroupOutbound(pool, p.projectId), async groupId => (await takeovers.practices({ forGroup: groupId, limit: 200 })).map(x => ({ text: x.text, keywords: x.keywords })),
-        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), gate.mode, gate.settings);
+        { actorId: who.actorId, mayWrite: sessionActorId => mayWriteForGroup(who, p.projectId, sessionActorId) }, body, clock.now(), gate.mode, gate.settings)
+        .then(async judged => { if (noticeId) await groupNotices.recordRelay(noticeId, body.groupId, body.outboundId, clock.now()); return judged; });
     } catch (error) { if (error instanceof OutboundRefusal) throw new DomainError(error.code, error.message); throw error; }
   });
   registerLateOutboundRoute(app, { service, now: () => clock.now(), outbound: projectId => new PgGroupOutbound(pool, projectId),

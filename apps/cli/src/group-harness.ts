@@ -44,6 +44,10 @@ export interface GroupClient { get(path: string): Promise<unknown>; post(path: s
 export interface GroupArgs { words: string[]; option(key: string): string | undefined; has(key: string): boolean }
 
 export const groupHelp = [
+  "group notice --project UUID --groups UUID,UUID… --operation KEY (--text TEXT | --file BODY | --stdin) (one notice to several groups: each group's assistant gets it once, as you wrote it; the same KEY again changes nothing)",
+  "group notice NOTICE_UUID --project UUID (what became of each group's copy: delivered to the assistant, handled, sent into the group)",
+  "group notices --project UUID [--limit 1..100] (the notices, newest first)",
+  "group notice-retry NOTICE_UUID --project UUID --group UUID (deliver again to one group whose copy was refused)",
   "group cards --project UUID [--all] (problem cards: platform rejections counted per error code across groups; --all adds superseded generations)",
   "group card CODE --project UUID [--version GENERATION] (one card with every occurrence)",
   "group takeovers --project UUID [--group UUID] [--session UUID] [--state open|answered] [--since ISO] (owner corrections, questions and take-overs)",
@@ -55,13 +59,13 @@ export const groupHelp = [
   "group order set ORDER --project UUID --group UUID [--step TEXT] [--waiting-on them|us|none] [--remind-at ISO|none] [--remind-note TEXT] [--note TEXT|none]",
   "group order done ORDER --project UUID --group UUID",
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
-  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] (the send gate judges it; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
+  "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
   "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
+export const groupValueOptions = ["groups", "for-notice", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone"] as const;
 export const groupSwitches = ["all", "every-group", "daily-todo"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
@@ -174,6 +178,22 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     const groupId = uuid(args.option("group"), "Group");
     return { groupId, ...await recordLateSends(client, base, send.journal, projectId, groupId) };
   }
+  // One notice to several groups (§5.8 of the harness design): the routes live beside the harness's, under /group-notices.
+  const notices = `/api/projects/${projectId}/group-notices`;
+  if (noun === "notices") return client.get(`${notices}${query({ limit: args.option("limit") })}`);
+  if (noun === "notice-retry") return client.post(`${notices}/${uuid(verb, "Notice")}/retry`, { groupId: uuid(args.option("group"), "Group") });
+  if (noun === "notice" && verb) return client.get(`${notices}/${uuid(verb, "Notice")}`);
+  if (noun === "notice") {
+    if (!send) throw new GroupUsageError("group notice is not available here.");
+    const groups = (args.option("groups") ?? "").split(",").map(value => value.trim()).filter(Boolean);
+    if (!groups.length) throw new GroupUsageError("group notice needs --groups UUID,UUID… (the groups whose assistants get it).");
+    const operation = args.option("operation")?.trim();
+    if (!operation || !/^[A-Za-z0-9._:-]{1,100}$/.test(operation))
+      throw new GroupUsageError("group notice needs --operation KEY: a UUID, or 1-100 letters, digits and ._:- that name this one notice; writing it again with the same KEY changes nothing.");
+    const text = (await send.body()).trim();
+    if (!text || text.length > 4000) throw new GroupUsageError("The notice must be 1..4000 characters.");
+    return client.post(notices, { operationId: groupSendOperationId(projectId, "group-notice", operation), groupIds: groups.map(group => uuid(group, "Group")), text });
+  }
   if (noun === "send") {
     if (!send) throw new GroupUsageError("group send is not available here.");
     const groupId = uuid(args.option("group"), "Group");
@@ -219,7 +239,10 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
       resultRecorded: false, startedAt: now(), endedAt: null }));
 
     let judged: Judged | null = null, gateError: string | null = null;
-    try { judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind }) as Judged; }
+    // --for-notice: this message relays a group notice this group's assistant was given; its send then counts as that notice reaching the group.
+    const forNotice = args.option("for-notice");
+    const noticeId = forNotice === undefined ? undefined : uuid(forNotice, "Notice");
+    try { judged = await client.post(`${base}/outbound`, { outboundId, groupId, text, kind, ...(noticeId ? { noticeId } : {}) }) as Judged; }
     catch (error) {
       if (gateTimedOut(error))
         throw new GroupSendError("GATE_UNAVAILABLE", `发送闸 ${(error as CliApiError).message}：它可能已经判过这条（${outboundId}），所以没有发出。用同一个 --operation 重试，会拿到它的判定。`, { outboundId });

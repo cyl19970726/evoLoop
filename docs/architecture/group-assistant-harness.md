@@ -205,6 +205,26 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **谁读。** `GET .../group-harness/ledger?groupId=&since=&until=&timeZone=` 按群按天汇总（默认最近 7 天、北京时间，最多 92 天；轮次按结算时间、出站按判定时间、补位按记下的时间落到当地日期），`by=turn` 列出每轮明细（可加 `sessionId`）；CLI `evoloop group ledger [--by turn]`。复盘和日报直接读这个接口，不再人工翻聊天。
 
+### 5.8 一条通知发几个群
+
+统筹写一段话、选几个群，系统送到每个群的助手，并记下每个群的那一份后来怎样了。一周的真实往来里，统筹往下的 183 条消息有 68 条是把 16 段话抄给几个群；这一块让它写一次。
+
+**怎么发。** `evoloop group notice --groups <群 ID>,<群 ID>… --operation <键> (--text <正文> | --file <正文文件> | --stdin)`（`POST .../group-notices`），要有管理决定权。
+- 同一个 `--operation` 再提交，内容和群都一样就返回原来那条，不会再发；内容或群不一样就拒绝。
+- 选的群要在群名册上，不能是已退役的群。
+
+**怎么送到。** 系统用写通知的人的身份，经 `session.message.post` 把通知原样发给每个群的助手会话；每个群的消息号是固定的，只送一次。
+- 发给这个群现在的会话：群换过会话就发新的；群已退役，记下原因，不发。
+- 会话没准备好时先不发；发的时候刚好没准备好、被拒绝的，core 会存下那次拒绝，所以下一次换一个新的操作号再发，消息号不变，会话最多收到一条。
+- 写通知的人已不在身份文件里、被明确拒绝（比如没有权限），都记下原因，不再自己重发；意外出错只记在这一份上，第五次放弃，不挡别的群。
+- 有一个群没送到，统筹可以只补那一个：`evoloop group notice-retry <通知 ID> --group <群 ID>`（`POST .../group-notices/<通知 ID>/retry`），同一个消息号，换一个操作号。
+- 这一块不靠群助手 harness 的配置：没有 `groupHarness` 条目的项目也能用，也不分 record 和 act。
+
+**两件事分开记。** `evoloop group notice <通知 ID>`、`evoloop group notices`（`GET .../group-notices[/<通知 ID>]`）给出每个群的：
+- 送到助手：它的会话收下了这条消息（`deliveredAt`），之后处理完了（`handled`：那一轮已回复或已结束）。
+- 发进群里：助手用 `evoloop group send --for-notice <通知 ID>` 经发送闸门发的那几条（`relayed`，带闸门记录的发送结果）。不带 `--for-notice` 发的，系统认不出是转这条通知。
+- 系统不往群里发任何东西：要不要转、怎么说，由助手定，照旧过发送闸门。通知正文里写了转发的命令。
+
 ## 6. 配置与权限
 
 私有 integrations 文件新增 `groupHarness`，每个项目一项。微信发言人标识只放在这里，不进 `team.yml`。协调服务入口经 `group-harness/wiring.ts` 读这份配置，每次用到都重新读：没有 `groupHarness`，或只有 `enabled: false` 的条目时，泵每轮只读一次配置，不碰任何 harness 表、运行时、任务或消息；Turn 的上下文原样不变；发送闸按 observe 和默认阈值判定（`group-harness-wiring.test.ts`）。`groupHarness` 校验不过时，泵和 Turn 上下文也是这样，泵的日志写出错的路径和规则，同一个原因只打一次；发送闸则不判，返回 503（见 5.5）。
@@ -252,6 +272,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 | 195 | `group_order`、`group_order_reminder`、`group_daily_todo` |
 | 196 | `group_outbound`、`group_incoming_seen` |
 | 197 | `group_turn_observation` 的记账列 `platform_writes`、`bypass_sends` 和读账用的索引 |
+| 205 | `group_notice`（一条通知，按操作号只写一次）、`group_notice_delivery`（每个群一份：消息号、送到的会话、没准备好和出错的次数、拒绝原因）、`group_notice_relay`（助手经闸门转进群的那几条） |
 | 202 | `group_incoming_message`：观察器看到的配置里列出的群的来信（游标、发言人、正文、读到的时间），供“问了对方已经答过的”判断谁答了什么，保留 `incomingRetentionDays` 天 |
 
 所有表只追加或按版本条件更新，不删历史；拦下的出站、已回应的补位和退役的做法都保留。

@@ -80,6 +80,7 @@ because("history or evidence of an object whose own row, written in the same tra
 because("append-only log or index another reader owns", `operation_journal outbox_event outbox_delivery outbox_delivery_attempt sched_event sched_event_floor
   session_observation_change session_observation_head runtime_record_event session_start_event schedule_dispatch_log`);
 because("the event table itself", "project_event project_event_floor");
+because("a notice to several groups and its delivery to each group's assistant: the delivery is a session message that reports itself, and the relay is the send gate's record", "group_notice group_notice_delivery group_notice_relay");
 because("group messages a group assistant read, kept only for the send gate's \"already answered\" rule and deleted after the retention days; no page shows them and an event would copy their text", "group_incoming_message");
 because("project setup; the desktop client reads it when it connects", `project team_revision flow_revision loop_policy_revision project_member_name_revision
   business_domain business_domain_revision resident_queue resident_queue_revision resident_queue_budget_revision resident_queue_release_decision
