@@ -26,6 +26,7 @@ export interface OriginStore {
   noticesAwaitingPost(limit?: number): Promise<WaitingTaskOriginNotice[]>;
   markNoticePost(taskId: string, noticeKey: string, result: { messageId: string; at: string } | { refusal: string; at: string }): Promise<void>;
   countNotReady(taskId: string, noticeKey: string): Promise<void>;
+  countFailure(taskId: string, noticeKey: string, reason: string): Promise<boolean>;
   dropWaiting(refusal: string): Promise<number>;
 }
 
@@ -311,10 +312,17 @@ export class GroupHarnessPump {
       if (!notice.ready) continue;
       const messageId = stableUuid("task-origin-notice", entry.projectId, notice.taskId, notice.noticeKey, "message");
       const operationId = stableUuid("task-origin-notice", entry.projectId, notice.taskId, notice.noticeKey, "operation", String(notice.attempts));
-      const posted = await this.deps.post(entry, notice.currentSessionId, notice.text, messageId, operationId);
-      if (posted.ok) await store.markNoticePost(notice.taskId, notice.noticeKey, { messageId, at: this.deps.now() });
-      else if (/SESSION_NOT_READY/.test(posted.reason ?? "")) await store.countNotReady(notice.taskId, notice.noticeKey);
-      else if (posted.definitelyRejected) await store.markNoticePost(notice.taskId, notice.noticeKey, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
+      // An unexpected error is this notice's own: counted on it (given up after five), never holding back the notices after it.
+      try {
+        const posted = await this.deps.post(entry, notice.currentSessionId, notice.text, messageId, operationId);
+        if (posted.ok) await store.markNoticePost(notice.taskId, notice.noticeKey, { messageId, at: this.deps.now() });
+        else if (/SESSION_NOT_READY/.test(posted.reason ?? "")) await store.countNotReady(notice.taskId, notice.noticeKey);
+        else if (posted.definitelyRejected) await store.markNoticePost(notice.taskId, notice.noticeKey, { refusal: posted.reason ?? "REFUSED", at: this.deps.now() });
+        else await store.countFailure(notice.taskId, notice.noticeKey, posted.reason ?? "NOT_POSTED");
+      } catch (error) {
+        this.deps.onError(error, `origin notice ${notice.taskId} ${notice.noticeKey}`);
+        await store.countFailure(notice.taskId, notice.noticeKey, `ERROR:${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown"}`);
+      }
     }
   }
 

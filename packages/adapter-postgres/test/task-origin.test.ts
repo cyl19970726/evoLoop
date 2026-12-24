@@ -64,10 +64,12 @@ const observe = (taskId: string, result: string, verdict: string | null, created
 const plan = (taskId: string, dueAt: string | null, updatedAt: string) => asReplica(`INSERT INTO task_work_plan(project_id,task_id,version,due_at,actor_id,reason,updated_at)
   VALUES($1,$2,1,$3,'lead','r',$4) ON CONFLICT (project_id,task_id) DO UPDATE SET due_at=EXCLUDED.due_at, updated_at=EXCLUDED.updated_at, version=task_work_plan.version+1`, [p, taskId, dueAt, updatedAt]);
 const judge = (observation: JudgedObservation, flowName: string | null) => sendsBack(observation as never, flowName);
-const handover = (taskId: string, handedOverAt: string) => asReplica(`INSERT INTO task_handover(project_id,task_id,delivery_id,task_revision_id,handed_over_at) VALUES($1,$2,$3,$4,$5)`,
-  [p, taskId, randomUUID(), randomUUID(), handedOverAt]);
-const liveUse = (taskId: string, result: "good" | "bad", createdAt: string, seen = "代理那边还是收不到卡") => asReplica(`INSERT INTO task_live_use(project_id,live_use_id,task_id,task_revision_id,delivery_id,actor_id,used_at,used_where,seen,result,created_at)
-  VALUES($1,$2,$3,$4,$5,'owner',$6,'一号群',$7,$8,$6)`, [p, randomUUID(), taskId, randomUUID(), randomUUID(), createdAt, seen, result]);
+const handover = async (taskId: string, handedOverAt: string, deliveryId = randomUUID()) => {
+  await asReplica(`INSERT INTO task_handover(project_id,task_id,delivery_id,task_revision_id,handed_over_at) VALUES($1,$2,$3,$4,$5)`, [p, taskId, deliveryId, randomUUID(), handedOverAt]);
+  return deliveryId;
+};
+const liveUse = (taskId: string, result: "good" | "bad", createdAt: string, seen = "代理那边还是收不到卡", deliveryId = randomUUID()) => asReplica(`INSERT INTO task_live_use(project_id,live_use_id,task_id,task_revision_id,delivery_id,actor_id,used_at,used_where,seen,result,created_at)
+  VALUES($1,$2,$3,$4,$5,'owner',$6,'一号群',$7,$8,$6)`, [p, randomUUID(), taskId, randomUUID(), deliveryId, createdAt, seen, result]);
 const text = (change: TaskOriginChange) => `${change.kind}:${change.title}${change.reason ? `:${change.reason}` : ""}${change.dueAt !== undefined ? `:${change.dueAt}` : ""}`;
 
 test("lookups: a Session by its native thread, the group of a Session, the Session a message was sent from", async () => {
@@ -165,4 +167,26 @@ test("the acting moment: set once, kept until the project records only again or 
   assert.equal(await PgTaskOrigins.clearActingExcept(pool, [p]), 0, "an enabled project keeps it");
   assert.ok(await PgTaskOrigins.clearActingExcept(pool, []) >= 1);
   assert.equal(await other.actingSince(), null, "disabled, removed or invalid: cleared");
+});
+
+test("a delivery handed over and used before the notifier looked is told by what came later only; a notice that keeps failing is given up after five", async () => {
+  const acting = at(100);
+  const quick = await task("in_progress", at(100), "used");
+  await origins.recordOrigin({ taskId: quick, sessionId: groupSession, groupId, source: "caller", actorId: "assistant", at: at(101) });
+  const delivery = await handover(quick, at(102));
+  await liveUse(quick, "bad", at(103), "还是不行", delivery);
+  let notices = await origins.collect(acting, text, at(104), judge);
+  assert.deepEqual(notices.map(n => n.kind), ["used_bad"], "never 'not used yet' for a delivery already used");
+  const again = await handover(quick, at(105));
+  await liveUse(quick, "good", at(106), "好了", again);
+  await move(quick, "done", at(107), "used");
+  notices = await origins.collect(acting, text, at(108), judge);
+  assert.deepEqual(notices.map(n => n.kind), ["done"]);
+
+  const [failing] = notices;
+  for (let n = 1; n <= 4; n++) assert.equal(await origins.countFailure(failing!.taskId, failing!.noticeKey, "ERROR:OPERATION_REUSED"), false);
+  assert.equal(await origins.countFailure(failing!.taskId, failing!.noticeKey, "ERROR:OPERATION_REUSED"), true, "the fifth gives it up");
+  const kept = (await origins.notices(quick)).find(n => n.noticeKey === failing!.noticeKey)!;
+  assert.equal(kept.refusal, "ERROR:OPERATION_REUSED");
+  assert.ok(!(await origins.noticesAwaitingPost()).some(n => n.noticeKey === failing!.noticeKey));
 });

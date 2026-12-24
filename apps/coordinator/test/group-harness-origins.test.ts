@@ -56,6 +56,7 @@ function originStore() {
       .map(n => ({ ...n, currentSessionId: group.sessionId, ready: group.ready })),
     markNoticePost: async (_task, key, result) => { marked.push([key, "messageId" in result ? "posted" : result.refusal]); },
     countNotReady: async (_task, key) => { const n = waiting.find(x => x.noticeKey === key)!; n.attempts += 1; },
+    countFailure: async () => false,
     dropWaiting: async refusal => { let n = 0; for (const x of waiting) if (!marked.some(([key]) => key === x.noticeKey)) { marked.push([x.noticeKey, refusal]); n++; } return n; },
   };
   return { store, calls, marked, group, acting: () => acting };
@@ -246,4 +247,29 @@ test("a message a group assistant sends through an agent seat records the Sessio
   const none = originRecords();
   await recordSeatSender(leader, projectId, messageId, { [CALLER_SESSION_HEADER]: leaderSession }, none.store, "2026-12-24T03:00:00.000Z");
   assert.deepEqual(none.senders, [], "an identity without a Session list cannot say which Session it runs in");
+});
+
+test("an unexpected error on one notice is that notice's alone: the next one is still posted, and the failing one is given up after five", async () => {
+  const notice = (key: string): TaskOriginNotice & { currentSessionId: string; ready: boolean } => ({ taskId, noticeKey: key, kind: "done", sessionId: sessionA, groupId, text: key,
+    createdAt: "2026-12-24T03:00:00.000Z", attempts: 0, messageId: null, postedAt: null, refusal: null, currentSessionId: sessionA, ready: true });
+  const waiting = [notice("first"), notice("second")];
+  const failures = new Map<string, number>(), done = new Map<string, string>(), errors: string[] = [];
+  const store: OriginStore = {
+    actingSince: async () => "2026-12-24T02:00:00.000Z", setActing: async () => "2026-12-24T02:00:00.000Z", collect: async () => [],
+    noticesAwaitingPost: async () => waiting.filter(n => !done.has(n.noticeKey)),
+    markNoticePost: async (_t, key, result) => { done.set(key, "messageId" in result ? "posted" : result.refusal); },
+    countNotReady: async () => {}, dropWaiting: async () => 0,
+    countFailure: async (_t, key, reason) => { const n = (failures.get(key) ?? 0) + 1; failures.set(key, n); if (n >= 5) done.set(key, reason); return n >= 5; },
+  };
+  const pump = new GroupHarnessPump({
+    canWrite: () => true, entries: async () => [entry({ mode: "act" })], now: () => "2026-12-24T03:00:00.000Z", onError: (_e, context) => { errors.push(context); }, store: quietStore,
+    items: async () => [], principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
+    origins: () => store,
+    post: async (_e, _s, content) => { if (content === "first") throw Object.assign(new Error("operation reused"), { code: "OPERATION_REUSED" }); return { ok: true }; },
+  });
+  await pump.notifyOrigins(entry({ mode: "act" }));
+  assert.equal(done.get("second"), "posted", "the next notice is posted although the first failed");
+  for (let round = 0; round < 4; round++) await pump.notifyOrigins(entry({ mode: "act" }));
+  assert.deepEqual([failures.get("first"), done.get("first")], [5, "ERROR:OPERATION_REUSED"], "given up with its error after five");
+  assert.equal(errors.length, 5, "each error is reported");
 });

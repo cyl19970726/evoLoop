@@ -169,10 +169,12 @@ export class PgTaskOrigins {
         // The service's own finding that a delivery is handed over (accepted, every condition checked, its PR on the main line): once per delivery.
         const handovers = (await client.query(`SELECT delivery_id, handed_over_at FROM task_handover WHERE project_id=$1 AND task_id=$2 AND ($3::timestamptz IS NULL OR handed_over_at>$3)
           ORDER BY handed_over_at`, [this.projectId, row.task_id, row.seen_handover])).rows;
-        if (row.completion_boundary === "used" && row.state !== "done")
-          for (const handover of handovers) await tell(row, { kind: "awaiting_use", key: `awaiting_use:${handover.delivery_id}`, at: iso(handover.handed_over_at)! });
-        const uses = (await client.query(`SELECT live_use_id, sequence, result, seen, created_at FROM task_live_use WHERE project_id=$1 AND task_id=$2 AND sequence>$3 ORDER BY sequence`,
+        const uses = (await client.query(`SELECT live_use_id, delivery_id, sequence, result, seen, created_at FROM task_live_use WHERE project_id=$1 AND task_id=$2 AND sequence>$3 ORDER BY sequence`,
           [this.projectId, row.task_id, row.seen_use])).rows;
+        // A delivery handed over and already used by the time it is seen: only what came later (the use, or done) is told, never "not used yet".
+        if (row.completion_boundary === "used" && row.state !== "done")
+          for (const handover of handovers) if (!uses.some(use => use.delivery_id === handover.delivery_id))
+            await tell(row, { kind: "awaiting_use", key: `awaiting_use:${handover.delivery_id}`, at: iso(handover.handed_over_at)! });
         for (const use of uses) if (use.result === "bad") await tell(row, { kind: "used_bad", key: `used_bad:${use.live_use_id}`, at: iso(use.created_at)!, reason: use.seen });
         if (row.state !== row.seen_state && (row.state === "done" || row.state === "cancelled"))
           await tell(row, { kind: row.state, key: `${row.state}:${iso(row.state_at)}`, at: iso(row.state_at)! });
@@ -204,6 +206,12 @@ export class PgTaskOrigins {
   /** The group's Session refused the post because it was not ready: the next post is a new operation. */
   async countNotReady(taskId: string, noticeKey: string): Promise<void> {
     await this.pool.query(`UPDATE task_origin_notice SET attempts=attempts+1 WHERE project_id=$1 AND task_id=$2 AND notice_key=$3 AND posted_at IS NULL`, [this.projectId, taskId, noticeKey]);
+  }
+  /** An unexpected error posting this notice: counted on it alone; the fifth gives it up with this reason. Returns whether it was given up. */
+  async countFailure(taskId: string, noticeKey: string, reason: string, giveUpAfter = 5): Promise<boolean> {
+    const r = await this.pool.query(`UPDATE task_origin_notice SET failures=failures+1, refusal=CASE WHEN failures+1>=$5 THEN $4 ELSE refusal END
+      WHERE project_id=$1 AND task_id=$2 AND notice_key=$3 AND posted_at IS NULL AND refusal IS NULL RETURNING refusal`, [this.projectId, taskId, noticeKey, reason.slice(0, 200), giveUpAfter]);
+    return r.rows[0]?.refusal != null;
   }
   /** While the harness only records: every notice still waiting is marked never to be posted, now or after it acts again. */
   async dropWaiting(refusal: string): Promise<number> {

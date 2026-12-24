@@ -46,12 +46,13 @@ CREATE TABLE task_origin_seen (
 
 -- One notice per change to the group the task came from, its message id fixed by the change: posted once, to the group's Session at the time
 -- it is posted; a refusal for good is kept. `attempts` counts the posts refused because that Session was not ready: each retry is a new
--- operation, since the refused one stays on record.
+-- operation, since the refused one stays on record. `failures` counts unexpected errors of this notice alone: after five it is given up
+-- with the last error as its reason, and it never holds back the notices after it.
 CREATE TABLE task_origin_notice (
   project_id uuid NOT NULL, task_id uuid NOT NULL, notice_key text NOT NULL CHECK(length(notice_key) BETWEEN 1 AND 200),
   kind text NOT NULL CHECK(kind IN ('done', 'awaiting_use', 'used_bad', 'returned', 'cancelled', 'rescheduled')),
   session_id uuid NOT NULL, group_id uuid NOT NULL, text text NOT NULL CHECK(length(text) BETWEEN 1 AND 2000),
-  attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+  attempts integer NOT NULL DEFAULT 0 CHECK(attempts >= 0), failures integer NOT NULL DEFAULT 0 CHECK(failures >= 0),
   created_at timestamptz NOT NULL, message_id uuid, posted_at timestamptz, refusal text CHECK(refusal IS NULL OR length(refusal) BETWEEN 1 AND 200),
   PRIMARY KEY(project_id, task_id, notice_key),
   FOREIGN KEY(project_id, task_id) REFERENCES task(project_id, task_id)
