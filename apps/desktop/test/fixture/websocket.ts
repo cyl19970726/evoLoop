@@ -30,7 +30,8 @@ export function accept(request: IncomingMessage, socket: Duplex): ServerSide {
       if (held.length < start + length) return;
       const mask = held.subarray(start - 4, start), opcode = held[0]! & 0x0f, payload = Buffer.from(held.subarray(start, start + length)).map((byte, at) => byte ^ mask[at % 4]!);
       held = held.subarray(start + length);
-      if (opcode === 8) { frame(8, payload); socket.end(); } else if (opcode === 1) words(JSON.parse(Buffer.from(payload).toString())); else if (opcode === 2 || opcode === 0) take(Buffer.from(payload));
+      // Asked whether it is there, it answers, as the service's library does by itself.
+      if (opcode === 9) frame(10, payload); else if (opcode === 8) { frame(8, payload); socket.end(); } else if (opcode === 1) words(JSON.parse(Buffer.from(payload).toString())); else if (opcode === 2 || opcode === 0) take(Buffer.from(payload));
     }
   });
   socket.on("error", () => socket.destroy());

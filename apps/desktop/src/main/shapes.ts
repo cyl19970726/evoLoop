@@ -18,6 +18,7 @@ export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(ke
 export const endingFits: Check = lists("services", "terminals");
 export const terminalFits: Check = body => typeof at(body, "id") === "string" && typeof at(body, "state") === "string";
 export const terminalsFit: Check = body => typeof at(body, "allowed") === "boolean" && Array.isArray(at(body, "items")) && (at(body, "items") as unknown[]).every(terminalFits);
+export const runningFits: Check = body => Array.isArray(at(body, "items")) && (at(body, "items") as unknown[]).every(item => typeof at(item, "pid") === "number" && typeof at(item, "name") === "string");
 export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
 
 const resources: Record<ResourceName, Check> = {

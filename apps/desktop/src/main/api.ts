@@ -1,4 +1,6 @@
 import { IMAGE_TYPES, MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import { connect as tcp, isIP, type Socket } from "node:net";
+import { connect as tls, type ConnectionOptions } from "node:tls";
 import { WebSocket } from "ws";
 import type { Failure } from "../shared/bridge";
 
@@ -21,6 +23,17 @@ export class UnreachableError extends Error {
 /** Something else answered: a proxy in between, or another program on the same port. What it says about the token or the project counts for nothing. */
 export class StrangerError extends UnreachableError {
   constructor(readonly status: number) { super(`${status} from something else`); }
+}
+/** The TCP connection under each WebSocket made here. */
+const lines = new WeakMap<WebSocket, Socket>();
+/**
+ * Lets go of a connection that does not answer: reset, not closed, so that what this computer still holds for it is thrown away. Closed the usual
+ * way, the system goes on trying to deliver what was written, and it arrives when the network is back: a command run long after it was typed.
+ */
+export function cut(socket: WebSocket): void {
+  const line = lines.get(socket);
+  if (line && !line.destroyed) line.resetAndDestroy();
+  socket.terminate();
 }
 /** The service answered yes, with something that is not put together as agreed (main/shapes.ts). */
 export class ShapeError extends Error {
@@ -61,7 +74,15 @@ export class Api {
   socket(path: string): WebSocket {
     if (this.deps.token === null) throw new Error("no token yet");
     // The service takes the token nowhere else. No redirect is followed: it could hand the token to another address.
-    return new WebSocket(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` }, perMessageDeflate: false, maxPayload: 8 << 20, handshakeTimeout: 15_000 });
+    let line: Socket | undefined;
+    const socket = new WebSocket(this.deps.origin.replace(/^http/, "ws") + path, { headers: { Authorization: `Bearer ${this.deps.token}` }, perMessageDeflate: false, maxPayload: 8 << 20, handshakeTimeout: 15_000,
+      // Made here so that the TCP connection is in hand, under TLS too: it is what can be reset.
+      createConnection: ((to: { host: string; port: string | number; servername?: string }) => {
+        line = tcp({ host: to.host, port: Number(to.port) });
+        return this.deps.origin.startsWith("https:") ? tls({ ...to, path: undefined, socket: line, servername: to.servername ?? (isIP(to.host) ? "" : to.host) } as ConnectionOptions) : line;
+      }) as never });
+    if (line) lines.set(socket, line);
+    return socket;
   }
   read<T>(path: string): Promise<T> { return this.exchange(path, {}, this.deps.timeoutMs ?? 15_000); }
   /** An `UnreachableError` here says nothing about whether it was done. */
