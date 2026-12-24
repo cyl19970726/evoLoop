@@ -34,13 +34,19 @@ export async function plan(shadow: Shadow, base: string, wanted: Change[], now: 
   if (!wanted.length) return { result: now, changes: [], later: [] };
   const theirs = await shadow.withChanges(base, wanted.map(c => ({ path: c.path, before: c.after, after: c.before })));
   const merged = await shadow.plain(["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "-X", "no-renames", `--merge-base=${base}`, now, theirs], { answers: [0, 1] });
-  const [tree, ...conflicts] = fields(merged.text), later = new Set(conflicts.filter(Boolean)), by = new Map(wanted.map(c => [c.path, c]));
-  // A file in the place of a directory, or the other way round: the merge gives it another name (`dir~…`), and only that name is told.
-  for (const conflict of [...later]) if (!by.has(conflict)) for (const path of by.keys()) if (conflict.startsWith(`${path}~`)) later.add(path);
-  const differing = (await shadow.changes(now, tree!)).filter(c => by.has(c.path));
-  // Whatever a merge says, only what the Turn left is taken away.
-  for (const change of differing) if (!change.after && !alike(change.before, by.get(change.path)!.after)) later.add(change.path);
-  let changes = differing.filter(c => !later.has(c.path));
+  const [tree, ...conflicts] = fields(merged.text), by = new Map(wanted.map(c => [c.path, c])), later = new Set<string>();
+  const outcome = new Map((await shadow.changes(now, tree!)).map(c => [c.path, c])), since = new Map((await shadow.changes(base, now)).map(c => [c.path, c.after]));
+  // What a merge cannot settle it says in more than one way, some of them under names of its own (`dir~…` for a file in the place of a directory). So nothing it says
+  // is taken on trust: each file has to come out as one of two things that are known to be right, and stays as it is otherwise.
+  const strange = [...conflicts.filter(Boolean), ...outcome.keys()].filter(path => !by.has(path)), conflicted = new Set(conflicts);
+  const file = (entry: Entry) => !!entry?.mode.startsWith("100");
+  for (const [path, { before, after }] of by) {
+    const left = since.has(path) ? since.get(path)! : after, result = outcome.has(path) ? outcome.get(path)!.after : left;
+    if (alike(left, before)) { if (!alike(result, left)) later.add(path); continue; } // It is back already.
+    const taken = alike(left, after) && alike(result, before), both = !strange.length && [before, after, left, result].every(file) && !alike(result, left);
+    if (conflicted.has(path) || !taken && !both) later.add(path);
+  }
+  let changes = [...outcome.values()].filter(c => by.has(c.path) && !later.has(c.path));
   // Something no copy knows of stands where a file is to come back.
   const going = new Set(changes.filter(c => !c.after).map(c => c.path));
   for (const change of changes) if (!change.before && !await free(shadow.worktree, change.path, going)) later.add(change.path);
@@ -257,7 +263,9 @@ export class UndoJournal {
       if (!resume) for (const { path } of todo) await this.writable(path);
       for (const change of [...todo].sort((a, b) => Number(!!a.after) - Number(!!b.after) || (a.after ? 0 : b.path.length - a.path.length))) {
         await this.deps.beforeSwap?.(change.path);
-        const at = join(shadow.worktree, change.path), info = await entryAt(shadow.worktree, change.path), was = seen.get(change.path);
+        const at = join(shadow.worktree, change.path), found = await entryAt(shadow.worktree, change.path), was = seen.get(change.path);
+        // An empty directory in the place of a file that comes back is nothing, and goes.
+        const info = found?.isDirectory() && change.after && !was && await clear(at) ? null : found;
         if ((info?.mtimeMs ?? null) !== (was?.mtimeMs ?? null) || (info?.size ?? null) !== (was?.size ?? null)) {
           if (resume) { left.push(change.path); continue; }
           throw new DomainError("SCENE_CHANGED", "撤销的时候文件又变了，已经退回原样，请重新看一遍");
@@ -311,6 +319,14 @@ async function put(from: string, at: string): Promise<void> {
     const beside = `${at}.evoloop-scene`;
     try { if ((await lstat(from)).isSymbolicLink()) await symlink(await readlink(from), beside); else await copyFile(from, beside, constants.COPYFILE_FICLONE); await rename(beside, at); } catch (failure) { await rm(beside, { force: true }); throw failure; }
   }
+}
+/** Takes a directory away that has nothing but directories in it. */
+async function clear(at: string): Promise<boolean> {
+  const inside = await readdir(at, { withFileTypes: true, recursive: true });
+  if (!inside.every(item => item.isDirectory())) return false;
+  // One by one, so that a file somebody writes in there meanwhile stops it.
+  for (const dir of [...inside.map(item => join(item.parentPath, item.name)).sort((a, b) => b.length - a.length), at]) if (!await rmdir(dir).then(() => true, () => false)) return false;
+  return true;
 }
 async function drop(at: string, root: string): Promise<void> {
   await rm(at, { force: true });
