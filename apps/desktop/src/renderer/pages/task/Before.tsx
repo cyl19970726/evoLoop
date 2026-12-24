@@ -1,0 +1,68 @@
+/** 开工前: is it written down, and who does it and who tries it. A thing lacking has a way to have it filled in, or says nothing. */
+import { Check, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { unwritten, type Facts } from "./model";
+
+/** Words said to an agent from here: `to` its name, `send` resolves to why it did not get there, or null. */
+export interface Tell { to: string; send: (words: string) => Promise<string | null> }
+
+function Told({ tell, words, children }: { tell: Tell; words: string; children: ReactNode }) {
+  const [state, setState] = useState<"idle" | "sending" | "told">("idle"), [trouble, setTrouble] = useState<string | null>(null);
+  const press = async () => {
+    setState("sending"); setTrouble(null);
+    const why = await tell.send(words);
+    setState(why ? "idle" : "told"); setTrouble(why);
+  };
+  return (
+    <span className="flex flex-none items-center gap-2">
+      {trouble && <span role="alert" className="text-label text-warning">{trouble}</span>}
+      {state === "told" ? <span role="status" className="text-label text-text-secondary">说给{tell.to}了</span>
+        : <button type="button" disabled={state === "sending"} onClick={() => void press()} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
+    </span>
+  );
+}
+
+function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; words: string; end?: ReactNode }> }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-heading">{title}</h2>
+      <ul className="rounded-lg border border-border bg-card">
+        {rows.map((row, index) => (
+          <li key={index} className="flex min-h-[46px] items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">
+            {row.ok ? <Check size={16} aria-label="有了" className="flex-none text-(--role-green)" /> : <X size={16} aria-label="还缺" className="flex-none text-warning" />}
+            <span className="min-w-0 flex-1">{row.words}</span>
+            {row.end}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function Before({ detail, owner, trier, writer, leader }: {
+  detail: Facts; owner: string | null; trier: string | null;
+  /** Who fills in what is not written, and who sets work going; null: there is no such agent to tell. */
+  writer: Tell | null; leader: Tell | null;
+}) {
+  const missing = unwritten(detail), conditions = detail.proposal?.acceptanceItems?.length ?? 0;
+  const title = detail.task.title;
+  const written = [
+    ...conditions || detail.revision.acceptance.trim() ? [] : [{ ok: false, words: "还没写怎样算完成" }],
+    ...missing.map(item => ({ ok: false, words: `第 ${item.number} 条没写${item.missing === "how" ? "怎么试" : "应该看到什么"}` })),
+  ].map(row => ({ ...row, end: writer ? <Told tell={writer} words={`任务“${title}”${row.words}，请补上。`}>让{writer.to}补上</Told> : undefined }));
+  const who = [
+    owner ? { ok: true, words: `${owner}做` } : { ok: false, words: "还没定谁做" },
+    trier ? { ok: true, words: `${trier}来试` } : { ok: false, words: "还没定谁来试" },
+  ];
+  const lacking = written.length + who.filter(row => !row.ok).length;
+  return (
+    <div className="flex min-h-full flex-col gap-5">
+      <Group title="写清楚了吗" rows={written.length ? written : [{ ok: true, words: "怎样算完成写清了" }]} />
+      <Group title="谁来" rows={who} />
+      <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
+        {lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p> : <p className="flex-1 text-text-secondary">可以开工了</p>}
+        {!lacking && leader && <Told tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
+      </div>
+    </div>
+  );
+}

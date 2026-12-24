@@ -9,6 +9,7 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
+import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
@@ -46,6 +47,8 @@ export interface ResourceTypes {
    * here: a page that shows them asks again (`resource.refresh`), at most every 15 seconds, the service does not read more often itself.
    */
   taskPullRequests: PullRequestsView;
+  /** What waits in each Session's line: a Task sent back to its author stands here. */
+  sessionLines: { lines: Array<{ entries: SessionLineEntry[] }> };
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
@@ -85,7 +88,7 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone", "sessionLines"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
 export const objectNames = ["task", "taskAssignment", "taskPullRequests", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];

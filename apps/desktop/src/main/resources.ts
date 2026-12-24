@@ -82,6 +82,7 @@ export const sources: Record<ResourceName, Source> = {
   taskAssignment: { read: async (api, projectId, id) => ({ assignment: await api.read(projectPath(projectId, `/tasks/${id}/assignment`)) }) },
   taskPullRequests: { read: from(id => `/tasks/${id}/pull-requests`) },
   documents: { read: from(() => "/documents?limit=100") },
+  sessionLines: { read: from(() => "/session-lines") },
   document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
   goals: { read: readGoals },
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },

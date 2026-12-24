@@ -20,7 +20,7 @@ const team = useResource("team");             // 团队里的智能体
 
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
-| `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`document`、`goal`、`seat` | 要（前三个用任务 ID，`seat` 用席位 ID） |
+| `decisions`、`team`、`sessionLines`（排在各会话里的活，只在要核实退回时读） | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`document`、`goal`、`seat` | 要（前三个用任务 ID，`seat` 用席位 ID） |
 | 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
 
 列表一次读多少（按编号排的，第一页不是最新的）：

@@ -1,0 +1,124 @@
+/**
+ * Which of the four times a Task is at, the five steps at the head of its page, and the places somebody is asked to look at. Worked out
+ * from the stored facts only: what is not stored is not said.
+ */
+import { acceptanceConditions, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
+
+export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
+
+/** One thing to try. `how` alone where the Task was written as free text. */
+export interface Place { number: number; how: string; expect: string | null; mine: "passed" | "failed" | null; /** What I said was wrong. */ said: string | null }
+
+export interface Step {
+  name: "写清" | "做" | "试" | "上线" | "真用过";
+  state: "done" | "now" | "ahead";
+  /** Whose turn colours it: the person's, an agent's, or nobody's. */
+  tone: "yours" | "working" | "idle";
+  note: string;
+  /** For a note that ends in a time: since when. */
+  since: string | null;
+}
+
+export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">;
+
+const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
+  items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
+
+/** The delivery of the Task as it is written now; an older one says nothing about it. */
+export function currentDelivery(detail: Facts): Delivery | null {
+  const last = newest(detail.deliveries);
+  return last && last.taskRevisionId === detail.revision.id ? last : null;
+}
+
+const onDelivery = (detail: Facts, delivery: Delivery | null): ConsumerObservation[] =>
+  delivery ? (detail.observations ?? []).filter(item => item.deliveryId === delivery.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) : [];
+
+/** Sent back: somebody who tried it said a thing is wrong. */
+const sentBack = (seen: readonly ConsumerObservation[]): boolean => seen.some(item => item.result === "failed");
+
+/** The one asked to accept it is the person here. */
+export const asksMe = (detail: Facts, me: string): boolean =>
+  detail.proposal?.consumer === me && detail.proposal.acceptanceMode !== "independent_agent";
+
+const accepted = (seen: readonly ConsumerObservation[], consumer: string | undefined): boolean =>
+  seen.filter(item => !consumer || item.observer === consumer).at(-1)?.result === "used";
+
+export function phaseOf(detail: Facts, me: string): Phase {
+  const { task, completion } = detail;
+  if (task.state === "cancelled") return "cancelled";
+  if (task.state === "done" || completion?.handedOver) return "done";
+  const delivery = currentDelivery(detail);
+  if (delivery?.technicalResult === "passed") {
+    const seen = onDelivery(detail, delivery);
+    if (asksMe(detail, me) && !sentBack(seen) && !accepted(seen, me)) return "review";
+  }
+  return task.state === "todo" && !detail.deliveries?.length ? "draft" : "doing";
+}
+
+/** What there is to try, with what I have already said of each on the delivery that waits. */
+export function placesOf(detail: Facts, me: string): Place[] {
+  const conditions = acceptanceConditions(detail.revision.acceptance), written = detail.proposal?.acceptanceItems;
+  const items = written && (!conditions.length || written.length === conditions.length)
+    ? written.map(item => ({ how: item.how ?? "", expect: item.expect ?? null }))
+    : conditions.map(condition => ({ how: condition, expect: null }));
+  const mine = onDelivery(detail, currentDelivery(detail)).filter(item => item.observer === me);
+  return items.map((item, index) => {
+    // The last time it was looked at counts; a record that left it unchecked says nothing of it.
+    const last = mine.map(record => record.conditionReview?.results[index]).filter(result => result && result.result !== "notChecked").at(-1);
+    return { number: index + 1, ...item, mine: last?.result === "passed" ? "passed" : last?.result === "failed" ? "failed" : null,
+      said: last?.result === "failed" ? last.reason : null };
+  });
+}
+
+/** Which of the written conditions still lack a side: the Task cannot start with these. */
+export const unwritten = (detail: Facts): Array<{ number: number; missing: "how" | "expect" }> =>
+  (detail.proposal?.acceptanceItems ?? []).flatMap((item, index) => [
+    ...item.how ? [] : [{ number: index + 1, missing: "how" as const }],
+    ...item.expect ? [] : [{ number: index + 1, missing: "expect" as const }],
+  ]);
+
+/** What others saw of this delivery: not me. */
+export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
+  onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
+
+/** `name`: how to call an identity or a role. */
+export function stepsOf(detail: Facts, me: string, name: (id: string) => string): Step[] {
+  const { task, revision, proposal, completion } = detail, phase = phaseOf(detail, me);
+  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
+  const steps: Step[] = [];
+  const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
+    steps.push({ name: step, state, note, tone, since });
+  const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
+
+  if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
+  else add("写清", "done", "", "idle", revision.createdAt);
+
+  const made = !!delivery && delivery.technicalResult === "passed" && !sentBack(seen);
+  const pull = completion?.pullRequest ?? null;
+  if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
+  else if (phase === "doing") add("做", "now", sentBack(seen) ? `${owner}要改` : delivery ? `${owner}，检查没过` : owner, "working");
+  else add("做", "ahead", owner);
+
+  const tried = !!delivery && accepted(seen, proposal?.consumer);
+  const trier = proposal?.consumer ? name(proposal.consumer) : "";
+  if (tried || phase === "done") add("试", "done", trier);
+  else if (phase === "review") add("试", "now", "等你看", "yours", delivery!.createdAt);
+  else if (made) add("试", "now", trier ? `等${trier}看` : "等验收", "working", delivery!.createdAt);
+  else add("试", "ahead", trier);
+
+  // Only for work that goes through a pull request.
+  if (pull) {
+    const merged = completion?.fact?.state === "merged" || task.state === "done";
+    add("上线", merged ? "done" : tried ? "now" : "ahead", merged ? "" : tried ? "等合并" : "", tried && !merged ? "working" : "idle");
+  }
+
+  if ((completion?.boundary ?? proposal?.completionBoundary) === "used") {
+    const records = (completion?.liveUse?.records ?? []).filter(record => !delivery || record.deliveryId === delivery.id);
+    const good = records.filter(record => record.result === "good").at(-1), bad = records.some(record => record.result === "bad");
+    const plan = completion?.liveUse?.plan ?? null;
+    if (good && !bad) add("真用过", "done", "", "idle", good.usedAt);
+    else if (completion?.handedOver) add("真用过", "now", plan ? plan.by === me ? "等你用" : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me ? "yours" : "working", completion.handedOver.handedOverAt);
+    else add("真用过", "ahead", bad ? "上次不好用" : plan ? plan.by === me ? "你" : name(plan.by) : "");
+  }
+  return steps;
+}
