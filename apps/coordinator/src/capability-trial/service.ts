@@ -3,7 +3,8 @@
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { browserSkill, capabilities, capabilityName, orderedCapabilities, type Capability, type CapabilityKey, type CapabilityResult, type CapabilityStanding,
-  type CapabilityTarget, type CapabilityTrial, type CapabilityTrialRequest, type CapabilityView, type CapabilityWayOut } from "@evoloop/contracts/capabilities";
+  type CapabilityTarget, type CapabilityTrial, type CapabilityView, type CapabilityWayOut } from "@evoloop/contracts/capabilities";
+import type { CapabilityTrialRequest } from "@evoloop/contracts/capability-requests";
 import { sessionProvider, type CapabilityTrialTurnResult, type RuntimeProvider, type RuntimeSessionRecord, type RuntimeUsage } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";
 import * as store from "@evoloop/adapter-postgres/capability-trials";

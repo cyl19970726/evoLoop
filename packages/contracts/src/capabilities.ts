@@ -98,12 +98,3 @@ export interface CapabilityView {
   /** Other Sessions whose own results cover everything needed; read only when something is missing. */
   others: Array<{ sessionId: string; roleId: string }>;
 }
-
-const id = z.uuid();
-export const capabilityViewQuerySchema = z.strictObject({ roleId: id.optional(), sessionId: id.optional(), taskId: id.optional() })
-  .refine(value => !!value.roleId !== !!value.sessionId, "Name a Role or a Session, one of the two");
-export const capabilityTrialsQuerySchema = z.strictObject({ roleId: id.optional(), limit: z.coerce.number().int().min(1).max(100).default(20) });
-/** `operationId` is the trial's id: the same request sent twice is one trial. Without `capabilities`: what the Role and the Task need. */
-export const capabilityTrialRequestSchema = z.strictObject({ operationId: id, roleId: id.optional(), sessionId: id.optional(), taskId: id.optional(),
-  capabilities: capabilityNeedsSchema.optional() }).refine(value => !!value.roleId !== !!value.sessionId, "Name a Role or a Session, one of the two");
-export type CapabilityTrialRequest = z.infer<typeof capabilityTrialRequestSchema>;

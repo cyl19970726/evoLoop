@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
-import { capabilityTrialRequestSchema, capabilityTrialsQuerySchema, capabilityViewQuerySchema } from "@evoloop/contracts/capabilities";
+import { capabilityTrialRequestSchema, capabilityTrialsQuerySchema, capabilityViewQuerySchema } from "@evoloop/contracts/capability-requests";
 import type { CapabilityTrialService } from "./service.js";
 
 /**
