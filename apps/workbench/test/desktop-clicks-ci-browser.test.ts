@@ -1582,8 +1582,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
 test("the Task page: what was handed in opens, the times are the ones that happened, and Esc goes back", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const map = goalMap(1), documentId = uuid(701), title = "把导出改对，" + "并且每一笔都要和银行到账对得上，".repeat(8) + "差一分钱也要说清";
-  map.tasks = [{ ...map.tasks[0]!, id: taskId, title: "把导出改对", place: "waiting_you", forYou: true, closed: false, goalId: null, stageId: null }];
+  const map = waitingMap(), documentId = uuid(701), title = "把导出改对，" + "并且每一笔都要和银行到账对得上，".repeat(8) + "差一分钱也要说清";
   const detail = (more: Record<string, unknown> = {}, delivery: Record<string, unknown> = {}) => ({
     task: { id: taskId, title, state: "in_progress", owner: uuid(100), content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 3 },
     revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 甲", createdAt: at(9), basisSetId: null }, basis: null,
