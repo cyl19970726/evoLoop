@@ -1673,14 +1673,22 @@ async function shutdown() {
     await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); ordinarySealPump.stop(); await managed?.stop();
     await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
   finally {
-    // Keep the coordinator lease while a native child may still be alive.
+    // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
     if (runner) await runner.stop();
     try { await lease.release(); } finally { await pool.end(); }
   }
 }
-process.once("SIGINT", () => void shutdown());
-process.once("SIGTERM", () => void shutdown());
+/**
+ * A stop that failed is said and ends the process. A child that outlived SIGKILL for 2 seconds comes here too: the lease is not given back then,
+ * but it goes with the database connection when this process ends, so another service may start while that child is still there.
+ */
+const stopOnSignal = () => void shutdown().catch(error => {
+  console.error(`The service did not stop cleanly: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}. Exiting anyway; check for engine processes left behind before starting it again.`);
+  process.exit(1);
+});
+process.once("SIGINT", stopOnSignal);
+process.once("SIGTERM", stopOnSignal);
 try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw

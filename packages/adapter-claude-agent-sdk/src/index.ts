@@ -1053,7 +1053,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     for (const trial of trials) trial.stop();
     if (!await settledWithin(Promise.allSettled(turns.map(live => live.done)), 3_000))
       for (const live of turns) if (live.child) signalGroup(live.child, "SIGKILL");
-    // The caller gives up the instance after this. A trial that is still running then must keep it from doing so.
+    // The caller gives up the instance after this. A trial that is still running then is an error it has to hear of.
     const left = (await Promise.all(trials.map(trial => trial.gone))).includes(false);
     if (wasReady) for (const listener of this.disconnects) { try { listener("adapter closed"); } catch { /* teardown continues */ } }
     if (left) throw new RuntimeUnknownError("close", null, "a trial's process did not exit");
