@@ -3,7 +3,10 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 
-export interface ServerSide { send(bytes: Uint8Array): void; close(): void; onData(take: (bytes: Buffer) => void): void; onClose(done: () => void): void }
+export interface ServerSide {
+  /** False: what was sent has not left yet; `onDrain` says when it has. */
+  send(bytes: Uint8Array): boolean; onDrain(done: () => void): void; close(): void; onData(take: (bytes: Buffer) => void): void; onClose(done: () => void): void;
+}
 
 export function accept(request: IncomingMessage, socket: Duplex): ServerSide {
   const key = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
@@ -14,7 +17,7 @@ export function accept(request: IncomingMessage, socket: Duplex): ServerSide {
     head[0] = 0x80 | opcode;
     head[1] = long === 8 ? 127 : long === 2 ? 126 : payload.length;
     if (long === 2) head.writeUInt16BE(payload.length, 2); else if (long === 8) head.writeBigUInt64BE(BigInt(payload.length), 2);
-    if (!socket.destroyed && socket.writable) socket.write(Buffer.concat([head, payload]));
+    return !socket.destroyed && socket.writable ? socket.write(Buffer.concat([head, payload])) : true;
   };
   socket.on("data", chunk => {
     held = Buffer.concat([held, chunk]);
@@ -30,6 +33,8 @@ export function accept(request: IncomingMessage, socket: Duplex): ServerSide {
     }
   });
   socket.on("error", () => socket.destroy());
+  // Cut off without a word of closing: the other side is gone all the same.
+  socket.on("end", () => socket.end());
   socket.on("close", () => closed());
-  return { send: bytes => frame(2, bytes), close: () => { frame(8, Buffer.from([3, 232])); socket.end(); }, onData: next => { take = next; }, onClose: done => { closed = done; } };
+  return { send: bytes => frame(2, bytes), onDrain: done => { socket.once("drain", done); }, close: () => { frame(8, Buffer.from([3, 232])); socket.end(); }, onData: next => { take = next; }, onClose: done => { closed = done; } };
 }

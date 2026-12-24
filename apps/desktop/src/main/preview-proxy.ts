@@ -5,9 +5,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { BlockList, connect, isIP, isIPv4, type Socket } from "node:net";
-import type { Duplex } from "node:stream";
+import { pipeline, type Duplex } from "node:stream";
 
 export interface ProxyDeps {
   /** A connection to a port of the service's machine; rejects when it is not given. */
@@ -27,10 +27,13 @@ export function isLocalName(host: string): boolean {
 /** This computer, the networks around it, and whatever is not a single machine outside. */
 const inside = new BlockList();
 for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 3]] as const) inside.addSubnet(net, bits, "ipv4");
-for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) inside.addSubnet(net, bits, "ipv6");
+// The last three carry an IPv4 address inside them, which can be one of this network's.
+for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2002::", 16]] as const) inside.addSubnet(net, bits, "ipv6");
 export const isPrivate = (address: string): boolean => inside.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");
 
 const onward = (headers: IncomingHttpHeaders): IncomingHttpHeaders => Object.fromEntries(Object.entries(headers).filter(([name]) => !name.startsWith("proxy-")));
+/** A page in a sandbox without `allow-modals` cannot open the print dialog, and neither can a frame inside it. Nothing else is taken from it. */
+const sealed = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-pointer-lock allow-orientation-lock allow-presentation allow-downloads allow-top-navigation allow-storage-access-by-user-activation";
 const escape = (text: string) => text.replace(/[&<>]/g, mark => mark === "&" ? "&amp;" : mark === "<" ? "&lt;" : "&gt;");
 
 export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
@@ -49,8 +52,14 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   const forward = (incoming: IncomingMessage, response: ServerResponse, to: URL, again: boolean) => {
     const bodiless = incoming.method === "GET" || incoming.method === "HEAD";
     const out = send({ agent, host: "localhost", port: Number(to.port || 80), method: incoming.method, path: to.pathname + to.search, headers: onward(incoming.headers), setHost: false }, answer => {
-      response.writeHead(answer.statusCode!, answer.headers);
-      answer.pipe(response);
+      const own = answer.headers["content-security-policy"];
+      // Two lines of it: a page is bound by both, its own and ours.
+      const headers = { ...answer.headers, "content-security-policy": own === undefined ? sealed : [own, sealed] } as OutgoingHttpHeaders;
+      // What a server says may not be sayable again (a status of two digits): that is its failure, not ours.
+      try { response.writeHead(answer.statusCode!, headers); }
+      catch { answer.destroy(); return refuse(response, `${to.host} 回的内容读不懂，没有显示。`); }
+      // A server that goes away in the middle ends the page's answer too, or the page would wait for the rest for good.
+      pipeline(answer, response, () => undefined);
     });
     out.on("error", () => {
       // A kept connection the server had closed meanwhile: once more, on a new one.

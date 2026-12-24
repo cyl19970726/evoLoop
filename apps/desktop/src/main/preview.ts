@@ -3,7 +3,7 @@
  * that it can ask nothing of this application; every permission refused, no window opened, nothing downloaded; and no way out but its proxy
  * (main/preview-proxy.ts). It lies over our page, where the page says; what has to lie on top of it asks for a still picture first.
  */
-import { BrowserWindow, session as sessions, WebContentsView } from "electron";
+import { BrowserWindow, session as sessions, WebContentsView, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
@@ -12,6 +12,16 @@ import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 
 /** Views not on screen are kept, so that coming back finds the page as it was; only so many. */
 const kept = 4;
+/** A page whose own thread does not answer within this is taken for stuck. */
+const answerMs = 3000;
+/** Over http the proxy's header keeps the print dialog shut (preview-proxy.ts); this does it for a server of this machine spoken to in https. */
+const unprintable = 'Object.defineProperty(window, "print", { value: () => undefined, writable: false, configurable: false });';
+
+/** `undefined` when it failed, or did not come in time. */
+const soon = <T>(work: Promise<T>, ms = answerMs): Promise<T | undefined> => new Promise(done => {
+  const late = setTimeout(() => done(undefined), ms);
+  work.then(value => { clearTimeout(late); done(value); }, () => { clearTimeout(late); done(undefined); });
+});
 
 interface Entry {
   spaceId: string; sessionId: string; state: PreviewState; listeners: Set<(state: PreviewState) => void>;
@@ -79,7 +89,10 @@ export class Previews implements PreviewHost {
 
   show(spaceId: string, sessionId: string, { port, rect, width }: { port: number; rect: PreviewRect; width: number | null }): void {
     const entry = this.entry(spaceId, sessionId), turn = ++entry.turn;
+    const back = !entry.shown && !!entry.view;
     entry.place = { rect, width }; entry.shown = true; entry.used = Date.now();
+    // Opened again: a page that got stuck meanwhile would stand there for good.
+    if (back) void this.revive(entry).catch(() => undefined);
     void this.make(entry).then(({ view }) => {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
@@ -98,17 +111,37 @@ export class Previews implements PreviewHost {
 
   go(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): void {
     const entry = this.entry(spaceId, sessionId);
-    void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
+    void this.revive(entry).then(() => this.make(entry)).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
   }
   back(spaceId: string, sessionId: string): void {
     const history = this.found(spaceId, sessionId)?.view?.webContents.navigationHistory;
-    if (history?.canGoBack()) history.goBack();
+    // Not onto the empty page the view started with.
+    if (history?.canGoBack() && local(history.getEntryAtIndex(history.getActiveIndex() - 1)?.url ?? "")) history.goBack();
   }
   reload(spaceId: string, sessionId: string): void {
     const entry = this.found(spaceId, sessionId);
-    if (!entry?.view || entry.state.port === null) return;
-    // After a failure there is no page to read again: the address is asked for anew.
-    if (entry.state.state === "failed") this.load(entry, entry.state.port, entry.state.path); else entry.view.webContents.reload();
+    if (!entry || entry.state.port === null) return;
+    void this.revive(entry).then(async revived => {
+      if (revived) return;
+      const had = !!entry.view, { view } = await this.make(entry), { port, path, state } = entry.state;
+      if (entry.gone || port === null) return;
+      // After a failure there is no page to read again, and after a view was given up there is none at all: the address is asked for anew.
+      if (!had || state === "failed") { if (entry.shown) { this.put(entry); view.setVisible(true); } this.load(entry, port, path); } else view.webContents.reload();
+    }).catch(() => undefined);
+  }
+  /** A page that no longer answers can be neither left nor read again: its process is ended and the view made anew, at the same address. */
+  private async revive(entry: Entry): Promise<boolean> {
+    const view = entry.view;
+    if (!view) return false;
+    const answers = await soon(view.webContents.mainFrame.executeJavaScript("0").then(() => true, () => true));
+    if (answers || entry.view !== view) return false;
+    const { port, path } = entry.state;
+    this.giveUp(entry);
+    const made = await this.make(entry);
+    if (entry.gone) return true;
+    if (entry.shown) { this.put(entry); made.view.setVisible(true); }
+    if (port !== null) this.load(entry, port, path);
+    return true;
   }
   live(spaceId: string, sessionId: string): void {
     const entry = this.found(spaceId, sessionId);
@@ -120,8 +153,8 @@ export class Previews implements PreviewHost {
     const entry = this.found(spaceId, sessionId), view = entry?.view;
     if (!entry || !view || !entry.shown) return null;
     try {
-      const image = await view.webContents.capturePage(), bounds = view.getBounds(), zoom = view.webContents.getZoomFactor();
-      if (image.isEmpty() || !entry.shown) return null;
+      const image = await soon(view.webContents.capturePage()), bounds = view.getBounds(), zoom = view.webContents.getZoomFactor();
+      if (!image || image.isEmpty() || !entry.shown) return null;
       view.setVisible(false);
       return { image: image.toDataURL(), width: Math.round(bounds.width / zoom), height: Math.round(bounds.height / zoom) };
     } catch { return null; }
@@ -130,6 +163,10 @@ export class Previews implements PreviewHost {
   async at(spaceId: string, sessionId: string, point: { x: number; y: number }): Promise<PickedElement | null> {
     const contents = this.found(spaceId, sessionId)?.view?.webContents;
     if (!contents) return null;
+    // A page stuck in a loop answers none of this.
+    return await soon(this.pick(contents, point)) ?? null;
+  }
+  private async pick(contents: WebContents, point: { x: number; y: number }): Promise<PickedElement | null> {
     try {
       if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
       const ask = (method: string, params?: object) => contents.debugger.sendCommand(method, params) as Promise<any>;
@@ -156,13 +193,16 @@ export class Previews implements PreviewHost {
   /** The page and what it holds go; where it was, and who listens, stay. */
   private giveUp(entry: Entry): void {
     const view = entry.view;
+    // First, so that what the old view still says is not taken for the page's.
+    entry.view = null;
     if (view) {
       const window = this.deps.window();
       if (window && !window.isDestroyed()) window.contentView.removeChildView(view);
-      if (!view.webContents.isDestroyed()) view.webContents.close();
+      // A renderer stuck in a loop does not close when asked.
+      if (!view.webContents.isDestroyed()) { view.webContents.forcefullyCrashRenderer(); view.webContents.close(); }
     }
     entry.proxy?.close();
-    entry.view = null; entry.proxy = null; entry.made = null; entry.asked = null;
+    entry.proxy = null; entry.made = null; entry.asked = null;
   }
   private trim(): void {
     const idle = [...this.entries].filter(([, entry]) => entry.view && !entry.shown).sort(([, a], [, b]) => a.used - b.used);
@@ -185,6 +225,10 @@ export class Previews implements PreviewHost {
       view.setVisible(false);
       view.setBackgroundColor("#ffffff");
       this.wire(entry, view, proxy);
+      // There is no process to tell anything before the first page.
+      await soon(view.webContents.loadURL("about:blank"));
+      view.webContents.debugger.attach("1.3");
+      await soon(view.webContents.debugger.sendCommand("Page.enable").then(() => view.webContents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: unprintable })));
       if (entry.gone) { view.webContents.close(); proxy.close(); throw new Error("gone"); }
       entry.view = view; entry.proxy = proxy;
       this.deps.window()?.contentView.addChildView(view);
@@ -194,6 +238,7 @@ export class Previews implements PreviewHost {
 
   private wire(entry: Entry, view: WebContentsView, proxy: PreviewProxy): void {
     const contents = view.webContents;
+    const say = (more: Partial<PreviewState>) => { if (entry.view === view) this.tell(entry, more); };
     // Traffic that does not go through the proxy does not go at all.
     contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     contents.on("login", (event, _details, auth, callback) => {
@@ -202,30 +247,38 @@ export class Previews implements PreviewHost {
       callback(proxy.user, proxy.password);
     });
     // A page that goes outside is not followed, and no browser is opened for it: the person is told, and may open it.
-    const stay = (url: string) => this.tell(entry, { external: outside(url), message: "页面要打开外面的地址，预览里不开。" });
+    const stay = (url: string) => say({ external: outside(url), message: "页面要打开外面的地址，预览里不开。" });
     contents.on("will-navigate", event => { if (!local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.on("will-redirect", event => { if (event.isMainFrame && !local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.setWindowOpenHandler(({ url }) => { if (local(url)) void contents.loadURL(url).catch(() => undefined); else stay(url); return { action: "deny" }; });
     contents.on("will-attach-webview", event => event.preventDefault());
+    // A site that asks who this computer is gets no certificate; left alone, the first one found would be given.
+    contents.on("select-client-certificate", (event, _url, _list, answer) => { event.preventDefault(); (answer as () => void)(); });
+    // Seen only when somebody clicks or types into it. Not made anew at once: a page that loops as it loads would do so for ever.
+    contents.on("unresponsive", () => {
+      if (entry.view !== view) return;
+      this.giveUp(entry);
+      this.tell(entry, { state: "failed", message: "页面没有响应，已经停掉。点刷新重开。" });
+    });
     const where = (value: string) => { const url = local(value); return url ? { port: Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
       entry.refusal = null;
-      this.tell(entry, { state: "loading", message: null, external: null });
+      say({ state: "loading", message: null, external: null });
     });
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
-      this.tell(entry, { ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
       this.put(entry);
     });
-    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) this.tell(entry, where(url)); });
-    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") this.tell(entry, { state: "ready" }); });
+    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say(where(url)); });
+    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") say({ state: "ready" }); });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
-      if (isMainFrame && code !== -3) this.tell(entry, { state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
+      if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
-    contents.on("page-title-updated", (_event, title) => this.tell(entry, { title: title.slice(0, 200) }));
-    contents.on("render-process-gone", () => this.tell(entry, { state: "failed", message: "这个页面崩了。" }));
+    contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
+    contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
