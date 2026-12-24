@@ -20,10 +20,22 @@ export interface GoalMapTask {
   owner: string | null;
   /** It waits for the person signed in here. */
   forYou: boolean;
+  /** The Task is closed: in `handed_over` it tells those somebody is still to use from those closed without a record of use. */
+  closed: boolean;
+  /** Handed over, open, and somebody is to use it: by when. */
+  useDueAt: string | null;
+  /** The Session that does it now. */
+  sessionId: string | null;
+  /** The address of the pull request the current Delivery names. Whether it was merged is not said here. */
+  pullRequest: string | null;
 }
-export interface GoalMapStage { id: string; goalId: string; name: string; dueOn: string | null; status: StageStatus; statusLabel: string }
-export interface GoalMapGoal { id: string; outcome: string; /** The number of the business the goal looks at. There is no place to register one yet. */ measure: null }
-export interface GoalMap { asOf: string; goals: GoalMapGoal[]; stages: GoalMapStage[]; tasks: GoalMapTask[]; /** There are more Tasks than these: no number counted here is a total. */ truncated: boolean }
+export interface GoalMapStage { id: string; goalId: string; name: string; dueOn: string | null; status: StageStatus; statusLabel: string;
+  /** Where the goal stands now: at most one stage of it. */
+  current: boolean;
+  /** It is due, and the one signed in here may look back at it. */
+  reviewForYou: boolean }
+export interface GoalMapGoal { id: string; /** The whole text; its first line is the title. */ outcome: string; /** The number of the business the goal looks at. There is no place to register one yet. */ measure: null }
+export interface GoalMap { asOf: string; /** The day it is in `timeZone`, YYYY-MM-DD. */ today: string; timeZone: string; goals: GoalMapGoal[]; stages: GoalMapStage[]; tasks: GoalMapTask[]; /** There are more Tasks than these: no number counted here is a total. */ truncated: boolean }
 
 /** The places a Task is still on its way in, in the order they are listed; then those where the work is over. */
 export const openPlaces = ["waiting_you", "waiting_other", "rework", "doing", "not_started"] as const satisfies readonly TaskPlace[];
@@ -34,3 +46,5 @@ export const placeNames: Record<TaskPlace, string> = {
 const open: ReadonlySet<TaskPlace> = new Set(openPlaces);
 /** How many Tasks are not finished. Null: not all of them were read, so there is no number. */
 export const openCount = (map: GoalMap): number | null => map.truncated ? null : map.tasks.filter(task => open.has(task.place)).length;
+/** The first line there is, without the marks of a heading. */
+export const goalTitle = (goal: Pick<GoalMapGoal, "outcome">): string => goal.outcome.split("\n").map(line => line.replace(/^\s*#+\s*/, "").trim()).find(Boolean) ?? "";

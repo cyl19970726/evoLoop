@@ -1,0 +1,77 @@
+/** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
+import { memo } from "react";
+import { ChartNoAxesColumn } from "lucide-react";
+import { goalTitle, placeNames, type GoalMapTask } from "../../../shared/goal-map";
+import { since } from "../today/order";
+import { curve, square, type Box, type Numbers, type Overview } from "./layout";
+import { mark, noGoal, stroke } from "./look";
+
+export const at = ({ x, y, w, h }: Box) => ({ left: x, top: y, width: w, height: h });
+export const card = "absolute rounded-lg border border-line-strong bg-card";
+
+/** Used, handed over, and what is left, as parts of one line. */
+export function Bar({ numbers: { used, handedOver, all } }: { numbers: Numbers }) {
+  return (
+    <span role="img" aria-label={`${all} 件，真用过 ${used} 件，交了 ${handedOver} 件`} className="flex h-[7px] flex-none overflow-hidden rounded-[3px] bg-line-strong">
+      {all > 0 && <><span className="bg-(--role-green)" style={{ width: `${100 * used / all}%` }} /><span className="goal-stripes" style={{ width: `${100 * handedOver / all}%` }} /></>}
+    </span>
+  );
+}
+export const said = ({ used, handedOver, all }: Numbers): { words: string; none: boolean } =>
+  !all ? { words: "还没有任务", none: false } : used ? { words: `真用过 ${used}，交了 ${handedOver}，共 ${all}`, none: false } : { words: `${all} 件，还没有一件真用过`, none: true };
+/** What is written at the end of a line about a Task: who it waits for, or since when it stands there. */
+export const beside = (task: GoalMapTask, now: number): string => {
+  const long = task.since ? since(task.since, now) : "";
+  return task.place === "waiting_other" && task.waitingOn ? `等${task.waitingOn}${long ? ` ${long}` : ""}` : task.place === "handed_over" && task.forYou ? "等你去用" : long;
+};
+
+export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoal, onTask, onHover }: {
+  drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
+  onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
+}) {
+  const head = "absolute text-label text-muted-foreground";
+  return <>
+    <svg aria-hidden="true" width="1" height="1" className="absolute left-0 top-0 overflow-visible" fill="none">
+      {drawn.stems.map(line => <path key={line.key} d={curve(line)} stroke="var(--border-strong)" strokeWidth={line.width} />)}
+      {drawn.lines.map(line => <path key={line.key} className="goal-line" d={curve(line)} stroke={stroke[line.place!]} strokeWidth={line.width} strokeOpacity={line.place === "waiting_you" || line.place === "rework" ? .75 : .5} />)}
+    </svg>
+    <span className={head} style={at(drawn.heads.goals)}>目标</span>
+    <span className={head} style={at(drawn.heads.tasks)}>任务{truncated ? "" : `，${all} 件`}</span>
+    <span className={head} style={at(drawn.heads.places)}>停在哪</span>
+    <div className="absolute rounded-[10px] border border-line-strong bg-background/60" style={at(drawn.frame)} />
+    {drawn.rows.map(({ goal, card: box, tasksBox, squares, shown, numbers }) => {
+      const words = said(numbers), name = goal ? goalTitle(goal) : noGoal;
+      return (
+        <section key={goal?.id ?? ""} aria-label={name}>
+          <button type="button" aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
+            <span className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{name}</span>
+            <Bar numbers={numbers} />
+            <span className="flex items-center gap-2 text-label"><span className={`min-w-0 flex-1 truncate ${words.none ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
+              {goal && <span className="flex flex-none items-center gap-1.5 text-muted-foreground"><ChartNoAxesColumn size={14} aria-hidden="true" />还没数</span>}</span>
+          </button>
+          <div className={card} style={at(tasksBox)} />
+          <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{shown} 件任务</span>
+          {squares.map(({ task, x, y }) => (
+            <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeNames[task.place]}`}
+              onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
+              className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[task.place]}`} style={{ left: x, top: y, width: square, height: square }} />
+          ))}
+        </section>
+      );
+    })}
+    {drawn.places.map(({ place, box, count, rows, left }) => (
+      <section key={place} aria-label={`${placeNames[place]} ${count} 件`} className={`${card} flex flex-col px-3.5 py-2 ${place === "waiting_you" && count ? "border-warning" : ""}`} style={at(box)}>
+        <h2 className="flex h-6 flex-none items-center gap-2 text-[14.5px] font-semibold">
+          <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1">{placeNames[place]}</span><span className="text-label font-normal tabular-nums text-text-secondary">{count} 件</span>
+        </h2>
+        {place === "used" && <span aria-hidden="true" className="mt-1.5 flex h-1.5 overflow-hidden rounded-[3px] bg-line-strong"><span className="bg-(--role-green)" style={{ width: `${all ? 100 * count / all : 0}%` }} /></span>}
+        {rows.map(task => (
+          <button key={task.id} type="button" onClick={() => onTask(task)} className="group -mx-1.5 flex h-6 flex-none items-center gap-2.5 rounded-sm px-1.5 text-left text-[13.5px] text-text-secondary hover:bg-selected hover:text-foreground">
+            <span className="min-w-0 flex-1 truncate">{task.title}</span><span className="max-w-[45%] flex-none truncate text-caption tabular-nums text-muted-foreground">{beside(task, now)}</span>
+          </button>
+        ))}
+        {left > 0 && <span className="flex h-6 flex-none items-center text-label text-muted-foreground">还有 {left} 件</span>}
+      </section>
+    ))}
+  </>;
+});

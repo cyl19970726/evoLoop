@@ -28,6 +28,7 @@ try {
   console.log(`sidebar: ${await side()}`);
   await page.picture(join(out, "1-目标与任务.png"));
   const first = map.tasks.find(task => task.place === "waiting_you")!;
+  await page.press("列表"); await wait(600);
   await page.press(first.title); await page.until("在做");
   console.log(`on a Task: ${await side()}; the head says ${JSON.stringify(await page.read("document.querySelector('main header').innerText"))}`);
   await page.picture(join(out, "2-任务.png"));

@@ -17,7 +17,7 @@ const spread = mix.flatMap(([place, count]) => Array.from({ length: count }, () 
 export function goalMap(count = 300, now = Date.UTC(2026, 0, 15, 4)): GoalMap {
   const stages = goals.flatMap((_, goal) => Array.from({ length: 4 + goal % 3 }, (_, n) => {
     const status = statuses[(goal + n) % statuses.length]!;
-    return { id: uuid(7000 + goal * 10 + n), goalId: uuid(6000 + goal), name: `${things[(goal * 5 + n * 3) % things.length]!}做到能用`, dueOn: new Date(now + (n * 5 - 9) * 86_400_000).toISOString().slice(0, 10), status, statusLabel: stageStatusLabel[status] };
+    return { id: uuid(7000 + goal * 10 + n), goalId: uuid(6000 + goal), name: `${things[(goal * 5 + n * 3) % things.length]!}做到能用`, dueOn: new Date(now + (n * 5 - 9) * 86_400_000).toISOString().slice(0, 10), status, statusLabel: stageStatusLabel[status], current: n === 2, reviewForYou: status === "overdue_awaiting_review" && goal % 2 === 0 };
   }));
   const tasks = Array.from({ length: count }, (_, n): GoalMapTask => {
     // 37 and 100 have no common divisor: every hundred Tasks hold each place exactly as often as the mix says.
@@ -25,7 +25,9 @@ export function goalMap(count = 300, now = Date.UTC(2026, 0, 15, 4)): GoalMap {
     return { id: uuid(100_000 + n), title: `${things[n % things.length]!}，${doing[Math.floor(n / things.length) % doing.length]!}${n % 31 === 5 ? "，顺便把上一次没说清楚的几处例外情况也一起写进说明里" : ""}`,
       goalId: stage?.goalId ?? null, stageId: stage?.id ?? null, place, since: n % 29 === 3 ? null : new Date(now - (n * 53 % 300 + 1) * 3_600_000).toISOString(),
       waitingOn: place === "waiting_you" ? "项目所有者" : place === "waiting_other" ? n % 3 ? people[n % people.length]! : null : null, waitingTaskId: place === "waiting_other" && n % 3 === 0 ? uuid(100_000 + (n + 1) % count) : null,
-      owner: place === "not_started" && n % 2 ? null : uuid(100 + n % 3), forYou: place === "waiting_you" || place === "handed_over" && n % 40 === 1 };
+      owner: place === "not_started" && n % 2 ? null : uuid(100 + n % 3), forYou: place === "waiting_you" || place === "handed_over" && n % 40 === 1,
+      closed: place === "used" || place === "handed_over" && n % 4 !== 1, useDueAt: place === "handed_over" && n % 4 === 1 ? new Date(now + n % 9 * 86_400_000).toISOString() : null,
+      sessionId: place === "doing" ? uuid(200 + n % 3) : null, pullRequest: place !== "not_started" && n % 3 === 0 ? `https://github.com/example/example/pull/${100 + n}` : null };
   });
-  return { asOf: new Date(now).toISOString(), goals: goals.map((outcome, n) => ({ id: uuid(6000 + n), outcome, measure: null })), stages, tasks, truncated: false };
+  return { asOf: new Date(now).toISOString(), today: new Date(now).toISOString().slice(0, 10), timeZone: "UTC", goals: goals.map((outcome, n) => ({ id: uuid(6000 + n), outcome: n % 2 ? outcome : `${outcome}\n\n怎样算达成：连着两周没有人来问。`, measure: null })), stages, tasks, truncated: false };
 }

@@ -1,0 +1,16 @@
+/* 目标与任务: the ground of the canvas, and the few fills colour alone does not make. */
+.goal-ground { background-image: radial-gradient(circle, var(--border) 1px, transparent 1.4px); background-size: 22px 22px; }
+.goal-canvas { cursor: grab; touch-action: none; }
+.goal-canvas[data-dragging], .goal-canvas[data-dragging] * { cursor: grabbing !important; }
+.goal-canvas button { cursor: pointer; }
+/* Handed over is not used yet: an outline, and stripes in a bar. */
+.goal-handed { background: color-mix(in srgb, var(--role-green) 14%, var(--background)); }
+.goal-stripes { background: repeating-linear-gradient(115deg, var(--role-green) 0 2px, color-mix(in srgb, var(--role-green) 22%, var(--background)) 2px 6px); }
+.goal-square { transition: opacity 150ms ease-out, box-shadow 150ms ease-out; }
+.goal-square:hover, .goal-square:focus-visible { box-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--text); outline: none; }
+/* Something is lit up: the rest steps back. */
+[data-lit] .goal-square:not([data-on]), [data-lit] .goal-line { opacity: .16; }
+.goal-line { transition: opacity 150ms ease-out; }
+@keyframes goal-in { from { opacity: 0; } }
+.goal-in { animation: goal-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .goal-in { animation: none; } .goal-square, .goal-line { transition: none; } }

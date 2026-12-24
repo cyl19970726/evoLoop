@@ -32,10 +32,10 @@ const readGoals: Source["read"] = async (api, projectId) => {
   }
   return { items, nextCursor: next };
 };
-/** The milestones judge "overdue" by the day of the project's zone. */
-const readMilestones: Source["read"] = async (api, projectId) => {
+/** What is overdue, and which stage a goal stands at, go by the day of the project's zone. */
+const inZone = (path: string): Source["read"] => async (api, projectId) => {
   const zone = await readZone(api, projectId) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return api.read(projectPath(projectId, `/stages/milestones?timeZone=${encodeURIComponent(zone)}`));
+  return api.read(projectPath(projectId, `${path}?timeZone=${encodeURIComponent(zone)}`));
 };
 const readSeat: Source["read"] = async (api, projectId, id) => {
   const at = <T>(rest: string) => api.read<T>(projectPath(projectId, `/seats/${id}${rest}`));
@@ -86,9 +86,9 @@ export const sources: Record<ResourceName, Source> = {
   goals: { read: readGoals },
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },
   stages: { read: from(() => "/stages") },
-  milestones: { read: readMilestones },
+  milestones: { read: inZone("/stages/milestones") },
   // A service from before it has no such path: `HTTP_404`.
-  goalMap: { read: from(() => "/goal-map") },
+  goalMap: { read: inZone("/goal-map") },
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   me: { read: readMe },
