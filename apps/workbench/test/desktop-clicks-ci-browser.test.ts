@@ -135,6 +135,8 @@ async function open(t: TestContext, dist: string, scene: Scene) {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),
     "resource:me": read({ mayRelease: true, mayMessage: true }),
+    // Read where the pages count what waits.
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], tasks: [], truncated: false }),
     "resource:zone": read({ timeZone: "Asia/Shanghai" }),
     [`resource:recovery:${sessionId}`]: read(scene.recovery ?? { gate: null, hold: null }),
     [`resource:inputs:${sessionId}`]: read([]),
@@ -1566,9 +1568,10 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     assert.equal(await list.count(), 0);
     await stuck.click();
     await list.waitFor({ timeout: 3_000 });
+    await stood(page);
 
     // What is lit is in the window, beside the list.
-    await list.getByRole("button", { name: /件等你/ }).click();
+    await list.getByRole("button", { name: /件等你(?!去)/ }).click();
     await zoomed(page, percent => percent < 80, "all of it, for what is lit");
     await page.waitForTimeout(400);
     const edge = (await list.boundingBox())!.x, lit = await page.locator(".goal-square[data-on]").all();
