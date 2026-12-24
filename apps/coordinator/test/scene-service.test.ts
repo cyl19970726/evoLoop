@@ -2,57 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import Fastify from "fastify";
-import type { Principal } from "@evoloop/contracts";
-import { DomainError } from "@evoloop/contracts/ports";
-import { RuntimeNotSentError, RuntimeUnknownError, type RuntimeBinding } from "@evoloop/contracts/runtime";
+import test from "node:test";
+import { RuntimeNotSentError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
-import { SessionSteerLock } from "../src/runtime/session-steer-lock.js";
 import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { followRuntimes } from "../src/scene/compose.js";
-import { registerSceneRoutes } from "../src/scene/routes.js";
 import { withTurnCopies } from "../src/scene/runtime.js";
-import { SceneService, type SceneChanged, type SceneDeps } from "../src/scene/service.js";
-import { lines, sceneWorld } from "./scene-fixture.js";
-
-const projectId = randomUUID(), own = randomUUID(), team = randomUUID();
-const who = (actorId: string, over: Partial<Principal> = {}): Principal => ({ actorId, identityKind: "human", projectIds: [projectId], permissions: ["session"], ...over } as Principal);
-const owner = who("owner");
-type Work = (turnId: string) => void | Promise<void>;
-/** An engine as the adapters are: a class with private fields whose methods call each other. */
-class FakeEngine {
-  #turns = 0; calls: unknown[][] = []; work: Work = () => {}; fail: Error | null = null;
-  async startConversationTurn(...args: unknown[]) { this.calls.push(args); if (this.fail) throw this.fail; const id = `turn-${++this.#turns}`; await this.work(id); return { id }; }
-  async startTurn(...args: unknown[]) { return this.startConversationTurn(...args); }
-  async startConnectorTurn(...args: unknown[]) { return this.startConversationTurn(...args); }
-  async steerTurn(...args: unknown[]) { this.calls.push(args); return { id: `turn-${this.#turns}` }; }
-}
-async function world(t: TestContext, files?: Record<string, string>, over: Partial<SceneDeps> = {}) {
-  const repo = sceneWorld(t, files), root = join(repo.root, "copies"), lock = new SessionSteerLock(), busy = { now: null as "working" | "unknown" | null }, notes: string[] = [];
-  const deps: SceneDeps = { root, session: async (_p, id) => id === own || id === team ? { cwd: repo.wt } : null, own: (p, id) => p === projectId && id === own ? { worktree: repo.wt, base: "main" } : null,
-    isOwner: async (_p, actor) => actor === "owner", canWrite: () => true, lock: (p, s) => lock.tryAcquire(p, s), busy: async () => busy.now, shared: async () => false, turnDiff: async () => ({ reason: "没有记录到改动" }),
-    commands: async () => [], redact: text => text.replace(/TOKEN=\S+/, "[redacted]"), now: () => new Date().toISOString(), note: words => { notes.push(words); }, ...over };
-  const make = () => { const scene = new SceneService(deps); t.after(() => scene.close()); return scene; };
-  const state = { scene: make(), engine: new FakeEngine() }, runtime = () => withTurnCopies(state.engine as never, state.scene) as unknown as FakeEngine;
-  let engine = runtime();
-  const app = Fastify(); let principal: Principal | null = owner;
-  app.decorateRequest("principal", null); app.addHook("onRequest", async req => { req.principal = principal; });
-  app.setErrorHandler((error, _r, reply) => reply.code(error instanceof DomainError ? error.code === "FORBIDDEN" ? 403 : error.code === "NOT_FOUND" ? 404 : 409 : 400).send({ code: (error as { code?: string }).code, message: (error as Error).message }));
-  registerSceneRoutes(app, new Proxy({} as SceneService, { get: (_t, key) => (state.scene as never as Record<string | symbol, (...a: unknown[]) => unknown>)[key]!.bind(state.scene) })); await app.ready(); t.after(() => app.close());
-  const base = `/api/projects/${projectId}/sessions`;
-  return { ...repo, root, lock, busy, notes, state, app, as: (p: Principal | null) => { principal = p; },
-    get: async <T>(path: string, id = own) => { const r = await app.inject({ url: `${base}/${id}/scene/${path}` }); return { status: r.statusCode, body: r.json() as T & { code?: string; message?: string } }; },
-    post: async <T>(path: string, payload: object, id = own) => { const r = await app.inject({ method: "POST", url: `${base}/${id}/scene/${path}`, payload }); return { status: r.statusCode, body: r.json() as T & { code?: string; message?: string } }; },
-    /** The coordinator dies and comes back; the engine it had is gone with it. */
-    restart: () => { state.scene.close(); state.scene = make(); state.engine = new FakeEngine(); engine = runtime(); },
-    engine: () => engine, binding: (sessionId = own) => ({ projectId, sessionId }) as RuntimeBinding,
-    /** One whole Turn. */
-    turn: async (work: Work, method: "startTurn" | "startConversationTurn" | "startConnectorTurn" = "startConversationTurn", operationId = randomUUID()) => {
-      state.engine.work = work; const { id } = await engine[method]({ projectId, sessionId: own }, "words", operationId);
-      state.scene.onTurn(projectId, own, id, false); await state.scene.uncommitted(repo.wt); return id;
-    } };
-}
+import type { SceneChanged } from "../src/scene/service.js";
+import { lines } from "./scene-fixture.js";
+import { own, owner, projectId, team, who, world } from "./scene-world.js";
 
 test("a Session that is not the owner's own passes through untouched and nothing waits", async t => {
   const w = await world(t), promise = Promise.resolve({ id: "x" }), seen: unknown[] = [];
@@ -120,7 +78,7 @@ test("the real Codex adapter behind the wrapper, against a stand-in for its prog
   }
   assert.deepEqual(w.notes, []);
 });
-test("undo and take it back over HTTP; asked twice it happens once; the next Turn ends the offer", async t => {
+test("undo and take it back over HTTP; asked twice it happens once; the next Turn takes the place of the offer", async t => {
   const w = await world(t), before = w.read("a.txt"), theirs = w.theirs();
   w.put("mine.txt", "the owner's, uncommitted\n");
   const turnId = await w.turn(() => { w.put("a.txt", `${before}agent\n`); w.put("new.txt", "agent\n"); rmSync(join(w.wt, "b.txt")); });
@@ -133,14 +91,18 @@ test("undo and take it back over HTTP; asked twice it happens once; the next Tur
   assert.deepEqual((await w.post("undo", request)).body, done.body, "the answer it gave the first time"); assert.equal(w.read("a.txt"), "written after the undo\n");
   w.put("a.txt", before);
   const undone = (await w.get<SceneChanges>("changes")).body;
-  assert.deepEqual([undone.files, undone.undo], [[], { available: false, reason: "这一轮已经撤销了", restore: { undoId: done.body.undoId } }]);
+  assert.deepEqual([undone.files, undone.undo], [[], { available: false, reason: "这一轮已经撤销了", restore: { undoId: done.body.undoId, at: (undone.undo as { restore: { at: string } }).restore.at, files: 3 } }]);
   // From another service process: what it needs is on disk.
-  w.restart();
+  w.restart(); assert.deepEqual((await w.get<SceneChanges>("changes")).body.undo, undone.undo, "still offered");
   const back = await w.post<{ restored: string[] }>(`undo/${done.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: undone.tree });
   assert.deepEqual([back.status, back.body.restored], [200, ["a.txt", "b.txt", "new.txt"]]); assert.equal(w.read("a.txt"), `${before}agent\n`); assert.ok(!existsSync(join(w.wt, "b.txt")));
   const again = (await w.get<SceneChanges>("changes")).body; assert.equal(again.undo.available, true, "it can be undone again");
   const second = await w.post<{ undoId: string; tree: string }>("undo", { operationId: randomUUID(), turnId, expectedTree: again.tree }); assert.equal(second.status, 200);
   await w.turn(() => w.put("c.txt", "next\n"));
+  const next = (await w.get<SceneChanges>("changes")).body; assert.deepEqual(next.undo.available && next.undo.paths, ["c.txt"], "the place is the next Turn's");
+  // What was taken away is still there for a week.
+  const later = await w.post<{ restored: string[] }>(`undo/${second.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: next.tree });
+  assert.deepEqual([later.status, later.body.restored, w.read("a.txt"), w.read("c.txt")], [200, ["a.txt", "b.txt", "new.txt"], `${before}agent\n`, "next\n"]);
   const refused = await w.post(`undo/${second.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: (await w.get<SceneChanges>("changes")).body.tree });
   assert.deepEqual([refused.status, refused.body.code], [409, "UNDO_UNAVAILABLE"]);
   assert.equal(w.theirs(), theirs, "their repository is as it was"); assert.deepEqual(w.notes, []);
@@ -251,11 +213,12 @@ test("clients hear of a change only while somebody looks, and only of a real one
 });
 test("what is written while a comparison is under way is not lost", async t => {
   const w = await world(t), heard: SceneChanged[] = []; w.state.scene.subscribe(event => heard.push(event)); await w.get("changes");
-  const { shadow } = (w.state.scene as unknown as { places: Map<string, { shadow: { snapshot(): Promise<{ tree: string }> } }> }).places.get(w.wt)!, read = shadow.snapshot.bind(shadow);
+  type View = { snapshot(): Promise<{ tree: string }> }; type Look = (work: (view: View) => Promise<unknown>) => Promise<unknown>;
+  const { shadow } = (w.state.scene as unknown as { places: Map<string, { shadow: { look: Look } }> }).places.get(w.wt)!, look = shadow.look.bind(shadow) as Look;
   const pause = (ms: number) => new Promise(done => setTimeout(done, ms)); let slow = true, first = "";
   // The copy is taken, then the file is written again, and the system has told of it before the comparison is done.
-  shadow.snapshot = async () => { const now = await read(); if (slow) { slow = false; first = now.tree; w.put("a.txt", "second\n"); await pause(1_000); } return now; };
+  shadow.look = work => look(async view => { const read = view.snapshot.bind(view); view.snapshot = async () => { const now = await read(); if (slow) { slow = false; first = now.tree; w.put("a.txt", "second\n"); await pause(1_000); } return now; }; return work(view); });
   w.put("a.txt", "first\n");
-  for (let i = 0; i < 50 && heard.filter(e => e.what.includes("changes")).length < 2; i++) await pause(100);
+  for (let i = 0; i < 90 && heard.filter(e => e.what.includes("changes")).length < 2; i++) await pause(100);
   assert.equal(heard.filter(e => e.what.includes("changes")).length, 2, "told of both"); assert.notEqual((await w.get<SceneChanges>("changes")).body.tree, first);
 });

@@ -44,11 +44,19 @@ export function followRuntimes(scene: SceneService, runner: {
   onRuntimeEvent(listener: (event: RuntimeEvent) => void): () => void;
 }): () => void {
   const off = [
-    runner.onWorkspaceUpdate(event => { if (event.kind === "turn") scene.onTurn(event.projectId, event.sessionId, event.turn.id, event.turn.state === "running"); }),
+    runner.onWorkspaceUpdate(event => {
+      if (event.kind === "turn") scene.onTurn(event.projectId, event.sessionId, event.turn.id, event.turn.state === "running");
+      // The owner's own words said into a Turn are not a step of the agent's.
+      if (event.kind === "entry" && event.entry.turnId && !(event.entry.kind === "message" && event.entry.role === "input"))
+        scene.onStep(event.projectId, event.sessionId, { id: event.entry.id, turnId: event.entry.turnId, kind: event.entry.kind === "tool" ? "tool" : "words",
+          running: event.entry.kind === "tool" && event.entry.state === "running", durationMs: event.entry.kind === "tool" ? event.entry.durationMs : null });
+    }),
     runner.onWorkspaceDisconnect(() => scene.runtimeLost()),
     // The whole command and its own exit code; the timeline only has the first line of it.
     runner.onRuntimeEvent(event => {
-      const item = (event.params as { item?: { type?: unknown; command?: unknown; exitCode?: unknown } } | null)?.item;
+      const params = event.params as { turnId?: unknown; item?: { type?: unknown; command?: unknown; exitCode?: unknown; changes?: unknown } } | null, item = params?.item;
+      if (event.method === "item/completed" && event.projectId && event.sessionId && item?.type === "fileChange" && typeof params?.turnId === "string" && Array.isArray(item.changes))
+        scene.onFiles(event.projectId, event.sessionId, params.turnId, (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string"));
       if (event.method === "item/completed" && event.projectId && event.sessionId && item?.type === "commandExecution" && typeof item.command === "string")
         scene.onCommand(event.projectId, event.sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null);
     }),

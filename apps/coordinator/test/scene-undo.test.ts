@@ -9,10 +9,10 @@ import { lines, sceneWorld } from "./scene-fixture.js";
 
 type World = ReturnType<typeof sceneWorld>;
 async function undoOf(w: World, marks: TurnMarks, include?: string[]): Promise<UndoRecord> {
-  const turn = (await marks.latest())!, now = (await w.shadow.snapshot()).tree;
+  const turn = (await marks.latest())!, now = await w.shadow.snapshot();
   return { kind: "undo", operationId: randomUUID(), turnOperationId: turn.operationId, turnId: turn.turnId!, at: "", done: false, ...await planTurn(w.shadow, turn, now, include) };
 }
-const turn = async (marks: TurnMarks, work: () => Promise<void> | void, id = "1") => { assert.equal(await marks.begin(`op-${id}`, 20_000), true); await marks.bound(`op-${id}`, `turn-${id}`); await work(); await marks.ended(`turn-${id}`); };
+const turn = async (marks: TurnMarks, work: () => Promise<void> | void, id = "1") => { assert.equal(await marks.begin(`op-${id}`, 20_000), true); await marks.bound(`op-${id}`, `turn-${id}`); const step = (running: boolean) => marks.doings.step({ id: "command", turnId: `turn-${id}`, kind: "tool", running, durationMs: null, at: Date.now() }); step(true); await work(); step(false); await marks.ended(`turn-${id}`); };
 const swapLine = (text: string, n: number, to: string) => text.replace(new RegExp(`^line ${n}$`, "m"), to);
 
 test("only this Turn goes back: the Turn before it, what is staged and later edits stay, and nothing of the repository is touched", async t => {

@@ -4,7 +4,7 @@ import type { ManagedRuntime } from "../runtime/runner.js";
 export interface TurnStarts {
   /** Whether this Session's Turns are copied. Asked for every start; must answer at once. */
   own(projectId: string, sessionId: string): boolean;
-  /** Before the start. Never throws and is bounded in time. */
+  /** Before the start; bounded in time. Throws only `RuntimeLocalBusyError`, while an undo that was cut off is not done: nothing was sent then. */
   before(projectId: string, sessionId: string, operationId: string): Promise<void>;
   after(projectId: string, sessionId: string, operationId: string, turnId: string): void;
   /** The runtime refused it, or it was never sent. An answer that was lost is neither. */

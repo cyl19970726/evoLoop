@@ -1,4 +1,7 @@
-import type { Shadow, Snapshot, Unsaved } from "./shadow.js";
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { Doings } from "./doings.js";
+import { SNAPSHOT_LIMITS, type Shadow, type Snapshot, type Unsaved } from "./shadow.js";
 
 /** How long a Turn's start may wait for its copy. The runtimes take an admission of at most 5 seconds. */
 export const START_WAIT_MS = 1_500;
@@ -9,7 +12,7 @@ export const KEEP = { turns: 20, bytes: 500 * 1024 * 1024 } as const;
 type Kind = "start" | "bound" | "terminal" | "end";
 /** One moment of a Turn, saved as a commit after the one before it. */
 export interface Mark {
-  kind: Kind; tree: string; at: string; head: string | null; branch: string | null; unsaved: Unsaved[];
+  kind: Kind; tree: string; at: string; head: string | null; branch: string | null; unsaved: Unsaved[]; altered: string[];
   operationId: string; turnId: string | null;
   /** The owner's terminal was at work from here on. */
   active: boolean;
@@ -17,19 +20,23 @@ export interface Mark {
   late?: true;
   /** `start` only: no copy of the start, so nothing can be said about this Turn. */
   missed?: true;
+  /** `start` only: what the working directory held, as one object (`Shadow.listed`). Null: it was too much to list, so no file is surely new. */
+  list?: string | null;
+  /** `end` only: what of this Turn cannot be put down to the agent, and what may be done with each file it changed. */
+  unsure?: string[]; perms?: Record<string, number>;
 }
 export interface TurnRecord { ref: string; commit: string; operationId: string; turnId: string | null; marks: Mark[] }
-const prefix = "refs/turns/";
+const prefix = "refs/turns/", lists = "refs/lists/";
 
 export const startOf = (turn: TurnRecord): Mark | null => { const first = turn.marks[0]; return first && !first.missed ? first : null; };
 export const endOf = (turn: TurnRecord): Mark | null => turn.marks.find(mark => mark.kind === "end") ?? null;
 
 /**
- * Paths that changed while a terminal was at work, whoever changed them. Two writers cannot be told apart from outside, so every one of these is
- * the owner's until they say otherwise.
+ * Paths that are the owner's until they say otherwise: changed while the agent did nothing, or while a terminal was at work, whoever changed them then.
+ * Two writers at the same time cannot be told apart from outside.
  */
 export async function mixedPaths(shadow: Shadow, marks: Mark[]): Promise<Set<string>> {
-  const mixed = new Set<string>();
+  const mixed = new Set<string>(marks.find(mark => mark.kind === "end")?.unsure ?? []);
   for (let i = 1; i < marks.length; i++) {
     const before = marks[i - 1]!, after = marks[i]!;
     if (before.active || after.late) for (const change of await shadow.changes(before.tree, after.tree)) mixed.add(change.path);
@@ -43,7 +50,16 @@ export class TurnMarks {
   private readonly terminals = new Set<string>();
   /** The Turn under way, as this process saw it start. */
   private current: TurnRecord | null = null;
-  constructor(readonly shadow: Shadow, private readonly deps: { now: () => string; note: (words: string) => void; keep?: { turns: number; bytes: number } }) {}
+  readonly doings: Doings;
+  constructor(readonly shadow: Shadow, private readonly deps: { now: () => string; note: (words: string) => void; keep?: { turns: number; bytes: number } }) { this.doings = new Doings(shadow.worktree); }
+
+  /** A copy of the working tree that is kept, within what this Session may take of the disk. */
+  async copy(): Promise<Snapshot> {
+    const { bytes } = this.deps.keep ?? KEEP;
+    let used = await this.shadow.bytes();
+    if (used > bytes - SNAPSHOT_LIMITS.newBytes / 4) { await this.tidy(true); used = await this.shadow.bytes(); }
+    return this.shadow.snapshot(Math.max(0, bytes - used));
+  }
 
   /** One after another: marks are a line, and the private index has one writer. */
   serial<T>(work: () => Promise<T>): Promise<T> { const next = this.queue.then(work, work); this.queue = next.catch(() => undefined); return next; }
@@ -57,8 +73,8 @@ export class TurnMarks {
     let late = false;
     const work = this.serial(async () => {
       this.displaced = this.current && !endOf(this.current) ? this.current : null;
-      const snapshot = await this.shadow.snapshot();
-      if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot);
+      const [snapshot, list] = await Promise.all([this.copy(), this.shadow.list()]);
+      if (!late) await this.write({ ref: null, operationId, turnId: null, marks: [] }, "start", snapshot, { list });
       return !late;
     }).catch(error => { this.deps.note(`the start of a Turn was not copied: ${words(error)}`); return false; });
     let timer: NodeJS.Timeout | undefined;
@@ -70,7 +86,7 @@ export class TurnMarks {
       void this.serial(async () => {
         if (this.current?.operationId === operationId && startOf(this.current)) return;
         const tree = (await this.shadow.run(["mktree"], { input: "" })).text.trim();
-        await this.write({ ref: null, operationId, turnId: this.boundLate.get(operationId) ?? null, marks: [] }, "start", { tree, head: null, branch: null, unsaved: [] }, { missed: true });
+        await this.write({ ref: null, operationId, turnId: this.boundLate.get(operationId) ?? null, marks: [] }, "start", { tree, head: null, branch: null, unsaved: [], altered: [] }, { missed: true });
         this.boundLate.delete(operationId);
       }).catch(() => undefined);
     }
@@ -118,7 +134,12 @@ export class TurnMarks {
       if (!turn || turn.turnId !== turnId || endOf(turn)) return;
       this.lastTurnId = turnId;
       // It counts as running until its end is written, so that nobody reads it in between as one whose end was not seen.
-      try { await this.write(turn, "end", startOf(turn) ? await this.shadow.snapshot() : turn.marks.at(-1)!); } finally { this.over = turn.operationId; }
+      try {
+        const start = startOf(turn), over = Date.now(), now = start ? await this.copy() : turn.marks.at(-1)!;
+        const paths = start ? (await this.shadow.changes(start.tree, now.tree)).map(c => c.path) : [], perms: Record<string, number> = {};
+        for (const path of paths) { const info = await lstat(join(this.shadow.worktree, path)).catch(() => null); if (info?.isFile()) perms[path] = info.mode & 0o7777; }
+        await this.write(turn, "end", now, start ? { perms, unsure: await this.doings.unsure(turnId, paths, Date.parse(start.at), over) } : {});
+      } finally { this.over = turn.operationId; }
       await this.tidy();
     }).catch(error => this.deps.note(`the end of a Turn was not copied: ${words(error)}`));
   }
@@ -133,7 +154,7 @@ export class TurnMarks {
       const now = this.current;
       if (!now || now.operationId !== turn.operationId || endOf(now)) { if (!active) this.terminals.delete(terminalId); return; }
       // A copy that fails leaves the stretch open: more is then taken for the owner's, never less.
-      const snapshot = await this.shadow.snapshot().catch(error => { this.deps.note(`a terminal's work was not bounded: ${words(error)}`); return null; });
+      const snapshot = await this.copy().catch(error => { this.deps.note(`a terminal's work was not bounded: ${words(error)}`); return null; });
       const last = now.marks.at(-1)!;
       if (!active && snapshot) this.terminals.delete(terminalId);
       await this.write(now, "terminal", snapshot ?? last, active && (late || !snapshot) ? { late: true } : {});
@@ -146,11 +167,12 @@ export class TurnMarks {
   }
 
   private async write(turn: { ref: string | null; commit?: string; operationId: string; turnId: string | null; marks: Mark[] }, kind: Kind,
-    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed">> = {}): Promise<void> {
-    const mark: Mark = { kind, tree: snapshot.tree, at: this.deps.now(), head: snapshot.head, branch: snapshot.branch, unsaved: snapshot.unsaved,
+    snapshot: Snapshot, extra: Partial<Pick<Mark, "late" | "missed" | "list" | "unsure" | "perms">> = {}): Promise<void> {
+    const mark: Mark = { kind, tree: snapshot.tree, at: this.deps.now(), head: snapshot.head, branch: snapshot.branch, unsaved: snapshot.unsaved, altered: snapshot.altered,
       operationId: turn.operationId, turnId: turn.turnId, active: this.terminals.size > 0, ...extra };
     const ref = turn.ref ?? `${prefix}${String((await this.lastNumber()) + 1).padStart(10, "0")}`;
     const commit = await this.shadow.commit(mark.tree, mark, turn.commit ? [turn.commit] : []);
+    if (extra.list) await this.shadow.setRef(lists + ref.slice(prefix.length), extra.list);
     await this.shadow.setRef(ref, commit);
     this.current = { ref, commit, operationId: turn.operationId, turnId: turn.turnId, marks: [...turn.marks, mark] };
   }
@@ -168,16 +190,17 @@ export class TurnMarks {
   }
   /** Keeps the latest Turns; the space of the others is given back at once. */
   private sincePrune = 0;
-  private async tidy(): Promise<void> {
+  private async tidy(short = false): Promise<void> {
     const keep = this.deps.keep ?? KEEP, refs = await this.shadow.refs(prefix);
     const old = refs.slice(0, -1).filter((_, i) => refs.length - i > keep.turns);
-    const over = await this.shadow.bytes() > keep.bytes ? refs.slice(0, -1) : [];
+    const over = short || await this.shadow.bytes() > keep.bytes ? refs.slice(0, -1) : [];
     const gone = [...new Set([...old, ...over])];
     // Copies made between the marks (somebody looked while it worked) are named by nothing and go as well.
-    if (!gone.length && ++this.sincePrune < 10) return;
-    this.sincePrune = 0;
+    if (!short && !gone.length && ++this.sincePrune < 10) return;
     for (const { ref } of gone) await this.shadow.setRef(ref, null);
-    await this.shadow.prune();
+    const left = new Set(refs.filter(item => !gone.includes(item)).map(({ ref }) => ref.slice(prefix.length)));
+    for (const { ref } of await this.shadow.refs(lists)) if (!left.has(ref.slice(lists.length))) await this.shadow.setRef(ref, null);
+    if (await this.shadow.prune()) this.sincePrune = 0;
   }
 }
 const words = (error: unknown): string => error instanceof Error ? error.message.slice(0, 200) : "unknown";

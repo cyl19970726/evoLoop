@@ -1,13 +1,15 @@
 import { constants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readlink, rename, rm, rmdir, symlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { access, chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, rmdir, symlink } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { SceneKept } from "@evoloop/contracts/scene";
-import type { Change, Entry, Shadow } from "./shadow.js";
+import type { Change, Entry, Shadow, Snapshot } from "./shadow.js";
 import { fields } from "./git.js";
-import { endOf, mixedPaths, startOf, type TurnRecord } from "./turns.js";
+import { endOf, mixedPaths, startOf, type Mark, type TurnRecord } from "./turns.js";
 
 const prefix = "refs/undo/";
+/** How long what an undo took away can still be taken back. */
+export const RESTORE_MS = 7 * 24 * 60 * 60_000;
 export interface Plan { now: string; result: string; changes: Change[]; kept: SceneKept[] }
 /** What an undo or its taking back did, written down before the first file is touched. */
 export interface UndoRecord extends Plan {
@@ -24,33 +26,96 @@ const gitlink = (entry: Entry) => entry?.mode === "160000";
 export async function plan(shadow: Shadow, base: string, wanted: Change[], now: string): Promise<{ result: string; changes: Change[]; later: string[] }> {
   if (!wanted.length) return { result: now, changes: [], later: [] };
   const theirs = await shadow.withChanges(base, wanted.map(c => ({ path: c.path, before: c.after, after: c.before })));
-  const merged = await shadow.run(["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "-X", "no-renames", `--merge-base=${base}`, now, theirs], { answers: [0, 1] });
-  const [tree, ...conflicts] = fields(merged.text), later = new Set(conflicts.filter(Boolean)), paths = new Set(wanted.map(c => c.path));
-  const changes = (await shadow.changes(now, tree!)).filter(c => paths.has(c.path) && !later.has(c.path));
-  return { result: await shadow.withChanges(now, changes), changes, later: [...later].filter(path => paths.has(path)) };
+  const merged = await shadow.plain(["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "-X", "no-renames", `--merge-base=${base}`, now, theirs], { answers: [0, 1] });
+  const [tree, ...conflicts] = fields(merged.text), later = new Set(conflicts.filter(Boolean)), by = new Map(wanted.map(c => [c.path, c]));
+  let changes = (await shadow.changes(now, tree!)).filter(c => by.has(c.path) && !later.has(c.path));
+  // Something no copy knows of stands where a file is to come back.
+  const going = new Set(changes.filter(c => !c.after).map(c => c.path));
+  for (const change of changes) if (!change.before && !await free(shadow.worktree, change.path, going)) later.add(change.path);
+  changes = changes.filter(c => !later.has(c.path));
+  for (const change of changes) {
+    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null), perm = info?.isFile() ? info.mode & 0o7777 : undefined, { before, after } = by.get(change.path)!;
+    if (change.before && perm !== undefined) change.before.perm = perm;
+    // As it was, unless that was changed since as well.
+    const wish = perm !== undefined && after?.perm !== undefined && perm !== after.perm ? perm : before?.perm ?? perm;
+    if (change.after && wish !== undefined && change.after.mode.startsWith("100")) change.after.perm = change.after.mode === "100755" ? wish & 0o100 ? wish : wish | (wish & 0o444) >> 2 : wish & ~0o111;
+  }
+  return { result: await shadow.withChanges(now, changes), changes, later: [...later].filter(path => by.has(path)) };
+}
+/** Nothing is at this path, or only what goes away with the same undo. */
+async function free(root: string, path: string, going: ReadonlySet<string>): Promise<boolean> {
+  const info = await lstat(join(root, path)).catch(error => (error as NodeJS.ErrnoException).code === "ENOTDIR" ? "below a file" as const : null);
+  if (info === null) return true;
+  if (info === "below a file") { for (let dir = dirname(path); dir !== "."; dir = dirname(dir)) if (going.has(dir)) return true; return false; }
+  if (!info.isDirectory()) return false;
+  const inside = await readdir(join(root, path), { withFileTypes: true, recursive: true });
+  return inside.every(item => item.isDirectory() || going.has(relative(root, join(item.parentPath, item.name))));
+}
+
+/**
+ * Among what this Turn left behind, the files whose content may have been there before it without a copy of it: ignored, in a repository inside, too large, or
+ * changed by Git on the way in, and then uncovered, renamed, moved or copied. Taking such a file away or writing over it would lose what nobody else has.
+ * A time or a name proves nothing here (a copy and a rename carry them along), so it is identity and size that count, and what cannot be proved stays.
+ */
+async function maybeOlder(shadow: Shadow, start: Mark, changes: Change[]): Promise<Set<string>> {
+  const out = new Set<string>(), left = changes.filter(c => c.after);
+  if (!left.length) return out;
+  const list = start.list ? await shadow.listed(start.list) : null, began = Date.parse(start.at);
+  const inodes = new Set<number>(), sizes = new Map<number, string[]>(), known = new Set<number>();
+  if (list) {
+    const copied = new Set(fields((await shadow.run(["ls-tree", "-r", "-z", "--name-only", start.tree])).text)); for (const path of [...start.unsaved.map(f => f.path), ...start.altered]) copied.delete(path);
+    for (const [path, file] of list) { known.add(file.ino); if (copied.has(path)) continue; inodes.add(file.ino); const same = sizes.get(file.size); if (same) same.push(path); else sizes.set(file.size, [path]); }
+  }
+  const gone = new Map<number, Promise<boolean>>();
+  const anyGone = (size: number) => { let answer = gone.get(size); if (!answer) gone.set(size, answer = Promise.all((sizes.get(size) ?? []).map(async path => (await lstat(join(shadow.worktree, path)).catch(() => null))?.size !== size)).then(all => all.includes(true))); return answer; };
+  for (const change of left) {
+    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null);
+    if (!info) continue;
+    const isNew = !change.before;
+    if (isNew && (!list || list.has(change.path) || info.birthtimeMs > 0 && info.birthtimeMs < began - 10 && !known.has(info.ino)) || inodes.has(info.ino) || info.size > 0 && await anyGone(info.size)) out.add(change.path);
+  }
+  return out;
 }
 /** Undoing this Turn, with what stays and why. `include`: mixed paths the owner names after all. */
-export async function planTurn(shadow: Shadow, turn: TurnRecord, now: string, include: string[] = []): Promise<Plan> {
-  const start = startOf(turn)!, end = endOf(turn)!, named = new Set(include);
-  const mixed = await mixedPaths(shadow, turn.marks), all = await shadow.changes(start.tree, end.tree), kept: SceneKept[] = [];
-  const wanted = all.filter(change => {
-    if (gitlink(change.before) || gitlink(change.after)) { kept.push({ path: change.path, why: "unsaved" }); return false; }
-    if (mixed.has(change.path) && !named.has(change.path)) { kept.push({ path: change.path, why: "mixed" }); return false; }
-    return true;
-  });
+export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, include: string[] = []): Promise<Plan> {
+  const start = startOf(turn)!, end = endOf(turn)!, named = new Set(include), kept = new Map<string, SceneKept["why"]>();
   // A file no copy holds: named when it changed in this Turn, by its size and time.
-  const before = new Map(start.unsaved.map(file => [file.path, file])), after = new Map(end.unsaved.map(file => [file.path, file])), odd = new Set<string>();
+  const before = new Map(start.unsaved.map(file => [file.path, file])), after = new Map(end.unsaved.map(file => [file.path, file]));
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(path), b = after.get(path);
-    if (a?.size !== b?.size || a?.mtimeMs !== b?.mtimeMs) odd.add(path);
+    if (a?.size !== b?.size || a?.mtimeMs !== b?.mtimeMs) kept.set(path, "unsaved");
   }
-  const { result, changes, later } = await plan(shadow, end.tree, wanted.filter(c => !odd.has(c.path)), now);
-  return { now, result, changes, kept: [...kept.filter(k => !odd.has(k.path)), ...later.map(path => ({ path, why: "later" as const })), ...[...odd].map(path => ({ path, why: "unsaved" as const }))].sort((a, b) => a.path < b.path ? -1 : 1) };
+  const list = start.list ? await shadow.listed(start.list) : null;
+  const all = (await shadow.changes(start.tree, end.tree)).map((c): Change => ({ path: c.path, before: c.before && { ...c.before, perm: list?.get(c.path)?.mode }, after: c.after && { ...c.after, perm: end.perms?.[c.path] } }));
+  const mixed = await mixedPaths(shadow, turn.marks), older = await maybeOlder(shadow, start, all), without = new Set([...start.altered, ...end.altered, ...now.altered, ...now.unsaved.map(f => f.path)]);
+  const wanted = all.filter(change => {
+    const { path } = change;
+    if (kept.has(path)) return false;
+    if (gitlink(change.before) || gitlink(change.after) || without.has(path) || older.has(path)) { kept.set(path, "unsaved"); return false; }
+    if (mixed.has(path) && !named.has(path)) { kept.set(path, "mixed"); return false; }
+    return true;
+  });
+  const merged = await plan(shadow, end.tree, wanted, now.tree); for (const path of merged.later) kept.set(path, "later");
+  // A file that only moved, also over another one: it stays in its new place when its old one is not filled again.
+  const back = new Set(merged.changes.map(c => c.path)), lost = all.filter(c => c.before && !back.has(c.path));
+  const stay = new Map<string, SceneKept["why"]>();
+  if (lost.length) for (const change of merged.changes) if (change.before) {
+    const info = await lstat(join(shadow.worktree, change.path)).catch(() => null), same = info && all.find(c => c.before && list?.get(c.path)?.ino === info.ino);
+    // The file itself, or one with the same content.
+    const from = info && info.size > 0 && (same ? !back.has(same.path) && same : lost.find(c => c.before!.sha === change.before!.sha));
+    if (from) stay.set(change.path, kept.get(from.path) ?? "later");
+  }
+  const changes = stay.size ? merged.changes.filter(c => !stay.has(c.path)) : merged.changes;
+  for (const [path, why] of stay) kept.set(path, why);
+  return { now: now.tree, result: stay.size ? await shadow.withChanges(now.tree, changes) : merged.result, changes, kept: [...kept].map(([path, why]) => ({ path, why })).sort((a, b) => a.path < b.path ? -1 : 1) };
 }
 
 /** Undos of one Session: written down, then done file by file, and finished by whoever comes next when the service stopped in between. */
 export class UndoJournal {
   constructor(private readonly shadow: Shadow, private readonly deps: { /** Tests: called before each file is put in place. */ beforeSwap?: (path: string) => Promise<void> } = {}) {}
+
+  /** Whether every undo is known to be done. While one is not, no Turn may start. */
+  settled = false;
 
   async list(): Promise<Array<UndoRecord & { ref: string }>> {
     const refs = await this.shadow.refs(prefix);
@@ -63,41 +128,50 @@ export class UndoJournal {
   /** Does it. When it throws, the files are as they were before. */
   async perform(record: UndoRecord): Promise<void> {
     const last = (await this.shadow.refs(prefix)).at(-1)?.ref.slice(prefix.length) ?? "0", ref = `${prefix}${String(Number(last) + 1).padStart(10, "0")}`;
+    this.settled = false;
     await this.save(ref, record);
     const swapped: Change[] = [];
-    try { await this.swap(record.changes, false, swapped); }
+    try { await this.swap(record.changes, { swapped }); }
     catch (error) {
       // Back to how it was; if even that fails the record stays open and the next one to come finishes the undo instead.
-      const back = await this.swap(swapped.map(c => ({ path: c.path, before: c.after, after: c.before })), true).then(() => true, () => false);
-      if (back) await this.shadow.setRef(ref, null);
+      const back = await this.swap(swapped.map(c => ({ path: c.path, before: c.after, after: c.before })), { resume: true }).then(({ failed }) => !failed.length, () => false);
+      if (back) { await this.shadow.setRef(ref, null); this.settled = true; }
       throw error instanceof DomainError ? error : new DomainError("SCENE_WRITE_FAILED", back ? "有文件写不进去，已经退回原样，什么都没改" : "有文件写不进去，只做了一部分；会自动接着做完");
     }
-    await this.save(ref, { ...record, done: true });
+    await this.save(ref, { ...record, done: true }); this.settled = true;
   }
-  /** Finishes what was cut off. A file somebody changed meanwhile stays as it is now. Returns whether there was anything. */
-  async finish(): Promise<boolean> {
+  /**
+   * Finishes what was cut off. A file somebody changed meanwhile stays as it is now. Throws while a file cannot be written; `letGo`: such a file stays as it
+   * is, whole, and the undo counts as done, so that one file does not stop a Session for ever. Returns whether there was anything.
+   */
+  async finish(letGo = false): Promise<boolean> {
+    if (this.settled) return false;
     const open = (await this.list()).filter(record => !record.done);
     for (const { ref, ...record } of open) {
-      const left = await this.swap(record.changes, true);
-      await this.save(ref, { ...record, done: true, kept: [...record.kept, ...left.map(path => ({ path, why: "later" as const }))], changes: record.changes.filter(c => !left.includes(c.path)) });
+      const { left, failed } = await this.swap(record.changes, { resume: true }).catch(error => { if (!letGo) throw error; return { left: [], failed: record.changes.map(c => c.path) }; });
+      if (failed.length && !letGo) throw new Error(`写不进 ${failed[0]}`);
+      const not = new Set([...left, ...failed]);
+      await this.save(ref, { ...record, done: true, kept: [...record.kept, ...[...not].map(path => ({ path, why: "later" as const }))], changes: record.changes.filter(c => !not.has(c.path)) });
     }
+    this.settled = true;
     return open.length > 0;
   }
-  /** The Turns before this one can no longer be undone or restored. */
-  async clear(): Promise<void> { for (const { ref } of await this.shadow.refs(prefix)) await this.shadow.setRef(ref, null); }
+  /** Drops what can no longer be taken back. */
+  async expire(now: number): Promise<void> { for (const { ref, at, done } of await this.list()) if (done && now - Date.parse(at) > RESTORE_MS) await this.shadow.setRef(ref, null); }
 
   /** Everything is written beside the working tree first; then each file takes its place in one step. `resume`: a path already done or changed since is passed over. */
-  private async swap(changes: Change[], resume: boolean, swapped: Change[] = []): Promise<string[]> {
-    if (!changes.length) return [];
-    const { shadow } = this, left: string[] = [], staging = join(shadow.root, "staging");
+  private async swap(changes: Change[], { resume = false, swapped = [] }: { resume?: boolean; swapped?: Change[] }): Promise<{ left: string[]; failed: string[] }> {
+    const { shadow } = this, left: string[] = [], failed: string[] = [], staging = join(shadow.root, "staging");
+    if (!changes.length) return { left, failed };
     await rm(staging, { recursive: true, force: true }); await mkdir(staging, { recursive: true, mode: 0o700 });
     try {
       const writes = changes.filter(c => c.after);
       if (writes.length) await shadow.scratch(async env => {
         const lines = writes.map(c => `${c.after!.mode} ${c.after!.sha}\t${c.path}\0`).join("");
-        await shadow.run(["update-index", "--add", "-z", "--index-info"], { env, input: lines });
-        await shadow.run(["checkout-index", "-a", "-f", `--prefix=${staging}/`], { env });
+        await shadow.plain(["update-index", "--add", "-z", "--index-info"], { env, input: lines });
+        await shadow.plain(["checkout-index", "-a", "-f", `--prefix=${staging}/`], { env });
       });
+      for (const { path, after } of writes) if (after!.perm !== undefined) await chmod(join(staging, path), after!.perm);
       const seen = await this.current(changes.map(c => c.path)), todo: Change[] = [];
       for (const change of changes) {
         const there = seen.get(change.path) ?? null;
@@ -114,11 +188,13 @@ export class UndoJournal {
           if (resume) { left.push(change.path); continue; }
           throw new DomainError("SCENE_CHANGED", "撤销的时候文件又变了，已经退回原样，请重新看一遍");
         }
-        await this.inside(change.path);
-        if (change.after) await put(join(staging, change.path), at); else await drop(at, shadow.worktree);
-        swapped.push(change);
+        try {
+          await this.inside(change.path);
+          if (change.after) await put(join(staging, change.path), at); else await drop(at, shadow.worktree);
+          swapped.push(change);
+        } catch (error) { if (!resume) throw error; failed.push(change.path); }
       }
-      return left;
+      return { left, failed };
     } finally { await rm(staging, { recursive: true, force: true }); }
   }
   /** What is in the working tree at these paths, by content. */
@@ -130,11 +206,10 @@ export class UndoJournal {
       const mode = info.isSymbolicLink() ? "120000" : info.mode & 0o100 ? "100755" : "100644";
       out.set(path, { entry: { mode, sha: "" }, mtimeMs: info.mtimeMs, size: info.size });
       if (!info.isSymbolicLink()) files.push(path);
-      else out.get(path)!.entry!.sha = (await this.shadow.run(["hash-object", "--stdin"], { input: await readlink(join(this.shadow.worktree, path), { encoding: "buffer" }) })).text.trim();
+      else out.get(path)!.entry!.sha = (await this.shadow.plain(["hash-object", "--no-filters", "--stdin"], { input: await readlink(join(this.shadow.worktree, path), { encoding: "buffer" }) })).text.trim();
     }
-    const odd = files.filter(path => /[\n\r"]/.test(path) || path.startsWith(" ")), plain = files.filter(path => !odd.includes(path));
-    if (plain.length) (await this.shadow.run(["hash-object", "--stdin-paths"], { input: `${plain.join("\n")}\n` })).text.trim().split("\n").forEach((sha, i) => { out.get(plain[i]!)!.entry!.sha = sha; });
-    for (const path of odd) out.get(path)!.entry!.sha = (await this.shadow.run(["hash-object", "--", path])).text.trim();
+    // A file that cannot be read has no hash and is like nothing: it is not touched.
+    const hashes = await this.shadow.hashes(files); for (const path of files) out.get(path)!.entry!.sha = hashes.get(path) ?? "";
     return out;
   }
   /** No directory on the way may be a link: the file would land outside the working tree. */
