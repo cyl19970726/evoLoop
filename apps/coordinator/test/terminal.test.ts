@@ -9,7 +9,7 @@ import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
 import type { TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import { checkUpgrade, type GateDeps } from "../src/terminal/gate.ts";
 import { TerminalManager, REPLAY_BYTES, type Attachment, type ManagerDeps } from "../src/terminal/manager.ts";
-import { cleanEnvironment, exitMarker, shellLaunch, type PtyProcess } from "../src/terminal/pty.ts";
+import { cleanEnvironment, exitMarker, shellEndMarker, shellLaunch, type PtyProcess } from "../src/terminal/pty.ts";
 import { inside, terminalProcesses, type ProcessFact } from "../src/terminal/processes.ts";
 import { checkPort, type PortDeps } from "../src/terminal/tunnel.ts";
 
@@ -53,12 +53,18 @@ test("a terminal starts from a clean environment: nothing of the service's own",
 });
 
 test("a re-run: the command goes in through the environment; only the marker with this terminal's random string counts as its exit code", () => {
+  // Always under a holding sh that outlives the shell and says when it exited, with this terminal's random string.
   const plain = shellLaunch("/bin/bash", null, "n");
-  assert.deepEqual([plain.file, plain.args], ["/bin/bash", ["-l", "-i"]]);
+  assert.equal(plain.file, "/bin/sh");
+  assert.match(plain.args[1]!, /^'\/bin\/bash' -l -i; .*evoloop-shell;n;.*exec \/bin\/sleep 86400$/);
+  assert.equal(shellLaunch("/Users/a b/it's/zsh", null, "n").args[1]!.split(" -l -i")[0], `'/Users/a b/it'\\''s/zsh'`, "a path quoted as it is");
   const rerun = shellLaunch("/opt/homebrew/bin/fish", "npm test -- login", "abc123");
-  assert.deepEqual([rerun.file, rerun.args.slice(0, 2), rerun.extraEnv], ["/bin/zsh", ["-l", "-c"], { EVOLOOP_RUN: "npm test -- login" }], "fish cannot run the wrapper: zsh does, then fish");
-  assert.ok(!rerun.args[2]!.includes("npm test"), "never in the script's text");
-  assert.match(rerun.args[2]!, /exec "\/opt\/homebrew\/bin\/fish" -l -i$/);
+  assert.deepEqual([rerun.file, rerun.extraEnv], ["/bin/sh", { EVOLOOP_RUN: "npm test -- login" }]);
+  assert.match(rerun.args[1]!, /^'\/bin\/zsh' -l -c /, "fish cannot run the wrapper: zsh does, then fish");
+  assert.ok(!rerun.args[1]!.includes("npm test"), "never in the script's text");
+  assert.match(rerun.args[1]!, /exec "\/opt\/homebrew\/bin\/fish" -l -i'; /);
+  assert.equal(shellEndMarker("x\u001b]777;evoloop-shell;abc123;3\u0007", "abc123"), 3);
+  assert.equal(shellEndMarker("x\u001b]777;evoloop-shell;guessed;0\u0007", "abc123"), null);
   assert.equal(exitMarker("x\u001b]777;evoloop-exit;abc123;7\u0007", "abc123"), 7);
   assert.equal(exitMarker("x\u001b]777;evoloop-exit;guessed;0\u0007", "abc123"), null, "a command's own output cannot pass for it");
 });
@@ -169,7 +175,7 @@ test("connecting again: the last 256 KB first, a line where older output was let
   const cwd = await mkdtemp(join(tmpdir(), "term-cwd-"));
   try {
     const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: operation(1), cols: 80, rows: 24, command: "make" });
-    const p = pty.spawned[0]!.p, nonce = /evoloop-exit;([0-9a-f]+);/.exec(pty.spawned[0]!.args[2]!)![1]!;
+    const p = pty.spawned[0]!.p, nonce = /evoloop-exit;([0-9a-f]+);/.exec(pty.spawned[0]!.args[1]!)![1]!;
     const first = attachment();
     m.attach(projectId, t.id, first.a);
     p.emit("中文输出\r\n");
