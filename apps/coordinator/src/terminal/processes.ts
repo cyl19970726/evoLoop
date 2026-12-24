@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 
-export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null }
+export interface ProcessFact { pid: number; ppid: number; startedAt: string; tty: string | null; name?: string | undefined }
 type Run = (file: string, args: string[]) => Promise<string>;
 const run: Run = (file, args) => new Promise((resolve, reject) =>
   // TZ fixed: `ps` prints start times in its own zone, read here as UTC, whatever zone the service and the system each think they are in.
@@ -23,14 +23,15 @@ export function startTimeOf(day: string, month: string, date: string, time: stri
 }
 /** Every process this user may see: pid, parent, start time, terminal device ("??" or "?" is none). */
 export async function listProcesses(exec: Run = run): Promise<ProcessFact[]> {
-  const out = await exec("ps", ["-axww", "-o", "pid=,ppid=,lstart=,tty="]);
+  const out = await exec("ps", ["-axww", "-o", "pid=,ppid=,lstart=,tty=,comm="]);
   const facts: ProcessFact[] = [];
   for (const line of out.split("\n")) {
     const p = line.trim().split(/\s+/);
     if (p.length < 8) continue;
     const startedAt = startTimeOf(p[2]!, p[3]!, p[4]!, p[5]!, p[6]!);
     if (!startedAt) continue;
-    facts.push({ pid: Number(p[0]), ppid: Number(p[1]), startedAt, tty: p[7] === "??" || p[7] === "?" ? null : p[7]! });
+    const command = p.slice(8).join(" ");
+    facts.push({ pid: Number(p[0]), ppid: Number(p[1]), startedAt, tty: p[7] === "??" || p[7] === "?" ? null : p[7]!, name: command.split("/").pop()!.replace(/^-/, "") || undefined });
   }
   return facts;
 }
@@ -55,6 +56,26 @@ export function terminalProcesses(all: ProcessFact[], shell: { pid: number; star
   }
   if (tty) for (const p of all) if (p.tty === tty && Date.parse(p.startedAt) >= since) found.set(p.pid, p);
   return [...found.values()];
+}
+
+/**
+ * What a shell that has just exited left behind: processes started after its terminal opened and before it exited, that descend from it
+ * or from a process already seen as its (their parent links walked up), plus those still on its device that do. A process started later on
+ * a device the system gave to a new terminal window is neither, and is never taken.
+ */
+export function leftByExitedShell(all: ProcessFact[], shell: { pid: number; startedAt: string }, seen: Array<{ pid: number; startedAt: string }>, openedAt: string, exitedAt: number): ProcessFact[] {
+  const since = Date.parse(openedAt) - 1500, until = exitedAt + 1500;
+  const ours = new Map<number, string>([[shell.pid, shell.startedAt], ...seen.map(p => [p.pid, p.startedAt] as [number, string])]);
+  const byPid = new Map(all.map(p => [p.pid, p]));
+  const linked = (p: ProcessFact) => {
+    for (let at: ProcessFact | undefined = p, steps = 0; at && steps < 64; at = byPid.get(at.ppid), steps++) {
+      const known = ours.get(at.pid);
+      if (known && sameStart(known, at.startedAt)) return true;
+      if (at.ppid === shell.pid && !byPid.has(shell.pid)) return true;   // still names the exited shell as parent (its pid not yet reused)
+    }
+    return false;
+  };
+  return all.filter(p => Date.parse(p.startedAt) >= since && Date.parse(p.startedAt) <= until && linked(p));
 }
 
 /**

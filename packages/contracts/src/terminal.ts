@@ -14,6 +14,11 @@ export interface Terminal {
   cols: number; rows: number; attached: boolean; createdAt: string; closedAt: string | null;
 }
 export interface TerminalList { items: Terminal[]; allowed: boolean; reason: string | null }
+/**
+ * What still runs in a terminal besides its shell (a dev server put in the background, say): closing the terminal ends these too, and the
+ * page says so, with their names, before the owner closes it.
+ */
+export interface TerminalRunning { items: Array<{ pid: number; name: string }> }
 
 /** `command` is typed into the shell, so it is one line without control characters. */
 export const terminalOpenRequest = z.strictObject({ operationId: z.uuid(), cols, rows,

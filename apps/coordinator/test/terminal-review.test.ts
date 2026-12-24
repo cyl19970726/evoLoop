@@ -339,3 +339,43 @@ test("second review 5: when ps fails, closing a terminal still signals its shell
     assert.equal(pty.made[0]!.killed, 1);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("third review A: a client reset while its permission is still being checked never takes a preview slot", async t => {
+  const { MAX_TUNNELS } = await import("../src/terminal/routes.ts");
+  const { realpath } = await import("node:fs/promises");
+  const { createServer } = await import("node:net");
+  const echo = createServer(socket => socket.pipe(socket));
+  await new Promise<void>(r => echo.listen(0, "127.0.0.1", () => r()));
+  t.after(() => echo.close());
+  const echoPort = (echo.address() as { port: number }).port;
+  const { m } = manager();
+  const cwd = await mkdtemp(join(tmpdir(), "term-review-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const real = await realpath(cwd);
+  // The permission check is slow (the identity file is read): the client resets (RST) before it is done.
+  const gate: GateDeps = { identities: async () => { await delay(60); return [{ token, actorId: "owner", projectIds: [projectId], permissions: ["task"] }] as never; },
+    owner: async () => "owner", settings: async () => ({ terminal: true }), ownSession: async () => ({ state: "open", ownerActorId: "owner", cwd }), canWrite: () => true };
+  const deps = { gate, manager: m, ports: { listeners: async () => [process.pid], cwdOf: async () => real, denied: () => new Set<number>() }, log: () => {} };
+  const app = Fastify();
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const detach = attachTerminalUpgrades(app.server, deps);
+  t.after(async () => { detach(); await app.close(); });
+  const port = (app.server.address() as { port: number }).port;
+  const path = `/api/projects/${projectId}/sessions/${sessionId}/scene/ports/${echoPort}/tunnel`;
+  for (let i = 0; i < MAX_TUNNELS + 6; i++) {
+    const socket = connect({ host: "127.0.0.1", port });
+    await new Promise(r => socket.once("connect", r));
+    socket.on("error", () => {});
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n`
+      + `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer ${token}\r\n\r\n`);
+    await delay(10);
+    socket.resetAndDestroy();
+  }
+  await delay(300);
+  const status = await new Promise<number>(resolve => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } });
+    ws.once("open", () => { ws.close(); resolve(101); });
+    ws.once("unexpected-response", (_q, res) => resolve(res.statusCode ?? 0));
+  });
+  assert.equal(status, 101, "no slot kept by a client reset before it was allowed");
+});

@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
-import { terminalClientFrame, terminalOpenRequest, type TerminalList } from "@evoloop/contracts/terminal";
+import { terminalClientFrame, terminalOpenRequest, type TerminalList, type TerminalRunning } from "@evoloop/contracts/terminal";
 import { checkAccess, checkUpgrade, stillSigned, type GateDeps } from "./gate.js";
 import { SWEEP_MS, TerminalRefused, type TerminalManager } from "./manager.js";
 import { checkPort, openPort, type PortDeps } from "./tunnel.js";
@@ -58,6 +58,16 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRoute
     deps.log({ event: "terminal.open", projectId: p.projectId, sessionId: p.sessionId, terminalId: terminal.id, actorId: principal.actorId, withCommand: !!body.command });
     return terminal;
   });
+  // What closing it will end too (background programs included), for the page to say before the owner closes it.
+  app.get(`${BASE}/:id/running`, async request => {
+    const p = z.strictObject({ projectId: uuid, sessionId: uuid, id: uuid }).parse(request.params);
+    const { principal } = await allowed(request, p.projectId, p.sessionId);
+    const of = deps.manager.terminalOf(p.projectId, p.id);
+    if (!of || of.sessionId !== p.sessionId || of.actorId !== principal.actorId) throw new DomainError("NOT_FOUND", "没有这个终端");
+    const items = await deps.manager.running(p.projectId, p.id).catch(refused);
+    return { items } satisfies TerminalRunning;
+  });
+
   app.delete(`${BASE}/:id`, async request => {
     const p = z.strictObject({ projectId: uuid, sessionId: uuid, id: uuid }).parse(request.params);
     const { principal, access } = await allowed(request, p.projectId, p.sessionId);
@@ -99,6 +109,7 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
     const [projectId, sessionId] = [(io ?? tunnel)![1]!.toLowerCase(), (io ?? tunnel)![2]!.toLowerCase()];
     void (async () => {
       const allowed = await checkUpgrade(deps.gate, request.headers, io ? "terminal" : "tunnel", projectId, sessionId);
+      if (socket.destroyed) return;   // the client left while it was being checked
       if ("status" in allowed) { refuseUpgrade(socket, allowed.status, allowed.reason); return; }
       if (io) {
         const terminalId = io[3]!.toLowerCase();
@@ -109,6 +120,8 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
       }
       const port = Number(tunnel![3]);
       const key = `${projectId}:${sessionId}:${allowed.principal.actorId}`;
+      // Already gone (reset while it was being checked): its close has fired, and a slot taken now would never be given back.
+      if (socket.destroyed) return;
       if ((tunnels.get(key) ?? 0) >= MAX_TUNNELS) { refuseUpgrade(socket, 409, `这个会话的预览连接已经有 ${MAX_TUNNELS} 条，先关掉一些`); return; }
       // The slot is taken now and given back when the client's socket closes, whatever happens in between (it gives up while the port is
       // being looked at, the upgrade never completes): a client that leaves never keeps it. The port's side closes with it.

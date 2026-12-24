@@ -8,7 +8,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { TerminalCloseReason, TerminalRecord } from "@evoloop/adapter-postgres/terminal";
 import type { Terminal, TerminalServerFrame } from "@evoloop/contracts/terminal";
 import { cleanEnvironment, exitMarker, shellLaunch, type PtyProcess, type SpawnPty } from "./pty.js";
-import { terminalProcesses, type ProcessFact } from "./processes.js";
+import { leftByExitedShell, terminalProcesses, type ProcessFact } from "./processes.js";
 
 /** Processes from two lists, each once (by pid and start time). */
 function union(found: Array<{ pid: number; startedAt: string }>, seen: Array<{ pid: number; startedAt: string }>): Array<{ pid: number; startedAt: string }> {
@@ -22,6 +22,10 @@ export const UNATTENDED_MS = 24 * 60 * 60 * 1000;
 export const SWEEP_MS = 30_000;
 /** How often an open terminal's processes are looked at (in memory): what its shell leaves behind when it exits is still known then. */
 export const WATCH_MS = 5_000;
+/** The most a line waits before it goes to the shell (for the scene to hear the owner is at work, and for a look at the processes). */
+export const BEFORE_LINE_MS = 200;
+/** The shell back in front this long: the owner is no longer at work in this terminal. */
+export const CALM_MS = 500;
 export const MAX_PER_SESSION = 8;
 /** An exited terminal keeps this much of its output (for its exit to be read), and is let go this long after it exited with nobody on it. */
 export const EXITED_KEEP_BYTES = 16 * 1024;
@@ -50,6 +54,11 @@ export interface ManagerDeps {
   endProcesses(targets: Array<{ pid: number; startedAt: string }>): Promise<number>;
   /** Whether the owner may still have terminals on this Session (terminals on, still the owner, the Session open): null, or why not. */
   stillAllowed(projectId: string, sessionId: string, actorId: string): Promise<string | null>;
+  /**
+   * The session scene (S2): told the owner is at work in a terminal (true, before a line goes to the shell) and done (false, once the shell is
+   * back in front, or the terminal ends). Absent when there is no scene to tell.
+   */
+  activity?(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void>;
   onError(error: unknown, context: string): void;
 }
 
@@ -66,8 +75,12 @@ interface Live {
   /** The output kept for the next connection, oldest first, at most REPLAY_BYTES; `dropped`: older output was let go. */
   kept: Buffer[]; keptBytes: number; dropped: boolean; tail: string;
   attachment: Attachment | null; lastAttachedAt: number;
-  /** Its processes at the last look (every WATCH_MS): pid and start time. */
+  /** Its processes at the last look (every WATCH_MS, and before every line): pid and start time. */
   seen: Array<{ pid: number; startedAt: string }>;
+  /** Lines go to the shell one after another through this, each after its wait. */
+  chain: Promise<void>;
+  /** The scene was told the owner is at work here, and not yet that they are done; the shell has been back in front since `calmSince`. */
+  active: boolean; calmSince: number | null; calmTimer: NodeJS.Timeout | null; shellNames: Set<string>;
 }
 
 export class TerminalManager {
@@ -133,7 +146,9 @@ export class TerminalManager {
     const sessionCount = [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId).length;
     const live: Live = { projectId, sessionId, id, actorId, title: command ?? `终端 ${sessionCount + 1}`, command, nonce, pty: null, shell: null, tty: null,
       openedAt: claimed.record.openedAt, state: "open", exitCode: null, commandExit: null, closedAt: null, cols: request.cols, rows: request.rows, exitedAt: null,
-      kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [] };
+      kept: [], keptBytes: 0, dropped: false, tail: "", attachment: null, lastAttachedAt: Date.now(), seen: [],
+      chain: Promise.resolve(), active: false, calmSince: null, calmTimer: null,
+      shellNames: new Set([launch.file, this.deps.env.SHELL ?? "/bin/zsh"].map(f => f.split("/").pop()!.replace(/^-/, ""))) };
     try {
       live.pty = pty.spawn(launch.file, launch.args, { cols: request.cols, rows: request.rows, cwd: real, env: { ...cleanEnvironment(this.deps.env), ...launch.extraEnv },
         name: "xterm-256color", encoding: "utf8" });
@@ -149,6 +164,8 @@ export class TerminalManager {
     const fact = (await this.deps.listProcesses().catch(() => [])).find(p => p.pid === live.pty!.pid);
     live.shell = { pid: live.pty.pid, startedAt: fact?.startedAt ?? this.deps.now() };
     await this.deps.store.started(projectId, id, { pid: live.shell.pid, startedAt: live.shell.startedAt, tty: live.tty });
+    // A re-run is at work from the start.
+    if (command !== null) void this.atWork(live).catch(() => {});
     return this.view(live);
   }
 
@@ -175,9 +192,14 @@ export class TerminalManager {
     // else; closing this one later must reach neither.
     // The shell is dead, so its children are no longer linked to it: what was seen of them at the last look (a job that ignores SIGHUP,
     // started with nohup, included) is ended by pid and start time, with anything still on the device.
+    // Only what it can be tied to: started before it exited, and descending from it or from what was seen as its (a device the system gives
+    // to a new terminal window meanwhile is not enough). What it started and detached from the terminal in its last moments, before any
+    // look, is not found: see the document.
+    const exitedAt = Date.now();
     const all = await this.deps.listProcesses().catch(() => null);
-    const onDevice = all && live.shell ? terminalProcesses(all, live.shell, live.tty, live.openedAt) : [];
-    await this.deps.endProcesses(union(onDevice, live.seen)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    const left = all && live.shell ? leftByExitedShell(all, live.shell, live.seen, live.openedAt, exitedAt) : [];
+    await this.deps.endProcesses(union(left, live.seen)).catch(error => this.deps.onError(error, `terminal ${live.id} exit`));
+    this.calm(live);
     live.tty = null; live.shell = null; live.pty = null; live.seen = [];
     if (live.keptBytes > EXITED_KEEP_BYTES) { const all = Buffer.concat(live.kept); live.kept = [all.subarray(all.length - EXITED_KEEP_BYTES)]; live.keptBytes = EXITED_KEEP_BYTES; live.dropped = true; }
     live.closedAt = this.deps.now();
@@ -206,6 +228,7 @@ export class TerminalManager {
     // The shell through our own handle: it has not exited (its exit would have been seen), so its pid is still its own, even when ps failed.
     if (wasOpen && live.pty) try { live.pty.kill("SIGHUP"); } catch { /* already gone */ }
     if (targets.length) await this.deps.endProcesses(targets).catch(error => this.deps.onError(error, `terminal ${live.id} end`));
+    this.calm(live);
     live.closedAt ??= this.deps.now();
     if (wasOpen) await this.deps.store.close(live.projectId, live.id, reason, live.closedAt, live.exitCode).catch(error => this.deps.onError(error, `terminal ${live.id} record`));
   }
@@ -217,6 +240,22 @@ export class TerminalManager {
       this.live.delete(live.id);
     }
   }
+  /** The shells of a Session's open terminals (the scene marks the ports they started as the owner's). */
+  terminalPids(sessionId: string): number[] {
+    return [...this.live.values()].filter(t => t.sessionId === sessionId && t.state === "open" && t.shell).map(t => t.shell!.pid);
+  }
+  /**
+   * What still runs in a terminal besides its shell (a dev server put in the background, say), by name: what closing it will end too. The
+   * page says so before the owner closes it.
+   */
+  async running(projectId: string, terminalId: string): Promise<Array<{ pid: number; name: string }>> {
+    const live = this.live.get(terminalId);
+    if (!live || live.projectId !== projectId) throw new TerminalRefused("NOT_FOUND", "没有这个终端");
+    if (live.state !== "open" || !live.shell) return [];
+    const all = await this.deps.listProcesses();
+    return terminalProcesses(all, live.shell, live.tty, live.openedAt).filter(p => p.pid !== live.shell!.pid).map(p => ({ pid: p.pid, name: p.name ?? "（不知道名字）" }));
+  }
+
   /** The terminals still open on a Session, for the end-of-session dialog. */
   openTerminals(projectId: string, sessionId: string): Array<{ id: string; title: string }> {
     return [...this.live.values()].filter(t => t.projectId === projectId && t.sessionId === sessionId && t.state === "open").map(t => ({ id: t.id, title: t.title }));
@@ -251,7 +290,18 @@ export class TerminalManager {
     if (live.state === "exited") attachment.sendText({ type: "exit", code: live.exitCode, signal: null });
     const decoder = new TextDecoder("utf-8");
     return {
-      input: data => { if (live.state === "open" && live.attachment === attachment) live.pty?.write(decoder.decode(data, { stream: true })); },
+      // In the order typed. A line (Enter) waits, at most BEFORE_LINE_MS, for the scene to hear the owner is at work and for a look at the
+      // processes (what a following `exit` would leave behind is then known); slow or failing, the line goes on all the same. A paste of
+      // many lines waits once.
+      input: data => {
+        if (live.state !== "open" || live.attachment !== attachment) return;
+        const text = decoder.decode(data, { stream: true });
+        const line = /[\r\n]/.test(text);
+        live.chain = live.chain.then(async () => {
+          if (line) await Promise.race([Promise.allSettled([this.atWork(live), this.look(live)]), new Promise(r => setTimeout(r, BEFORE_LINE_MS))]);
+          if (live.state === "open") live.pty?.write(text);
+        }).catch(error => this.deps.onError(error, `terminal ${live.id} input`));
+      },
       resize: (cols, rows) => {
         if (live.state !== "open" || live.attachment !== attachment) return;
         live.cols = cols; live.rows = rows;
@@ -281,6 +331,37 @@ export class TerminalManager {
       } catch (error) { this.deps.onError(error, `terminal ${live.id} sweep`); }
     }
   }
+  /** Tell the scene the owner is at work here (once, until they are done), and start watching for the shell to be back in front. */
+  private async atWork(live: Live): Promise<void> {
+    if (!this.deps.activity || live.active || live.state !== "open") return;
+    live.active = true; live.calmSince = null;
+    live.calmTimer ??= setInterval(() => this.watchCalm(live), 250);
+    live.calmTimer.unref();
+    await this.deps.activity(live.projectId, live.sessionId, live.id, true);
+  }
+  /** The shell in front again for CALM_MS (node-pty names the terminal's foreground process): the owner is done here. */
+  private watchCalm(live: Live): void {
+    if (!live.active || live.state !== "open" || !live.pty) { this.calm(live); return; }
+    let front = "";
+    try { front = (live.pty.process ?? "").split("/").pop()!.replace(/^-/, ""); } catch { /* the shell just ended */ }
+    if (!live.shellNames.has(front)) { live.calmSince = null; return; }
+    live.calmSince ??= Date.now();
+    if (Date.now() - live.calmSince >= CALM_MS) this.calm(live);
+  }
+  /** Done: the scene is told once, the watch stops. Also when the terminal ends. */
+  private calm(live: Live): void {
+    if (live.calmTimer) { clearInterval(live.calmTimer); live.calmTimer = null; }
+    if (!live.active) return;
+    live.active = false; live.calmSince = null;
+    void this.deps.activity?.(live.projectId, live.sessionId, live.id, false).catch(() => {});
+  }
+  /** One terminal's processes looked at now. */
+  private async look(live: Live): Promise<void> {
+    if (live.state !== "open" || !live.shell) return;
+    const all = await this.deps.listProcesses();
+    if (live.state === "open" && live.shell) live.seen = terminalProcesses(all, live.shell, live.tty, live.openedAt).map(p => ({ pid: p.pid, startedAt: p.startedAt }));
+  }
+
   /** Each open terminal's processes, looked at (one ps for all), kept in memory. */
   async watch(): Promise<void> {
     const open = [...this.live.values()].filter(t => t.state === "open" && t.shell);

@@ -168,3 +168,22 @@ test("100 terminals opened and closed: the system's terminal devices are back wh
     assert.ok(devices() <= before + 1, `devices before ${before}, after ${devices()}`);
   } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("third review B: a nohup job, then `exit` at once (before any periodic look): the look before the `exit` line finds it; its port freed", { skip }, async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "term-nohup-quick-"));
+  const m = realManager();
+  try {
+    const t = await m.open(projectId, sessionId, "owner", cwd, { operationId: "40000000-0000-4000-8000-000000000201", cols: 100, rows: 30 });
+    const link = m.attach(projectId, t.id, collect().a);
+    const port = await freePort();
+    link.input(Buffer.from(`nohup ${JSON.stringify(process.execPath)} -e "process.on('SIGHUP',()=>{});require('net').createServer().listen(${port},'127.0.0.1')" >/dev/null 2>&1 & disown\r`));
+    let up = false;
+    for (let i = 0; i < 100 && !up; i++) { up = await listening(port); if (!up) await new Promise(r => setTimeout(r, 50)); }
+    assert.ok(up, "the server is up");
+    link.input(Buffer.from("exit\r"));
+    await until(() => m.openTerminals(projectId, sessionId).length === 0);
+    let free = false;
+    for (let i = 0; i < 80 && !free; i++) { free = !(await listening(port)); if (!free) await new Promise(r => setTimeout(r, 100)); }
+    assert.ok(free, "the job was ended with its shell");
+  } finally { await m.stopAll(); await rm(cwd, { recursive: true, force: true }); }
+});
