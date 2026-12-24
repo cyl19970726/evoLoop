@@ -8,15 +8,16 @@ import { refusalWords } from "../agent/words";
 import { keptThenSent } from "./kept";
 import { checking, notReceived, useKept, useStanding } from "./send";
 
-export function Use({ taskId, records, asked, where, online, name, day, onUse }: {
+export function Use({ taskId, deliveryId, records, asked, where, online, name, day, onUse }: {
   taskId: string;
+  deliveryId: string;
   records: readonly LiveUseRecord[];
   /** The person here is to use it and has not said it went well. */
   asked: boolean; where: string; online: boolean;
   name: (id: string) => string; day: (at: string) => string;
   onUse: (result: "good" | "bad", seen: string, operationId: string) => Promise<Reply<CommandOutcome>>;
 }) {
-  const [kept, keep] = useKept(`task-out:${taskId}:use`);
+  const [kept, keep] = useKept(`task-out:${taskId}:${deliveryId}:use`);
   const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null), [said, setSaid] = useState(false);
   const settles = useSettles();
   const seen = kept ? kept.said[1]! : typed, locked = busy || kept !== null;

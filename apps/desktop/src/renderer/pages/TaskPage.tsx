@@ -2,7 +2,7 @@
  * One Task (canvas boards TaskStates to TaskFields). Where the work has got to is at the head; on the left is what that step asks for, on the
  * right what it is, what was said about it and what happened. Something that is not there takes no room.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@evoloop/ui";
 import { acceptanceConditions, taskOpinionPrompt, type TaskDetail } from "@evoloop/contracts";
 import { preconditionText } from "@evoloop/contracts/acceptance-convention";
@@ -19,13 +19,12 @@ import { refusalWords } from "./agent/words";
 import { useHeld } from "./today/held";
 import { Before, type Tell } from "./task/Before";
 import { handInOf, observationOf, type Said } from "./task/judge";
-import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, stepsOf, unwritten, type Phase } from "./task/model";
+import { asksMe, currentDelivery, othersSaw, phaseOf, placesOf, standingOf, stepsOf, unwritten, type Phase } from "./task/model";
 import { keptThenSent, readKept, type Kept } from "./task/kept";
-import { notReceived, useKept, useSay, useStanding } from "./task/send";
+import { notReceived, useStanding } from "./task/send";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
 import { Review } from "./task/Review";
-import { SentBack } from "./task/SentBack";
 import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
@@ -55,6 +54,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const { task, proposal } = detail, taskId = task.id;
   const members = useResource("team").data?.members ?? [];
   const stages = useResource("stages").data, goals = useResource("goals").data;
+  const standing = standingOf(useResource("goalMap").data, detail);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
   const assignment = useResource("taskAssignment", taskId).data?.assignment ?? null, pulls = useResource("taskPullRequests", taskId).data;
 
@@ -69,7 +69,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   // ---- Which time it is ----------------------------------------------------------------------------------------------------------------------
   // What the service would turn down gets no buttons; and a Task naming no way of acceptance takes a person's word only with the right to decide.
   const takesMine = !signedIn || signedIn.mayAccept === true && signedIn.identityKind === "human" && (!!proposal?.acceptanceMode || signedIn.mayRelease);
-  const real = phaseOf(detail, me), phase: Phase = real === "review" && !takesMine ? "doing" : real;
+  const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
   const delivery = currentDelivery(detail);
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
@@ -103,26 +103,8 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const [voided, setVoided] = useState(false);
   useEffect(() => { if (marks.stale) { setVoided(true); marks.dropStale(); } }, [marks]);
 
-  // What was said to be wrong and is not yet known to have reached its author.
-  const [owed, keepOwed] = useKept(`task-owed:${taskId}`);
-  // Named by who holds the Session the words go to: a Role may have several.
-  const author = members.find(member => member.sessionIds.includes(sessionId ?? ""))?.name ?? (task.owner ? name(task.owner) : "作者");
-  const toAuthor = useSay(`task-say:${taskId}:back:${owed?.operationId ?? ""}`, sessionId && mayMessage ? { sessionKey: `owned:${sessionId}` } : null);
-  const [returned, setReturned] = useState<string | null>(null), [looked, setLooked] = useState<string | null>(null);
-  const owing = owed && delivery?.id === owed.said[0] ? owed : null;
-  const tellAuthor = () => { if (owing) void toAuthor.send(`任务“${task.title}”不对：${owing.said[1]}`); };
-  const latest = useRef(tellAuthor);
-  latest.current = tellAuthor;
-  const onSentBack = useCallback((sentBack: boolean) => {
-    if (sentBack) { setReturned(`已经退回给${author}`); keepOwed(null); return; }
-    setLooked(owing?.operationId ?? null);
-    latest.current();
-  }, [author, owing?.operationId, keepOwed]);
-  // The author has the words, or has delivered again: nothing is owed any more.
-  useEffect(() => {
-    if (owed && toAuthor.state === "told") { setReturned(`发给${author}了`); keepOwed(null); }
-    else if (owed && delivery && delivery.id !== owed.said[0]) keepOwed(null);
-  }, [owed, toAuthor.state, author, delivery, keepOwed]);
+  // The delivery the service has taken a "not right" of: who does it again is the lead's to arrange.
+  const [returned, setReturned] = useState<string | null>(null);
 
   // The hand-in: written down with the marks before it goes, and asked about until the service has said.
   const sentMark = marks.marks?.[sentPlace], out = readKept(sentMark && !sentMark.seen ? sentMark.words : undefined);
@@ -130,8 +112,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const [taken, setTaken] = useState<{ delivery: string; said: ReadonlyMap<number, string | null> } | null>(null);
   const settle = (kept: Kept) => {
     if (!delivery) return;
-    // What is owed to the author is written before the marks go.
-    if (kept.said[0] === "failed") keepOwed({ operationId: kept.operationId, said: [delivery.id, kept.said[1]!] });
+    if (kept.said[0] === "failed") setReturned(delivery.id);
     setTaken({ delivery: delivery.id, said: new Map(handInOf(asked, marks.marks, null).said.map(item => [item.number, item.wrong] as const)) });
     marks.clear();
   };
@@ -143,7 +124,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const submit = async (said: Said[]) => {
     const record = delivery && observationOf(detail, delivery, conditions.length ? places : [], me, said);
     if (!record) return;
-    setJudged(delivery.id); setHanding(true); setHandTrouble(null); setReturned(null);
+    setJudged(delivery.id); setHanding(true); setHandTrouble(null);
     await keptThenSent([record.result, record.reason], kept => marks.mark(sentPlace, { seen: false, words: JSON.stringify(kept) }), async operationId => {
       const answer = await ask("command.run", { spaceId, command: { ...record, operationId } });
       if (answer.ok && answer.value.status === "unconfirmed") return;
@@ -168,6 +149,12 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
     ...worker ? [["chat", "对话"] as [string, string]] : [],
     ["records", "记录"],
   ];
+  const steps = stepsOf(detail, me, name, waitingFor, standing);
+  // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
+  const heldBy = standing?.place !== "waiting_other" ? null
+    : work?.reader?.kind === "purpose-unspecified" ? `等${standing.waitingOn ?? "负责的人"}写明要你验收还是给意见`
+      : standing.waitingOn && !steps.some(step => step.state === "now") ? `等${standing.waitingOn}` : null;
+
   const [chosen, setChosen] = useState<string | null>(null);
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
   const [leftTab, setLeftTab] = useState("story");
@@ -183,33 +170,29 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
         actions={<>
           {waitingToShow && <span role="status" className="flex items-center gap-2 px-1 text-label">这件任务往下走了{phase === "review" ? "，等你看" : phase === "done" && asksUse ? "，等你真用" : ""}
             <button type="button" onClick={() => setShown(phase)} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
-          {returned ? <span role="status" className="px-1 text-label text-text-secondary">{returned}</span>
-            : owing && (toAuthor.trouble || looked === owing.operationId || !sessionId) && <span role="status" className="flex items-center gap-2 px-1 text-label text-warning">
-              {toAuthor.trouble ? `没发给${author}：${toAuthor.trouble}` : toAuthor.state === "waiting" ? `还没确认${author}收到` : `还没发给${author}`}
-              {toAuthor.state === "idle" && sessionId && mayMessage && <button type="button" onClick={tellAuthor} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold text-foreground hover:bg-selected">发给{author}</button>}
-            </span>}
+          {returned !== null && returned === delivery?.id && <span role="status" className="px-1 text-label text-text-secondary">退回了，统筹会安排改</span>}
           {pull && <button type="button" onClick={() => void ask("external.open", { url: pull.url })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
             <ExternalLink size={14} aria-hidden="true" />打开 PR {pull.number}</button>}
         </>}>
         {voided && <span role="status" className="text-warning">要看的换过了，之前点的没交，作废了</span>}
         {goal && !voided && <span className="truncate">{goal.outcome}</span>}
         {shown === "cancelled" && <span>已经取消</span>}
+        {heldBy && !voided && <span className="flex-none">{heldBy}</span>}
         {age}
       </PageHead>
-      <div className="flex-none border-b border-border px-5 py-3"><Track steps={stepsOf(detail, me, name, waitingFor)} now={now} day={day} /></div>
-      {owing && looked !== owing.operationId && <SentBack deliveryId={owing.said[0]!} onAnswer={onSentBack} />}
+      <div className="flex-none border-b border-border px-5 py-3"><Track steps={steps} now={now} day={day} /></div>
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col`}>
-              {opinion ? <Opinion taskId={taskId} question={opinion} online={online} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
+              {opinion ? <Opinion key={delivery!.id} taskId={taskId} deliveryId={delivery!.id} question={opinion} online={online} waitingFor={waitingFor} onSay={(words, operationId) => ask("command.run", { spaceId, command: { type: "observation.record" as const, operationId, taskId,
                   deliveryId: delivery!.id, observer: me, observerKind: "human", result: "used", evidence: words, reason: words, opinionBaseline: { taskRevisionId: task.currentRevisionId, expectedVersion: task.version } } })} />
                 : <Review key={delivery!.id} check={marks} places={asked} others={others} online={online} waitingFor={waitingFor} busy={handing} out={!!out}
                     taken={taken?.delivery === delivery!.id ? taken.said : null} trouble={handTrouble} onTouch={() => setHandTrouble(null)} onSubmit={said => void submit(said)} onStory={() => setChosen("spec")} />}
             </div>
           ) : lead === "use" ? (
             <div className={column}>
-              <Use taskId={taskId} records={records} asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} name={name} day={day} onUse={liveUse} />
+              <Use key={delivery?.id ?? ""} taskId={taskId} deliveryId={delivery?.id ?? ""} records={records} asked={asksUse} where={detail.completion?.liveUse?.plan?.where ?? ""} online={online} name={name} day={day} onUse={liveUse} />
             </div>
           ) : (
             <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">

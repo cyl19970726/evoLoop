@@ -3,6 +3,7 @@
  * from the stored facts only: what is not stored is not said.
  */
 import { acceptanceConditions, sendsNothingBack, type ConsumerObservation, type Delivery, type TaskDetail } from "@evoloop/contracts";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -49,7 +50,32 @@ export const asksMe = (detail: Facts, me: string): boolean =>
 const accepted = (seen: readonly ConsumerObservation[], consumer: string | undefined): boolean =>
   seen.filter(item => !consumer || item.observer === consumer).at(-1)?.result === "used";
 
-export function phaseOf(detail: Facts, me: string): Phase {
+/**
+ * What the goal map says of this Task, so that 目标与任务 and its page say the same. Null: it is not there, or was worked out before something
+ * here happened; then the page goes by the facts alone until the map is read again.
+ */
+export function standingOf(map: GoalMap | null | undefined, detail: Facts): GoalMapTask | null {
+  const entry = map?.tasks.find(item => item.id === detail.task.id);
+  if (!map || !entry) return null;
+  const facts = [...detail.deliveries ?? [], ...detail.observations ?? []].map(item => Date.parse(item.createdAt));
+  return Date.parse(map.asOf) >= Math.max(0, ...facts) ? entry : null;
+}
+
+/** The service's place decides which of the times it is; the facts decide only what the place does not: whether the person is asked to look. */
+export function phaseOf(detail: Facts, me: string, standing: GoalMapTask | null = null): Phase {
+  const local = factPhase(detail, me);
+  switch (standing?.place) {
+    case "cancelled": return "cancelled";
+    case "used": case "handed_over": return "done";
+    case "rework": case "doing": return "doing";
+    case "not_started": return "draft";
+    // Waiting for somebody else: not for this person's verdict, except where it waits for what must happen before it can be tried.
+    case "waiting_other": return local === "review" && !(detail.proposal?.acceptancePrecondition && detail.proposal.acceptancePrecondition !== "none") ? "doing" : local;
+    default: return local;
+  }
+}
+
+function factPhase(detail: Facts, me: string): Phase {
   const { task, completion } = detail;
   if (task.state === "cancelled") return "cancelled";
   if (task.state === "done" || completion?.handedOver) return "done";
@@ -88,8 +114,8 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
   onDelivery(detail, currentDelivery(detail)).filter(item => item.observer !== me);
 
 /** `name`: how to call an identity or a role. `waiting`: what has to happen before it can be tried, or null. */
-export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null): Step[] {
-  const { task, revision, proposal, completion } = detail, phase = phaseOf(detail, me);
+export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null): Step[] {
+  const { task, revision, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
@@ -99,10 +125,10 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   else add("写清", "done", "", "idle", revision.createdAt);
 
-  const returned = sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const returned = standing ? standing.place === "rework" : sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
-  else if (phase === "doing") add("做", "now", returned ? `${owner}要改` : delivery ? `${owner}，检查没过` : owner, "working");
+  else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");
   else add("做", "ahead", owner);
 
   const tried = !!delivery && !returned && accepted(seen, proposal?.consumer);
@@ -118,13 +144,21 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     add("上线", merged ? "done" : tried ? "now" : "ahead", merged ? "" : tried ? "等合并" : "", tried && !merged ? "working" : "idle");
   }
 
-  if ((completion?.boundary ?? proposal?.completionBoundary) === "used") {
+  // Whether it was used for real is the goal map's to say, of a Task that names no real use as of one that does.
+  if ((completion?.boundary ?? proposal?.completionBoundary) !== "used") {
+    if (standing?.place === "handed_over") add("真用过", "ahead", "还没真用");
+    else if (standing?.place === "used") add("真用过", "done");
+  } else {
     const records = (completion?.liveUse?.records ?? []).filter(record => !delivery || record.deliveryId === delivery.id);
     const good = records.filter(record => record.result === "good").at(-1), bad = records.some(record => record.result === "bad");
     const plan = completion?.liveUse?.plan ?? null;
-    if (good && !bad) add("真用过", "done", "", "idle", good.usedAt);
+    if (standing ? standing.place === "used" : good && !bad) add("真用过", "done", "", "idle", good?.usedAt ?? null);
     else if (completion?.handedOver) add("真用过", "now", plan ? plan.by === me ? "等你用" : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me ? "yours" : "working", completion.handedOver.handedOverAt);
     else add("真用过", "ahead", bad ? "上次不好用" : plan ? plan.by === me ? "你" : name(plan.by) : "");
   }
+  // Waiting for somebody, as the list says it: the step it is at says for whom.
+  const at = steps.find(step => step.state === "now");
+  if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) Object.assign(at, { note: `等${standing.waitingOn}`, tone: "idle" });
+  if (at && standing?.place === "waiting_you" && at.tone !== "yours" && !waiting) Object.assign(at, { note: "等你", tone: "yours" });
   return steps;
 }

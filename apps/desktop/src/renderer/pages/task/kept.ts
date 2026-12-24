@@ -20,6 +20,42 @@ export function keptThenSent<T>(said: string[], keep: (kept: Kept) => void, send
   return send(operationId);
 }
 
+/** Said in this window already, by what was said of what: the button does not come back to say the same words twice. */
+const told = new Set<string>();
+/** Words the client has not answered for yet. */
+export const going = new Set<string>();
+
+/** What is said of which Task, as it was written then: written anew, the same button says it anew. */
+export const sayKey = (taskId: string, revisionId: string, what: string) => `task-say:${taskId}:${revisionId}:${what}`;
+
+export type SayState = "reading" | "idle" | "waiting" | "told";
+export const sayState = (key: string, kept: Kept | null | undefined): SayState =>
+  told.has(key) ? "told" : kept === undefined ? "reading" : kept ? "waiting" : "idle";
+
+/** Says it, unless it is said or on its way. Returns why the client did not take it, if it did not. */
+export async function sayOnce<E>(key: string, words: string, kept: Kept | null | undefined, keep: (kept: Kept | null) => void,
+  send: (operationId: string) => Promise<{ ok: true } | { ok: false; error: E }>): Promise<E | null> {
+  if (kept !== null || told.has(key)) return null;
+  let why: E | null = null;
+  await keptThenSent([words, "going"], keep, async operationId => {
+    going.add(operationId);
+    const answer = await send(operationId);
+    going.delete(operationId);
+    if (answer.ok) keep({ operationId, said: [words, "handed"] });
+    else { keep(null); why = answer.error; }
+  });
+  return why;
+}
+
+/** What has been learned of words on their way. Once it is known, they are no longer kept. */
+export function heard(key: string, kept: Kept | null | undefined, standing: OperationStanding, keep: (kept: Kept | null) => void) {
+  const fate = fateOfWords(standing, kept?.said[1] === "handed");
+  if (fate === "pending") return fate;
+  if (fate === "said") told.add(key);
+  keep(null);
+  return fate;
+}
+
 /**
  * What words said from a button came to. `handed`: the client answered that it has them. Words leave the client once the service has them, so
  * finding nothing means "said" only then; without it the client may never have had them.

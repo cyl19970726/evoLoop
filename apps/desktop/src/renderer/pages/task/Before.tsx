@@ -3,6 +3,7 @@ import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useSettles } from "../agent/settle";
+import { sayKey } from "./kept";
 import { unwritten, type Facts } from "./model";
 import { useSay } from "./send";
 
@@ -49,7 +50,7 @@ export function Before({ detail, owner, trier, writer, leader }: {
   const written = [
     ...conditions || detail.revision.acceptance.trim() ? [] : [{ ok: false, words: "还没写怎样算完成" }],
     ...missing.map(item => ({ ok: false, words: `第 ${item.number} 条没写${item.missing === "how" ? "怎么试" : "应该看到什么"}` })),
-  ].map(row => ({ ...row, end: writer ? <Told key={row.words} id={`task-say:${detail.task.id}:write:${row.words}`} tell={writer} words={`任务“${title}”${row.words}，请补上。`}>让{writer.to}补上</Told> : undefined }));
+  ].map(row => ({ ...row, end: writer ? <Told key={row.words} id={sayKey(detail.task.id, detail.revision.id, `write:${row.words}`)} tell={writer} words={`任务“${title}”${row.words}，请补上。`}>让{writer.to}补上</Told> : undefined }));
   const who = [
     owner ? { ok: true, words: `${owner}做` } : { ok: false, words: "还没定谁做" },
     trier ? { ok: true, words: `${trier}来试` } : { ok: false, words: "还没定谁来试" },
@@ -61,7 +62,7 @@ export function Before({ detail, owner, trier, writer, leader }: {
       <Group title="谁来" rows={who} />
       <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
         {lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p> : <p className="flex-1 text-text-secondary">可以开工了</p>}
-        {!lacking && leader && <Told id={`task-say:${detail.task.id}:start`} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
+        {!lacking && leader && <Told id={sayKey(detail.task.id, detail.revision.id, "start")} tell={leader} words={`任务“${title}”写清楚了，请安排开工。`}>让{leader.to}开工</Told>}
       </div>
     </div>
   );
