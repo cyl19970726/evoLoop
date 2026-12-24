@@ -49,6 +49,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "开一个会话" }).click();
   });
 
+  await t.test("with no connection, what was allowed is still there to be read", async t => {
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": { ...options(true), freshness: "saved" }, "resource:ownSessions": { ...sessions, freshness: "saved" } } });
+    await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下 离线/ }).click();
+    await page.getByRole("heading", { name: "登录页修一下" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: /^新会话/ }).count(), 1);
+  });
+
   await t.test("when they are taken away, the pages of them go too", async t => {
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
