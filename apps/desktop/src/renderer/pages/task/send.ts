@@ -1,10 +1,11 @@
 /** The hooks over `./kept`: kept like drafts on this computer, and asked about until the service has said. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatTarget, OperationStanding } from "../../../shared/bridge";
+import { partsSent, taskCheckKey, withoutPart } from "../../../shared/task-check";
 import { DraftBox } from "../../data/draft";
 import { ask, useLink, useOperations, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { finished, going, heard, readKept, sayOnce, sayState, type Kept, type PageUp } from "./kept";
+import { finished, going, heard, lostKey, lostOf, readKept, readLost, sayOnce, sayState, type Kept, type Lost, type PageUp, type Sent } from "./kept";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -61,7 +62,29 @@ export function useSay(key: string, target: ChatTarget | null) {
   return { state: sayState(key, kept), trouble: wrong?.key === key ? wrong.words : null, send };
 }
 
-/** Clears the records no page will come back for, once it is known what became of them. Undefined: somewhere else does it now. */
+/** Who shows what did not get through, to be told when that list changes. */
+const lostWatchers = new Set<() => void>();
+const lostChanged = () => { for (const each of lostWatchers) each(); };
+
+/** What did not get through and has not been seen yet; `seen` lets one go. */
+export function useLost(): [Array<Lost & { key: string }>, seen: (key: string) => void] {
+  const { id: spaceId } = useSpace(), [items, setItems] = useState<Array<Lost & { key: string }>>([]);
+  useEffect(() => {
+    let live = true;
+    const look = () => void ask("draft.under", { spaceId, prefix: lostKey("") }).then(reply => {
+      if (live && reply.ok) setItems(reply.value.drafts.flatMap(({ key, text }) => { const lost = readLost(text); return lost ? [{ key, ...lost }] : []; }));
+    });
+    lostWatchers.add(look);
+    look();
+    return () => { live = false; lostWatchers.delete(look); };
+  }, [spaceId]);
+  return [items, useCallback((key: string) => void ask("draft.write", { spaceId, key, text: "" }).then(lostChanged), [spaceId])];
+}
+
+/**
+ * Clears the records no page will come back for, once it is known what became of them. What did not get through is first written down as
+ * that, and told until the person has seen it. Undefined: somewhere else does it now.
+ */
 export function useSettleKept(page: PageUp | undefined) {
   const { id: spaceId } = useSpace(), online = useLink().state === "online";
   const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
@@ -69,17 +92,44 @@ export function useSettleKept(page: PageUp | undefined) {
   useEffect(() => {
     if (up === undefined || !online) return undefined;
     let live = true;
+    const at = JSON.parse(up) as PageUp;
+    // Through the box on screen when there is one, so that it shows what is written.
+    const read = async (key: string) => {
+      const shown = DraftBox.shown(spaceId, key)?.kept();
+      if (shown !== undefined) return shown;
+      const reply = await ask("draft.read", { spaceId, key });
+      return reply.ok ? reply.value.text : null;
+    };
+    const write = (key: string, text: string) => { const box = DraftBox.shown(spaceId, key); if (box) box.type(text); else void ask("draft.write", { spaceId, key, text }); };
+    /** `clear` lets the record go: only once what has to be told of it is written down. */
+    const settle = async (sent: Sent, kept: Kept, standing: OperationStanding, clear: () => unknown) => {
+      const lost = at && lostOf(sent, at.title, kept, standing);
+      if (lost) {
+        if (!(await ask("draft.write", { spaceId, key: lostKey(kept.operationId), text: JSON.stringify(lost) })).ok) return;
+        lostChanged();
+      }
+      await clear();
+      if (standing.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+    };
     void (async () => {
       const found = await ask("draft.under", { spaceId, prefix: "task-" });
       for (const { key, text } of found.ok ? found.value.drafts : []) {
         const kept = readKept(text);
         if (!live || !kept) continue;
-        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: key.startsWith("task-say:") ? "chat" : "command" });
-        if (!live || !answer.ok || !finished(key, kept, answer.value, JSON.parse(up) as PageUp)) continue;
-        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
-        const box = DraftBox.shown(spaceId, key);
-        if (box) box.type("");
-        else void ask("draft.write", { spaceId, key, text: "" });
+        const say = key.startsWith("task-say:");
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: say ? "chat" : "command" });
+        if (!live || !answer.ok || !finished(key, kept, answer.value, at)) continue;
+        await settle(say ? "say" : key.endsWith(":use") ? "use" : "opinion", kept, answer.value, () => write(key, ""));
+      }
+      // The verdict on a delivery is kept with the marks it was made from, not as a record of its own.
+      if (!at || !live) return;
+      const key = taskCheckKey(at.taskId), current = at.now.join(":").toLowerCase();
+      for (const { part, words } of partsSent(await read(key) ?? "")) {
+        const kept = readKept(words);
+        if (!live || !kept || part === current) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: "command" });
+        if (!live || !answer.ok || answer.value.state === "pending") continue;
+        await settle("check", kept, answer.value, async () => { const text = await read(key); if (text !== null) write(key, withoutPart(text, part)); });
       }
     })();
     return () => { live = false; };

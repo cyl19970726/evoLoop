@@ -1,6 +1,7 @@
 /**
  * The pictures of a Task: the attachments of the documents its current revision fixes, read as this identity, checked against the hash the
- * revision's own list gives each one, and kept in this identity's copy. A fixed revision never changes, so one that was read whole is not read again.
+ * revision's own list gives each one, and kept in this identity's copy. A fixed revision never changes, so its list and each picture are read
+ * once. Only those that will be shown are asked for, one by one.
  */
 import { createHash } from "node:crypto";
 import { MEDIA_LIMITS } from "@evoloop/contracts/session-media";
@@ -10,12 +11,16 @@ import type { Reply, TaskPicture, TaskPictures } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
 import type { Store } from "./store";
 
-/** No more than this is handed to a page for one Task. */
+/** No more than this is read and handed to a page for one Task, by the sizes the lists give. Under what a copy keeps, so a Task never pushes out its own. */
 const mostPictures = 30, mostBytes = 32 * 1024 * 1024;
+const shownTypes: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml"]);
+/** Asked for at once. */
+const atOnce = 4;
 
-/** `GET …/revisions/:id/original`. */
-interface Original { status: "available" | "unavailable"; reason?: string; assets?: Array<{ path: string; base64: string }>; revision: Pick<DocumentRevision, "assetsManifest"> }
-type Listed = Pick<DocumentAsset, "path" | "contentHash" | "size" | "mediaType">;
+/** `GET …/documents/:id/revisions`, newest first, and `GET …/revisions/:id/assets/:blobId`. */
+interface Revisions { items: Array<Pick<DocumentRevision, "id" | "assetsManifest">>; nextCursor?: string | null }
+interface Asset { base64: string }
+type Listed = Pick<DocumentAsset, "blobId" | "path" | "contentHash" | "size" | "mediaType">;
 interface Fixed { documentId: string; revisionId: string; evidence: boolean }
 
 /** The documents this revision of the Task fixes: what it was shown with, and what its sealed basis holds. */
@@ -76,7 +81,7 @@ const sideOf = (path: string): TaskPicture["side"] => path.startsWith("current/"
 const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 const wrong = "这张图和登记的对不上，没有显示。", notShown = "这个附件不是能显示的图片。", tooLarge = "这张图太大，没有显示。";
-const tooMany = "图太多，这张没取。", notRead = "这张图还没读到。";
+const tooMany = "图太多，这张没取。", notRead = "这张图还没读到。", unreadable = "服务读不出这张图。";
 
 export interface PictureDeps {
   api: Api;
@@ -88,71 +93,85 @@ export interface PictureDeps {
   onUnauthenticated(code: string): void;
 }
 
-type Picture = { path: string; mediaType: string; bytes: Uint8Array | null; problem: string | null };
-/** `unread`: some of it could not be read now; `problem`: why. `unlisted`: not even the names of its files are known. */
-interface OfRevision { pictures: Picture[]; unread: boolean; unlisted?: boolean; problem: string | null }
-
-/**
- * The pictures of one revision's attachments: each either with its bytes, or with why it is not shown. Each stands for itself: one that is wrong,
- * not a picture or not read does not take the others with it.
- */
-async function ofRevision(deps: PictureDeps, ref: Fixed): Promise<OfRevision> {
-  const { store, api } = deps;
-  const kept = store.resource("pictureList", ref.revisionId)?.body as { files: Listed[] } | undefined;
-  const without = (file: Listed, problem: string): Picture => ({ path: file.path, mediaType: file.mediaType, bytes: null, problem });
-  /** These bytes are the file the revision lists. */
-  const intact = (file: Listed, bytes: Uint8Array | null): bytes is Uint8Array => !!bytes && bytes.length === file.size && hashOf(bytes) === file.contentHash;
-  const judged = (file: Listed, bytes: Uint8Array | null): Picture => {
-    if (file.size > MEDIA_LIMITS.imageBytes) return without(file, tooLarge);
-    if (!intact(file, bytes)) return without(file, wrong);
-    return pictureType(bytes) === file.mediaType ? { ...without(file, ""), bytes, problem: null } : without(file, notShown);
-  };
-  // Checked again as it leaves the disk. One that is gone or damaged there is read from the service anew.
-  const here = (kept?.files ?? []).map(file => ({ file, bytes: file.size > MEDIA_LIMITS.imageBytes ? null : store.picture(file.contentHash) }));
-  const all = here.every(({ file, bytes }) => file.size > MEDIA_LIMITS.imageBytes || intact(file, bytes));
-  if (kept && all) return { pictures: here.map(({ file, bytes }) => judged(file, bytes)), unread: false, problem: null };
-  // What is here is shown also when the rest cannot be read now.
-  const partly = (problem: string | null): OfRevision => ({ unread: true, unlisted: !kept, problem,
-    pictures: here.map(({ file, bytes }) => file.size > MEDIA_LIMITS.imageBytes || intact(file, bytes) ? judged(file, bytes) : without(file, notRead)) });
-  if (!deps.mayRead()) return partly(null);
-  let original: Original;
-  try { original = await api.read<Original>(projectPath(deps.projectId, `/documents/${ref.documentId}/revisions/${ref.revisionId}/original`)); }
-  catch (error) {
+/** The names of one revision's pictures: kept here, or read now. `files` null: not known, and `problem` says why when the service said. */
+async function listOf(deps: PictureDeps, ref: Fixed): Promise<{ files: Listed[] | null; problem: string | null }> {
+  const kept = deps.store.resource("pictureList", ref.revisionId)?.body as { files: Listed[] } | undefined;
+  // A list kept without the names to ask by is read again.
+  if (kept?.files.every(file => file.blobId)) return { files: kept.files, problem: null };
+  if (!deps.mayRead()) return { files: null, problem: null };
+  try {
+    for (let cursor: string | null | undefined, page = 0; page < 20; page++) {
+      const found: Revisions = await deps.api.read<Revisions>(projectPath(deps.projectId, `/documents/${ref.documentId}/revisions?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`));
+      const revision = found.items.find(item => item.id === ref.revisionId);
+      if (revision) {
+        const files = revision.assetsManifest.filter(asset => asset.mediaType.startsWith("image/"))
+          .map(({ blobId, path, contentHash, size, mediaType }) => ({ blobId, path, contentHash, size, mediaType }));
+        if (!deps.closed()) deps.store.putResource("pictureList", ref.revisionId, { body: { files }, version: null, stale: false });
+        return { files, problem: null };
+      }
+      if (!(cursor = found.nextCursor)) break;
+    }
+    return { files: null, problem: unreadable };
+  } catch (error) {
     if (error instanceof ServiceError && error.status === 401) throw error;
-    return partly(failureOf(error).message);
+    return { files: null, problem: failureOf(error).message };
   }
-  const files: Listed[] = original.revision.assetsManifest.filter(asset => asset.mediaType.startsWith("image/"))
-    .map(({ path, contentHash, size, mediaType }) => ({ path, contentHash, size, mediaType }));
-  if (original.status !== "available") return { unread: false, problem: null,
-    pictures: files.map(file => without(file, original.reason === "hash_mismatch" ? wrong : "服务读不出这张图。")) };
-  const sent = new Map((original.assets ?? []).map(asset => [asset.path, asset.base64]));
-  const read = files.map(file => { const base64 = sent.get(file.path); return { file, bytes: base64 === undefined ? null : new Uint8Array(Buffer.from(base64, "base64")) }; });
-  if (!deps.closed()) {
-    // Kept when it is the listed file, shown or not: only one that came wrong, which may have been spoilt on the way, is asked for again.
-    for (const { file, bytes } of read) if (file.size <= MEDIA_LIMITS.imageBytes && intact(file, bytes)) store.putPicture(file.contentHash, bytes);
-    store.putResource("pictureList", ref.revisionId, { body: { files }, version: null, stale: false });
-  }
-  return { pictures: read.map(({ file, bytes }) => judged(file, bytes)), unread: false, problem: null };
 }
+
+/** One picture that will be shown if it is what the list says: with its bytes, or with why not. */
+interface Wanted { ref: Fixed; file: Listed; bytes: Uint8Array | null; problem: string | null }
 
 export async function taskPictures(deps: PictureDeps, taskId: string): Promise<Reply<TaskPictures>> {
   try {
+    const { store, api } = deps;
     // What the page shows is what is kept here; only a Task never kept is asked for.
-    const detail = deps.store.resource("task", taskId)?.body as TaskDetail | undefined
-      ?? (deps.mayRead() ? await deps.api.read<TaskDetail>(projectPath(deps.projectId, `/tasks/${taskId}`)) : null);
+    const detail = store.resource("task", taskId)?.body as TaskDetail | undefined
+      ?? (deps.mayRead() ? await api.read<TaskDetail>(projectPath(deps.projectId, `/tasks/${taskId}`)) : null);
     if (!detail) return { ok: true, value: { pictures: [], unread: true, unlisted: true, problem: null } };
-    const pictures: TaskPicture[] = [];
-    let unread = false, unlisted = false, problem: string | null = null, shown = 0, bytes = 0;
+    const pictures: TaskPicture[] = [], wanted: Array<Wanted & { at: number }> = [];
+    let unread = false, unlisted = false, problem: string | null = null, count = 0, total = 0;
     for (const ref of fixedDocuments(detail)) {
-      const found = await ofRevision(deps, ref);
-      unread ||= found.unread; unlisted ||= found.unlisted === true; problem ??= found.problem;
-      for (const item of found.pictures) {
-        // Past the limit it is still named, so that its place in the words says why it is empty.
-        const over = !!item.bytes && (shown === mostPictures || bytes + item.bytes.length > mostBytes);
-        if (item.bytes && !over) { shown++; bytes += item.bytes.length; }
-        pictures.push({ ...item, ...over ? { bytes: null, problem: tooMany } : {}, evidence: ref.evidence, side: sideOf(item.path) });
+      const list = await listOf(deps, ref);
+      if (!list.files) { unread = unlisted = true; problem ??= list.problem; continue; }
+      for (const file of list.files) {
+        // Past a limit it is still named, so that its place in the words says why it is empty.
+        const why = !shownTypes.has(file.mediaType) ? notShown : file.size > MEDIA_LIMITS.imageBytes ? tooLarge
+          : count === mostPictures || total + file.size > mostBytes ? tooMany : null;
+        if (!why) { count++; total += file.size; wanted.push({ ref, file, bytes: null, problem: null, at: pictures.length }); }
+        pictures.push({ path: file.path, mediaType: file.mediaType, bytes: null, problem: why, evidence: ref.evidence, side: sideOf(file.path) });
       }
     }
+    /** These bytes are the file the revision lists. */
+    const intact = (file: Listed, bytes: Uint8Array | null): bytes is Uint8Array => !!bytes && bytes.length === file.size && hashOf(bytes) === file.contentHash;
+    const judge = (item: Wanted, bytes: Uint8Array | null) => {
+      if (!intact(item.file, bytes)) item.problem = wrong;
+      else if (pictureType(bytes) === item.file.mediaType) item.bytes = bytes;
+      else item.problem = notShown;
+    };
+    // All that is here is taken up first, so that none of it goes to make room for the rest. Checked again as it leaves the disk.
+    const missing = wanted.filter(item => {
+      const here = store.picture(item.file.contentHash);
+      if (!intact(item.file, here)) return true;
+      judge(item, here);
+      return false;
+    });
+    const ask = async (item: Wanted) => {
+      if (!deps.mayRead()) { item.problem = notRead; unread = true; return; }
+      try {
+        const answer = await api.read<Asset>(projectPath(deps.projectId, `/documents/${item.ref.documentId}/revisions/${item.ref.revisionId}/assets/${item.file.blobId}`));
+        const bytes = new Uint8Array(Buffer.from(answer.base64, "base64"));
+        // Kept when it is the listed file, shown or not: only one that came wrong, which may have been spoilt on the way, is asked for again.
+        if (intact(item.file, bytes) && !deps.closed()) store.putPicture(item.file.contentHash, bytes);
+        judge(item, bytes);
+      } catch (error) {
+        if (error instanceof ServiceError && error.status === 401) throw error;
+        // The service has it and cannot give it, or it could not be asked: either way the others stand.
+        if (error instanceof ServiceError && error.code === "ORIGINAL_UNAVAILABLE") item.problem = /hash mismatch/i.test(error.message) ? wrong : unreadable;
+        else { item.problem = notRead; unread = true; problem ??= failureOf(error).message; }
+      }
+    };
+    for (let from = 0; from < missing.length; from += atOnce) await Promise.all(missing.slice(from, from + atOnce).map(ask));
+    for (const { at, bytes, problem: why } of wanted) pictures[at] = { ...pictures[at]!, bytes, problem: why };
     return { ok: true, value: { pictures, unread, unlisted, problem } };
   } catch (error) {
     if (error instanceof ServiceError && error.status === 401) deps.onUnauthenticated(error.code);

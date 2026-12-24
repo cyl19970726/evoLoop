@@ -71,7 +71,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（时间线答复带 `recordGone`）同样处理，已保存的消息照常读；没有这个字段的旧服务照“暂时读不到”重试。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
-- 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。读过的存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。每张各算各的：一张对不上或读不到，不影响别的。一件任务最多给 30 张、32 MiB，单张 10 MiB，超过的照样列出名字，写“图太多”或“太大”。正文里写的外部网址不加载，只写成链接。
+- 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。清单用 `documents/:id/revisions` 读（不带内容），图用 `revisions/:revisionId/assets/:blobId` 一张一张取，只取要显示又不在本机的。读过的清单和图存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。每张各算各的：一张对不上或读不到，不影响别的。一件任务最多取 30 张、32 MiB（按清单登记的大小算，取回来对不上的也占名额），单张 10 MiB，超过的照样列出名字，写“图太多”或“太大”，不取。32 MiB 小于本机那一份的 64 MiB，一件任务的图不会自己把自己挤掉；几件大图任务来回看，先看的那件仍可能要重取。正文里写的外部网址不加载，只写成链接。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
 - `chat.session`：`working`、`idle`、`blocked` 等，同[事件流第 4 节](project-events.md#4-会话状态)。
 
@@ -137,7 +137,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 项目号由主进程加，操作号没给就由它给，并按服务的命令 schema 整条校验。结果三种：`applied`、`rejected`（`currentVersion` 不为空就是别人先改了，重读再说）、`unconfirmed`（留在 `useOperations()` 里继续查；过了 30 秒服务仍说没听过这个操作号，就放开，让人重选，先前那次若还是到了，版本号会让第二次被拒）。后来查到被拒的，回答卡片和放行条自己说原因并 `operation.dismiss`。放行后替人说的“接着做”从按下时记着，只发一次：放行回答没来时由页面外的守候看着停住原因和那条命令（`pages/agent/goOn.ts`），停住一解除就发；放行没做成、或后来解除的是别人放的、或离按下已过 10 分钟，就不发。替人发过以后那张卡片显示“已放行”；卡片上的“让它接着做”“换一种办法”按了就顶替这一句。现在放行四种命令：`decision.request.answer`、`session.input.reply`、`session.message.cancel`、`runtime.session.recovery.resume`。要加就改 `pageCommandTypes`。
 
-页面要在发出前先记下的（任务页的交、真用、意见和替人传的话），自己给 `operationId`：`command.run`、`chat.send` 都收，同一个号再发不会发第二次。之后用 `operation.look { operationId, kind }` 问结果（`pending`、`applied`、`refused` 带原因、`unknown`），不拿内容去比。记在本机草稿里，离开页面、重开应用后接着问。没页面会回来看的记录要清掉，不然退出登录时一直算没发出去：`draft.under { prefix }` 列出来，逐条问操作号；任务页清本任务旧交付、旧版本的，不在任务页时清任何任务里确实发到了的；没发到的留着。
+页面要在发出前先记下的（任务页的交、真用、意见和替人传的话），自己给 `operationId`：`command.run`、`chat.send` 都收，同一个号再发不会发第二次。之后用 `operation.look { operationId, kind }` 问结果（`pending`、`applied`、`refused` 带原因、`unknown`），不拿内容去比。记在本机草稿里，离开页面、重开应用后接着问。没页面会回来看的记录要清掉，不然退出登录时一直算没发出去：`draft.under { prefix }` 列出来，逐条问操作号；任务页清本任务旧交付、旧版本的，不在任务页时清任何任务里确实发到了的；没发到的留着。旧交付、旧版本的那条如果没发到（被拒、服务没收到、或不知道发没发到），先另记成 `task-lost:<操作号>`（哪件任务、为什么、原话），在窗口底部一直说，人按“知道了”才删；验收交上去的那一条记在核对记号里，同样处理。
 
 `unconfirmed` 的查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。
 
@@ -210,7 +210,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 | --- | --- | --- |
 | 一段聊天在本机 | 5000 条 | 离开时删最旧的，往上翻再向服务读 |
 | 没打开过的聊天和对象 | 60 天 | 删掉，打开时再读 |
-| 一份里的任务图 | 64 MB | 删最久没看的；单张超过 10 MB 不显示，一件任务最多交给页面 30 张、32 MB |
+| 一份里的任务图 | 64 MB | 删最久没看的；单张超过 10 MB 不显示，一件任务最多取 30 张、32 MB |
 | 几个项目加起来 | 512 MB | 从最久没看的聊天删起，开着的不动；每小时看一次 |
 | 一段开着的聊天在内存 | 3000 条 | 留最新 1000 条，其余从本机一份读回来；一小时内往上翻过就不动；有人正看着底部以上的地方时到 20000 条才收 |
 

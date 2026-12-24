@@ -75,7 +75,7 @@ function Loaded({ detail, back, age }: { detail: TaskDetail; back: Back; age: Re
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
   const work = useResource("taskWork", taskId).data;
   const waitingFor = precondition && work?.acceptanceConvention?.readiness !== "ready" ? preconditionText[precondition] : null;
-  useSettleKept({ taskId, now: [delivery?.id ?? "", detail.revision.id] });
+  useSettleKept({ taskId, title: task.title, now: [delivery?.id ?? "", detail.revision.id] });
   // While the person is reading or pressing here, what is under their hand stays: the change is offered instead.
   const [held, watch] = useHeld();
   const [shown, setShown] = useState(phase);
