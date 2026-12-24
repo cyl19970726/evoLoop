@@ -5,7 +5,7 @@ import { anchored, moved as differs, remember, restored, reveal, type Anchor } f
 import type { Box } from "./layout";
 import { legend, mark } from "./look";
 import { Mover, type MoverDeps } from "./mover";
-import { fromMini, miniFrame, miniView, toWorld, zoomStep, type Room } from "./view";
+import { fromMini, miniFrame, miniView, toWorld, zoomStep, type Room, type View } from "./view";
 import type { TaskPlace } from "../../../shared/goal-map";
 
 /** Under the drawing there is a line of controls. */

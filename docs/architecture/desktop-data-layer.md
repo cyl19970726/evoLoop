@@ -198,7 +198,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 **权限每次连上都核对。** 没连着时权限变了，没人会来说，所以每次连上后问一次 `/api/session`；没问成就按 2、4、8 秒再问。
 
-`account.logout` 不带 `discardUnsent` 时，有没发的话，或这个登录下还有别的项目，就只回答不动手：`unsent` 几段，`with` 是这些话的对象（按本机存的团队名单认得出的，打不开的项目也认；有一份里的话认不出是跟谁的，就不给名字），`others` 是会一起退出的项目名。登录失败的原因分开给：令牌里有请求头带不了的字符（`TOKEN_UNREADABLE`），地址没写 `http://` 或 `https://` 且按 `https://` 没通（`ADDRESS_SCHEME`），其余见 `main/client.ts`。
+`account.logout` 不带 `discardUnsent` 时，有没发的话，或这个登录下还有别的项目，就只回答不动手：`unsent` 几段，`with` 是这些话的对象（按本机存的团队名单认得出的，打不开的项目也认；只要有一句认不出是跟谁的，任务页上没交的意见也算，就不给名字），`others` 是会一起退出的项目名。登录失败的原因分开给：令牌里有请求头带不了的字符（`TOKEN_UNREADABLE`），地址没写 `http://` 或 `https://` 且按 `https://` 没通（`ADDRESS_SCHEME`），其余见 `main/client.ts`。
 
 **只认服务自己的拒绝。** 401 要带 `UNAUTHENTICATED`，403 要带 `FORBIDDEN`，才算令牌失效或没权限。中间的代理、占了同一个端口的别的程序说什么都当“连不上”，不退出、不删东西。
 

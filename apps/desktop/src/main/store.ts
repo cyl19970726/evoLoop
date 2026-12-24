@@ -97,26 +97,32 @@ function wordsIn(path: string): Words & { whole: boolean; notNow: unknown; membe
   return found;
 }
 
+/** `with`: whom the words are to, as far as that is known. `unnamed`: some of them are to nobody known, so naming the others would say it wrong. */
+interface Unsent { unsent: number; unreadable: boolean; with: string[]; unnamed: boolean }
 const unsettled = (row: StoredOutgoing | null): boolean => row !== null && row.kind === "chat" && row.state !== "waiting";
 /** What the person wrote and may be nowhere else, in files that are not in use. `unreadable`: there may be more, one of them cannot be read. */
-function unsentIn(files: string[]): { unsent: number; unreadable: boolean; with: string[] } {
+function unsentIn(files: string[]): Unsent {
   const words = new Set<string>(), names = new Set<string>();
-  let unreadable = false;
+  let unreadable = false, unnamed = false;
   for (const file of files) if (existsSync(file)) {
     const { drafts, outgoing, whole, notNow, members } = wordsIn(file);
     for (const key of drafts.keys()) words.add(`draft:${key}`);
     for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
-    for (const name of namesOf(members, new Set([...drafts.keys(), ...chatsOf([...outgoing.values()].filter(row => row !== null))]))) names.add(name);
+    const to = addressed(members, drafts.keys(), [...outgoing.values()].filter(row => row !== null));
+    for (const name of to.with) names.add(name);
+    unnamed ||= to.unnamed;
     if (!whole || notNow !== null) unreadable = true;
   }
-  return { unsent: words.size, unreadable, with: [...names] };
+  return { unsent: words.size, unreadable, with: [...names], unnamed };
 }
 /** The same for a copy that nobody has open. */
-export const unsentInCopy = (path: string): { unsent: number; unreadable: boolean; with: string[] } => unsentIn([path, ...setAside(path, "moving")]);
-/** The draft keys of the chats that these rows are words not yet out to. */
-const chatsOf = (rows: StoredOutgoing[]): string[] => rows.filter(unsettled).map(row => chatDraftKey(JSON.parse(row.target!) as ChatTarget));
-/** The names of those in the team whose chat is one of `keys`. */
-export const namesOf = (members: TeamView["members"], keys: ReadonlySet<string>): string[] => members.filter(member => member.chat && keys.has(chatDraftKey(member.chat))).map(member => member.name);
+export const unsentInCopy = (path: string): Unsent => unsentIn([path, ...setAside(path, "moving")]);
+/** Whom each draft and each message not yet out is to, as far as the team says. `unnamed`: one of them is to nobody it knows, or to no chat at all. */
+function addressed(members: TeamView["members"], drafts: Iterable<string>, rows: StoredOutgoing[]): { with: string[]; unnamed: boolean } {
+  const keys = new Set([...drafts, ...rows.filter(unsettled).map(row => { try { return chatDraftKey(JSON.parse(row.target!) as ChatTarget); } catch { return ""; } })]);
+  const found = members.filter(member => member.chat && keys.has(chatDraftKey(member.chat))), known = new Set(found.map(member => chatDraftKey(member.chat!)));
+  return { with: found.map(member => member.name), unnamed: [...keys].some(key => !known.has(key)) };
+}
 
 /** Said until the application ends: it does not pass by itself. */
 const lasting = new Set(["STORAGE_REBUILT", "STORAGE_UNREAD"]);
@@ -367,14 +373,20 @@ export class Store {
    * What the person wrote and may be nowhere else: drafts, and messages the service refused or of which nobody knows whether they arrived. Also those in
    * files that could not be opened or read when this copy was: they go when the person signs out.
    */
-  /** The draft keys of the chats that words not yet out belong to. */
-  unsentKeys(): Set<string> {
-    return new Set([...this.drafts().keys(), ...chatsOf(this.outgoing())]);
-  }
   unsent(): { unsent: number; unreadable: boolean } {
-    const here = this.drafts().size + this.outgoing().filter(unsettled).length, moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
-    const there = unsentIn(this.inMemory ? [this.path, ...moving] : moving);
+    const here = this.drafts().size + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
     return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() };
+  }
+  /** Files with words that are not among those read here. */
+  private outOfSight(): string[] {
+    const moving = setAside(this.path, "moving").filter(file => !this.moving.includes(file));
+    return this.inMemory ? [this.path, ...moving] : moving;
+  }
+  /** Whom those words are to: see `Unsent`. */
+  addressees(): { with: string[]; unnamed: boolean } {
+    const here = addressed((this.resource("team", "")?.body as TeamView | undefined)?.members ?? [], this.drafts().keys(), this.outgoing());
+    const there = unsentIn(this.outOfSight());
+    return { with: [...new Set([...here.with, ...there.with])], unnamed: here.unnamed || there.unnamed };
   }
   /** Whether what the person wrote can be read here: "nothing found" is no answer when it cannot. */
   private readable(): boolean {
