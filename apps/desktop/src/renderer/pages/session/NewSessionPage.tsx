@@ -5,12 +5,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
-import { ask, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
-import { justMade } from "./made";
+import { justMade, notSent } from "./made";
 
 const draftKey = "new-session";
 /** The words were taken: they leave the box, unless something else is in it by now. Asked of the draft itself, which the page may not have read yet. */
@@ -79,7 +79,19 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (sent && !again) {
       const before = await ask("own.find", { spaceId, id: sent.ids.id });
       if (!before.ok) return stop("上一次建没建还查不到，先不发。");
-      if (before.value) return open(before.value);
+      if (before.value) {
+        if (sent.body.text !== words) {
+          // They go to its own box, after anything already there; one with no box leaves them where they are.
+          const box = before.value.state === "open" || before.value.state === "preparing";
+          if (box) {
+            const key = chatDraftKey({ seatId: before.value.seatId }), there = await draftText(spaceId, key);
+            writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
+            writeDraft(spaceId, draftKey, "");
+          }
+          notSent.set(before.value.id, box ? "box" : "new");
+        }
+        return open(before.value);
+      }
     }
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
