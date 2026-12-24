@@ -80,6 +80,7 @@ after(async () => {
 });
 
 test("from a plan to a registered group and a team member: asked once, each step a real command, nothing sent twice", async () => {
+  let directory: "missing" | "empty" | "not-empty" = "missing";
   const app = Fastify();
   const tokens: Record<string, Principal> = { lead, boss };
   app.decorateRequest("principal", null);
@@ -95,7 +96,8 @@ test("from a plan to a registered group and a team member: asked once, each step
   });
   registerGroupAddRoutes(app, { service: workflow, store: project => new PgGroupAddPlans(pool, project), roster: async project => (await readMessageGroupRoster(pool, project)).items,
     teamNow: project => uow.read(project, async reader => await reader.team?.current() ?? null), owner: async () => "boss", harness: async () => null,
-    runtimeGranted: async () => true, directory: async () => "missing", identitySessions: async () => null,
+    // The person's grant step: the grant and its directory, as the real check sees them (a grant only counts for a directory that exists).
+    runtimeGranted: async () => directory !== "missing", directory: async () => directory, identitySessions: async () => null,
     signer: async (_p, sessionId) => businessActors.get(sessionId) ?? null, signing: async () => ({ how: "own" as const, command: "/opt/evoloop/bin/evoloop" }), ownSigningEntry: async () => "assistant",
     now: () => new Date().toISOString() });
   const call = async (method: "GET" | "POST", path: string, payload?: unknown) => {
@@ -113,6 +115,13 @@ test("from a plan to a registered group and a team member: asked once, each step
   const asked = (await pool.query(`SELECT requested_from, options, version FROM decision_request WHERE project_id=$1 AND request_id=$2`, [projectId, plan.approval.requestId])).rows[0];
   assert.deepEqual([asked.requested_from, asked.options], ["boss", [APPROVE, "先不加"]]);
   await apply(boss, { type: "decision.request.answer", requestId: plan.approval.requestId, expectedVersion: asked.version, answer: APPROVE });
+
+  // Agreed, but the directory and grant are not there yet: nothing is opened; the next step says so.
+  const early = await app.inject({ method: "POST", url: `/api/projects/${projectId}/group-plans/${plan.planId}/apply`, headers: { authorization: "Bearer lead" } });
+  assert.equal(early.statusCode, 409);
+  assert.match((early.json() as { message: string }).message, /先做“运行时授权和目录”/);
+  assert.deepEqual(sent.slice(1), [], "no Session opened before its directory and grant");
+  directory = "empty";   // the person made the directory and added the grant
 
   let view = await call("POST", `/${plan.planId}/apply`);
   assert.deepEqual(sent.slice(1), ["runtime.session.reserve", "message.group.register"]);
