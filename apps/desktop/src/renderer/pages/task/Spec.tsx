@@ -1,4 +1,5 @@
 /** What the Task is and what counts as done: the same words at every time. */
+import { useMemo } from "react";
 import { Markdown } from "../agent/Markdown";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
@@ -6,7 +7,8 @@ import type { Facts } from "./model";
 
 export function Story({ detail }: { detail: Facts }) {
   // The table the service writes into the body is drawn by `Acceptance`, once.
-  return <div className="text-body"><Markdown source={stripAcceptanceBlock(detail.revision.content)} /></div>;
+  const words = useMemo(() => stripAcceptanceBlock(detail.revision.content), [detail.revision.content]);
+  return <div className="text-body"><Markdown source={words} /></div>;
 }
 
 /** What was last seen of each condition, by whoever tried it. */

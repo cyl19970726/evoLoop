@@ -20,7 +20,7 @@ export interface Step {
   since: string | null;
 }
 
-export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">;
+export type Facts = Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion"> & { basis?: TaskDetail["basis"] };
 
 const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined): T | undefined =>
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
@@ -57,8 +57,10 @@ const accepted = (seen: readonly ConsumerObservation[], consumer: string | undef
 export function standingOf(map: GoalMap | null | undefined, detail: Facts): GoalMapTask | null {
   const entry = map?.tasks.find(item => item.id === detail.task.id);
   if (!map || !entry) return null;
-  const facts = [...detail.deliveries ?? [], ...detail.observations ?? []].map(item => Date.parse(item.createdAt));
-  return Date.parse(map.asOf) >= Math.max(0, ...facts) ? entry : null;
+  // Starting, rewording and dropping a Task each write a new revision; handing over and real use write their own.
+  const completion = detail.completion, changes = [detail.revision.createdAt, completion?.handedOver?.handedOverAt,
+    ...[...detail.deliveries ?? [], ...detail.observations ?? [], ...detail.closures ?? [], ...completion?.liveUse?.records ?? []].map(item => item.createdAt)];
+  return Date.parse(map.asOf) >= Math.max(0, ...changes.flatMap(at => at ? [Date.parse(at)] : [])) ? entry : null;
 }
 
 /** The service's place decides which of the times it is; the facts decide only what the place does not: whether the person is asked to look. */
@@ -125,7 +127,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   else add("写清", "done", "", "idle", revision.createdAt);
 
-  const returned = standing ? standing.place === "rework" : sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");

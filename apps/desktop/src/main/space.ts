@@ -1,7 +1,7 @@
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ProjectSessionState, ProjectStreamFrame, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type OperationStanding, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo } from "../shared/bridge";
+import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type Failure, type LinkView, type OperationStanding, type PendingOperation, type Reply, type RequestValues, type Snapshot, type Space as SpaceInfo, type TaskPictures } from "../shared/bridge";
 import { refKey, type ResourceName, type ResourceRef } from "../shared/resources";
 import { stillWaiting, waitingCount, type TeamView } from "../shared/team";
 import { isLocal } from "./address";
@@ -10,6 +10,7 @@ import { Again } from "./again";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
+import { taskPictures } from "./pictures";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -355,6 +356,10 @@ export class Space {
       if (entry.kind === "message") this.chats.whole(sessionKey, entry);
       return { ok: true, value: entry };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  pictures(taskId: string): Promise<Reply<TaskPictures>> {
+    return taskPictures({ api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
+      onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } }, taskId);
   }
   /** `wait`: answer only once the service has, with how the message stands then. */
   async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string): Promise<Reply<RequestValues["chat.send"]>> {

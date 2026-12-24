@@ -4,7 +4,7 @@ import type { ChatTarget, OperationStanding } from "../../../shared/bridge";
 import { DraftBox } from "../../data/draft";
 import { ask, useLink, useOperations, useSpace } from "../../data/hooks";
 import { refusalWords } from "../agent/words";
-import { going, heard, readKept, sayOnce, sayState, type Kept } from "./kept";
+import { finished, going, heard, readKept, sayOnce, sayState, type Kept, type PageUp } from "./kept";
 
 export const checking = "还没确认收到，正在核对。";
 export const notReceived = "服务没有收到，可以再交一次。";
@@ -59,4 +59,29 @@ export function useSay(key: string, target: ChatTarget | null) {
     if (why) setWrong({ key, words: refusalWords(why) });
   }, [target, kept, key, keep, spaceId]);
   return { state: sayState(key, kept), trouble: wrong?.key === key ? wrong.words : null, send };
+}
+
+/** Clears the records no page will come back for, once it is known what became of them. Undefined: somewhere else does it now. */
+export function useSettleKept(page: PageUp | undefined) {
+  const { id: spaceId } = useSpace(), online = useLink().state === "online";
+  const operations = useOperations().map(item => `${item.operationId} ${item.state}`).join();
+  const up = page === undefined ? undefined : JSON.stringify(page);
+  useEffect(() => {
+    if (up === undefined || !online) return undefined;
+    let live = true;
+    void (async () => {
+      const found = await ask("draft.under", { spaceId, prefix: "task-" });
+      for (const { key, text } of found.ok ? found.value.drafts : []) {
+        const kept = readKept(text);
+        if (!live || !kept) continue;
+        const answer = await ask("operation.look", { spaceId, operationId: kept.operationId, kind: key.startsWith("task-say:") ? "chat" : "command" });
+        if (!live || !answer.ok || !finished(key, kept, answer.value, JSON.parse(up) as PageUp)) continue;
+        if (answer.value.state === "refused") void ask("operation.dismiss", { spaceId, operationId: kept.operationId });
+        const box = DraftBox.shown(spaceId, key);
+        if (box) box.type("");
+        else void ask("draft.write", { spaceId, key, text: "" });
+      }
+    })();
+    return () => { live = false; };
+  }, [spaceId, online, operations, up]);
 }
