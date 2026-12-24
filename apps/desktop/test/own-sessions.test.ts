@@ -1,0 +1,62 @@
+/** Whether sessions of one's own may be opened here is the service's set-up: no event says it changed, so it is asked again after every connection. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { client, see, service, signedIn, tempDir } from "./fixture/setup";
+import type { FakeService } from "./fixture/service";
+
+/** What the service answers, changed as an instance is set up anew. */
+function setUp(from: FakeService): { allowed: boolean; down: boolean } {
+  const state = { allowed: false, down: false };
+  from.routes = (method, path) => method === "GET" && path === "/own-sessions/options"
+    ? state.down ? { status: 500, body: { code: "INTERNAL", message: "测试里让它失败。" } }
+      : { status: 200, body: { allowed: state.allowed, reason: null, repositories: [], models: [], terminal: false } }
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  return state;
+}
+const allowed = (item: { data: OwnSessionOptions | null }) => item.data?.allowed;
+
+test("allowed or no longer: taken up at the next connection, and words typed stay", async t => {
+  const from = await service(t), state = setUp(from), app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  const options = see<OwnSessionOptions>(app, spaceId, { name: "ownOptions" });
+  await options.until(item => item.freshness === "current" && allowed(item) === false);
+  state.allowed = true;
+  from.drop();
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+
+  const store = app.opened(spaceId)!.store;
+  store.typed("new-session", "还没发出去的话");
+  state.allowed = false;
+  from.drop();
+  await options.until(item => item.freshness === "current" && allowed(item) === false);
+  assert.equal(store.draft("new-session"), "还没发出去的话");
+});
+
+test("a reading that fails takes nothing away", async t => {
+  const from = await service(t), state = setUp(from);
+  state.allowed = true;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), options = see<OwnSessionOptions>(app, spaceId, { name: "ownOptions" });
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+  state.down = true;
+  from.drop();
+  await options.until(item => item.freshness === "failed");
+  assert.equal(allowed(options.last!), true);
+});
+
+test("opened again it is asked again; opened without the service, what was allowed last is still shown", async t => {
+  const dir = tempDir(t), from = await service(t), state = setUp(from), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<OwnSessionOptions>(first, spaceId, { name: "ownOptions" }).until(item => item.freshness === "current" && allowed(item) === false);
+  first.stop();
+
+  state.allowed = true;
+  const again = client(t, dir), options = see<OwnSessionOptions>(again, spaceId, { name: "ownOptions" });
+  await again.start();
+  await options.until(item => item.freshness === "current" && allowed(item) === true);
+  again.stop();
+
+  await from.close();
+  const offline = client(t, dir), shown = see<OwnSessionOptions>(offline, spaceId, { name: "ownOptions" });
+  await offline.start();
+  await shown.until(item => item.freshness === "saved");
+  assert.equal(allowed(shown.last!), true);
+});

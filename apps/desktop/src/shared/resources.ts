@@ -12,6 +12,7 @@ import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
+import type { OwnSession, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import type { SeatDetail, SeatMessage } from "@evoloop/contracts/seats";
 import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignments";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
@@ -92,11 +93,15 @@ export interface ResourceTypes {
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
   /** The zone the project's schedules agree on; null: use this computer's. */
   zone: { timeZone: string | null };
+  /** Whether this identity may open sessions of its own here, and from what. A service from before them has no such path: `HTTP_404`. */
+  ownOptions: OwnSessionOptions;
+  /** One's own sessions, the most recently used first. */
+  ownSessions: OwnSession[];
 }
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
 export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
