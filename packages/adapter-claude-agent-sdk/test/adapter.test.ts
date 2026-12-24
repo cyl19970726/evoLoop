@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -896,6 +896,29 @@ test("a trial under way ends with the service: its process is gone before the st
       assert.equal(running(pid), false, way);
     } finally { await h.cleanup(); }
   }
+});
+
+test("a trial whose process would not end is over all the same, and closing says so until the process is gone", async t => {
+  const h = await setup("hang"), halt = new AbortController(), kill = process.kill.bind(process);
+  let pid = 0;
+  try {
+    const waiting = h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "see-images=?", questionReply: null, skills: {}, signal: halt.signal });
+    while (!pid) { await new Promise(done => setTimeout(done, 25)); pid = (await h.launches().catch(() => []))[0]?.pid ?? 0; }
+    kill(pid, "SIGSTOP"); // nor does it end by itself; signals to it are lost from here on
+    t.mock.method(process, "kill", (target: number, signal?: NodeJS.Signals | 0) => target < 0 ? true : kill(target, signal));
+    t.mock.method(ChildProcess.prototype, "kill", () => true);
+    const began = Date.now();
+    halt.abort();
+    const result = await waiting;
+    assert.match(result.outcome === "error" ? result.detail : "", /stopped/);
+    assert.ok(Date.now() - began < 10_000, "it is not waited for without end");
+    assert.equal(running(pid), true);
+    await assert.rejects(h.adapter.close(), /did not exit/);
+    t.mock.restoreAll();
+    kill(-pid, "SIGKILL");
+    while (running(pid)) await new Promise(done => setTimeout(done, 25));
+    await h.adapter.close();
+  } finally { t.mock.restoreAll(); if (pid && running(pid)) kill(-pid, "SIGKILL"); await h.cleanup(); }
 });
 
 test("the engine version is the bundled one's, or what the configured executable says", async () => {

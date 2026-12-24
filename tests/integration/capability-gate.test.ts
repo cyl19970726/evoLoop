@@ -323,13 +323,19 @@ test("an engine whose version cannot be read is told to the Leader once after te
 });
 
 test("an old Session whose Role is no Role of the project holds nothing up", async t => {
-  const g = await gated(t), { p, service, seeing } = g;
-  const taskId = await p.createTask();
-  await p.apply(await g.append(seeing, taskId), line(g));
-  await p.pool.query("UPDATE runtime_session SET role_id='old-seat' WHERE session_id=$1", [seeing]);
-  assert.equal(await service.verdict(p.projectId, { sessionId: seeing, taskId }, "owner", true), null);
-  const needs = await p.createTask({ needs: ["see-images"] });
-  assert.equal(await service.verdict(p.projectId, { sessionId: seeing, taskId: needs }, "owner", true), null, "nobody there can be tried");
+  const g = await gated(t), { p, service, seeing } = g, old = randomUUID();
+  await p.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+    SELECT project_id,$2,'old-seat',cwd,authorization_scope,sandbox,approval_policy,'ready',1,$3,$3,$4,actor_id,now(),now() FROM runtime_session WHERE session_id=$1`, [seeing, old, `thread-${old}`, randomUUID()]);
+  const taskId = await p.createTask(), needs = await p.createTask({ needs: ["see-images"] });
+  // Today no command writes such an owner; Tasks from before Roles had numbers carry one.
+  for (const table of ["task", "task_revision"]) {
+    await p.pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+    await p.pool.query(`UPDATE ${table} SET owner='old-seat' WHERE task_id=ANY($1)`, [[taskId, needs]]);
+    await p.pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+  }
+  assert.equal(await service.verdict(p.projectId, { sessionId: old, taskId }, "owner", true), null);
+  assert.equal(await service.verdict(p.projectId, { sessionId: old, taskId: needs }, "owner", true), null, "nobody there can be tried");
+  await p.apply(await g.append(old, taskId), line(g));
   await g.pump.tick();
   assert.equal((await g.entry(taskId)).state, "starting");
 });
