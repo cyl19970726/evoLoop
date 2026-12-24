@@ -76,7 +76,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const stages = useResource("stages").data, goals = useResource("goals").data;
   const standing = standingOf(useResource("goalMap").data, detail);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
-  const revisions = useResource("taskRevisions", taskId).data?.map(item => item.revision) ?? null;
+  const history = useResource("taskRevisions", taskId), revisions = history.data?.map(item => item.revision) ?? null;
   const assignment = useResource("taskAssignment", taskId).data?.assignment ?? null, pulls = useResource("taskPullRequests", taskId).data;
 
   /** Who an identity or a role is, as the sidebar calls it. */
@@ -91,11 +91,11 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
   const real = phaseOf(detail, me, standing), phase: Phase = real === "review" && !takesMine ? "doing" : real;
   const delivery = currentDelivery(detail);
   // The pull request of this hand-in is the one its delivery names; a linked one that it does not name is the Task's, not what was handed in.
-  // Its address: as the service read it, else as the hand-over wrote it.
+  // Its address: as the delivery wrote it, which may be in another repository than the number alone would find; else as the service read it.
   const written = delivery ? pullRequestUrl(delivery.artifactRef) : null;
   const number = delivery ? pullRequestNumberOf(delivery.artifactRef) ?? detail.completion?.pullRequest ?? null : null;
   const linked = (pulls?.items ?? []).map(item => ({ number: item.number, url: item.snapshot?.url ?? null }));
-  const handedPull = number === null ? null : { number, url: linked.find(item => item.number === number)?.url ?? (written && pullRequestNumberOf(written) === number ? written : null) };
+  const handedPull = number === null ? null : { number, url: written && pullRequestNumberOf(written) === number ? written : linked.find(item => item.number === number)?.url ?? null };
   // Before anything is handed in there is only the Task's own, and the head opens that.
   const headPull = delivery ? handedPull : linked.at(-1) ?? null;
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
@@ -246,7 +246,7 @@ function Loaded({ detail, back, age, onOpenAgent }: { detail: TaskDetail; back: 
           <TabsContent value="spec" className={column}><div className="flex flex-col gap-5"><Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={() => undefined} />}</TabsContent>
           <TabsContent value="handed" className={column}>{delivery && <Handed delivery={delivery} pull={handedPull} linked={handedPull ? [] : linked} who={name(delivery.actorId)} when={day(delivery.createdAt)} />}</TabsContent>
-          <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} name={name} day={day} /></TabsContent>
+          <TabsContent value="records" className={column}><Records detail={detail} revisions={revisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
         </Tabs>
       </div>
     </TaskImages>
