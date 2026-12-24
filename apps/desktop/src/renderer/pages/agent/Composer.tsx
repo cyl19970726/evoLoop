@@ -19,13 +19,15 @@ export interface ComposerExtras {
   placeholder?: string;
   /** The model that answers, named beside the send button. */
   model?: string;
+  /** What words do while it is busy, until the person picks the other. */
+  whenBusy?: Mode;
   /** A place pointed at goes with the next words, and is shown above them until then. */
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, placeholder, model, attach }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void } & ComposerExtras) {
+export function Composer({ target, name, busy, hold, onSent, placeholder, model, attach, whenBusy = "interject" }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
-  const [mode, setMode] = useState<Mode>("interject"), [trouble, setTrouble] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>(whenBusy), [trouble, setTrouble] = useState<string | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
   // Enter with no connection: why nothing happened is said by the box, until it is back.
@@ -35,12 +37,13 @@ export function Composer({ target, name, busy, hold, onSent, placeholder, model,
   useTyping(box);
 
   // Words taken back from a message that pointed somewhere come whole: the place goes above the box again. What is typed stays as typed.
-  const typed = useRef<string | null>(null), point = attach?.point;
+  // While the box already points somewhere, both are kept: the words taken back keep their own lines, as text.
+  const typed = useRef<string | null>(null), point = attach?.point, pointing = !!attach?.pointed;
   useEffect(() => {
-    if (!point || text === typed.current) return;
+    if (!point || pointing || text === typed.current) return;
     const back = readPointed(text);
     if (back) { point(back.pointed); setText(back.words); }
-  }, [text, point, setText]);
+  }, [text, point, pointing, setText]);
 
   // As tall as its words, up to eight lines.
   useLayoutEffect(() => {

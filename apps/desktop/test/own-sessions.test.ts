@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnSessionOptions } from "@evoloop/contracts/own-sessions";
-import { client, see, service, signedIn, tempDir } from "./fixture/setup";
-import type { FakeService } from "./fixture/service";
+import { client, see, seeChat, service, signedIn, tempDir } from "./fixture/setup";
+import { uuid, type FakeService } from "./fixture/service";
 
 /** What the service answers, changed as an instance is set up anew. */
 function setUp(from: FakeService): { allowed: boolean; down: boolean } {
@@ -59,4 +59,29 @@ test("opened again it is asked again; opened without the service, what was allow
   await offline.start();
   await shown.until(item => item.freshness === "saved");
   assert.equal(allowed(shown.last!), true);
+});
+
+test("its conversation says whether it works or is held, though it is nobody of the team", async t => {
+  const from = await service(t), sessionId = uuid(800), seatId = uuid(700), sessionKey = `owned:${sessionId}` as const, state = { activity: "idle" };
+  from.routes = (method, path) => method !== "GET" ? null
+    : path === "/own-sessions/options" ? { status: 200, body: { allowed: true, reason: null, repositories: [], models: [], terminal: false } }
+    : path === "/own-sessions" ? { status: 200, body: [{ id: uuid(600), seatId, sessionId, sessionKey, title: "登录页修一下", activity: state.activity }] }
+    : path === `/seats/${seatId}` ? { status: 200, body: { seat: { seatId, name: "登录页修一下", current: { sessionId } }, segments: [{ seq: 1, sessionKey, from: null, to: null, againFrom: null, handover: null }], olderSeq: null } }
+    : path === `/seats/${seatId}/messages` ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from);
+  // As the sidebar does.
+  see(app, spaceId, { name: "ownSessions" });
+  const chat = seeChat(app, spaceId, { seatId }), now = () => chat.last?.data?.session;
+  await chat.until(() => now() === "idle");
+  const become = async (activity: "idle" | "working" | "blocked") => {
+    state.activity = activity;
+    from.emit({ kind: "session.state", sessionId, sessionKey, seatId, state: activity });
+    await chat.until(() => now() === activity);
+  };
+  await become("working");
+  await become("blocked");
+  await become("idle");
+  // A Turn begins: said at once, before the list is read again.
+  from.send({ kind: "chat.turn", at: "", sessionId, sessionKey, seatId, turn: { id: "t", state: "running", startedAt: null, completedAt: null, origin: null } });
+  await chat.until(() => now() === "working");
 });

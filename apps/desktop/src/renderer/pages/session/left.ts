@@ -18,7 +18,8 @@ function reread(text: string | null): Left {
   } catch { return unused; }
 }
 
-export function useLeft(id: string): [Left, (more: Partial<Left>) => void] {
+/** The last: whether what was written down has been read, so that nothing is put over it before. */
+export function useLeft(id: string): [Left, (more: Partial<Left>) => void, boolean] {
   const { id: spaceId } = useSpace(), key = `${spaceId}:${id}`;
   const [left, setLeft] = useState(() => window_.get(key) ?? unused);
   useEffect(() => {
@@ -39,5 +40,5 @@ export function useLeft(id: string): [Left, (more: Partial<Left>) => void] {
     setLeft(next);
     void ask("place.write", { spaceId, page: "session", id, text: JSON.stringify(next) });
   }, [key, spaceId, id]);
-  return [left, change];
+  return [left, change, window_.has(key)];
 }
