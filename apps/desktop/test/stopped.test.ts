@@ -80,3 +80,9 @@ test("a service that does not say whether it can be released is told apart from 
   await read.until(item => !!item.data?.hold, "read");
   assert.equal(read.last!.data!.hold!.canRelease, null);
 });
+
+test("an agent's own name is not said twice", () => {
+  assert.equal(stopLine("它", "ready", "它停住了，要你点“让它接着做”。", false, ""), "它停住了，要你点“让它接着做”。");
+  assert.equal(stopLine("开发", "unreleasable", "它正在恢复。", false, ""), "开发正在恢复。现在发的话先排着。");
+  assert.equal(stopLine("它", "provider", "模型额度用完了。", false, ""), "模型额度用完了。现在发的话先排着。");
+});

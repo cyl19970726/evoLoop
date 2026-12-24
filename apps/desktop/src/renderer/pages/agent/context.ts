@@ -17,6 +17,8 @@ export interface ChatActions {
   byYou: ReadonlySet<string>;
   /** There is a button on this page that sets it going. */
   releasable: boolean;
+  /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
+  boxed: boolean;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */

@@ -381,7 +381,8 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const chat = chatOf([words("q", "把导出跑过"), step(1), words("q2", "顺便看下日志"), step(2)],
       [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
     const { page } = await open(t, dist, { chat, recovery: stopped(true) });
-    await page.getByRole("region", { name: "这一轮停了" }).getByText("点了以后让它接着做「把导出跑过」。").waitFor({ timeout: 3_000 });
+    // Said in the line above the box, beside the one button there.
+    await page.getByRole("status").filter({ hasText: "点了以后让它接着做「把导出跑过」。" }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
@@ -929,5 +930,30 @@ test("words sent from a question card are said once, and what is said of them is
     const got = await open(t, dist, { chat: chatOf([], []), drafts: { ...drafts, [turnKey]: "放在右上角" }, standings: { [operationId]: { state: "applied" }, [second]: { state: "unknown" } } });
     await got.page.waitForFunction((key: string) => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key === key && input.text === ""), turnKey, { timeout: 5_000 });
     assert.equal(await got.page.getByRole("alert").filter({ hasText: "现在不问了" }).count(), 0);
+  });
+});
+
+test("the desktop pages: a team agent at work is stopped by who may decide, and nobody else is offered it", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const working = () => chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "running", completedAt: null })], { session: "working" });
+
+  await t.test("one press asks for the stop and takes no second one", async t => {
+    const { page, sent } = await open(t, dist, { chat: working() });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
+    assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+  });
+
+  await t.test("without the right to decide on the Session there is no button", async t => {
+    const { page } = await open(t, dist, { chat: working(), resources: { "resource:me": read({ mayRelease: false, mayMessage: true }) } });
+    await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 0);
+  });
+
+  await t.test("a stopped agent's page has one button to set it going, not two", async t => {
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 1);
   });
 });
