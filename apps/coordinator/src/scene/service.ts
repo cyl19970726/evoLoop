@@ -11,6 +11,7 @@ import type { Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
 import { Unclear, leftRunning, listServices } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
+import { unlistedWords } from "./walk.js";
 import type { TurnStarts } from "./runtime.js";
 import { Shadow, type Snapshot } from "./shadow.js";
 import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
@@ -164,7 +165,7 @@ export class SceneService implements TurnStarts {
       const now = await view.snapshot();
       this.look(projectId, sessionId, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
-      const unread = now.unsaved.filter(file => file.unread).map(file => file.path);
+      const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
       const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
@@ -307,8 +308,8 @@ export class SceneService implements TurnStarts {
     const todo = await planTurn(shadow, turn, now);
     if (!todo.changes.length && !todo.kept.length) return no("这一轮没有改文件");
     const { services, reason } = await this.atWork(projectId, sessionId, place); if (reason) return no(reason);
-    if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no("这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的");
-    return { undo: { available: true, turnId: turn.turnId, files: todo.changes.length, paths: todo.changes.map(c => c.path), kept: todo.kept, running: services, ...todo.moved.length ? { moved: todo.moved } : {} }, plan: todo, undone: null };
+    if (!todo.changes.length && !todo.kept.some(k => k.why === "mixed")) return no(todo.unlisted ? `${unlistedWords(todo.unlisted)}。这一轮没有能退的` : "这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的");
+    return { undo: { available: true, turnId: turn.turnId, files: todo.changes.length, paths: todo.changes.map(c => c.path), kept: todo.kept, running: services, ...todo.moved.length ? { moved: todo.moved } : {}, ...todo.unlisted ? { unlisted: unlistedWords(todo.unlisted) } : {} }, plan: todo, undone: null };
   }
 
   // --- places ---

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { lstat, readFile, readlink, realpath } from "node:fs/promises";
+import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { SceneRunning, SceneService } from "@evoloop/contracts/scene";
 
@@ -100,9 +100,36 @@ async function homes(pids: number[]): Promise<Map<number, string>> {
   return new Map([...blocks(await run(lsof, ["-nP", "-w", "-a", "-p", pids.join(","), "-d", "cwd", "-Fpn"]))].flatMap(([pid, [cwd]]) => cwd ? [[pid, cwd] as const] : []));
 }
 /**
+ * Which of these an engine talks with: what they read and what they write both end in its hands, so they are its helpers (an MCP server, for one) and serve it
+ * between Turns as well. A command has nothing to read from it (Codex: `/dev/null` or a terminal), or writes to a file (Claude). `engines`: who may hold the
+ * other ends, by process.
+ */
+async function helpers(engines: Map<number, number>): Promise<Set<number>> {
+  const out = new Set<number>(), held = new Map<number, Set<string>>();
+  if (process.platform === "linux") {
+    const link = (pid: number, fd: string) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "");
+    // Both ends of a pipe have one name there. The engine's own three are not what it made for a helper.
+    for (const engine of new Set(engines.values())) held.set(engine, new Set((await Promise.all((await readdir(`/proc/${engine}/fd`).catch(() => [])).filter(fd => Number(fd) > 2).map(fd => link(engine, fd)))).filter(name => name.startsWith("pipe:"))));
+    for (const [pid, engine] of engines) { const [reads, writes] = await Promise.all([link(pid, "0"), link(pid, "1")]); if (held.get(engine)!.has(reads) && held.get(engine)!.has(writes)) out.add(pid); }
+    return out;
+  }
+  const { lsof } = tools;
+  if (!lsof || !engines.size) return out;
+  // Each end is told with its own number and that of the other end.
+  const ends = new Map<number, Map<string, { own: string; other: string }>>(); let pid = 0, fd = "", own = "";
+  for (const line of (await run(lsof, ["-nP", "-w", "-p", [...new Set([...engines.keys(), ...engines.values()])].join(","), "-Fpfdn"])).split("\n")) {
+    const value = line.slice(1);
+    if (line[0] === "p") ends.set(pid = Number(value), new Map()); else if (line[0] === "f") { fd = value; own = ""; } else if (line[0] === "d") own = value;
+    else if (line[0] === "n" && own && value.startsWith("->0x")) ends.get(pid)!.set(fd, { own, other: value.slice(2) });
+  }
+  for (const engine of new Set(engines.values())) held.set(engine, new Set([...ends.get(engine)?.values() ?? []].map(end => end.own)));
+  for (const [one, engine] of engines) { const reads = ends.get(one)?.get("0"), writes = ends.get(one)?.get("1"); if (reads && writes && held.get(engine)!.has(reads.other) && held.get(engine)!.has(writes.other)) out.add(one); }
+  return out;
+}
+/**
  * What the agent's commands left running in the working tree: they may go on writing after its Turn has ended, also when it was stopped. A process is one of
  * them when it began while a tool of the agent's ran, belongs to the engine or lost its parent, and it or something it started is at work in here. So the
- * engine's own helpers (begun before any tool) and what the owner started from a terminal or an editor are not, also when that program itself was opened
+ * engine's own helpers, with what they started, and what the owner started from a terminal or an editor are not, also when that program itself was opened
  * while a tool ran: then the system is its parent, as it is of a command that lost its own, and only what it is tells them apart.
  * Throws when this cannot be told: a list that is not whole, or a process of which nothing says where it is at work.
  */
@@ -124,7 +151,11 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       at = up.ppid;
     }
   };
-  const groups: number[][] = [], starts = [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  const groups: number[][] = []; let starts = [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  /** Up to what this service started itself. */
+  const above = (pid: number): number[] => { const way = [pid]; for (let at = all.get(pid)!.ppid; at > 1 && at !== self && all.has(at); at = all.get(at)!.ppid) way.push(at); return all.get(way.at(-1)!)!.ppid === self ? way : []; };
+  const ways = new Map(starts.map(pid => [pid, above(pid)])), serving = await helpers(new Map([...ways.values()].flatMap(way => way.slice(0, -1).map(pid => [pid, way.at(-1)!] as const))));
+  starts = starts.filter(pid => !ways.get(pid)!.some(one => serving.has(one)));
   const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
   for (const pid of starts) {
     if (windowed(orphans.get(pid) ?? "", root)) continue;

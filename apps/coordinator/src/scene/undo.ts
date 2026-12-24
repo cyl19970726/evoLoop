@@ -5,7 +5,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { SceneKept } from "@evoloop/contracts/scene";
 import { entryAt, linkAbove, type Change, type Entry, type Shadow, type Snapshot } from "./shadow.js";
 import { fields } from "./git.js";
-import type { Listed } from "./walk.js";
+import type { Listed, Unlisted } from "./walk.js";
 import { endOf, mixedPaths, startOf, type Mark, type TurnRecord } from "./turns.js";
 
 const prefix = "refs/undo/";
@@ -15,7 +15,9 @@ export interface Plan { now: string; result: string; changes: Change[]; kept: Sc
   /** Files that only got another name: both halves go back, or neither. */
   moved: Array<{ from: string; to: string }>;
   /** Left as they are because the owner said so, with the other half of a move. */
-  excluded: string[] }
+  excluded: string[];
+  /** Files stay because what was there before the Turn is not known, and why it is not. */
+  unlisted?: Unlisted }
 /** What an undo or its taking back did, written down before the first file is touched. */
 export interface UndoRecord extends Plan {
   kind: "undo" | "restore"; operationId: string; turnOperationId: string; turnId: string; at: string; done: boolean;
@@ -67,16 +69,21 @@ async function identity(root: string): Promise<(listed: Pick<Listed, "ino" | "bi
   const top = await lstat(root).catch(() => null), made = process.platform === "linux" && !!top && top.birthtimeMs > 0 && top.birthtimeMs !== top.ctimeMs;
   return (listed, now) => listed.ino === now.ino && !(made && listed.birthtimeMs > 0 && listed.birthtimeMs !== Math.floor(now.birthtimeMs));
 }
+/** What was there before the Turn; null when a directory that could not be entered then is no longer as it was: what is new may have been in it. */
+async function listOf(shadow: Shadow, start: Mark): Promise<{ list: Map<string, Listed> | null; unlisted?: Unlisted }> {
+  if (!start.list) return { list: null, unlisted: start.unlisted ?? { why: "failed", dir: "" } };
+  for (const { path, ino, ctimeMs } of start.closed ?? []) { const now = await lstat(join(shadow.worktree, path)).catch(() => null); if (now?.ino !== ino || now.ctimeMs !== ctimeMs) return { list: null, unlisted: { why: "opened", dir: path } }; }
+  return { list: await shadow.listed(start.list) };
+}
 /**
  * Among what this Turn left behind, the files whose content may have been there before it without a copy of it: ignored, in a repository inside, too large, or
  * changed by Git on the way in, and then uncovered, renamed, moved or copied. Taking such a file away or writing over it would lose what nobody else has.
  * A time or a name proves nothing here (a copy and a rename carry them along), so it is identity and size that count, and what cannot be proved stays.
  */
-async function maybeOlder(shadow: Shadow, start: Mark, changes: Change[]): Promise<Set<string>> {
+async function maybeOlder(shadow: Shadow, start: Mark, list: ReadonlyMap<string, Listed> | null, changes: Change[]): Promise<Set<string>> {
   const out = new Set<string>(), left = changes.filter(c => c.after);
   if (!left.length) return out;
-  const list = start.list ? await shadow.listed(start.list) : null, began = Date.parse(start.at);
-  const same = await identity(shadow.worktree), inodes = new Map<number, Listed>(), sizes = new Map<number, string[]>(), known = new Map<number, Listed>();
+  const began = Date.parse(start.at), same = await identity(shadow.worktree), inodes = new Map<number, Listed>(), sizes = new Map<number, string[]>(), known = new Map<number, Listed>();
   if (list) {
     const copied = new Set(fields((await shadow.run(["ls-tree", "-r", "-z", "--name-only", start.tree])).text)); for (const path of [...start.unsaved.map(f => f.path), ...start.altered]) copied.delete(path);
     for (const [path, file] of list) { known.set(file.ino, file); if (copied.has(path)) continue; inodes.set(file.ino, file); const others = sizes.get(file.size); if (others) others.push(path); else sizes.set(file.size, [path]); }
@@ -129,9 +136,9 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
     const a = before.get(path), b = after.get(path);
     if (a?.size !== b?.size || a?.mtimeMs !== b?.mtimeMs) kept.set(path, "unsaved");
   }
-  const list = start.list ? await shadow.listed(start.list) : null;
+  const { list, unlisted } = await listOf(shadow, start);
   const all = (await shadow.changes(start.tree, end.tree)).map((c): Change => ({ path: c.path, before: c.before && { ...c.before, perm: list?.get(c.path)?.mode }, after: c.after && { ...c.after, perm: end.perms?.[c.path] } }));
-  const mixed = await mixedPaths(shadow, turn.marks), older = await maybeOlder(shadow, start, all), without = new Set([...start.altered, ...end.altered, ...now.altered, ...now.unsaved.map(f => f.path)]);
+  const mixed = await mixedPaths(shadow, turn.marks), older = await maybeOlder(shadow, start, list, all), without = new Set([...start.altered, ...end.altered, ...now.altered, ...now.unsaved.map(f => f.path)]);
   const pairs = await moves(shadow, start.tree, end.tree, all, list), excluded = new Set(exclude);
   for (let size = -1; excluded.size !== size;) { size = excluded.size; for (const { from, to } of pairs) if (excluded.has(from) || excluded.has(to)) { excluded.add(from); excluded.add(to); } }
   const wanted = all.filter(change => {
@@ -142,7 +149,10 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
     if (mixed.has(path) && !named.has(path)) { kept.set(path, "mixed"); return false; }
     return true;
   });
-  const merged = await plan(shadow, end.tree, wanted, now.tree); for (const path of merged.later) kept.set(path, "later");
+  const merged = await plan(shadow, end.tree, wanted, now.tree);
+  // What cannot come back because a file that was taken off the list is in its way, or the other way round, stays for the same reason.
+  const off = [...excluded];
+  for (const path of merged.later) if (off.some(one => path.startsWith(`${one}/`) || one.startsWith(`${path}/`))) excluded.add(path); else kept.set(path, "later");
   // A file that only moved, also over another one: it stays in its new place when its old one is not filled again.
   const back = new Set(merged.changes.map(c => c.path)), lost = all.filter(c => c.before && !back.has(c.path));
   const stay = new Map<string, SceneKept["why"]>();
@@ -158,7 +168,7 @@ export async function planTurn(shadow: Shadow, turn: TurnRecord, now: Snapshot, 
   for (const [path, why] of stay) if (!excluded.has(path)) kept.set(path, why);
   const going = new Set(changes.map(c => c.path));
   return { now: now.tree, result: stay.size ? await shadow.withChanges(now.tree, changes) : merged.result, changes, kept: [...kept].map(([path, why]) => ({ path, why })).sort((a, b) => a.path < b.path ? -1 : 1),
-    moved: pairs.filter(({ from, to }) => going.has(from) && going.has(to)), excluded: [...excluded].filter(path => !kept.has(path)).sort() };
+    moved: pairs.filter(({ from, to }) => going.has(from) && going.has(to)), excluded: [...excluded].filter(path => !kept.has(path)).sort(), ...unlisted && older.size ? { unlisted } : {} };
 }
 
 /** Undos of one Session: written down, then done file by file, and finished by whoever comes next when the service stopped in between. */

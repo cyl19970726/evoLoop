@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import type { SceneChanges, SceneUndone } from "@evoloop/contracts/scene";
 import { listProcesses, tools } from "../src/scene/processes.js";
 import { UndoJournal } from "../src/scene/undo.js";
 import { Shadow } from "../src/scene/shadow.js";
+import { WALK_LIMITS } from "../src/scene/walk.js";
 import { lines } from "./scene-fixture.js";
 import { own, projectId, world } from "./scene-world.js";
 
@@ -95,7 +96,7 @@ test("a command left running in the background does not make everything after it
     w.report(id, "words", "message", "running"); await pause(400); w.put("after.txt", "owner\n"); await pause(400);
     await w.command(id, () => w.put("next.txt", "agent\n")); await pause(400); w.put("late.txt", "owner\n");
   }, "startTurn", randomUUID(), true);
-  await pause(2_100); // The step was never told to be over: at first it is not known what it left.
+  assert.equal(await settledReason(w), "available"); // The step was never told to be over: at first it is not known what it left.
   const { undo: offer } = await seen(w); assert.ok(offer.available); assert.deepEqual([offer.paths, offer.kept.map(k => k.path)], [["during.txt", "next.txt"], ["after.txt", "late.txt"]]);
 });
 
@@ -170,6 +171,16 @@ async function hands(t: TestContext) {
 }
 const idle = "setInterval(() => {}, 1000)", writes = "let n = 0; setInterval(() => require('fs').writeFileSync('ticks.txt', ++n + '\\n'), 50)";
 const reasonOf = async (w: World) => { const { undo: offer } = await seen(w); return offer.available ? "available" : offer.reason; };
+/** As a page does it: while it is not clear, it reads again when it is told to, and not before. */
+const settledReason = async (w: World) => {
+  let told!: () => void, next = new Promise<void>(done => { told = done; }); const stop = w.state.scene.subscribe(event => { if (event.what.includes("changes")) told(); });
+  try {
+    for (;;) {
+      const reason = await reasonOf(w); if (!UNCLEAR.test(reason)) return reason;
+      await Promise.race([next, pause(20_000).then(() => { throw new Error("not clear, and nobody is told to look again"); })]); next = new Promise<void>(done => { told = done; });
+    }
+  } finally { stop(); }
+};
 const UNCLEAR = /^没看清它开的命令停没停，先不给撤销，过一会儿再看$/;
 
 test("a command that goes on after the Turn was stopped: nothing is undone under its hands; a service is said and does not stop it", async t => {
@@ -207,7 +218,6 @@ test("when a process began is known to a fraction of a second where the system t
 test("what runs cannot be told: no undo until it can, and the page hears when to look again", async t => {
   const w = await world(t, { "ticks.txt": "0\n", "a.txt": "1\n" }), agent = await hands(t), { ps, lsof } = tools; t.after(() => Object.assign(tools, { ps, lsof }));
   const fake = (name: string, body: string) => { const path = join(w.root, "..", name); writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return path; };
-  const heard: string[] = []; w.state.scene.subscribe(event => { heard.push(event.what.join()); });
   let watch = 0; await w.turn(async id => { w.put("a.txt", "agent\n"); w.report(id, "watch", "tool", "running"); watch = await agent.run(w.wt, writes); await pause(200); }, "startTurn", randomUUID(), true);
   const runs = new RegExp(`^它开的命令还在跑：node（进程 ${watch}）`); assert.match(await reasonOf(w), runs);
   for (const [name, body] of [["ends with an error and says nothing", "exit 1"], ["is killed", "kill -9 $$"], ["gives half of its list", `${ps} "$@" | head -4`], ["fails", "echo no >&2; exit 2"]] as const) {
@@ -215,14 +225,14 @@ test("what runs cannot be told: no undo until it can, and the page hears when to
     const refused = await w.post("undo", { operationId: randomUUID(), turnId: "turn-1", expectedTree: now.tree }); assert.equal(refused.status, 409, name); assert.equal(w.read("a.txt"), "agent\n"); }
   tools.ps = ps; assert.match(await reasonOf(w), runs);
   if (process.platform === "darwin") { for (const body of ["exit 1", "exit 2"]) { tools.lsof = fake("lsof", body); assert.match(await reasonOf(w), UNCLEAR, `lsof ${body}`); } tools.lsof = lsof; }
-  await agent.stop(watch); await pause(2_100); assert.equal(await reasonOf(w), "available");
-  heard.length = 0; tools.ps = fake("ps", "exit 1"); assert.match(await reasonOf(w), UNCLEAR); tools.ps = ps; await pause(3_500); assert.ok(heard.some(what => what.includes("changes")), "said by itself after a while");
+  await agent.stop(watch); assert.equal(await settledReason(w), "available");
+  tools.ps = fake("ps", "exit 1"); assert.match(await reasonOf(w), UNCLEAR); const again = settledReason(w); tools.ps = ps; assert.equal(await again, "available");
 });
 test("stopped just as a command was begun: no undo before it had the time to show", async t => {
   const w = await world(t, { "ticks.txt": "0\n", "a.txt": "1\n" }), agent = await hands(t);
   await w.turn(id => { w.put("a.txt", "agent\n"); w.report(id, "watch", "tool", "running"); }, "startTurn", randomUUID(), true);
   assert.match(await reasonOf(w), UNCLEAR); const watch = await agent.run(w.wt, writes); assert.match(await reasonOf(w), new RegExp(`^它开的命令还在跑：node（进程 ${watch}）`));
-  await agent.stop(watch); await pause(2_500); assert.equal(await reasonOf(w), "available");
+  await agent.stop(watch); assert.equal(await settledReason(w), "available");
 });
 test("the engine itself is not one of its commands, also when it was started again while a step was open", async t => {
   const w = await world(t, { "a.txt": "1\n" }); let engine!: ChildProcess; t.after(() => { engine.kill("SIGKILL"); });
@@ -281,7 +291,7 @@ test("a filter that fails, though it is required, keeps nothing from being shown
 });
 test("when the names could not all be listed, nothing the Turn left behind is written over or deleted", async t => {
   const w = await world(t, { "a.txt": lines(5), "b.txt": "b\n", "gone.txt": "gone\n", ".gitignore": ".env\n" }); w.put(".env", "KEY=the owner's\n");
-  const list = Shadow.prototype.list; Shadow.prototype.list = async () => null; t.after(() => { Shadow.prototype.list = list; });
+  const list = Shadow.prototype.list; Shadow.prototype.list = async () => ({ list: null }); t.after(() => { Shadow.prototype.list = list; });
   await w.turn(() => { renameSync(join(w.wt, ".env"), join(w.wt, "a.txt")); w.put("b.txt", "agent\n"); w.put("new.txt", "agent\n"); rmSync(join(w.wt, "gone.txt")); });
   const done = await undo(w); assert.equal(w.read("a.txt"), "KEY=the owner's\n"); assert.deepEqual(done.undone, ["gone.txt"]);
   assert.deepEqual(["a.txt", "b.txt", "new.txt"].map(path => why(done.kept, path)), ["unsaved", "unsaved", "unsaved"]);
@@ -336,4 +346,49 @@ test("a file that got another name goes back whole or not at all, whichever of i
   const w = await world(t, { "old.txt": lines(20), "a.txt": "1\n" }); await w.turn(() => { renameSync(join(w.wt, "old.txt"), join(w.wt, "new.txt")); });
   const now = await seen(w), only = await w.post("undo", { operationId: randomUUID(), turnId: "turn-1", expectedTree: now.tree, exclude: ["new.txt"] }); assert.equal(only.status, 409); assert.match(only.body.message!, /全勾掉了/);
   assert.deepEqual((await undo(w)).undone, ["new.txt", "old.txt"]); assert.equal(w.read("old.txt"), lines(20));
+});
+
+/** An engine that starts what it is told to with pipes, as Codex does (Node would use sockets). `helper`: both ends of its talk are in the engine's hands; `command`: nothing to read. */
+const engineWithPipes = `use strict; $| = 1; my @kept; while (my $line = <STDIN>) { chomp $line; my ($kind, @run) = split /\\t/, $line;
+  pipe(my $in, my $say); pipe(my $hear, my $out); my $pid = fork;
+  if (!$pid) { if ($kind eq "helper") { open(STDIN, "<&", $in); } else { open(STDIN, "<", "/dev/null"); } open(STDOUT, ">&", $out); close $_ for $in, $say, $hear, $out; exec @run; }
+  close $in; close $out; push @kept, $say, $hear; print "$pid\\n"; }`;
+test("a helper the engine talks with is not one of the agent's commands, also when it was started while a step was open", async t => {
+  const w = await world(t, { "a.txt": "1\n", "b.txt": "1\n" }), engine = spawn("perl", ["-e", engineWithPipes], { cwd: w.wt, stdio: ["pipe", "pipe", "inherit"] }), pids: number[] = [];
+  t.after(() => { for (const pid of [...pids, engine.pid!]) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+  const start = async (kind: "helper" | "command", ...run: string[]) => { engine.stdin.write(`${[kind, ...run].join("\t")}\n`); const pid = Number(String((await once(engine.stdout, "data"))[0])); pids.push(pid); return pid; };
+  // The second is started by a program in between, which hands its own ends on (npx does), the third has something of its own at work.
+  const between = `const c = require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(idle)}], { stdio: "inherit" }); process.on("SIGTERM", () => c.kill()); process.stdin.on("end", () => c.kill())`, beside = between.replace('"inherit"', '"ignore"');
+  const children = () => { for (const pid of [...pids]) for (const child of execFileSync("/bin/ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).split("\n").map(line => line.trim().split(/\s+/).map(Number))) if (child[1] === pid && !pids.includes(child[0]!)) pids.push(child[0]!); };
+  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); for (const script of [idle, between, beside]) await start("helper", process.execPath, "-e", script); await pause(500); children(); }); }, "startTurn", randomUUID(), true);
+  assert.equal(pids.length, 5); assert.equal(await reasonOf(w), "available");
+  // One without anything to read is a command, whoever else is there.
+  let command = 0; await w.turn(async id => { await w.command(id, async () => { w.put("b.txt", "agent\n"); command = await start("command", process.execPath, "-e", idle); await pause(300); }); }, "startTurn", randomUUID(), true);
+  assert.match(await reasonOf(w), new RegExp(`^它开的命令还在跑：node（进程 ${command}）`));
+  process.kill(command, "SIGKILL"); await pause(300); assert.equal(await settledReason(w), "available");
+});
+test("what goes on below a file that was taken off the list stays because of that, not because it changed later", async t => {
+  const w = await world(t, { "dir/x.txt": "x\n", "dir/y.txt": "y\n", "a.txt": "1\n" }); await w.turn(() => { rmSync(join(w.wt, "dir"), { recursive: true }); w.put("dir", "a file now\n"); w.put("a.txt", "agent\n"); });
+  const now = await seen(w); assert.ok(now.undo.available);
+  const { status, body } = await w.post<SceneUndone>("undo", { operationId: randomUUID(), turnId: "turn-1", expectedTree: now.tree, exclude: ["dir"] }); assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual([body.undone, body.kept, body.excluded, w.read("dir")], [["a.txt"], [], ["dir", "dir/x.txt", "dir/y.txt"], "a file now\n"]);
+});
+test("a directory nobody can enter is named as not read, and what lies beside it can be undone as usual", { skip: process.getuid?.() === 0 }, async t => {
+  const w = await world(t, { "a.txt": "1\n", ".gitignore": "secret/\n" }), dir = join(w.wt, "secret"); w.put("secret/key.txt", "the owner's\n"); chmodSync(dir, 0);
+  try {
+  await w.turn(() => { w.put("a.txt", "agent\n"); w.put("new.txt", "agent\n"); });
+  const now = await seen(w); assert.deepEqual(now.unread, ["secret/"]); assert.ok(now.undo.available); assert.deepEqual([now.undo.paths, now.undo.kept, now.undo.unlisted], [["a.txt", "new.txt"], [], undefined]);
+  assert.deepEqual((await undo(w)).undone, ["a.txt", "new.txt"]); assert.equal(existsSync(join(w.wt, "new.txt")), false);
+  // Opened in the Turn: what is new may have been in there.
+  await w.turn(() => { chmodSync(dir, 0o755); cpSync(join(dir, "key.txt"), join(w.wt, "out.txt")); rmSync(join(dir, "key.txt")); chmodSync(dir, 0); });
+  assert.match(await reasonOf(w), /^开轮前读不了目录 secret，后来它又变过.*没有能退的$/); assert.equal(w.read("out.txt"), "the owner's\n");
+  // Its names cannot be listed, but whoever knows one reaches the file.
+  chmodSync(dir, 0o300); await w.turn(() => { w.put("late.txt", "agent\n"); }); assert.match(await reasonOf(w), /^开轮前读不了目录 secret，.*每一轮都会这样.*没有能退的$/);
+  } finally { chmodSync(dir, 0o755); }
+});
+test("too many files to list: said so, with the directory that has the most, and that waiting does not help", async t => {
+  const w = await world(t, { "a.txt": "1\n", "gone.txt": "1\n" }), { files } = WALK_LIMITS; t.after(() => { WALK_LIMITS.files = files; });
+  for (let i = 0; i < 30; i++) w.put(`packages/big/f${i}`, "x"); WALK_LIMITS.files = 20;
+  await w.turn(() => { w.put("a.txt", "agent\n"); }); const words = /^开轮前目录里的文件超过 20 个，最多的在 packages\/big，.*每一轮都会这样/; assert.match(await reasonOf(w), words);
+  await w.turn(() => { w.put("a.txt", "again\n"); rmSync(join(w.wt, "gone.txt")); }); const { undo: offer } = await seen(w); assert.ok(offer.available); assert.deepEqual([offer.paths, offer.kept], [["gone.txt"], [{ path: "a.txt", why: "unsaved" }]]); assert.match(offer.unlisted!, words);
 });

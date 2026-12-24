@@ -31,7 +31,7 @@ test("whatever a Turn does with whatever files, undoing it loses none that was t
     w.git("init", "-q", "inner"); w.put("inner/i.txt", "inner\n"); w.put("inner/deep/j.txt", "inner deep\n");
     w.git("update-index", "--skip-worktree", "local.cfg"); w.put("local.cfg", "the owner's own\n");
     // Now and then the names cannot all be listed.
-    Shadow.prototype.list = round % 6 ? list : async () => null;
+    Shadow.prototype.list = round % 6 ? list : async () => ({ list: null });
     let n = 0; const files = () => [...everything(w.wt).keys()], any = () => { const all = files(); return all[pick(all.length)]; }, at = (path: string) => join(w.wt, path);
     const place = () => ["new", "src/new", "built/new", "other/new", "中文/新"][pick(5)]! + `-${++n}` + [".txt", ".log", ".crlf", ".ipynb", ".md"][pick(5)]!, room = (path: string) => {
       try { mkdirSync(dirname(at(path)), { recursive: true }); return at(path); }
