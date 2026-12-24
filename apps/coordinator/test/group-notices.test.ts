@@ -199,3 +199,15 @@ test("posting one group's copy again: refused, waiting, in hand, relayed, still 
   assert.deepEqual(await run({ messageState: "replied", mayBeInGroup: true }, true), ["repost m-1->new replied"]);
   assert.deepEqual(await run({ refusal: "AUTHOR_UNAVAILABLE", deliveredAt: null, authorActorId: "someone-gone" }), ["refused NOTICE_AUTHOR_GONE"], "nothing a retry could do");
 });
+
+test("a refusal core throws (an identity not allowed that Session) is recorded as refused at once; one that may pass is an error tried again", async () => {
+  const { DomainError } = await import("@evoloop/contracts/ports");
+  const fixture = store([{ groupId: groupA }, { groupId: groupB }]);
+  const errors: string[] = [];
+  const pump = new GroupNoticePump({ canWrite: () => true, projects: async () => [projectId], store: () => fixture.s, principal: async () => leader,
+    now: () => "2026-12-24T03:01:00.000Z", onError: (_error, context) => { errors.push(context); },
+    post: async (_sender, _p, sessionId) => { throw new DomainError(sessionId === "s-a" ? "FORBIDDEN" : "UNAVAILABLE", "x"); } });
+  await pump.tick();
+  assert.deepEqual([fixture.outcome.get(groupA), fixture.failures.get(groupB)], ["MESSAGE_POST_REJECTED:FORBIDDEN", 1]);
+  assert.equal(errors.length, 1, "only the passing one is reported as an error");
+});

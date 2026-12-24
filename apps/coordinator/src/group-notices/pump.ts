@@ -4,6 +4,18 @@
 import type { Principal } from "@evoloop/contracts";
 import type { WaitingGroupNoticeDelivery } from "@evoloop/adapter-postgres/group-notice";
 import { noticeUuid } from "@evoloop/adapter-postgres/group-notice";
+import { DomainError } from "@evoloop/contracts/ports";
+
+/** Refusals core throws that may pass on their own: tried again, as an unexpected error. */
+const PASSING = new Set(["UNAVAILABLE", "VERSION_CONFLICT", "CONFLICT", "RUNTIME_UNAVAILABLE"]);
+/**
+ * Core refuses some posts by throwing rather than with a rejected result (an identity not allowed that Session, say): that is the same
+ * refusal for good, recorded as one, not counted towards giving up as an error five times.
+ */
+function thrownRefusal(error: unknown): { ok: false; notReady?: boolean; definitelyRejected: true; reason: string } {
+  if (error instanceof DomainError && !PASSING.has(error.code)) return { ok: false, definitelyRejected: true, reason: `MESSAGE_POST_REJECTED:${error.code}` };
+  throw error;
+}
 
 export interface GroupNoticeStore {
   waiting(limit?: number): Promise<WaitingGroupNoticeDelivery[]>;
@@ -101,7 +113,7 @@ export class GroupNoticePump {
         const sender = await this.deps.principal(projectId, delivery.authorActorId);
         if (!sender) { await store.markRefused(delivery.noticeId, delivery.groupId, "AUTHOR_UNAVAILABLE", now); continue; }
         const operationId = noticeUuid(projectId, delivery.noticeId, delivery.groupId, "operation", String(delivery.attempts));
-        const posted = await this.deps.post(sender, projectId, delivery.currentSessionId, groupNoticeText(delivery), delivery.messageId, operationId);
+        const posted = await this.deps.post(sender, projectId, delivery.currentSessionId, groupNoticeText(delivery), delivery.messageId, operationId).catch(thrownRefusal);
         if (posted.ok) await store.markPosted(delivery.noticeId, delivery.groupId, delivery.currentSessionId, now);
         else if (/SESSION_NOT_READY/.test(posted.reason ?? "")) await store.countNotReady(delivery.noticeId, delivery.groupId);
         else if (posted.definitelyRejected) await store.markRefused(delivery.noticeId, delivery.groupId, posted.reason ?? "REFUSED", now);
@@ -126,7 +138,7 @@ export class GroupNoticePump {
       const round = String(copy.toldCount);
       try {
         const told = await this.deps.tellLeader(projectId, undeliveredText(copy), noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "message"),
-          noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "operation", String(copy.toldTries)));
+          noticeUuid(projectId, copy.noticeId, copy.groupId, "told", round, "operation", String(copy.toldTries))).catch(thrownRefusal);
         if (told === null) return;   // no Leader notice target: nothing to tell to
         if (told.notReady) return;   // nothing posted; the Leader's Session is looked at again next round
         if (told.ok) await store.markTold(copy.noticeId, copy.groupId, this.deps.now());
