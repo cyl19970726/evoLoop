@@ -110,6 +110,8 @@ import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { GroupHarnessPump } from "./group-harness/pump.js";
 import { PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
+import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
+import { recordCommandOrigin } from "./group-harness/origin-routes.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import { harnessErrorReporter, harnessPollMs, harnessWiring } from "./group-harness/wiring.js";
@@ -1217,6 +1219,8 @@ const groupHarnessPump = runner ? new GroupHarnessPump({ canWrite: () => lease.c
   store: projectId => new PgGroupHarness(pool, projectId),
   orders: projectId => new PgGroupOrders(pool, projectId),
   incoming: projectId => new PgGroupOutbound(pool, projectId),
+  origins: projectId => new PgTaskOrigins(pool, projectId),
+  clearActingExcept: keep => PgTaskOrigins.clearActingExcept(pool, keep),
   pruneLeftoverIncoming: (before, keep) => PgGroupOutbound.pruneLeftoverIncoming(pool, before, keep),
   takeovers: projectId => new PgGroupTakeovers(pool, projectId),
   post: async (entry, sessionId, content, messageId, operationId) =>
@@ -1495,6 +1499,8 @@ const app = await buildServer({ service, seats: seatService, credentials, observ
   decisionRequest: (projectId, principal, requestId) => readDecisionRequest(pool, projectId, principal, requestId),
   decisionRequestsWaitingAt: (projectId, principal, query) => readDecisionRequestsWaitingAt(pool, projectId, principal, query),
   // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
+  recordCommandOrigin: (command, principal, headers) => recordCommandOrigin(principal, command as never, headers, projectId => new PgTaskOrigins(pool, projectId), clock.now()),
+  taskOrigins: projectId => new PgTaskOrigins(pool, projectId),
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
     if (command.type === "session.message.post") void messagePump?.nudge();

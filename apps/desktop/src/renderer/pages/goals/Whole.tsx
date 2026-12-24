@@ -1,5 +1,5 @@
 /** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
-import { memo } from "react";
+import { memo, useState, type KeyboardEvent } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
 import { goalTitle, placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 import { since } from "../today/order";
@@ -32,6 +32,32 @@ export const beside = (task: GoalMapTask, now: number): string => {
   return task.place === "waiting_other" && task.waitingOn ? `等${task.waitingOn}${long ? ` ${long}` : ""}` : task.place === "handed_over" && task.forYou ? "等你去用" : long;
 };
 
+type Placed = Overview["rows"][number]["squares"];
+/** Where an arrow leads from one square: along the rows as they are read, or to the nearest one of the row above or below; at an end it stays. Null: not a key for this. */
+function toward(squares: Placed, from: number, key: string): number | null {
+  if (key === "ArrowLeft" || key === "ArrowRight") return Math.max(0, Math.min(squares.length - 1, from + (key === "ArrowLeft" ? -1 : 1)));
+  if (key === "Home" || key === "End") return key === "Home" ? 0 : squares.length - 1;
+  if (key !== "ArrowUp" && key !== "ArrowDown") return null;
+  const here = squares[from]!, sign = key === "ArrowUp" ? -1 : 1;
+  const far = (n: number) => [(squares[n]!.y - here.y) * sign, Math.abs(squares[n]!.x - here.x)] as const;
+  return squares.map((_, n) => n).filter(n => far(n)[0] > 0).sort((a, b) => far(a)[0] - far(b)[0] || far(a)[1] - far(b)[1])[0] ?? from;
+}
+/** A goal's squares are one stop for Tab: the arrows go among them, and Tab comes back to the one last on. With Shift the arrows still move the canvas. */
+function Squares({ squares, on, onTask, onHover }: { squares: Placed; on: ReadonlySet<string> | null; onTask: (task: GoalMapTask) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void }) {
+  const [last, setLast] = useState<string | null>(null), stop = squares.some(item => item.task.id === last) ? last : squares[0]?.task.id;
+  const keyDown = (event: KeyboardEvent<HTMLButtonElement>, from: number) => {
+    const to = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey ? null : toward(squares, from, event.key);
+    if (to === null) return;
+    event.preventDefault();
+    event.currentTarget.parentElement!.querySelector<HTMLElement>(`[data-task="${squares[to]!.task.id}"]`)!.focus({ preventScroll: true });
+  };
+  return <>{squares.map(({ task, x, y }, n) => (
+    <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`} tabIndex={task.id === stop ? 0 : -1}
+      onFocus={() => setLast(task.id)} onKeyDown={event => keyDown(event, n)} onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
+      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[task.place]}`} style={{ left: x, top: y, width: square, height: square }} />
+  ))}</>;
+}
+
 export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoal, onTask, onList, onHover }: {
   drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
   onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; /** All of a place, as a list. */ onList: (place: TaskPlace) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
@@ -50,7 +76,7 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
       const words = said(numbers, truncated, !!goal), name = goal ? goalTitle(goal) : noGoal;
       return (
         <section key={goal?.id ?? ""} aria-label={name}>
-          <button type="button" aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
+          <button type="button" data-goal={goal?.id ?? ""} aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
             <span className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{name}</span>
             <Bar numbers={numbers} truncated={truncated} />
             <span className="flex items-center gap-2 text-label"><span className={`min-w-0 flex-1 truncate ${words.behind ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
@@ -58,11 +84,7 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
           </button>
           <div className={card} style={at(tasksBox)} />
           <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{counted(shown, truncated)}任务</span>
-          {squares.map(({ task, x, y }) => (
-            <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`}
-              onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
-              className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[task.place]}`} style={{ left: x, top: y, width: square, height: square }} />
-          ))}
+          <Squares squares={squares} on={on} onTask={onTask} onHover={onHover} />
         </section>
       );
     })}

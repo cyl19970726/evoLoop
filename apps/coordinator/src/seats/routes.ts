@@ -33,7 +33,9 @@ const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   throw Object.assign(result.error, { plain: true });
 };
 
-export function registerSeatRoutes(app: FastifyInstance, service: SeatService): void {
+/** `sent`: after a message was accepted for a seat, with the caller's headers (the group harness records the Session it came from). */
+export function registerSeatRoutes(app: FastifyInstance, service: SeatService,
+  sent?: (principal: ReturnType<typeof who>, projectId: string, messageId: string, headers: FastifyRequest["headers"]) => Promise<void>): void {
   const base = "/api/projects/:projectId";
   app.get(`${base}/seats`, async request => service.list(who(request), parse(project, request.params).projectId));
   app.post(`${base}/seats`, async request => service.register(who(request), parse(project, request.params).projectId,
@@ -53,7 +55,13 @@ export function registerSeatRoutes(app: FastifyInstance, service: SeatService): 
   });
   app.post(`${base}/seats/:seatId/messages`, async request => {
     const { projectId, seatId } = parse(one, request.params);
-    return service.send(who(request), projectId, seatId, parse(seatSendRequest, request.body));
+    const body = parse(seatSendRequest, request.body);
+    const result = await service.send(who(request), projectId, seatId, body);
+    if (sent) {
+      try { await sent(who(request), projectId, body.messageId, request.headers); }
+      catch (error) { request.log.warn({ code: "SEAT_SENDER_NOT_RECORDED", err: error instanceof Error ? error.message.slice(0, 200) : String(error) }, "sender not recorded"); }
+    }
+    return result;
   });
   app.get(`${base}/seats/:seatId/messages`, async request => {
     const { projectId, seatId } = parse(one, request.params);

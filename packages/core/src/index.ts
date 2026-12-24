@@ -20,7 +20,7 @@ import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } fr
 import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import { assertCapable } from "./task-dispatch-guard.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
-export { beijing } from "./live-use.js";
+export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";

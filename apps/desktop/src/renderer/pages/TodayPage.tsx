@@ -76,7 +76,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const onSeen = useCallback((id: string) => setSeen(before => before.has(id) ? before : new Set(before).add(id)), []);
   const finished = (allDone ? closed?.tasks : closed?.tasks.slice(0, doneShown)) ?? [];
-  const { details, readers } = useTaskDetails([...new Set([...[...underWay.slice(0, doingShown), ...closed?.tasks.slice(0, doneShown) ?? []].map(task => task.id), ...seen])]);
+  const details = useTaskDetails([...new Set([...[...underWay.slice(0, doingShown), ...closed?.tasks.slice(0, doneShown) ?? []].map(task => task.id), ...seen])]);
   // The Tasks that wait, with those a decision or a question is listed for left out.
   const asked = useWaitingTasks(decisions, mapRead), askedIds = asked?.map(task => task.id) ?? [];
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
@@ -91,7 +91,7 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   // A day that turned without a connection, or with the new day unreadable: the block stays and says so.
   const workMissed = missed(workRead) || missed(teamRead), closedMissed = missed(closingsRead) || past && (closingsRead.freshness === "failed" || closingsRead.freshness === "saved");
   const workOld = stale(workRead) || stale(teamRead), closedOld = !!closed && stale(closingsRead);
-  const { stops, released, readers: stopReaders } = useStops();
+  const { stops, released } = useStops();
   // What was answered or released here keeps its place for a while; what stays of it is remembered for the rest of the day.
   const keep = (id: string, below: Below) => remember(spaceId, { id, ...below, at: Date.now() });
   const answeredSeen = (id: string) => seenAnswered(decisions.data, id);
@@ -167,7 +167,6 @@ export function TodayPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId:
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="今天">{headDate(now, zone)}</PageHead>
-      {readers}{stopReaders}
       <div ref={scroll} className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
           {/* "Nothing waits for you" only with everything known: who is stopped is part of that. */}

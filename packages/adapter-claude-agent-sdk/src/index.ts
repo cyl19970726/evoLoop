@@ -53,7 +53,7 @@ const CHILD_ENV_KEYS = [
   // minutes without a result (CLI 2.1.319 against a mock API); a low value settles it as authentication_failed.
   "CLAUDE_CODE_MAX_RETRIES",
 ] as const;
-const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS"]);
+const FORCED_ENV = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_AGENT_SDK_CLIENT_APP", "ENABLE_CLAUDEAI_MCP_SERVERS", "NODE_OPTIONS", "EVOLOOP_SESSION_ID"]);
 
 export interface ClaudeAgentSdkAdapterOptions {
   /** Dedicated CLAUDE_CONFIG_DIR for every child (login, settings, transcripts); also holds the Turn ledger. */
@@ -666,7 +666,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     return {
       abortController: live.controller,
       cwd: binding.cwd,
-      env: { ...this.childEnv },
+      // The evoLoop Session this Turn belongs to, for the commands it runs: Claude gives them no thread of its own (Codex sets CODEX_THREAD_ID),
+      // and the evoLoop CLI tells the server which Session it runs in (a group assistant's messages and tasks, §5.7 of the harness design).
+      env: { ...this.childEnv, EVOLOOP_SESSION_ID: binding.sessionId },
       ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
       spawnClaudeCodeProcess: spawnOptions => {
         const child = spawnClaudeProcess(spawnOptions, {
