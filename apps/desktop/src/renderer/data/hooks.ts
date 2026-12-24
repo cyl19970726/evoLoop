@@ -57,6 +57,13 @@ export function useResourceIf<N extends ObjectName>(name: N, id: string | null):
   return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
 }
 
+/** A list that may not be wanted at all: then it is not asked for. */
+export function useListIf<N extends ListName>(name: N, wanted: boolean): Snapshot<ResourceTypes[N]> {
+  const { id: spaceId } = useSpace();
+  const topic: Topic | null = wanted ? { kind: "resource", spaceId, ref: { name } as ResourceRef } : null;
+  return useTopic<Topic, Snapshot<ResourceTypes[N]>>(topic) ?? nothing;
+}
+
 /**
  * One kind of object for several ids: what was last read of each, by id, those never read left out; one no longer asked for stays.
  * All are one store. A component for each, handing what it read up from an effect, makes every message an update inside an update to React,
