@@ -55,7 +55,7 @@ async function scene(t: TestContext) {
   for (let turn = 0; engine.link.view.state !== "online"; turn++) { assert.ok(turn < 200); await new Promise(next => setTimeout(next, 25)); }
   const proxy = await startProxy({ tunnel: to => engine.openTunnel(session, to), refused: message => refused.push(message), resolve: async () => "192.168.0.7" });
   t.after(() => proxy.close());
-  return { port, proxy, tunnels, asked, refused, flood, open };
+  return { port, proxy, tunnels, asked, refused, flood, open, dev };
 }
 
 const password = (proxy: PreviewProxy) => `Basic ${Buffer.from(`${proxy.user}:${proxy.password}`).toString("base64")}`;
@@ -165,6 +165,19 @@ test("when the server goes away the page is told: an answer half given ends, and
   });
   socket.on("connect", () => socket.write(`CONNECT localhost:${port} HTTP/1.1\r\nhost: localhost:${port}\r\nproxy-authorization: ${password(proxy)}\r\n\r\n`));
   assert.ok(await within(gone), "the WebSocket is still open");
+});
+
+test("a connection the server closed while nothing was asked is not used again", async t => {
+  const { port, proxy, refused, dev } = await scene(t);
+  // Several at once, so that several connections are kept.
+  await Promise.all(["/1", "/2", "/3", "/4"].map(path => through(proxy, `http://localhost:${port}${path}`)));
+  // What a development server does after a few seconds of quiet.
+  dev.closeIdleConnections();
+  await new Promise(next => setTimeout(next, 300));
+  // A request with a body is not sent a second time: it has to get a live connection at once.
+  assert.deepEqual(await through(proxy, `http://localhost:${port}/later`, undefined, "甲"), { status: 200, text: "答 /later" });
+  assert.equal((await through(proxy, `http://localhost:${port}/again`)).status, 200);
+  assert.deepEqual(refused, []);
 });
 
 test("an answer that cannot be passed on is a page that says so, and nothing else happens", async t => {
