@@ -1,9 +1,10 @@
 // Tries what a Role can really do on its engine before its work is given out (DEC-075, docs/architecture/session-runtime.md). The answer is
 // checked by the system; "could not be tried just now" is kept apart from "cannot". A trial runs in no Session and wakes nobody.
+import { randomUUID } from "node:crypto";
 import { hasDecisionAuthority, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
-import { browserSkill, capabilities, orderedCapabilities, type Capability, type CapabilityKey, type CapabilityResult, type CapabilityStanding,
-  type CapabilityTarget, type CapabilityTrial, type CapabilityView, type CapabilityWayOut } from "@evoloop/contracts/capabilities";
+import { browserSkill, capabilities, orderedCapabilities, type Capability, type CapabilityDispatch, type CapabilityKey, type CapabilityResult, type CapabilityStanding,
+  type CapabilityTarget, type CapabilityTrial, type CapabilityVerdict, type CapabilityView, type CapabilityWayOut } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
 import type { CapabilityTrialRequest } from "@evoloop/contracts/capability-requests";
 import { sessionProvider, type CapabilityTrialTurnResult, type RuntimeProvider, type RuntimeSessionRecord, type RuntimeUsage } from "@evoloop/contracts/runtime";
@@ -30,6 +31,8 @@ export interface CapabilityTrialDeps {
   /** Null when a trial may begin now, else what stands in the way, in words. */
   standsInTheWay(): Promise<string | null>;
   projects(): Promise<string[]>;
+  /** Tells the project's Leader; the same id is one message. False: nobody could be told now. */
+  tellLeader?(projectId: string, about: string, words: string): Promise<boolean>;
   now(): string;
   onError?(error: unknown): void;
 }
@@ -47,6 +50,9 @@ const added = (a: RuntimeUsage | null, b: RuntimeUsage | null): RuntimeUsage | n
   return { inputTokens: sum(a.inputTokens, b.inputTokens), outputTokens: sum(a.outputTokens, b.outputTokens),
     cacheReadInputTokens: sum(a.cacheReadInputTokens, b.cacheReadInputTokens), cacheCreationInputTokens: sum(a.cacheCreationInputTokens, b.cacheCreationInputTokens) };
 };
+/** After the first, the second and every later time something could not be tried. */
+const retryMinutes = [10, 30, 60];
+const failuresBeforeTelling = 3;
 const same = (a: CapabilityKey, b: CapabilityKey) => a.roleId === b.roleId && a.provider === b.provider && a.engineVersion === b.engineVersion &&
   a.instanceVersion === b.instanceVersion && a.model === b.model && a.setupHash === b.setupHash;
 const usableModel = (session: RuntimeSessionRecord): string | null => session.executionProfile?.activeModel ?? session.model;
@@ -56,7 +62,9 @@ export class CapabilityTrialService {
   private busy: Promise<void> | null = null;
   private again = false;
   private recovered = false;
-  constructor(private readonly deps: CapabilityTrialDeps, private readonly pollMs = 15_000) {}
+  private readonly startedAt: string;
+  private readonly told = new Set<string>();
+  constructor(private readonly deps: CapabilityTrialDeps, private readonly pollMs = 15_000) { this.startedAt = deps.now(); }
 
   start(): void { if (this.timer) return; this.timer = setInterval(() => { void this.tick(); }, this.pollMs); this.timer.unref(); void this.tick(); }
   /** A trial under way is not waited for: the next start of the service closes it as "could not be tried". */
@@ -99,13 +107,19 @@ export class CapabilityTrialService {
   async view(principal: Principal, projectId: string, of: { roleId?: string | undefined; sessionId?: string | undefined; taskId?: string | undefined }): Promise<CapabilityView> {
     await this.deps.service.getProject(principal, projectId);
     if (of.taskId) await this.deps.service.getTask(principal, projectId, of.taskId);
+    if (!of.roleId && !of.sessionId) {
+      const recipient = await store.capabilityRecipient(this.deps.pool, projectId, { taskId: of.taskId! });
+      if (!recipient) throw new DomainError("CAPABILITY_UNAVAILABLE", "这项任务现在不在任何受管会话手里，它的职责也没有会话，试不了");
+      of = { taskId: of.taskId, ...(recipient.sessionId ? { sessionId: recipient.sessionId } : { roleId: recipient.roleId }) };
+    }
     const { target } = await this.resolve(principal, projectId, of);
     const needs = await store.readCapabilityNeeds(this.deps.pool, projectId, target.roleId, of.taskId ?? null);
     const [items, trial] = await this.standings(projectId, target, needs);
     const needed = items.filter(item => item.neededBy.length), missing = needed.filter(item => item.state === "lacks").map(item => item.capability);
     const others = missing.length ? await this.others(principal, projectId, target, needed.map(item => item.capability)) : [];
-    return { projectId, target, taskId: of.taskId ?? null, items, missing, open: needed.filter(item => item.state !== "has" && item.state !== "lacks").map(item => item.capability),
-      trial: trial && await this.shown(trial), waysOut: missing.length ? waysOut(items.filter(item => missing.includes(item.capability)), others.length) : [], others };
+    const open = needed.filter(item => item.state !== "has" && item.state !== "lacks").map(item => item.capability);
+    const retry = open.length && !trial ? await this.retryOf(projectId, target, open) : null;
+    return { projectId, target, taskId: of.taskId ?? null, items, missing, open, retry: retry && { failures: retry.failures, at: retry.at }, trial: trial && await this.shown(trial), waysOut: missing.length ? waysOut(items.filter(item => missing.includes(item.capability)), others.length) : [], others };
   }
   private async standings(projectId: string, target: CapabilityTarget, needs: { role: Capability[]; task: Capability[] }): Promise<[CapabilityStanding[], CapabilityTrial | null]> {
     const [latest, trial] = await Promise.all([store.latestCapabilityResults(this.deps.pool, projectId, target), store.openCapabilityTrial(this.deps.pool, projectId, target)]);
@@ -127,6 +141,61 @@ export class CapabilityTrialService {
       if (needed.every(item => has.has(item))) found.push({ sessionId: session.id, roleId: session.roleId });
     }
     return found;
+  }
+
+  /**
+   * The check before work is given out. Null: nothing is needed, or it goes to nobody this service can try. `turn`: the work's turn has come, so
+   * what is not settled is tried now (or when it is due again) without anybody asking.
+   */
+  async verdict(projectId: string, what: CapabilityDispatch, actorId: string, turn = "queueEntryId" in what): Promise<CapabilityVerdict | null> {
+    const recipient = await store.capabilityRecipient(this.deps.pool, projectId, what);
+    if (!recipient) return null;
+    const { taskId } = recipient, needs = await store.readCapabilityNeeds(this.deps.pool, projectId, recipient.roleId, taskId);
+    if (!needs.role.length && !needs.task.length) return null;
+    const reader = this.reader(projectId), of = recipient.sessionId ? { sessionId: recipient.sessionId } : { roleId: recipient.roleId };
+    let target: CapabilityTarget;
+    try { ({ target } = await this.resolve(reader, projectId, of)); }
+    catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      return { state: "open", later: true, words: `不知道有没有这份活要的能力：${error.message}` };
+    }
+    const [items, trial] = await this.standings(projectId, target, needs), needed = items.filter(item => item.neededBy.length);
+    // A trial under way may be somebody trying again what was found missing; the answer until then is the last one.
+    const settled = new Map((await store.latestCapabilityResults(this.deps.pool, projectId, target)).map(item => [item.capability, item]));
+    const lacking = needed.filter(item => settled.get(item.capability)?.outcome === "lacks").map(item => ({ ...item, result: settled.get(item.capability)! }));
+    if (lacking.length) {
+      const others = await this.others(reader, projectId, target, needed.map(item => item.capability));
+      return { state: "lacks", words: `缺能力，不派：${lacking.map(item => `${item.name}（${item.result.reason}）`).join("；")}。四条路选一条：${
+        waysOut(lacking, others.length).map((way, i) => `${i + 1} ${way.words}`).join("。")}。${others.length ? `做得了的会话：${others.slice(0, 5).map(item => item.sessionId).join("、")}。` : ""
+      }觉得判错了，可以再试一次：${command(projectId, of, taskId)}` };
+    }
+    const open = needed.filter(item => settled.get(item.capability)?.outcome !== "has").map(item => item.capability);
+    if (!open.length) return { state: "ready" };
+    const names = open.map(item => capabilityName[item]).join("、"), retry = await this.retryOf(projectId, target, open);
+    if (turn && !trial && (!retry || retry.due)) {
+      await store.requestCapabilityTrial(this.deps.pool, projectId, { id: randomUUID(), target, capabilities: orderedCapabilities(open), source: "dispatch", requestedBy: actorId, requestedAt: this.deps.now() });
+      void this.tick();
+    }
+    if (turn && retry && retry.failures >= failuresBeforeTelling) await this.tell(projectId, target, retry.last);
+    return { state: "open", later: !!retry, words: retry ? `${names}暂时试不了：${retry.reason}。${beijing(retry.at)} 左右会再试；要现在试：${command(projectId, of, taskId)}`
+      : `${names}还没试过，不能直接派。先试一次，有了再派：${command(projectId, of, taskId)}；或者排进会话的队伍，轮到时会自己试` };
+  }
+  /** Nothing when it was never tried. Due at once when the engine works again, or this service started, since the last time. */
+  private async retryOf(projectId: string, target: CapabilityTarget, open: Capability[]): Promise<{ failures: number; at: string; due: boolean; reason: string; last: CapabilityTrial } | null> {
+    const trials = await store.unsettledCapabilityTrials(this.deps.pool, projectId, target, open), last = trials[0];
+    if (!last) return null;
+    const { code, reason } = last.results.find(item => item.outcome === "unsure") ?? { code: "NO_OUTCOME", reason: "没有结果" };
+    const again = last.finishedAt! < this.startedAt || (code === "QUOTA_EXHAUSTED" || code === "AUTHENTICATION_FAILED") && await store.engineWorkedSince(this.deps.pool, last, code);
+    const now = this.deps.now(), at = again ? now : new Date(Date.parse(last.finishedAt!) + retryMinutes[Math.min(trials.length, retryMinutes.length) - 1]! * 60_000).toISOString();
+    return { failures: trials.length, at, due: at <= now, reason, last };
+  }
+  /** One message for one obstacle, however many Tasks and Roles it stands in the way of. */
+  private async tell(projectId: string, target: CapabilityTarget, last: CapabilityTrial): Promise<void> {
+    const unsure = last.results.find(item => item.outcome === "unsure");
+    const since = unsure && await store.obstacleSince(this.deps.pool, projectId, target.provider, unsure.code);
+    if (!since || this.told.has(`${since}:${unsure.code}`)) return;
+    if (await this.deps.tellLeader?.(projectId, `${since}:${unsure.code}`, `【能力暂时试不了】${target.provider} 连着 ${failuresBeforeTelling} 次没试成：${unsure.reason}。要先试能力的任务在队伍里等着，后面不用试的照常做。` +
+      "恢复以后会自己再试，不用逐件处理；同一个原因只说这一次。")) this.told.add(`${since}:${unsure.code}`);
   }
 
   /** Asks for a trial and answers at once; it runs when nothing stands in the way. Trying again by hand is always possible and adds to the history. */
@@ -233,11 +302,15 @@ export class CapabilityTrialService {
   }
   /** The same Role or Session as it is now; null when it is gone. */
   private async current(trial: CapabilityTrial): Promise<Resolved | null> {
-    const reader: Principal = { actorId: "system:capability-trial", projectIds: [trial.projectId], permissions: [], identityKind: "agent" };
-    try { return await this.resolve(reader, trial.projectId, trial.sessionId ? { sessionId: trial.sessionId } : { roleId: trial.roleId }); }
+    try { return await this.resolve(this.reader(trial.projectId), trial.projectId, trial.sessionId ? { sessionId: trial.sessionId } : { roleId: trial.roleId }); }
     catch (error) { if (error instanceof DomainError) return null; throw error; }
   }
+  private reader(projectId: string): Principal { return { actorId: "system:capability-trial", projectIds: [projectId], permissions: [], identityKind: "agent" }; }
 }
+
+const beijing = (iso: string): string => `北京时间 ${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit" }).format(new Date(iso))}`;
+const command = (projectId: string, of: { sessionId: string } | { roleId: string }, taskId: string): string =>
+  `evoloop capability try --project ${projectId} ${"sessionId" in of ? `--session ${of.sessionId}` : `--role ${of.roleId}`} --task ${taskId} --until-done`;
 
 const list = (items: readonly CapabilityStanding[]) => items.map(item => item.name).join("、");
 function waysOut(missing: CapabilityStanding[], others: number): CapabilityWayOut[] {

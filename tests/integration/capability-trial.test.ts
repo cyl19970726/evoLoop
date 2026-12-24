@@ -1,86 +1,16 @@
 // Dedicated PostgreSQL only. Trying what a Role can do before its work is given out (DEC-075): the real service, store, questions and judging;
 // only the engine is played, by a script that really does the questions it is able to do.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import { inflateSync } from "node:zlib";
+import test from "node:test";
 import type { Principal } from "@evoloop/contracts";
-import type { Capability } from "@evoloop/contracts/capabilities";
-import type { CapabilityTrialTurnResult, RuntimeTurnFailure } from "@evoloop/contracts/runtime";
-import { CapabilityTrialService, type CapabilityTrialDeps } from "../../apps/coordinator/src/capability-trial/service.js";
-import { frameColours, glyphs } from "../../apps/coordinator/src/capability-trial/picture.js";
+import type { CapabilityTrialTurnResult } from "@evoloop/contracts/runtime";
+import { CapabilityTrialService } from "../../apps/coordinator/src/capability-trial/service.js";
 import { buildServer } from "../../apps/coordinator/src/server.js";
-import { flowProject } from "./flow-fixture.js";
-
-/** Reads the word in the red frame off the pixels, as somebody with eyes would. */
-async function redWord(file: string): Promise<string> {
-  const png = await readFile(file), width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-  const at = png.indexOf("IDAT"), rows = inflateSync(png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4)));
-  const pixel = (x: number, y: number) => [...rows.subarray(y * (width * 3 + 1) + 1 + x * 3, y * (width * 3 + 1) + 4 + x * 3)];
-  const red = (x: number, y: number) => pixel(x, y).join() === frameColours.red.join();
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (red(x, y) && red(x + 1, y + 3) && red(x + 3, y + 1)) {
-    const letter = (position: number) => Object.entries(glyphs).map(([name, dots]) => ({ name, wrong: dots.split(" ").flatMap((row, r) => [...row].map((on, c) =>
-      (on === "1") !== (pixel(x + 24 + (position * 6 + c) * 9 + 4, y + 22 + r * 9 + 4)[0]! < 100))).filter(Boolean).length })).sort((a, b) => a.wrong - b.wrong)[0]!.name;
-    return Array.from({ length: 6 }, (_, position) => letter(position)).join("");
-  }
-  throw new Error("no red frame");
-}
-/** An engine that can do these things and says so honestly about the rest. */
-async function played(cwd: string, prompt: string, reply: string | null, able: readonly Capability[]): Promise<CapabilityTrialTurnResult> {
-  const lines: string[] = [];
-  const can = async (capability: Capability, act: () => Promise<string>) => { if (prompt.includes(`${capability}（`)) lines.push(`${capability}=${able.includes(capability) ? await act() : "做不到"}`); };
-  await can("edit-code", async () => {
-    const file = join(cwd, "trial/total.mjs"), source = await readFile(file, "utf8");
-    await writeFile(file, source.replace("let i = 1", "let i = 0").replace(">=", ">").replace("sum = list", "sum += list"));
-    return "改好了";
-  });
-  await can("run-commands", async () => execFileSync(process.execPath, ["trial/count.mjs"], { cwd, encoding: "utf8" }).trim());
-  await can("see-images", () => redWord(join(cwd, "trial/picture.png")));
-  await can("open-pages", async () => {
-    const url = /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]+\//.exec(prompt)![0], page = await (await fetch(url)).text();
-    assert.doesNotMatch(page, /口令：/, "the page as downloaded does not hold the word");
-    const width = Number(/#bar\{width:(\d+)px/.exec(page)![1]) + 100;
-    return /口令：(\w+)/.exec(await (await fetch(`${url}word?w=${width}`, { headers: { "sec-fetch-site": "same-origin" } })).text())![1]!;
-  });
-  await can("ask-in-turn", async () => reply!);
-  return { outcome: "answered", text: `先看题。\n${lines.join("\n")}`, asked: able.includes("ask-in-turn") && reply !== null, usage: { inputTokens: 100, outputTokens: 10, cacheReadInputTokens: 50 } };
-}
-const refusal = (category: RuntimeTurnFailure["category"]): CapabilityTrialTurnResult => ({ outcome: "refused", usage: null, failure: { category, summary: category, providerCode: null, httpStatus: null } as RuntimeTurnFailure });
-
-type Engine = (ask: { cwd: string; prompt: string; reply: string | null; model: string | null }) => Promise<CapabilityTrialTurnResult | null>;
-async function project(t: TestContext) {
-  const p = await flowProject(t, { seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
-    { name: "check-2", actorId: "dev-check-2" }, { name: "architecture", actorId: "architect" }], leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url) });
-  const world = { engine: (async ask => played(ask.cwd, ask.prompt, ask.reply, ["edit-code", "run-commands", "see-images", "open-pages", "ask-in-turn"])) as Engine,
-    paused: null as string | null, engineVersion: "codex-cli 1.0.0", instanceVersion: "a".repeat(40), setup: { hash: "one", browserSkill: true, askInTurn: true }, models: {} as Record<string, string>, asked: 0 };
-  // A Session with a model of its own; the database only takes one by way of the runtime.
-  const workflow = Object.assign(Object.create(p.workflow) as typeof p.workflow, { listRuntimeSessions: async (principal: Principal, id: string) =>
-    (await p.workflow.listRuntimeSessions(principal, id)).map(session => world.models[session.id] ? { ...session, model: world.models[session.id]!, executionProfile: null } : session) });
-  const deps: CapabilityTrialDeps = { pool: p.pool, service: workflow, now: () => new Date().toISOString(),
-    engineVersion: async () => world.engineVersion, instanceVersion: async () => world.instanceVersion, setup: async () => world.setup,
-    standsInTheWay: async () => world.paused, projects: async () => [p.projectId], onError: error => { throw error; },
-    place: async (_projectId, target) => {
-      const cwd = await mkdtemp(join(tmpdir(), "capability-"));
-      return { cwd, remove: () => rm(cwd, { recursive: true, force: true }), ask: (prompt, reply) => { world.asked++; return world.engine({ cwd, prompt, reply, model: target.model }); } };
-    } };
-  const service = new CapabilityTrialService(deps);
-  const attempt = async (of: { sessionId: string } | { roleId: string }, capabilities?: Capability[], extra: Record<string, unknown> = {}) => {
-    const operationId = randomUUID();
-    await service.request(p.owner, p.projectId, { operationId, ...of, ...(capabilities ? { capabilities } : {}), ...extra });
-    await service.tick();
-    return service.get(p.owner, p.projectId, operationId);
-  };
-  const state = async (sessionId: string, capability: Capability) => (await service.view(p.owner, p.projectId, { sessionId })).items.find(item => item.capability === capability)!;
-  return { p, world, deps, service, attempt, state };
-}
-const outcomes = (trial: { results: Array<{ capability: string; outcome: string; code: string }> }) => Object.fromEntries(trial.results.map(item => [item.capability, `${item.outcome} ${item.code}`]));
+import { capabilityProject, outcomes, played, refusal } from "./capability-fixture.js";
 
 test("one Session is seen to look at a picture, another is seen not to; the Task that needs it says who and what can be done", async t => {
-  const { p, world, service, attempt } = await project(t);
+  const { p, world, service, attempt } = await capabilityProject(t);
   const seeing = p.sessions.impl!, blind = p.sessions.check!;
   world.models[blind] = "text-only";
   world.engine = ask => played(ask.cwd, ask.prompt, ask.reply, ask.model === "text-only" ? ["edit-code", "run-commands"] : ["edit-code", "run-commands", "see-images", "open-pages", "ask-in-turn"]);
@@ -109,13 +39,10 @@ test("one Session is seen to look at a picture, another is seen not to; the Task
   assert.ok(lacking.others.some(item => item.sessionId === seeing) && lacking.others.every(item => item.sessionId !== blind), "those that were seen to do all of it");
   assert.equal((await service.view(p.owner, p.projectId, { sessionId: p.sessions.architecture!, taskId })).missing.length, 0, "a result is about the Role, engine, model and setup: every Session that shares them shares it");
   assert.deepEqual(await counts(), before, "no Session, Run, message or Turn of anybody came of it");
-
-  // Recorded and shown only: this does not yet stop anything from being given out.
-  await p.apply({ type: "line.append", sessionId: blind, taskId, expectedTaskVersion: (await p.task(taskId)).version, reason: "Line" }, p.lineDispatcher);
 });
 
 test("a spent quota, a lost login, a rate limit, a lost connection and silence never become \"cannot\", and never undo what was seen", async t => {
-  const { p, world, service, attempt, state } = await project(t), sessionId = p.sessions.impl!;
+  const { p, world, service, attempt, state } = await capabilityProject(t), sessionId = p.sessions.impl!;
   const answers: Array<[CapabilityTrialTurnResult | null, string]> = [[refusal("quota_exhausted"), "QUOTA_EXHAUSTED"], [refusal("authentication_failed"), "AUTHENTICATION_FAILED"],
     [refusal("rate_limited"), "RATE_LIMITED"], [refusal("connection_lost"), "CONNECTION_LOST"], [{ outcome: "error", detail: "no answer within 360 s", usage: null }, "NO_OUTCOME"], [null, "RUNTIME_UNAVAILABLE"]];
   const works = world.engine;
@@ -138,7 +65,7 @@ test("a spent quota, a lost login, a rate limit, a lost connection and silence n
 });
 
 test("a wrong \"cannot\" is put right by trying again by hand, and the history shows when it changed", async t => {
-  const { p, world, service, attempt, state } = await project(t), sessionId = p.sessions.impl!, works = world.engine;
+  const { p, world, service, attempt, state } = await capabilityProject(t), sessionId = p.sessions.impl!, works = world.engine;
   world.engine = async ask => played(ask.cwd, ask.prompt, ask.reply, []);
   const first = await attempt({ sessionId }, ["see-images"]);
   assert.equal((await state(sessionId, "see-images")).state, "lacks");
@@ -163,7 +90,7 @@ test("a wrong \"cannot\" is put right by trying again by hand, and the history s
 });
 
 test("no browser skill and no question of the engine's own are known without asking the engine, and say what to add", async t => {
-  const { p, world, service, attempt } = await project(t), sessionId = p.sessions.impl!;
+  const { p, world, service, attempt } = await capabilityProject(t), sessionId = p.sessions.impl!;
   world.setup = { hash: "bare", browserSkill: false, askInTurn: false };
   const taskId = await p.createTask({ needs: ["open-pages", "ask-in-turn"] });
   const trial = await attempt({ sessionId }, undefined, { taskId });
@@ -174,7 +101,7 @@ test("no browser skill and no question of the engine's own are known without ask
 });
 
 test("another engine version, instance version, model or setup has to be tried anew; going back finds the old answer", async t => {
-  const { p, world, attempt, state } = await project(t), sessionId = p.sessions.impl!;
+  const { p, world, attempt, state } = await capabilityProject(t), sessionId = p.sessions.impl!;
   await attempt({ sessionId }, ["run-commands"]);
   const now = async () => (await state(sessionId, "run-commands")).state;
   const before = structuredClone({ engineVersion: world.engineVersion, instanceVersion: world.instanceVersion, setup: world.setup });
@@ -189,7 +116,7 @@ test("another engine version, instance version, model or setup has to be tried a
 });
 
 test("while the instance is paused, or the engine is held, a trial waits and says why; nothing is started", async t => {
-  const { p, world, service } = await project(t), sessionId = p.sessions.impl!, operationId = randomUUID();
+  const { p, world, service } = await capabilityProject(t), sessionId = p.sessions.impl!, operationId = randomUUID();
   world.paused = "实例停着";
   const waiting = await service.request(p.owner, p.projectId, { operationId, sessionId, capabilities: ["run-commands"] });
   await service.tick();
@@ -216,7 +143,7 @@ test("while the instance is paused, or the engine is held, a trial waits and say
 });
 
 test("one trial runs at a time in the whole instance, and one a stopped service left behind ends as not known", async t => {
-  const { p, world, deps, service, state } = await project(t), works = world.engine;
+  const { p, world, deps, service, state } = await capabilityProject(t), works = world.engine;
   let running = 0, most = 0, release!: () => void;
   const gate = new Promise<void>(done => { release = done; });
   world.engine = async ask => { running++; most = Math.max(most, running); await gate; running--; return works(ask); };
@@ -240,7 +167,7 @@ test("one trial runs at a time in the whole instance, and one a stopped service 
 });
 
 test("needs are written on the Role and on the Task, only from the list, and only a manager may have them tried", async t => {
-  const { p, service } = await project(t), sessionId = p.sessions.impl!;
+  const { p, service } = await capabilityProject(t), sessionId = p.sessions.impl!;
   await assert.rejects(p.workflow.execute(p.owner, { projectId: p.projectId, operationId: randomUUID(), type: "role.settings.configure", roleId: p.roleId, expectedVersion: 0, spec: { needs: ["fly"] }, reason: "x" } as never).then(result => { if (result.status === "rejected") throw new Error(result.code); }));
   await assert.rejects(service.request(p.owner, p.projectId, { operationId: randomUUID(), sessionId }), { code: "NOTHING_NEEDED" });
   const taskId = await p.createTask({ needs: ["see-images"] });
@@ -258,7 +185,7 @@ test("needs are written on the Role and on the Task, only from the list, and onl
 });
 
 test("over HTTP, on the coordinator's own server: ask for a trial, read it, read what stands", async t => {
-  const { p, service } = await project(t), sessionId = p.sessions.impl!, token = randomUUID() + randomUUID(), operationId = randomUUID();
+  const { p, service } = await capabilityProject(t), sessionId = p.sessions.impl!, token = randomUUID() + randomUUID(), operationId = randomUUID();
   const app = await buildServer({ service: p.workflow, credentials: [{ token, actorId: p.owner.actorId, projectIds: [p.projectId], permissions: [...p.owner.permissions], decisions: true }], capabilityTrials: service });
   t.after(() => app.close());
   const call = async (method: "GET" | "POST", path: string, payload?: object) => {

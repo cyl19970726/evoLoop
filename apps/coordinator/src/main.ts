@@ -166,7 +166,7 @@ import { createMessageExecutionReader } from "./session-messages/execution-capab
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { LeaderResultNoticePump } from "./leader-results/pump.js";
 import { TaskAttentionPump } from "./task-attention/pump.js";
-import { managedSessionOf, remindDueRechecks } from "./task-attention/recheck.js";
+import { fixedId, managedSessionOf, remindDueRechecks } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
 import { mergeAcceptanceRoutes } from "./acceptance-relay/flow-routes.js";
 import { escalateFlowChecks, listDeclaredRecipients, listFlowRecipients, settleUnroutedAcceptance } from "@evoloop/adapter-postgres/acceptance-queue";
@@ -294,6 +294,7 @@ const lateRunner: { current: { effortAppliesNextTurn(session: RuntimeSessionReco
 const communication = createCommunicationAuthority(() => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentity);
 const service = new WorkflowService({
   communicationCheck: communication.check,
+  capabilityGate: async (projectId, what, actorId) => await capabilityTrials?.verdict(projectId, what, actorId) ?? null,
   reviewNominatorClass: async (projectId, actorId) => {
     const {kind} = await senderClassOf({projectId, actorId});
     return kind === "leader" || kind === "requirements" ? kind : null;
@@ -1177,6 +1178,7 @@ const sessionLinePump = new SessionLinePump({workflow:service,canWrite:lease.can
   enabled:async()=>!!(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.enabled,
   pollIntervalMs:integrations.residentQueue?.pollIntervalMs??2000,
   recipientActorId:lineRecipient,
+  capability:async(projectId,sessionId,taskId,actorId)=>await capabilityTrials?.verdict(projectId,{sessionId,taskId},actorId,true)??null,
   onError:projectFaultLog("Session line tick","inspect the persisted line entry and its Run before retrying.")});
 // The team growth rules (DEC-038, DEC-055): one set of reads for the 分工检查 route, the door on new business Sessions and the review-Task pump.
 const staffingConfiguration = async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).staffing;
@@ -1300,6 +1302,12 @@ const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ 
   standsInTheWay: async () => !lease.canWrite() ? "这个服务现在不能写入" : await drain.holdNewStarts() ? "实例停着，不开新的；恢复派活后就试"
     : !runner.nativeStartsAvailable() || !runner.nativeAdapter().isReady() ? "引擎还没有连上" : null,
   projects: async () => [...new Set((await currentIdentity()).flatMap(p => p.projectIds))],
+  tellLeader: async (projectId, about, words) => {
+    const sessionId = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.sessionId;
+    if (!sessionId) return false;
+    const result = await postReminder(projectId, sessionId, words, fixedId("capability-obstacle-message", projectId, about), fixedId("capability-obstacle-operation", projectId, about));
+    return result.ok || !!result.definitelyRejected;
+  },
   onError: () => console.error("Trying a capability failed this round. Inspect capability_trial.") }) : null;
 // A queued message a Run stop superseded tells its sender to confirm or cancel it, and is closed as superseded when nobody does (see superseded-messages/pump.ts).
 const supersededMessagesPump = new SupersededMessagesPump({ pool: pool as never, canWrite: lease.canWrite,

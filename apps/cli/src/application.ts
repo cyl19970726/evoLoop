@@ -94,7 +94,7 @@ const help = {
   commands: ["id", "identity migrate --input LEGACY_JSON [--out NEW_JSON --confirm-review-as-management] (converts read/write/review; prints a before/after table and refuses legacy review without explicit confirmation)", "session", "project UUID", `list ${[...Object.keys(listPaths), ...Object.keys(orchestrationLists)].join("|")} --project UUID [--loop UUID for inbox/dispatches] [--limit 1..100] [--cursor CURSOR]`,
     "list documents --project UUID [--kind brief|organization_review|delivery_report|other_report|task|spec|discussion|issue|report] [--status draft|published|archived|active] [--search TITLE_TEXT] [--limit 1..100 --cursor OPAQUE_CURSOR] (read only; newest current revision first)",
     "list discussions --project UUID [--kind allocation|direction|task_collaboration] [--limit 1..100 --cursor UUID] (read only)",
-    "capability show --project UUID (--role UUID | --session UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
+    "capability show --project UUID (--role UUID | --session UUID | --task UUID) [--task UUID] (what the Role or Session was seen to do, what it could not, what the work needs and the ways out)",
     "capability try [edit-code,run-commands,see-images,open-pages,ask-in-turn] --project UUID (--role UUID | --session UUID) [--task UUID] [--operation UUID] [--until-done] (project management; really tries on the engine, outside every Session, and spends its quota; without a list: what the Role and Task need; always possible again)",
     "capability history --project UUID [--role UUID] [--limit 1..100] | capability trial TRIAL_UUID --project UUID (every trial with its results, newest first; nothing is overwritten)",
     "goal map --project UUID [--time-zone IANA_NAME] (read only: goals, stages and where every Task stands, as the server sends it)",
@@ -834,8 +834,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const mode = args.words[1];
     const of = (): Record<string, string> => {
       const role = option(args, "role"), session = option(args, "session"), task = option(args, "task");
-      if (!role === !session) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
-      return { ...(role ? { roleId: uuid(role, "Role") } : { sessionId: uuid(session, "Session") }), ...(task ? { taskId: uuid(task, "Task") } : {}) };
+      if (role && session || !role && !session && !(mode === "show" && task)) throw new UsageError("Name --role UUID or --session UUID, one of the two.");
+      return { ...(role ? { roleId: uuid(role, "Role") } : session ? { sessionId: uuid(session, "Session") } : {}), ...(task ? { taskId: uuid(task, "Task") } : {}) };
     };
     if (mode === "show") { check(args, 2, ["project", "role", "session", "task"]); return client.get(`${prefix}/capability-check?${new URLSearchParams(of())}`); }
     if (mode === "trial") { check(args, 3, ["project"]); return client.get(`${prefix}/capability-trials/${uuid(args.words[2], "Trial")}`); }

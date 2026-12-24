@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
+import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
@@ -50,6 +51,8 @@ export interface SessionLinePumpDeps {
    */
   recipientActorId(projectId: string, sessionId: string): Promise<string | null | { unresolved: string }>;
   messageBusy?(projectId: string, sessionId: string): Promise<boolean>;
+  /** The entry's turn has come: was its Session seen to have what the Task needs? What is not settled is tried now, outside the Session. */
+  capability?(projectId: string, sessionId: string, taskId: string, actorId: string): Promise<CapabilityVerdict | null>;
   /** How long the Session may take to answer the execution confirmation before the entry is suspended. */
   confirmationTimeoutMs?: number;
   /** Longest the request may stay undelivered (queued behind the Session's other input) before the entry is suspended (default 6 hours). */
@@ -116,13 +119,25 @@ export class SessionLinePump {
     const live = entries.filter(e => e.state === "queued" || e.state === "suspended" || e.state === "starting");
     const starting = live.find(entry => entry.state === "starting");
     if (starting) return this.drive(projectId, starting, lead);
-    const head = live.find(entry => entry.state === "queued");
-    if (!head || !await this.sessionFree(projectId, sessionId, lead)) return;
-    if (await wf.hasOlderQueuedMessage(lead, projectId, sessionId, head.appendedAt)) return;
+    const queued = live.filter(entry => entry.state === "queued");
+    if (!queued.length || !await this.sessionFree(projectId, sessionId, lead)) return;
+    // The first whose needs are met. One that lacks something is suspended, one being tried holds its place, and one that cannot be tried
+    // just now lets those behind it go first.
+    const past: string[] = [];
+    let head: SessionLineEntry | undefined;
+    for (const entry of queued) {
+      if (await wf.hasOlderQueuedMessage(lead, projectId, sessionId, entry.appendedAt)) return;
+      const verdict = await this.deps.capability?.(projectId, sessionId, entry.taskId, lead.actorId);
+      if (verdict?.state === "lacks") return void await this.suspend(projectId, entry, lead, "CAPABILITY_LACKING", verdict.words);
+      if (verdict?.state !== "open") { head = entry; break; }
+      if (!verdict.later || past.length === 50) return;
+      past.push(entry.id);
+    }
+    if (!head) return;
     const attempt = head.attempt + 1;
     let result;
     try {
-      result = await wf.execute(lead, { type: "line.begin", projectId, operationId: lineIntentId("begin", head.id, String(attempt), String(head.version)),
+      result = await wf.execute(lead, { type: "line.begin", projectId, operationId: lineIntentId("begin", head.id, String(attempt), String(head.version), ...past),
         entryId: head.id, expectedVersion: head.version, ...operations(head.id, attempt, 0), messageId: lineIntentId("message", head.id, String(attempt)) });
     } catch (error) {
       // A held provider starts nothing; nothing was saved, so the head is simply tried again after the release.
@@ -184,7 +199,7 @@ export class SessionLinePump {
         code = (error as { code?: string }).code ?? "STEP_FAILED"; message = error instanceof Error ? error.message : code;
       }
       // A held provider is a wait, not a failure of the step: no retry is written and the entry is not suspended.
-      if (code === "PROVIDER_HELD") return { kind: "wait" };
+      if (code === "PROVIDER_HELD" || code === "CAPABILITY_UNTRIED") return { kind: "wait" };
       return transient.has(code) ? this.retry(projectId, entry, lead, code, message) : this.suspend(projectId, entry, lead, code, message);
     };
     // A retried step waits out its backoff first; the confirmation wait has its own timeout.
@@ -226,6 +241,13 @@ export class SessionLinePump {
     };
     const fresh = (a: Awaited<ReturnType<WorkflowService["getTaskAssignment"]>>, revisionId: string) =>
       !!a && a.state !== "released" && a.target.kind === "owned" && a.target.sessionId === entry.sessionId && a.taskRevisionId === revisionId;
+
+    // The engine, the model or the Role's skills may have changed since the entry began: then it is tried again before the Session gets the work.
+    if (entry.step !== "confirm" && !(await wf.listRuntimeRuns(lead, projectId, entry.taskId)).some(r => r.id === lineIntentId("run", entry.id, String(entry.attempt)))) {
+      const verdict = await this.deps.capability?.(projectId, entry.sessionId, entry.taskId, lead.actorId);
+      if (verdict?.state === "open") return;
+      if (verdict?.state === "lacks") return void await this.suspend(projectId, entry, lead, "CAPABILITY_LACKING", verdict.words);
+    }
 
     if (entry.step === "assign") {
       // Replays look first, so a step that already took effect is never sent again under changed parameters.

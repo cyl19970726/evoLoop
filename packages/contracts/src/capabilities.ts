@@ -92,8 +92,19 @@ export interface CapabilityView {
   /** Needed and not settled yet. */
   open: Capability[];
   trial: CapabilityTrial | null;
+  /** Something could not be tried just now: how often in a row, and when it is tried again by itself. An engine that works again is tried at once. */
+  retry: { failures: number; at: string } | null;
   /** Empty while nothing is missing. */
   waysOut: CapabilityWayOut[];
   /** Other Sessions whose own results cover everything needed; read only when something is missing. */
   others: Array<{ sessionId: string; roleId: string }>;
 }
+
+
+/**
+ * What the check before dispatch says. ready: everything needed was seen. lacks: something needed was tried and is not there. open: something
+ * needed is not settled; `later` when it could not be tried just now, so work behind it may go first.
+ */
+export type CapabilityVerdict = { state: "ready" } | { state: "lacks"; words: string } | { state: "open"; later: boolean; words: string };
+/** What is about to be given out: to a Session, to a named team member, by a batch queue, or a Task to whoever has it now. */
+export type CapabilityDispatch = { sessionId: string; taskId: string } | { member: string; taskId: string } | { queueEntryId: string } | { taskId: string };

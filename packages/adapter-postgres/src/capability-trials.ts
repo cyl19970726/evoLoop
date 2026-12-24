@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import type { Capability, CapabilityKey, CapabilityResult, CapabilityTarget, CapabilityTrial } from "@evoloop/contracts/capabilities";
+import type { Capability, CapabilityDispatch, CapabilityKey, CapabilityResult, CapabilityTarget, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import type { RuntimeUsage } from "@evoloop/contracts/runtime";
 
 // The trials of what a Role can do on its engine, and how each came out (migration 203).
@@ -104,4 +104,54 @@ export async function readCapabilityNeeds(db: Queryable, projectId: string, role
 /** Is this provider paused for the project (spent quota, login gone)? */
 export async function providerHeld(db: Queryable, projectId: string, provider: string): Promise<boolean> {
   return (await db.query("SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='held' LIMIT 1", [projectId, provider])).rowCount === 1;
+}
+
+/** Who gets a piece of work: a managed Session, or the Role as it works now. Null: nobody this service can try (an outside session, a named person, a Role nobody works in). */
+export async function capabilityRecipient(db: Queryable, projectId: string, what: CapabilityDispatch): Promise<{ sessionId?: string; roleId: string; taskId: string } | null> {
+  const session = async (sessionId: string | null | undefined, taskId: string) => {
+    const role = sessionId ? (await db.query("SELECT role_id FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0]?.role_id : null;
+    return role ? { sessionId: sessionId!, roleId: String(role).toLowerCase(), taskId } : null;
+  };
+  if ("sessionId" in what) return session(what.sessionId, what.taskId);
+  if ("queueEntryId" in what) {
+    const entry = (await db.query("SELECT session_id,task_id FROM resident_queue_entry WHERE project_id=$1 AND entry_id=$2", [projectId, what.queueEntryId])).rows[0];
+    return entry ? session(entry.session_id, entry.task_id) : null;
+  }
+  if ("member" in what) return session((await db.query(`SELECT m.value->>'sessionId' AS id FROM (SELECT spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1) t
+    CROSS JOIN LATERAL jsonb_array_elements(t.spec->'members') m WHERE m.value->>'name'=$2`, [projectId, what.member])).rows[0]?.id, what.taskId);
+  const { rows: [task] } = await db.query(`SELECT t.owner,
+      (SELECT session_id FROM session_line_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id AND e.state IN ('queued','suspended','starting') LIMIT 1) AS line,
+      a.target_kind,a.target_id,(SELECT state FROM task_handoff_revision h WHERE h.project_id=t.project_id AND h.task_id=t.task_id ORDER BY version DESC LIMIT 1) AS handoff
+    FROM task t LEFT JOIN task_session_assignment a ON a.project_id=t.project_id AND a.task_id=t.task_id AND a.state<>'released'
+    WHERE t.project_id=$1 AND t.task_id=$2`, [projectId, what.taskId]);
+  if (!task) return null;
+  if (task.line) return session(task.line, what.taskId);
+  if (task.target_kind) return task.target_kind === "owned" ? session(task.target_id, what.taskId) : null;
+  if (["assigned", "accepted"].includes(task.handoff)) return null;
+  const works = await db.query("SELECT 1 FROM runtime_session WHERE project_id=$1 AND lower(role_id)=lower($2) AND state<>'closed' LIMIT 1", [projectId, task.owner]);
+  return works.rowCount ? { roleId: String(task.owner).toLowerCase(), taskId: what.taskId } : null;
+}
+
+/** The finished trials of this key that tried one of these, newest first. Asked only for what has no settled answer, so each of them ended as "could not be tried". */
+export async function unsettledCapabilityTrials(db: Queryable, projectId: string, key: CapabilityKey, wanted: Capability[]): Promise<CapabilityTrial[]> {
+  return (await db.query(`SELECT ${columns} FROM capability_trial t WHERE ${sameKey} AND t.state='finished' AND t.capabilities && $8::text[]
+    ORDER BY t.sequence DESC LIMIT 100`, [...keyValues(projectId, key), wanted])).rows.map(trialOf);
+}
+
+/** Has the engine worked again since? Its pause was lifted, or a Turn on it (for a spent quota: on the same model) ended well. */
+export async function engineWorkedSince(db: Queryable, trial: CapabilityTrial, code: string): Promise<boolean> {
+  return (await db.query(`SELECT EXISTS(SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='released' AND released_at>$3)
+      OR EXISTS(SELECT 1 FROM runtime_run r JOIN runtime_session s ON s.project_id=r.project_id AND s.session_id=r.session_id
+        WHERE r.state='completed' AND r.updated_at>$3 AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5))
+      OR EXISTS(SELECT 1 FROM session_message_processing m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
+        WHERE m.state='completed' AND m.updated_at>$3 AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5)) AS worked`,
+    [trial.projectId, trial.provider, trial.finishedAt, code === "QUOTA_EXHAUSTED", trial.model])).rows[0].worked;
+}
+
+/** The first trial that met this obstacle since the engine last answered one: the same for every Role and Task the obstacle stands in the way of. */
+export async function obstacleSince(db: Queryable, projectId: string, provider: string, code: string): Promise<string | null> {
+  const { rows: [row] } = await db.query(`WITH met AS (SELECT t.trial_id,t.sequence,t.rounds,bool_or(r.outcome='unsure') AS unsure,bool_or(r.code=$3) AS this
+      FROM capability_trial t JOIN capability_result r ON r.project_id=t.project_id AND r.trial_id=t.trial_id WHERE t.project_id=$1 AND t.provider=$2 GROUP BY 1,2,3)
+    SELECT trial_id FROM met WHERE this AND sequence>COALESCE((SELECT max(sequence) FROM met WHERE rounds>0 AND NOT unsure),0) ORDER BY sequence LIMIT 1`, [projectId, provider, code]);
+  return row?.trial_id ?? null;
 }

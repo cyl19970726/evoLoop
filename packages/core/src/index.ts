@@ -17,7 +17,8 @@ import { parseQueueHandoff, type QueueHandoff } from "@evoloop/contracts/runtime
 import { DomainError, PersistenceRejectedError } from "@evoloop/contracts/ports";
 import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultReview } from "./workflow.js";
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
-import { orderedCapabilities } from "@evoloop/contracts/capabilities";
+import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } from "@evoloop/contracts/capabilities";
+import { assertCapable } from "./task-dispatch-guard.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing } from "./live-use.js";
 export * from "./usage.js";
@@ -62,7 +63,7 @@ export { RuntimeWorkflowService, describeTurnEffort, mergeRunActual } from "./ru
 export { applyProviderHoldRelease } from "./provider-hold.js";
 import type { Clock, ContentHasher, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { assertRequiredLines } from "./required-lines.js";
-const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET", "QUEUE_CLAIM_NOT_YET"]);
+const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE_DEPENDENCY_NOT_YET", "QUEUE_CLAIM_NOT_YET", "CAPABILITY_UNTRIED", "CAPABILITY_LACKING"]);
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
 import { applySessionRecovery, type RecoveryAuthority } from './session-recovery.js';
@@ -74,6 +75,8 @@ export { DomainError } from "@evoloop/contracts/ports";
 export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFactory; hasher: ContentHasher;
   /** The coordinator supplies the same project communication policy to public and internal command paths. */
   communicationCheck?: import("./communication.js").CommunicationCheck;
+  /** Whether whoever is about to get work was seen to have what it needs; null: nothing is needed, or it is nobody this service can try. Absent: not looked at. */
+  capabilityGate?(projectId: string, what: CapabilityDispatch, actorId: string): Promise<CapabilityVerdict | null>;
   reviewNominatorClass?(projectId: string, actorId: string): Promise<"requirements" | "leader" | null>;
   decisionRequestRecipients?: readonly Principal[];
   /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
@@ -324,9 +327,13 @@ export class WorkflowService {
         proof = await this.deps.hubDecisionRecipient(command.projectId, recipient).catch(() => null);
       }
     }
+    // Read before the transaction: it asks the engine and the Role's files, and must not hold the project meanwhile.
+    const capability = await this.capabilityOf(command, principal);
     // The transaction consumes the signed snapshot locally, after waiting for the project lock.
     const subjectsFor = (actorId: string) => recipientSubjects(command.projectId, actorId, this.deps.decisionRequestRecipients ?? [], proof);
     return this.deps.uow.transaction(command.projectId, async (tx) => {
+      tx.capability = capability.verdict;
+      tx.waitsForTrial = capability.waiting;
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -347,7 +354,7 @@ export class WorkflowService {
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
-        // A provider hold, or a queue release or claim that cannot happen yet, is a temporary state, not a decision about this
+        // An ability not seen or seen to be missing (trying again may change it), a provider hold, or a queue release or claim that cannot happen yet, is a temporary state, not a decision about this
         // command: nothing is journalled, so the same operation ID is evaluated afresh later instead of replaying the refusal forever.
         if (error instanceof DomainError && NOT_JOURNALLED.has(error.code)) throw error;
         if (error instanceof DomainError) {
@@ -377,6 +384,32 @@ export class WorkflowService {
       }
       return result;
     });
+  }
+
+  /** Whether whoever gets the work of this command was seen to have what it needs. Commands that give nothing out are not looked at. */
+  private async capabilityOf(command: Command, principal: Principal): Promise<{ verdict: CapabilityVerdict | null; waiting: ReadonlySet<string> }> {
+    const gate = this.deps.capabilityGate, waiting = new Set<string>();
+    const ask = (what: CapabilityDispatch) => gate!(command.projectId, what, principal.actorId);
+    const verdict = !gate ? null
+      : command.type === "line.append" ? await ask({ sessionId: command.sessionId, taskId: command.taskId })
+      : command.type === "runtime.run.reserve" ? command.evaluation ? null : await ask({ sessionId: command.sessionId, taskId: command.taskId })
+      : command.type === "task.assignment.set" ? command.target.kind === "owned" ? await ask({ sessionId: command.target.sessionId, taskId: command.taskId }) : null
+      : command.type === "team.dispatch" ? await ask({ member: command.to, taskId: command.taskId })
+      : command.type === "task.start" ? await ask({ taskId: command.taskId })
+      : command.type === "queue.claim" || command.type === "queue.continue" || command.type === "queue.retryFailed" ? await ask({ queueEntryId: command.entryId }) : null;
+    if (gate && command.type === "line.begin") {
+      // The entries before it: one that could not be tried just now does not hold it up.
+      const before = await this.deps.uow.read(command.projectId, async reader => {
+        const lines = reader.sessionLines, entry = await lines?.getSessionLineEntry(command.entryId);
+        const queued = entry ? (await lines!.listUnfinishedSessionLineEntries(entry.sessionId)).filter(item => item.state === "queued") : [];
+        return queued.slice(0, Math.max(queued.findIndex(item => item.id === command.entryId), 0));
+      });
+      for (const entry of before) {
+        const own = await ask({ sessionId: entry.sessionId, taskId: entry.taskId });
+        if (own?.state === "open" && own.later) waiting.add(entry.id);
+      }
+    }
+    return { verdict, waiting };
   }
 
   /** The Task and Delivery a precondition mark or its withdrawal is about: the Delivery belongs to the Task and is its current one (the same notion of current as the acceptance relay). */
@@ -999,6 +1032,7 @@ export class WorkflowService {
         await requireTaskTimingReady(tx, task.id, now);
         await requireNoInflightRun(tx, task.id);
         await assertAcceptanceComplete(tx, task.id);
+        assertCapable(tx);
         const proposal = await tx.getTaskProposal(task.id);
         if (proposal?.stageId && (await tx.getStage(proposal.stageId))?.state !== "active")
           throw new DomainError("INVALID_STAGE", "Task stage is no longer active");
@@ -1209,6 +1243,7 @@ export class WorkflowService {
               const task=required(await tx.getTask(entry.taskId),"Task");
               await requireTaskTimingReady(tx, task.id, now);
               await assertAcceptanceComplete(tx, task.id);
+              assertCapable(tx);
               const taskRevision=required(await tx.getTaskRevision(task.id,task.currentRevisionId),"Task revision");
               if(!taskRevision.basisSetId)throw new DomainError("BASIS_UNAVAILABLE","Queue handoff requires a fixed Task basis");
               const session=required(await tx.getRuntimeSession(entry.sessionId),"Session");
