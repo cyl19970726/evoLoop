@@ -1,14 +1,17 @@
 /**
  * The application ended while something was on its way: at the next start the project opens, what was on its way is said to be what it is, and
- * the pages get their readings. And a project whose copy cannot be opened is said so, instead of being read for ever.
+ * the pages get their readings. A project whose copy cannot be opened is said so, instead of being read for ever, and one row in it that cannot be
+ * read does not make it one.
  */
 import assert from "node:assert/strict";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { PendingOperation } from "../src/shared/bridge";
 import { requestHandler } from "../src/main/requests";
 import { Store, type StoredOutgoing } from "../src/main/store";
-import { client, see, seeApp, Seen, service, signedIn, tempDir } from "./fixture/setup";
+import { client, see, seeApp, seeLink, Seen, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
 const at = "2026-01-02T03:04:05.000Z";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -71,4 +74,86 @@ test("a project whose copy cannot be opened is said so, its words are counted at
   assert.equal(app.last!.unopened, undefined);
   await see(again, spaceId, { name: "decisions" }).until(item => item.freshness === "current");
   assert.equal(((await ask("link.retry", { spaceId: "f".repeat(32) })) as { error?: { code: string } }).error?.code, "SPACE_GONE");
+});
+
+const copyOf = (dir: string, spaceId: string) => join(dir, "spaces", `${spaceId}.sqlite`);
+/** Done to the file as nothing of ours would do it: the file stays sound, one row of it does not. */
+function spoil(path: string, ...statements: string[]) { const db = new DatabaseSync(path); for (const sql of statements) db.exec(sql); db.close(); }
+const rowsIn = (path: string) => { const db = new DatabaseSync(path, { readOnly: true }), found = db.prepare("SELECT operation_id FROM outgoing ORDER BY operation_id").all().map(row => row.operation_id); db.close(); return found; };
+
+for (const [what, sql] of Object.entries({
+  "its request": "request = 'x{'", "a request that is none": "request = 'null'", "its chat": "target = 'x{'", "its refusal": "error = 'x{'",
+})) test(`one message on its way with ${what} unreadable is passed over and said, and the rest opens`, async t => {
+  const { dir, spaceId } = await killed(t, [chat(1, "direct"), chat(2, "direct"), command(3)]);
+  spoil(copyOf(dir, spaceId), `UPDATE outgoing SET ${sql} WHERE operation_id = '${id(2)}'`);
+  const again = client(t, dir), app = seeApp(again);
+  await again.start();
+  assert.equal(again.view().unopened, undefined);
+  assert.deepEqual(again.opened(spaceId)!.store.outgoing().map(row => row.operationId), [id(1), id(3)]);
+  assert.match(app.last!.storage!.message, /读不出来/);
+  await see(again, spaceId, { name: "decisions" }).until(item => item.freshness === "current");
+  // Words that cannot be read may be among them.
+  const out = await again.logout(spaceId, false);
+  assert.ok(out.ok && !out.value.signedOut && out.value.unsent === 1 && out.value.unreadable, JSON.stringify(out));
+  again.stop();
+  assert.ok(rowsIn(copyOf(dir, spaceId)).includes(id(2)), "it stays where it is");
+});
+
+for (const [name, rows] of Object.entries({ "beside others": [chat(1, "direct"), chat(2, "direct")], "alone": [chat(2, "direct")] }))
+  test(`sign-in lost with a row that cannot be read ${name}: the start goes through and the copy is kept`, async t => {
+    const { dir, spaceId } = await killed(t, rows);
+    spoil(copyOf(dir, spaceId), `UPDATE outgoing SET request = 'x{' WHERE operation_id = '${id(2)}'`);
+    rmSync(join(dir, "keys"), { recursive: true });
+    const again = client(t, dir);
+    await again.start();
+    assert.deepEqual(again.view().spaces, []);
+    assert.equal(again.view().notice!.code, "KEYCHAIN_UNAVAILABLE");
+    assert.ok(rowsIn(copyOf(dir, spaceId)).includes(id(2)));
+    again.stop();
+    const later = client(t, dir);
+    await later.start();
+    assert.ok(existsSync(copyOf(dir, spaceId)) && rowsIn(copyOf(dir, spaceId)).includes(id(2)), "nor does the next start take it away");
+  });
+
+test("what came from the service and cannot be read is let go, and read again", async t => {
+  const { from, dir, spaceId } = await killed(t, []);
+  const first = client(t, dir);
+  await first.start();
+  await see(first, spaceId, { name: "decisions" }).until(item => item.freshness === "current");
+  first.stop();
+  spoil(copyOf(dir, spaceId), "UPDATE resource SET body = 'x{'", "UPDATE sync SET permissions = 'x{'");
+  const again = client(t, dir);
+  await again.start();
+  assert.equal(again.view().unopened, undefined);
+  await see(again, spaceId, { name: "decisions" }).until(item => item.freshness === "current" && item.data !== null);
+  assert.ok(from);
+
+  const path = join(tempDir(t), "copy.sqlite"), store = new Store(path);
+  store.putChat("k", { title: "开发甲", olderCursor: null, messagesCursor: null, readAt: at, stale: false });
+  store.putEntries("k", [{ key: "e", place: 1, at: null, entry: { id: "e" } as never }], [{ id: "t" } as never], []);
+  spoil(path, "UPDATE chat_entry SET body = 'x{'");
+  assert.deepEqual(store.entriesBefore("k", null, 10), []);
+  assert.equal(store.chat("k"), null);
+  store.close();
+});
+
+test("the keychain said no while a project could not be opened: opened on the second try, it says why it stands still", async t => {
+  const { dir, spaceId } = await killed(t, []);
+  const outgoing = Store.prototype.outgoing;
+  let broken = true, locked = true;
+  t.mock.method(Store.prototype, "outgoing", function (this: Store, ...args: []) { if (broken) throw new Error("made to fail"); return outgoing.apply(this, args); });
+  t.mock.method(console, "error", () => undefined);
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { if (locked) throw new Error("locked"); return testCipher.decrypt(data); } });
+  const ask = requestHandler(again, async () => undefined);
+  await again.start();
+  assert.deepEqual(again.view().unopened, [spaceId]);
+  // The keychain answers in a moment of its own.
+  await new Promise(done => setTimeout(done, 20));
+  broken = false;
+  await ask("link.retry", { spaceId });
+  const link = seeLink(again, spaceId);
+  await link.until(view => view.state === "stopped" && view.error.code === "KEYCHAIN_UNAVAILABLE");
+  locked = false;
+  await ask("link.retry", { spaceId });
+  await link.until(view => view.state === "online");
 });
