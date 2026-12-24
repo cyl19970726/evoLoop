@@ -211,6 +211,16 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     assert.match(await call.locator("[data-call-got]").innerText(), /任务列表与筛选/);
     assert.equal(await call.locator("pre").count(), 0, "the raw data is put away");
     assert.equal(await inSight("[data-call-detail]"), "yes", "the opened call is in sight");
+    // What is above the conversation can give way just after (a card folding): the list moves up the page at the same height, and the opened step must
+    // not be put back to where the list stood before it was brought into sight. Done by hand here; left to the page's own timing it is a rare race.
+    const list = page.locator(".workspace-timeline-scroll");
+    await list.evaluate((box: HTMLElement) => {
+      box.style.cssText = `flex:none;height:${box.getBoundingClientRect().height}px;min-height:0`;
+      for (let part = box.closest(".session-workspace")!.firstElementChild as HTMLElement; !part.contains(box); part = part.nextElementSibling as HTMLElement)
+        part.style.cssText = "height:0;min-height:0;padding:0;margin:0;overflow:hidden";
+    });
+    assert.equal(await inSight("[data-call-detail]"), "yes", "the opened call stays in sight when the page above it moves");
+    await list.evaluate((box: HTMLElement) => { for (const part of [box, ...box.closest(".session-workspace")!.children] as HTMLElement[]) part.removeAttribute("style"); });
     await shot("call");
     await call.getByRole("button", { name: "看原始数据" }).click();
     await call.locator("pre").first().waitFor();
