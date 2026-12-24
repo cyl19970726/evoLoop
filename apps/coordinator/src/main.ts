@@ -1549,6 +1549,7 @@ const ownSessions = new OwnSessionService({ uow, canWrite: lease.canWrite, now: 
   hooks: { closeTerminals: (projectId, sessionId, why) => terminalManager.closeSession(projectId, sessionId, why),
     openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
     latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
+    leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId),
     warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {

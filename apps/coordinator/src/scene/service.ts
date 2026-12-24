@@ -270,6 +270,15 @@ export class SceneService implements TurnStarts {
     if (now.tree !== expected) throw new DomainError("SCENE_CHANGED", "看过之后文件又变了，请重新看一遍");
     return now;
   }
+  /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
+  async leftRunning(projectId: string, sessionId: string): Promise<SceneRunning[]> {
+    const place = this.ownPlace(projectId, sessionId);
+    if (!place) return [];
+    const settling = place.marks.doings.settling(Date.now());
+    const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
+    if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
+    return all;
+  }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
     let all: SceneRunning[]; const settling = place.marks.doings.settling(Date.now());

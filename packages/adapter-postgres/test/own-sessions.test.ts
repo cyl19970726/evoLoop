@@ -344,6 +344,19 @@ async function turnsStop(sessionId: string) {
     AND NOT EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=m.project_id AND p.message_id=m.message_id AND p.state='running')`,
     [projectId, sessionId]);
 }
+/** The runner's part while an ending waits for the Turn: it stops once asked to, after `first` has happened. */
+async function stopping<T>(sessionId: string, action: () => Promise<T>, first?: () => void): Promise<T> {
+  let over = false;
+  const running = action().finally(() => { over = true; });
+  running.catch(() => undefined);
+  while (!over) {
+    const asked = await pool.query(`SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state='running'
+      AND interrupt_operation_id IS NOT NULL`, [projectId, sessionId]);
+    if (asked.rowCount) { first?.(); first = undefined; await turnsStop(sessionId); }
+    await new Promise(done => setTimeout(done, 50));
+  }
+  return running;
+}
 const sessionState = async (sessionId: string) => (await pool.query("SELECT state FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0]?.state as string | undefined;
 const nativeClosed = (sessionId: string) => pool.query("UPDATE runtime_session SET state='closed',close_verified_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='closing'", [projectId, sessionId]);
 /** The background work and the runner's part, until the ending is over one way or another. */
@@ -381,7 +394,7 @@ test("1 words still waiting do not keep the Session from ending: the owner is to
   const second = randomUUID();
   await seats.send(owner, projectId, view.seatId, { operationId: randomUUID(), messageId: second, content: "排着的这句", whenBusy: "queue" });
   writeFileSync(join(tree, "README.md"), "改到一半\n");
-  await finishWith(view.id, "discard", { dropUnsent: [second] });
+  await stopping(view.sessionId, () => finishWith(view.id, "discard", { dropUnsent: [second] }));
   assert.equal((await drive(view.id)).state, "ended");
   assert.equal((await pool.query("SELECT state FROM session_message WHERE project_id=$1 AND message_id=$2", [projectId, second])).rows[0].state, "cancelled");
 });
@@ -417,10 +430,11 @@ exec '${real}' "$@"
 test("3 what is written after the owner looked is not thrown away unsaid: before the Turn stops, and after the Session closed", async () => {
   const early = await started("停下前又写");
   await working(early.view.sessionId);
-  await finishWith(early.view.id, "plain");
-  let view = await drive(early.view.id, { beforeStop: () => writeFileSync(join(early.tree, "late.txt"), "停下前写的\n") });
+  await assert.rejects(stopping(early.view.sessionId, () => finishWith(early.view.id, "plain"),
+    () => writeFileSync(join(early.tree, "late.txt"), "停下前写的\n")),
+  (error: unknown) => code("CHANGES_MOVED")(error) && /停下前它又改了 1 个文件：late\.txt。它现在停了/.test((error as Error).message));
+  let view = await service.get(owner, projectId, early.view.id);
   assert.equal(view.state, "open");
-  assert.match(view.problem!, /又变了/);
   assert.ok(existsSync(join(early.tree, "late.txt")));
 
   const late = await started("关了以后又写");

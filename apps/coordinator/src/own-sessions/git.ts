@@ -278,6 +278,11 @@ export async function workingState(cwd: string): Promise<WorkingState> {
   return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested };
 }
 
+/** The files that differ between two trees `workingState` wrote. */
+export async function changedBetween(cwd: string, from: string, to: string): Promise<string[]> {
+  return (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+}
+
 /** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */
 export async function unbranched(cwd: string): Promise<number> {
   return Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));

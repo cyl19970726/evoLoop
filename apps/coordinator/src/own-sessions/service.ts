@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthConfig, type CommandResult, type Principal } from "@evoloop/contracts";
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
@@ -7,7 +8,7 @@ import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type
   type OwnSessionEnding, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
+import type { SceneCheck, SceneRunning, SceneService } from "@evoloop/contracts/scene";
 import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
@@ -31,6 +32,8 @@ export interface OwnSessionHooks {
   openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
   latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
+  /** What the Session's commands left running in its worktree; throws while that cannot be told. */
+  leftRunning?(projectId: string, sessionId: string): Promise<SceneRunning[]>;
   /** Told of a new worktree; never awaited. */
   warm?(worktree: string): Promise<void>;
   /** The worktree is gone: what was kept about it can go. */
@@ -76,6 +79,8 @@ const titleOf = (text: string) => {
 const ACTIVE_TURN = ["dispatching", "running", "unknown"];
 /** Ignored files named in the end dialog; the rest are counted. */
 const IGNORED_NAMED = 100;
+/** An ending waits this long for the Turn, then for the commands: together less than a client waits for the answer. */
+const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 
 export class OwnSessionService {
@@ -86,6 +91,8 @@ export class OwnSessionService {
   private cleanedAt = 0;
   /** Sessions whose close was refused: the next try is a new operation, or the same refusal would be replayed for ever. */
   private readonly refused = new Map<string, { count: number; at: number }>();
+  /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
+  private readonly shown = new Map<string, string>();
   /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
   private readonly unkept = new Map<string, { at: number; version: number }>();
   constructor(private readonly deps: OwnSessionServiceDeps) {}
@@ -356,6 +363,7 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id);
     const made = await this.readable(record);
     const state = made ? await repo.standing(record.cwd) : null;
+    if (state) this.remember(record, state);
     const hooks = this.deps.hooks ?? {};
     // A part nothing is connected to, or whose read failed, is named: an empty value alone would look like there is nothing.
     const unread: OwnSessionEnding["unread"] = [];
@@ -383,27 +391,29 @@ export class OwnSessionService {
     this.requireWrite();
     const before = await this.own(principal, projectId, id);
     const repeat = await this.read(projectId, records => records.operation(request.operationId));
-    if (!repeat && request.how !== "keep") {
-      const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
-      if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", "改动在你看的时候又变了，再看一眼。");
-      if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
-      if (request.how === "pull_request" && !before.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
-      // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
-      if (request.how !== "pull_request") {
-        const waiting = await this.unsent(before);
-        if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
-          fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+    if (!repeat) {
+      // Refused before anything is stopped: a request that could not be done anyway must not interrupt the work.
+      this.mayEnd(before, request);
+      // Whichever way it ends, pressing it stops the agent first; only then is the content compared with what was shown.
+      const stopped = await this.stopWork(before, principal, request.how === "discard" || request.how === "plain");
+      if (request.how !== "keep") {
+        const state = await this.readable(before) ? await repo.standing(before.cwd) : null;
+        if (request.expectedTree !== (state?.mark ?? null)) fail("CHANGES_MOVED", await this.moved(before, request.expectedTree, state, stopped));
+        if (request.how === "plain" && state?.dirty) fail("UNCOMMITTED_CHANGES", "还有没提交的改动，要选一种处理办法。");
+        // Before a pull request the waiting words still go to the agent; the other two ways take them back, named first.
+        if (request.how !== "pull_request") {
+          const waiting = await this.unsent(before);
+          if (waiting.some(word => !request.dropUnsent?.includes(word.messageId)))
+            fail("WORDS_UNSENT", `还有 ${waiting.length} 句没发出去，结束会丢掉它们，再看一眼。`);
+        }
       }
     }
     const messageId = stepId("own-pull-request", projectId, id, request.operationId);
     await this.apply(projectId, id, request.operationId, "end", request, async record => {
-      if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
-      if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
+      this.mayEnd(record, request);
       if (request.how === "keep") {
-        if (record.state !== "open" && record.state !== "kept") fail("INVALID_STATE", "这个会话现在只能结束，留不下来。");
         return { ...record, state: "kept", endHow: null, endTree: null, problem: null, pullRequestMessageId: null };
       }
-      if (request.how === "pull_request" && record.state === "failed") fail("INVALID_STATE", "这个会话没建起来，建不了 PR。");
       return { ...record, state: "ending", endHow: request.how, endTree: request.expectedTree, problem: null,
         pullRequestMessageId: request.how === "pull_request" ? messageId : null };
     });
@@ -411,6 +421,80 @@ export class OwnSessionService {
     else if (request.how === "pull_request") await this.ask(principal, before, messageId);
     this.kick(projectId, id);
     return this.get(principal, projectId, id);
+  }
+
+  private mayEnd(record: OwnSessionRecord, request: OwnSessionEndRequest): void {
+    if (record.version !== request.expectedVersion) fail("VERSION_CONFLICT", "这个会话刚刚变过，再看一眼。");
+    if (!["open", "kept", "failed", "ending"].includes(record.state)) fail("INVALID_STATE", "这个会话现在不能结束。");
+    if (request.how === "keep" && record.state !== "open" && record.state !== "kept")
+      fail("INVALID_STATE", "这个会话现在只能结束，留不下来。");
+    if (request.how !== "pull_request") return;
+    if (!record.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
+    if (record.state === "failed") fail("INVALID_STATE", "这个会话没建起来，建不了 PR。");
+  }
+
+  private remember(record: OwnSessionRecord, state: repo.Standing): void {
+    const key = `${record.id}\u0000${state.mark}`;
+    this.shown.delete(key);
+    this.shown.set(key, state.tree);
+    if (this.shown.size > 200) this.shown.delete(this.shown.keys().next().value!);
+  }
+  /** What to say when the content is not the one shown: which files, as far as the shown tree is still known. */
+  private async moved(record: OwnSessionRecord, expected: string | null, state: repo.Standing | null, stopped: boolean): Promise<string> {
+    const from = this.shown.get(`${record.id}\u0000${expected}`);
+    const files = from && state ? await repo.changedBetween(record.cwd, from, state.tree).catch(() => []) : [];
+    const named = files.length ? `${files.length} 个文件：${files.slice(0, 8).join("、")}${files.length > 8 ? " 等" : ""}` : "";
+    if (stopped) return `停下前它又改了${named ? ` ${named}` : "东西"}。它现在停了，看过再点一次就行。`;
+    return `改动在你看的时候又变了${named ? `（${named}）` : ""}，再看一眼。`;
+  }
+
+  /**
+   * Stops what is at work for an ending the owner asked for: the running Turn, then the commands it left. Those holding a port
+   * go only when the worktree does. Says whether anything was stopped, and refuses when it does not come to rest.
+   */
+  private async stopWork(record: OwnSessionRecord, principal: Principal, everything: boolean): Promise<boolean> {
+    let stopped = false;
+    for (const until = Date.now() + TURN_STOP_MS; await this.interrupt(record, principal);) {
+      stopped = true;
+      if (Date.now() > until || this.halt.signal.aborted)
+        fail("STILL_RUNNING", "它还没停下来，这次什么都没办；会话和输入框都还在，过一会儿再点。");
+      this.deps.nudge();
+      await delay(200);
+    }
+    const look = this.deps.hooks?.leftRunning;
+    if (!look) return stopped;
+    const since = Date.now();
+    for (;;) {
+      const left = await look(record.projectId, record.sessionId)
+        .then(all => all.filter(one => everything || one.port === null), () => null);
+      if (left && !left.length) return stopped;
+      if (Date.now() - since > COMMAND_STOP_MS || this.halt.signal.aborted)
+        fail("STILL_RUNNING", left
+          ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}。这次什么都没办，会话还在。`
+          : "没看清它开的命令停没停，这次什么都没办，过一会儿再点。");
+      for (const one of left ?? []) {
+        stopped = true;
+        // Listed a moment ago; one that does not leave when asked is ended.
+        try { process.kill(one.pid, Date.now() - since > COMMAND_STOP_MS / 2 ? "SIGKILL" : "SIGTERM"); } catch { /* gone */ }
+      }
+      await delay(200);
+    }
+  }
+  /** Asks for the running Turn to be interrupted; whether the Session is still at work. */
+  private async interrupt(record: OwnSessionRecord, principal: Principal): Promise<boolean> {
+    const facts = await this.read(record.projectId, async (records, reader) => ({
+      session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
+      turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
+    if (!facts.session || facts.activity !== "working") return false;
+    for (const message of facts.turns) {
+      const processing = await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessageProcessing(message.id));
+      if (processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
+      await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
+        operationId: stepId("own-stop", record.projectId, processing.id), messageId: message.id, sessionId: record.sessionId,
+        processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
+        expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
+    }
+    return true;
   }
 
   /** Commit and open a pull request without ending. */
@@ -609,20 +693,8 @@ export class OwnSessionService {
     if (!principal) return;
     await this.deps.hooks?.closeTerminals?.(record.projectId, record.sessionId, "session_ended");
     await this.takeBack(record, principal);
-    const facts = await this.read(record.projectId, async (records, reader) => ({
-      session: await reader.getRuntimeSession(record.sessionId), activity: await records.activity(record.sessionId),
-      turns: (await reader.sessionMessages?.listSessionMessages({ kind: "owned", sessionId: record.sessionId }, 20))?.items ?? [] }));
-    if (facts.session && facts.activity === "working") {
-      for (const message of facts.turns) {
-        const processing = await this.read(record.projectId, (_, reader) => reader.sessionMessages!.getSessionMessageProcessing(message.id));
-        if (processing?.state !== "running" || !processing.nativeTurnId || processing.interruptOperationId) continue;
-        await this.deps.execute(principal, { type: "session.message.interrupt", projectId: record.projectId,
-          operationId: stepId("own-stop", record.projectId, processing.id), messageId: message.id, sessionId: record.sessionId,
-          processingId: processing.id, nativeTurnId: processing.nativeTurnId, expectedMessageVersion: message.version,
-          expectedProcessingVersion: processing.version, reason: "使用者结束了这个会话" });
-      }
-      return;
-    }
+    if (await this.interrupt(record, principal)) return;
+    const facts = await this.read(record.projectId, async (_, reader) => ({ session: await reader.getRuntimeSession(record.sessionId) }));
     const session = facts.session && facts.session.state !== "closed" && facts.session.state !== "unknown" ? facts.session : null;
     if (session && session.state !== "ready") { this.deps.nudge(); return; }
     const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
