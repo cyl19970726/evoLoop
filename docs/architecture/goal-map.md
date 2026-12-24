@@ -1,4 +1,4 @@
-# 目标与任务的汇总读取（合同，尚未实现）
+# 目标与任务的汇总读取
 
 `GET /api/projects/:projectId/goal-map?timeZone=<IANA 时区，可省>` 一次给全：目标、阶段、每个任务归哪、停在哪、等谁、从什么时候起。
 类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读，不加迁移。
@@ -20,6 +20,8 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 | 7 | 其余：任务是待办 | `not_started` |
 
 - `waiting_you` 当且仅当在等人且 `forYou`。决定请求按收件身份判，和“今天”页同一条。
+- “在等的就是我”：没答的请求或提问指给我；待验收按工作台和 CLI 共用的 `judgeMyDelivery`；其余看列表接口的负责方是不是我。
+- 点名提问要收件人回复或记为采纳、解决才算答了；一直没人记的提问会让任务一直停在等待。
 - `handed_over` 里约了我真用且到了日子，`forYou` 为真，`place` 不变。
 - 停在等待上的会话提问（一轮执行中途问人）第一版不算进来。
 
@@ -30,7 +32,7 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 | `used` | 那条好记录的使用时间 | null |
 | `handed_over` | 交了的时间；没有交接记录的取关闭时间 | 约定去用的人；已关闭或没约人是 null |
 | `cancelled` | null | null |
-| 其余 | 任务时间线当前这一段的开始时间；说不出就 null | 列表接口的负责方；能查到成员显示名或职责名就用名字 |
+| 其余 | 任务时间线当前这一段的开始时间；说不出就 null（受阻就说不出）。只因为提问才在等人时，取提问时间 | 列表接口的负责方（能查到成员显示名或职责名就用名字）；因提问在等时是被问的人；受阻时是没满足的前置任务 |
 
 ## 谁看得到
 
@@ -39,4 +41,5 @@ CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份
 
 ## 读取量
 
-任务一次查完，不逐个任务查库。任务上限 2000，超过时 `truncated` 为 true。目标：300 个任务 300 毫秒内读完（实测写进实现 PR）。
+任务一次查完，不逐个任务查库：300 和 2000 个任务都是约 20 条语句，已回看的阶段每个多 1 条。任务上限 2000，超过时 `truncated` 为 true。
+本机测试库实测（2026-12-23，中位数）：300 个任务 76 毫秒，2000 个任务 920 毫秒。复测：`GOAL_MAP_TASKS=2000` 跑 `tests/integration/goal-map.test.ts`。
