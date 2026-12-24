@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
@@ -238,13 +238,20 @@ test("a program of the system's that nobody may ask where it is at work does not
   const w = await world(t, { "a.txt": "1\n" }), agent = await hands(t), { lsof } = tools; t.after(() => { tools.lsof = lsof; });
   // Linux tells nobody about a program that cannot be read, as it does about those with more rights. Elsewhere lsof is made to leave it out.
   // Its copy keeps its name: where one program is all of coreutils (Ubuntu since 25.10), it goes by that.
-  const mac = process.platform === "darwin", program = mac ? "/bin/sleep" : join(w.root, "..", "sleep"), time = `600.${process.pid}`; if (!mac) { copyFileSync("/bin/sleep", program); chmodSync(program, 0o111); }
+  const mac = process.platform === "darwin", program = mac ? "/bin/sleep" : join(w.root, "..", "sleep"), number = join(w.root, "..", "number"); if (!mac) { copyFileSync("/bin/sleep", program); chmodSync(program, 0o111); }
   let pid = 0; t.after(() => { if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
-  const find = () => Number(execFileSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).split("\n").map(line => line.trim().split(/\s+/)).find(([, , name, last]) => name === program && last === time)?.[0] ?? 0);
-  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); await agent.start(w.wt, "/bin/sh", "-c", `"${program}" ${time} > /dev/null 2>&1 &`); await pause(500); }); }, "startTurn", randomUUID(), true);
-  pid = find(); assert.ok(pid);
+  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); await agent.start(w.wt, "/bin/sh", "-c", `"${program}" 600 > /dev/null 2>&1 & echo $! > "${number}"`); await pause(500); }); }, "startTurn", randomUUID(), true);
+  pid = Number(readFileSync(number, "utf8")); process.kill(pid, 0); if (!mac && process.getuid!() !== 0) assert.throws(() => readlinkSync(`/proc/${pid}/cwd`), { code: "EACCES" });
   if (mac) { const path = join(w.root, "..", "lsof"); writeFileSync(path, `#!/bin/sh\n${lsof} "$@" | /usr/bin/awk '/^p/ { out = $0 == "p${pid}" } !out'\n`, { mode: 0o755 }); tools.lsof = path; }
   assert.equal(await reasonOf(w), "available");
+});
+test("a program that ends while it is looked at has stopped; one of the engine's that keeps silent is named in the notes", { skip: process.platform !== "darwin" }, async t => {
+  const w = await world(t, { "a.txt": "1\n" }), agent = await hands(t), { lsof } = tools; t.after(() => { tools.lsof = lsof; }); let pid = 0;
+  const silent = (more: string) => { const path = join(w.root, "..", "lsof"); writeFileSync(path, `#!/bin/sh\n${more}\n${lsof} "$@" | /usr/bin/awk '/^p/ { out = $0 == "p${pid}" } !out'\n`, { mode: 0o755 }); tools.lsof = path; };
+  await w.turn(async id => { await w.command(id, async () => { w.put("a.txt", "agent\n"); pid = await agent.run(w.wt, idle); await pause(300); }); }, "startTurn", randomUUID(), true);
+  silent(""); assert.match(await reasonOf(w), UNCLEAR); assert.match(w.notes.join("\n"), new RegExp(`where it is at work: node \\(${pid}, child of \\d+\\)`));
+  // Not told the first two times, and gone the third.
+  silent(`echo x >> "$0.count"; [ "$(wc -l < "$0.count")" -lt 3 ] || kill -9 ${pid} 2>/dev/null`); assert.equal(await reasonOf(w), "available");
 });
 test("the engine itself is not one of its commands, also when it was started again while a step was open", async t => {
   const w = await world(t, { "a.txt": "1\n" }); let engine!: ChildProcess; t.after(() => { engine.kill("SIGKILL"); });
