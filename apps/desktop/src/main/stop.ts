@@ -14,8 +14,13 @@ type Listed = Pick<SessionMessageRecord, "id" | "state"> & { processing?: Sessio
 
 export interface StopTiming { waitMs?: number; everyMs?: number }
 
-/** `turnId`: the Turn asked to stop; null when nothing was being answered. Throws when it could not be asked. */
-export async function stopTurn(api: Api, projectId: string, sessionId: string, runId: string | undefined, { waitMs = 15_000, everyMs = 200 }: StopTiming = {}): Promise<{ turnId: string | null }> {
+const ended = () => new ServiceError(409, "TURN_ENDED", "那一轮已经结束了。");
+
+/**
+ * `turnId`: the Turn asked to stop; null when nothing was being answered. Throws when it could not be asked. `seen` is the Turn the person was
+ * looking at: another one that has begun since is not stopped in its place.
+ */
+export async function stopTurn(api: Api, projectId: string, sessionId: string, runId: string | undefined, seen?: string, { waitMs = 15_000, everyMs = 200 }: StopTiming = {}): Promise<{ turnId: string | null }> {
   const path = (rest: string) => projectPath(projectId, rest);
   const command = async (body: Record<string, unknown>) => {
     const result = await api.write<CommandResult>("/api/commands", { ...body, projectId, operationId: randomUUID(), reason });
@@ -26,9 +31,12 @@ export async function stopTurn(api: Api, projectId: string, sessionId: string, r
   const until = Date.now() + waitMs;
   for (let moved = 0;;) {
     const { items } = await api.read<{ items: Listed[] }>(path(`/session-work/${encodeURIComponent(`owned:${sessionId}`)}/messages?limit=20`));
+    const its = seen && items.find(item => item.processing?.nativeTurnId === seen)?.processing;
+    if (its && its.state !== "running" && its.state !== "dispatching") throw ended();
     const running = items.find(item => item.processing?.state === "running" && item.processing.nativeTurnId);
     if (running) {
       const turnId = running.processing!.nativeTurnId!;
+      if (seen && turnId !== seen) throw ended();
       // The service interrupts a Turn once: asked already, from here or elsewhere.
       if (running.processing!.interruptOperationId) return { turnId };
       const { message, processing } = await api.read<{ message: SessionMessageRecord; processing: SessionMessageProcessing }>(path(`/session-messages/${running.id}`));

@@ -289,9 +289,11 @@ export class WorkflowService {
    * `written`: the command came in through the command entry, so a message in it is what its sender wrote and may nominate a
    * Task for architecture review. Messages the coordinator composes (line confirmations, acceptance dispatches, notice packets)
    * quote other people's words under the Leader's identity: a quoted line neither nominates nor gets the message refused.
+   * `saidNow`: they are being said at this moment, not handed on later from where they were kept: only such words release
+   * their sender's own stop.
    */
   async execute(principal: Principal, input: CommandInput, bypassedStaffingChecks: readonly StaffingBypassCode[] = [],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false): Promise<CommandResult> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, written = false, saidNow = written): Promise<CommandResult> {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
@@ -350,7 +352,7 @@ export class WorkflowService {
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow));
         result = outcome.result;
         effects = outcome.effects;
       } catch (error) {
@@ -423,7 +425,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -464,7 +466,7 @@ export class WorkflowService {
       if (command.type === "session.message.post") await guardMessagePost?.(tx, command);
       const outcome = await applySessionMessage(tx, principal, command as SessionMessageCommand, now, this.deps.reviewNominatorClass, written);
       // Only words that came in through the command entry are what their sender said just now: a notice or a timer releases nothing.
-      if (written && command.type === "session.message.post" && command.target.kind === "owned") outcome.effects.push(
+      if (saidNow && command.type === "session.message.post" && command.target.kind === "owned") outcome.effects.push(
         ...await releaseOwnStop(tx, principal, command.projectId, command.target.sessionId, now, () => this.deps.ids.next()));
       return outcome;
     }

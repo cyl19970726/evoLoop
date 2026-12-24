@@ -1475,12 +1475,13 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 // The web entry and seat delivery refuse a message with the same read-only check, before anything is journalled.
-const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string) => {
+const messageSendAuthority = async (principal: Principal, projectId: string, sessionId: string, taskId?: string, within?: Parameters<Parameters<typeof uow.read>[1]>[0]) => {
   if (!mayAccessSession(principal, projectId, sessionId))
     return {code:"MESSAGE_GRANT_MISSING", message:"This identity is not granted access to that Session"};
   try {
-    await uow.read(projectId, reader => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
-      origin:principal.origin, action:"message", taskId}));
+    const check = (reader: NonNullable<typeof within>) => communication.check(reader, {projectId, sessionId, sender:principal.actorId,
+      origin:principal.origin, action:"message", taskId});
+    await (within ? check(within) : uow.read(projectId, check));
     return null;
   } catch (error) {
     if (!(error instanceof DomainError)) throw error;
@@ -1489,7 +1490,8 @@ const messageSendAuthority = async (principal: Principal, projectId: string, ses
 };
 // Agent seats (DEC-072): the chat follows the agent. Grants are read on every use, with the applied team.yml composed in.
 const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite, now: () => clock.now(),
-  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true),
+  // The words are their sender's own, but they were kept: handing them on releases nothing (`send` released when they were said).
+  execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true, false),
   authority: messageSendAuthority,
   revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
   identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
