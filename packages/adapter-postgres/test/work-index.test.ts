@@ -1320,9 +1320,11 @@ test("the Leader index can page beyond the former 5000-row ceiling", async () =>
   await explainSlowPaging(Date.now() - startedPaging, pageMs);
 });
 
-// This test takes 20-50 s on most CI runs and 295-374 s on about one run in six (Task 207cb6d6 measurements); the cause is not
-// known. When it is slow, say what was different — per-page times (uniformly slow = plan or CPU, a few spikes = waits), machine load,
-// planner statistics and other active backends — so the next slow run explains itself. Silent when the paging is fast.
+// The very slow and the stopped CI runs of this test (page 0 alone 350-540 s, or past the 600 s limit, while the other 50 pages
+// took under a second each) were page 0 planned without statistics for the rows just inserted: it read the whole project once
+// per Task. work-index.ts now asks for those rows by key, and work-index-plan.test.ts holds that. Should the paging be slow
+// again, say what was different — per-page times (uniformly slow = plan or CPU, a few spikes = waits), machine load, planner
+// statistics and other active backends — so the slow run explains itself. Silent when the paging is fast.
 const SLOW_PAGING_MS = 20_000;
 async function explainSlowPaging(totalMs: number, pageMs: number[]): Promise<void> {
   if (totalMs < SLOW_PAGING_MS) return;
