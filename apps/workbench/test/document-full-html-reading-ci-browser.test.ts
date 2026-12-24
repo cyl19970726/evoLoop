@@ -134,14 +134,30 @@ test("a long fixed HTML document follows page scrolling and keeps its original a
     await page.getByRole("button", { name: "关闭右栏" }).click();
     await page.getByRole("dialog").waitFor({ state: "detached" });
   };
-  // Every press into the report goes through here. The report is another process, and the browser sends a press into it by what this page
-  // last drew: right after the page changed around the frame (a drawer closed, a scrollTo, a new frame height) the press lands on the iframe
-  // element and the report never gets it. Playwright waits for a still element inside the frame only, so it does not wait for that. Two
-  // frames, because after one a press was still lost now and then.
+  // The report is another process, and the browser sends a press into it by what this page last drew: right after the page changed around the
+  // frame (a drawer closed, a scrollTo, a new frame height) the press lands on the iframe element and the report never gets it. Playwright waits
+  // for a still element inside the frame only, so it does not wait for that. So wait for the thing itself: move the pointer over the target until
+  // the report says the pointer is on it. Only the pointer is moved again; the press is made once, so a press the product drops still fails.
+  const pointerInReport = async (target: typeof frame, at: string) => {
+    await target.scrollIntoViewIfNeeded();
+    await target.evaluate((el: Element) => {
+      const report = window as unknown as { pointed: boolean };
+      report.pointed = false;
+      el.addEventListener("pointermove", () => { report.pointed = true; }, { once: true });
+    });
+    const giveUp = Date.now() + 30_000;
+    for (let nudge = 0; !await target.evaluate(() => (window as unknown as { pointed: boolean }).pointed); nudge ^= 1) {
+      assert.ok(Date.now() < giveUp, `the pointer never reached the report (${at})`);
+      const box = (await target.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2 + nudge, box.y + box.height / 2);
+    }
+  };
+  // Every press into the report goes through here.
   const followAnchor = async (at: string) => {
-    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const link = frame.getByRole("link", { name: "跳到末段" });
+    await pointerInReport(link, at);
     const before = await page.evaluate(() => (window as unknown as { scene: { moving: boolean } }).scene.moving);
-    await frame.getByRole("link", { name: "跳到末段" }).click();
+    await link.click();
     try { await page.waitForFunction(() => scrollY > 1000); }
     catch (error) {
       const scene = await page.evaluate(() => {
