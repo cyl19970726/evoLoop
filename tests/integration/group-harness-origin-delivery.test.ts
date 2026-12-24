@@ -2,7 +2,7 @@
 // Session refused the post because it was not ready, core keeps that refusal under its operation id; the notice is posted again under a new
 // operation once the Session is ready, and the Session receives it exactly once. PostgreSQL, core and the real pump.
 // Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
-import "../../../scripts/test-database-guard.mjs";
+import "../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
@@ -11,9 +11,9 @@ import { WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
-import { groupHarnessConfigurationSchema } from "../src/group-harness/configuration.ts";
-import { GroupHarnessPump } from "../src/group-harness/pump.ts";
-import { postAttentionMessage } from "../src/session-attention/pump.ts";
+import { groupHarnessConfigurationSchema } from "../../apps/coordinator/src/group-harness/configuration.ts";
+import { GroupHarnessPump } from "../../apps/coordinator/src/group-harness/pump.ts";
+import { postAttentionMessage } from "../../apps/coordinator/src/session-attention/pump.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -47,7 +47,8 @@ before(async () => {
 after(async () => {
   await pool.end();
   const c = new pg.Client({ connectionString: url }); await c.connect();
-  try { await c.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await c.end(); }
+  // IF EXISTS: when the migration failed the schema may not be there, and the cleanup must not hide that failure.
+  try { await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); } finally { await c.end(); }
 });
 
 const setReady = (ready: boolean) => asReplica(`UPDATE runtime_session SET state=$3 WHERE project_id=$1 AND session_id=$2`, [projectId, sessionId, ready ? "ready" : "unknown"]);
