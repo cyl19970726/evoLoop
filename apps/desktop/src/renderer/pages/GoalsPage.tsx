@@ -33,8 +33,10 @@ const intoAt = 1.6, outAt = .72;
 /** A goal is opened at a size its cards can be read in, even when not all of them are in the window then. */
 const readable = .85;
 
-const homeWhole = (size: Size, bounds: Box): View => {
-  const all = fit(bounds, size, room);
+const homeWhole = (size: Size, bounds: Box): View => fit(bounds, size, room);
+/** In a narrow window. */
+const homeNarrow = (size: Size, bounds: Box): View => {
+  const all = homeWhole(size, bounds);
   // Too small to read: at a size that can be, from the top; the rest is a scroll away.
   return all.scale >= leastWhole ? all : { scale: leastWhole, x: Math.max(room.left, (size.w - bounds.w * leastWhole) / 2) - bounds.x * leastWhole, y: room.top - bounds.y * leastWhole };
 };
@@ -137,7 +139,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const rows = useMemo(() => byGoal(map), [map]), goal = where.goal !== undefined && rows.some(row => (row.goal?.id ?? null) === where.goal) ? where.goal : undefined;
   const wide = !!all && all.w >= besideFrom, size = useMemo(() => all && { w: all.w - (goal === undefined && wide ? stuckWide : 0), h: all.h }, [all, goal, wide]);
   const shape = size ? (size.w - room.left - room.right) / (size.h - room.top - room.bottom) : 1;
-  const width = size ? size.w - room.left - room.right : undefined;
+  const width = size && !wide ? size.w - room.left - room.right : undefined, homeAll = wide ? homeWhole : homeNarrow;
   const whole = useMemo(() => overviewFor(map, { onlyOpen }, shape, width), [map, onlyOpen, shape, width]);
   const one = useMemo(() => goal === undefined ? null : zoomed(map, goal, { onlyOpen }, shape), [map, goal, onlyOpen, shape]), drawn = one ?? whole;
   const anchors = useMemo(() => anchorsOf(drawn), [drawn]), spots = useMemo(() => spotsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
@@ -178,7 +180,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const onZoom = (view: View, point: Point, larger: boolean): boolean => {
     setHover(null);
     if (one) { if (larger || view.scale >= outAt * Math.min(readable, homeOne(one.card)(size!, one.bounds).scale)) return false; toWhole(true); return true; }
-    if (!larger || view.scale < Math.max(intoAt, 2 * homeWhole(size!, whole.bounds).scale)) return false;
+    if (!larger || view.scale < Math.max(intoAt, 2 * homeAll(size!, whole.bounds).scale)) return false;
     const { x, y } = toWorld(view, point), under = whole.rows.find(row => y >= row.card.y && y <= row.card.y + row.card.h && x >= row.card.x && x <= row.tasksBox.x + row.tasksBox.w);
     if (!under) return false;
     // Coming back shows the whole, not the few squares that filled the window last.
@@ -195,9 +197,9 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   return (
     <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
       {size && (
-        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeWhole} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
-          anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle} // 看全图 is all of it, however small that is in this window.
-          onWhole={() => { if (one) toWhole(true); else mover.current?.glide(fit(drawn.bounds, size, room)); }}
+        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeAll} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
+          anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle} // 看全图 is all of it, however small that is in a narrow window.
+          onWhole={() => { if (one) toWhole(true); else if (wide) mover.current?.home(); else mover.current?.glide(homeWhole(size, drawn.bounds)); }} small={!one && !wide}
           show={task && box ? { anchor: chosen!, box, right: popRoom } : null}>
           {one ? <One drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
             : <Whole drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onList={toList} onHover={onHover} />}

@@ -126,9 +126,10 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
   assert.equal(list.filter(item => item.taskId).length, 3); assert.deepEqual(sorted(list.filter(item => item.place === "rework").flatMap(item => item.taskIds)), sorted(late.map(task => task.id)));
   assert.equal(of("rework").title, `还有 ${late.length - 3} 件返工超过一天`);
   assert.equal(of("no_goal").taskIds.length, real.tasks.filter(task => !task.goalId && task.place !== "cancelled").length);
-  // A stage to be reviewed is there with or without Tasks, and leads to its goal.
-  const due = real.stages.filter(stage => stage.reviewForYou), reviews = list.filter(item => item.goalId);
-  assert.ok(due.length > 0); assert.deepEqual(reviews.map(item => [item.id, item.goalId, item.taskIds.length]), due.map(stage => [`review:${stage.id}`, stage.goalId, 0]));
+  // Stages to be reviewed are there with or without Tasks, one line for a goal, and it leads there.
+  const due = real.goals.filter(goal => real.stages.some(stage => stage.goalId === goal.id && stage.reviewForYou)), reviews = list.filter(item => item.goalId);
+  assert.ok(due.length > 0); assert.deepEqual(reviews.map(item => [item.goalId, item.taskIds.length]), due.map(goal => [goal.id, 0]));
+  for (const item of reviews) assert.match(item.title, /要去网页工作台回看$/);
   assert.deepEqual(stuck({ ...goalMap(0, now), stages: [] }, now), []);
   assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
 });
