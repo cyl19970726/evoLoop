@@ -67,6 +67,8 @@ export class Api {
   write<T>(path: string, body: unknown, timeoutMs = this.deps.timeoutMs ?? 15_000): Promise<T> {
     return this.exchange(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }, timeoutMs);
   }
+  /** As a write: an `UnreachableError` says nothing about whether it was done. */
+  remove<T>(path: string): Promise<T> { return this.exchange(path, { method: "DELETE" }, this.deps.timeoutMs ?? 15_000); }
   /** A picture, by the types the service itself takes for one, and no more of it than the service keeps. What is not wanted is not read to its end. */
   async picture(path: string): Promise<Picture> {
     const stop = new AbortController(), signal = AbortSignal.any([stop.signal, AbortSignal.timeout(this.deps.timeoutMs ?? 30_000)]);

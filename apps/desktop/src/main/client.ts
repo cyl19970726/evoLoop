@@ -450,6 +450,7 @@ export class Client {
     else if (topic.kind === "chat") watcher.leave = space.engine.watchChat(topic.target, send);
     else if (topic.kind === "scene") watcher.leave = space.engine.watchScene(topic.sessionId, send);
     else if (topic.kind === "preview") watcher.leave = this.deps.preview?.watch(spaceId, topic.sessionId, send) ?? null;
+    else if (topic.kind === "terminal") watcher.leave = space.engine.watchTerminal(topic.sessionId, topic.id, send);
     else watcher.leave = space.engine.watchOperations(send);
   }
   private publishApp(): void { const view = this.view(); for (const { topic, send } of this.watchers.values()) if (topic.kind === "app") send(view); }

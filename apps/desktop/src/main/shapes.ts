@@ -16,6 +16,8 @@ const list: Check = body => Array.isArray(body);
 export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(key => typeof at(body, key) === "string");
 /** What the dialog before ending goes through. */
 export const endingFits: Check = lists("services", "terminals");
+export const terminalFits: Check = body => typeof at(body, "id") === "string" && typeof at(body, "state") === "string";
+export const terminalsFit: Check = body => typeof at(body, "allowed") === "boolean" && Array.isArray(at(body, "items")) && (at(body, "items") as unknown[]).every(terminalFits);
 export const branchesFit: Check = body => Array.isArray(body) && body.every(item => typeof at(item, "name") === "string");
 
 const resources: Record<ResourceName, Check> = {
